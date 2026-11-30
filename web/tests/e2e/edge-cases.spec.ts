@@ -71,7 +71,10 @@ test('未同意协议时首启弹窗出现', async ({ browser }) => {
 
   // 不勾选直接提交 → 提示而不是放行
   await page.locator('.legal-gate__submit').click()
-  await expect(page.locator('.legal-gate__hint')).toHaveText('请先阅读并同意以下文件')
+  // W-5.1 起复选框与提示语由 EmberCheckbox 渲染:提示是它的 error 文案
+  await expect(page.locator('.legal-gate .ember-checkbox__error')).toHaveText(
+    '请先阅读并同意以下文件',
+  )
 
   // 勾选后关掉,且刷新不再出现(版本号已记在本地)
   await page.locator('.legal-gate input[type="checkbox"]').check()

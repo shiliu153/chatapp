@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
-import FormCard from '@/features/auth/FormCard.vue'
+import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import PhotoGrid from './PhotoGrid.vue'
 import ProfileVoiceCard from './ProfileVoiceCard.vue'
 import TagPicker from './TagPicker.vue'
@@ -56,7 +56,7 @@ async function onSubmit() {
 </script>
 
 <template>
-  <FormCard title="编辑资料" description="资料越完整,越容易被喜欢">
+  <EmberFormCard title="编辑资料" description="资料越完整,越容易被喜欢">
     <div class="profile-edit__form">
       <AppInput
         v-model="nickname"
@@ -96,7 +96,7 @@ async function onSubmit() {
     >
       保存
     </AppButton>
-  </FormCard>
+  </EmberFormCard>
 </template>
 
 <style scoped>

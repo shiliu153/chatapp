@@ -50,7 +50,8 @@ export async function completeProfile(
   city = '上海',
 ): Promise<void> {
   await page.getByPlaceholder('昵称').fill(nickname)
-  await page.getByRole('button', { name: '女生' }).click()
+  // 性别是原生 radio(EmberRadioChip,role=radio):W-5.1 起不再是 <button>
+  await page.getByRole('radio', { name: '女生' }).click()
   await page.locator('input[type="date"]').fill('2000-01-01')
   await page.getByPlaceholder('城市').fill(city)
   await page.getByPlaceholder('一句话介绍自己').fill('很高兴认识你')

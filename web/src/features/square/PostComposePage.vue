@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
 import AppButton from '@/components/AppButton.vue'
-import FormCard from '@/features/auth/FormCard.vue'
+import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import { useFeedStore } from '@/stores/feed'
 
 const MAX_IMAGES = 9
@@ -75,7 +75,7 @@ async function onSubmit() {
 </script>
 
 <template>
-  <FormCard title="发动态" description="正文最多 500 字,图片最多 9 张">
+  <EmberFormCard title="发动态" description="正文最多 500 字,图片最多 9 张">
     <textarea
       v-model="text"
       class="post-compose__text"
@@ -109,7 +109,7 @@ async function onSubmit() {
     >
       发布
     </AppButton>
-  </FormCard>
+  </EmberFormCard>
 </template>
 
 <style scoped>
