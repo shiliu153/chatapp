@@ -144,9 +144,13 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    spec：[W-5.0 壳与侧栏规格](../specs/2026-11-30-w5-0-shell-page-spec.md)。**为什么补这一单**：
    App 线是 E-5.1 先做壳，Web 线原本直接从页面开始，而侧栏是每页都在里面渲染的东西 ——
    不做它，后面每单的截图基线都在变；顺带解决「Web 没有图标库」这个所有页单都会卡的问题
-3. **W-5.2 发现**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
-   `UndoButton`、`MatchesList`、`LikesEntry`、`VisitsEntry`、`DiscoveryFilterPanel`
-   （`LikesPage` / `VisitsPage` 两个二级列表页归 W-5.6，与 App E-5.2 同口径）
+3. **W-5.2 发现（遇见）**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
+   `UndoButton`、`MatchesList`、`TopEntry`（+`Likes/VisitsEntry`）、`DiscoveryFilterPanel` —— **page spec 已定稿**
+   （2026-11-30，[W-5.2 遇见页规格](../specs/2026-11-30-w5-2-discovery-page-spec.md)），**拆两单**：
+   **W-5.2a 主流程**（含新增 `EmberActionButton` / `EmberChip` / `EmberAvatar` / `EmberBadge` / `EmberEmpty`
+   + 复用 App 的 unDraw 插画 + 三个 Phosphor 图标）→ **W-5.2b 配对编排**（`MatchMoment` 的 `emberGlow`
+   扩散与碰撞，动效验收方式与主流程不同，混一单压不住）。`LikesPage` / `VisitsPage` 两个二级列表页归 W-5.6
+   （与 App E-5.2 同口径）
 4. **W-5.3 回声（广场）**：`square/` 的列表、详情、评论
 5. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
 6. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）

@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **92** 份 / **14** 个目录(不含本文件)。
+共 **93** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -173,7 +173,7 @@ owner: scripts/docs_index.py
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 
-### `docs/superpowers/specs/`(13 份)
+### `docs/superpowers/specs/`(14 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -190,6 +190,7 @@ owner: scripts/docs_index.py
 | [2026-11-24-e5-6-secondary-pages-spec.md](superpowers/specs/2026-11-24-e5-6-secondary-pages-spec.md) | E-5.6 页面规格：二级页 —— 登录/引导、设置、表单与列表 |
 | [2026-11-30-w5-0-shell-page-spec.md](superpowers/specs/2026-11-30-w5-0-shell-page-spec.md) | W-5.0 页面规格：Web 壳与侧栏 —— 侧栏 Ember 化、四个一级入口对齐、图标体系落地 |
 | [2026-11-30-w5-1-auth-page-spec.md](superpowers/specs/2026-11-30-w5-1-auth-page-spec.md) | W-5.1 页面规格：Web 准入 —— 登录、完善资料、协议闸门、强制更新 |
+| [2026-11-30-w5-2-discovery-page-spec.md](superpowers/specs/2026-11-30-w5-2-discovery-page-spec.md) | W-5.2 页面规格：Web「遇见」（发现）页 —— 卡面、滑卡、筛选、今日精选与配对编排 |
 
 ## 2. 归档
 
