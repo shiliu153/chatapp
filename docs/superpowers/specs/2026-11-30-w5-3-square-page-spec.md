@@ -46,6 +46,7 @@
 | `.ember-card`（类，不是组件） | `ember-components.css` 里加一条通用卡容器 | `surface.card` + `radius.lg` + `elev.1` + 内边距 20；深色 1px `border.divider`、无阴影 |
 | `EmberSegmented.vue`（组件） | 两段式切换（`role="tablist"` + `role="tab"` + `aria-selected`），供「推荐 / 关注」与后续设置页复用 | 未选：`surface.sunken` + `text.secondary`；选中：`brand.default` 12% 底 + `brand.default` 文字 w600；焦点环 2px；切换 `fast` 档 |
 | 图标补四个 | `components/icons/`：`bookmark` / `bookmark-fill`（收藏）、`chat-circle` 已有、`heart` 已有、`dots-three`（举报/更多） | 按 README 加，形状不改 |
+| `EmberTextarea.vue`（组件） | `primevue/textarea` + `<label>` + error，高度自适应 | 输入框口径（§8.3）但多行；本单用于**发帖正文**（`maxlength=500`），W-5.4b 的聊天输入框复用同一份 |
 
 ### 3.3 页面到组件
 
@@ -65,6 +66,7 @@
 | 我的动态「删除」 | `EmberButton variant="danger" size="md"`（描边危险，确认后实底） | §8.3 危险按钮 |
 | 评论项 | `EmberAvatar` 32（主）/ **28**（楼中楼回复，原 24 收进档位）+ 昵称 `caption` w600 + 正文 `body` | — |
 | 评论输入 | `EmberField`（`maxlength=200`）+ `EmberButton` 发送；错误落字段 error 格 | §8.3 输入框 |
+| 发帖正文 | `EmberTextarea`（`maxlength=500`）+ 图片格（`PhotoGrid` 不动）+ `EmberButton` 发布 | 见 §3.2 |
 | 「回复 @某人」提示条 | `surface.sunken` 底 + `caption` 13 + 取消按钮（`x` 图标，`aria-label="取消回复"`） | — |
 | 删除确认 | `primevue/dialog` + `.ember-dialog-panel` + 说明文案 + 「取消」（次）/「删除」（危险，默认焦点在取消） | §9.3 |
 | 空 / 错误 / 骨架 | `EmberEmpty` + `square_empty` / `square_error` 插画；骨架 `radius.lg` + `surface.sunken` | §8.2 |
@@ -88,7 +90,7 @@
 | 评论项 | 我方 / 他人 | 我方出现「删除」文字按钮；他人只有「回复」 |
 | 楼中楼 | 折叠 / 展开 / 加载中 | 「查看全部 N 条回复」= 文字按钮；加载中禁用 |
 | 评论输入 | default / focus / error / 发送中 | `EmberField` 四态 + 主按钮 loading |
-| 发帖 | default / 校验失败 / 提交中 / 提交失败 | 空正文或超长 → 字段 error；图片超限 → 提示文案（保留 9 张 / 5MB 两道护栏） |
+| 发帖正文 | default / 校验失败 / 提交中 / 提交失败 | 空正文或超长 → 字段 error；图片超限 → 提示文案（保留 9 张 / 5MB 两道护栏） |
 | 空态 | 推荐空 / 关注空 | 两种文案（沿用现状），插画 + 主按钮（关注空 → 「去推荐看看」） |
 | 深色 | — | 卡片改 1px 描边、无阴影 |
 | reduced-motion | — | 过渡 120ms linear |

@@ -155,7 +155,10 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    **page spec 已定稿**（2026-11-30，[W-5.3 回声页规格](../specs/2026-11-30-w5-3-square-page-spec.md)）：
    标题改「回声」对齐 §9.1、卡容器只加 `.ember-card` 类（不建第二个卡组件）、删除确认换 Dialog、
    头像 36/24 收敛到规范档位；`Favorites/MyPosts/PostLikes` 三个二级列表页归 W-5.6
-5. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
+5. **W-5.4 对话**：`chat/ChatsPage`、`ConversationRow/Menu`、`SearchPage`、`ChatPage`、气泡 / 输入栏 / 语音 / 弹窗 ——
+   **page spec 已定稿**（2026-11-30，[W-5.4 对话页规格](../specs/2026-11-30-w5-4-chat-page-spec.md)），**拆三单**：
+   **a 会话列表 + 搜索** → **b 聊天页主体**（气泡 / 输入栏 / 语音 / 表情 / 图片查看器 / 批量选择）→
+   **c 收尾**（贴纸面板与 `ChatMoreMenu`，与 W-5.6 合并评估）。**不做左右分栏**（属 IA 与状态机改动，记入遗留）
 6. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）
 7. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、`discovery/{Likes,Visits}Page`、
    举报弹窗、`dev/ComponentsPage` 对齐新组件；收尾时删除 `ember-compat.css` 与退役的 `components/AppXxx`
