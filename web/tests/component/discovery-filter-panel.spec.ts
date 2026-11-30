@@ -3,6 +3,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import DiscoveryFilterPanel from '@/features/discovery/DiscoveryFilterPanel.vue'
 import type { DiscoveryFilters, Preference } from '@/api/types'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -20,7 +21,7 @@ function mountPanel(initial: DiscoveryFilters = {}) {
   server.use(mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)))
   return mount(DiscoveryFilterPanel, {
     props: { preference, initial },
-    global: { plugins: [freshPinia()] },
+    global: { plugins: [freshPinia(), primevuePlugin] },
   })
 }
 

@@ -25,6 +25,10 @@
 | 齿轮 | `IconGear.vue` / `IconGearFill.vue` | `gear` | 底部「设置」 |
 | 左箭头 | `IconCaretLeft.vue` / `IconCaretLeftFill.vue` | `caret-left` | 二级页返回(W-5.6 起用) |
 | 漏斗 | `IconFunnel.vue` / `IconFunnelFill.vue` | `funnel` | 发现页筛选(W-5.2 起用) |
+| 跳过(叉) | `IconX.vue` | `x` | 发现页滑卡「跳过」圆钮(W-5.2a) |
+| 星芒 | `IconSparkle.vue` | `sparkle` | 发现页「今日精选」区块标题(W-5.2a) |
+| 眼睛 | `IconEye.vue` / `IconEyeFill.vue` | `eye` | 发现页「谁看过我」入口用 Fill(W-5.2a);Regular 留给 W-5.6 的列表页 |
+| 逆时针箭头 | `IconArrowCounterClockwise.vue` | `arrow-counter-clockwise` | 发现页撤销钮字形(W-5.2a) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。

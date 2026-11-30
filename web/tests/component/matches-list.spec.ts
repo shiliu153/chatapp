@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import MatchesList from '@/features/discovery/MatchesList.vue'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -37,7 +38,7 @@ const page = {
 function mountList() {
   return mount(MatchesList, {
     global: {
-      plugins: [freshPinia()],
+      plugins: [freshPinia(), primevuePlugin],
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
     },
   })

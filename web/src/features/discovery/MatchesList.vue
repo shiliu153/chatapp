@@ -1,8 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import AppAvatar from '@/components/AppAvatar.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberChip from '@/components/ember/EmberChip.vue'
 import { useDiscoveryStore } from '@/stores/discovery'
 
+/**
+ * 「我的配对」横向列表(W-5.2 page spec §3.5)。
+ *
+ * Ember 取值:标题 `subtitle` 17/w600;行内 `EmberAvatar` 48 + 昵称 `caption`;
+ * 共同标签 = `EmberChip`(静态小号,不可点 —— 它是「我们有共同爱好」的线索,不是筛选器);
+ * 「加载更多」= `EmberButton variant="text"`。
+ *
+ * 业务语义不动:peerId 用 `im_user_id`(`u9` 形式),分页走 `before` 游标。
+ */
 const store = useDiscoveryStore()
 const busy = ref(false)
 
@@ -33,7 +44,7 @@ async function loadMore() {
         class="matches-list__item"
         :to="{ name: 'chat', params: { peerId: match.im_user_id } }"
       >
-        <AppAvatar :src="match.avatar_url" :name="match.nickname" :size="48" />
+        <EmberAvatar :src="match.avatar_url" :name="match.nickname" :size="48" />
         <span class="matches-list__name">{{ match.nickname || '神秘人' }}</span>
         <!-- 共同标签:最多 2 个 chip(discovery.md §3.3),没有就不占位 -->
         <span
@@ -41,24 +52,26 @@ async function loadMore() {
           class="matches-list__tags"
           :title="(match.shared_tags ?? []).map((tag) => tag.name).join('、')"
         >
-          <span
+          <EmberChip
             v-for="tag in (match.shared_tags ?? []).slice(0, 2)"
             :key="tag.id"
             class="matches-list__tag"
+            as="span"
+            size="sm"
           >
             {{ tag.name }}
-          </span>
+          </EmberChip>
         </span>
       </RouterLink>
-      <button
+      <EmberButton
         v-if="hasMore"
-        type="button"
         class="matches-list__more"
-        :disabled="busy"
+        variant="text"
+        :loading="busy"
         @click="loadMore"
       >
         加载更多
-      </button>
+      </EmberButton>
     </div>
   </section>
 </template>
@@ -67,59 +80,51 @@ async function loadMore() {
 .matches-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-12);
 }
 .matches-list__title {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
 }
 .matches-list__row {
   display: flex;
-  gap: var(--space-md);
+  gap: var(--space-12);
   overflow-x: auto;
-  padding-bottom: var(--space-xs);
+  padding-bottom: var(--space-4);
 }
 .matches-list__item {
   display: flex;
   flex: none;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-xs);
-  width: 64px;
+  gap: var(--space-8);
+  width: 72px;
 }
 .matches-list__name {
-  max-width: 64px;
+  max-width: 72px;
   overflow: hidden;
-  font-size: var(--text-badge);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .matches-list__tags {
   display: flex;
-  gap: var(--space-xs);
-  max-width: 64px;
+  gap: var(--space-4);
+  max-width: 72px;
   overflow: hidden;
 }
 .matches-list__tag {
   flex: none;
-  padding: 0 var(--space-xs);
-  border-radius: var(--radius-full);
-  background: var(--color-divider);
-  font-size: var(--text-badge);
-  color: var(--color-text2);
   white-space: nowrap;
 }
+/* 「加载更多」是文字按钮,纵向居中对齐到头像行的高度中点 */
 .matches-list__more {
   flex: none;
   align-self: center;
-  height: 32px;
-  padding: 0 var(--space-md);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
-  font-size: var(--text-caption);
-  cursor: pointer;
 }
 </style>

@@ -37,7 +37,8 @@ test('冒烟：注册登录 → 完善资料 → 发现页与消息页能拉到'
   await expect(page).toHaveURL(/\/home\/discovery/)
 
   // 3) 发现页：真后端拉候选。CI 空库里没有别人 → 空态；本地有数据 → 有卡。两者都算通过。
-  await expect(page.locator('.candidate-card, .app-empty').first()).toBeVisible({
+  // 发现页的空态自 W-5.2a 起由 EmberEmpty 渲染(`.ember-empty`);广场页仍走 `.app-empty`。
+  await expect(page.locator('.candidate-card, .ember-empty, .app-empty').first()).toBeVisible({
     timeout: 15_000,
   })
   await expectNoCriticalA11y(page, '发现页')

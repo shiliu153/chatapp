@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
 
 /**
- * 撤销上一次滑卡的圆钮 + 30 秒倒计时环(discovery.md §3.9)。
+ * 撤销上一次滑卡的圆钮 + 30 秒倒计时环(discovery.md §3.9,W-5.2 page spec §3.5)。
  *
  * 环的长度就是「还剩多久」:满窗为整圈,归零就只剩灰色描边、按钮置灰。
  * 组件本身不碰 store 也不计时 —— 秒数与进度都由发现页从 store 传进来,
  * 这样倒计时状态只有一份,单测也能直接喂值。
+ *
+ * Ember 取值:直径 48 圆钮;进度环 `brand.default` + 底环 `border.divider`;
+ * 字形换 Phosphor `arrow-counter-clockwise` 20(不再是 ↺ 字符)。
  */
 const props = withDefaults(
   defineProps<{
@@ -66,7 +70,7 @@ function onClick(): void {
         :stroke-dashoffset="dashOffset"
       />
     </svg>
-    <span class="undo-button__glyph" aria-hidden="true">↺</span>
+    <IconArrowCounterClockwise :size="20" />
   </button>
 </template>
 
@@ -76,21 +80,23 @@ function onClick(): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  /* 48 圆钮(spec §3.5);热区即按钮本体,已在 Web 触控下限 44 之上(§8.4) */
+  width: 48px;
+  height: 48px;
   padding: 0;
   border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
-  color: var(--color-brand);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-card);
+  color: var(--color-brand-default);
   cursor: pointer;
-  transition: transform var(--motion-fast) var(--ease-out);
+  transition: color var(--ember-duration-fast) var(--ember-ease-fast);
 }
-.undo-button:not(:disabled):hover {
-  transform: translateY(-2px);
+.undo-button:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
 }
 .undo-button--disabled {
-  color: var(--color-text3);
+  color: var(--color-text-tertiary);
   cursor: not-allowed;
 }
 .undo-button__ring {
@@ -106,24 +112,23 @@ function onClick(): void {
   stroke-width: 3;
 }
 .undo-button__track {
-  stroke: var(--color-divider);
+  stroke: var(--color-border-divider);
 }
 .undo-button__bar {
-  stroke: var(--color-brand);
+  stroke: var(--color-brand-default);
   stroke-linecap: round;
-  transition: stroke-dashoffset var(--motion-medium) linear;
+  /* 倒计时是「秒级进度」而不是弹性动效:linear 才对得上时间轴(spec §7.4 的 effects 档) */
+  transition: stroke-dashoffset var(--ember-duration-gentle) var(--ember-ease-effects);
 }
 .undo-button--disabled .undo-button__bar {
-  stroke: var(--color-divider);
+  stroke: var(--color-border-divider);
 }
-.undo-button__glyph {
-  font-size: var(--text-subtitle);
-  line-height: 1;
-}
+/* reduced-motion:环不再补间,直接跳到当前进度 */
 @media (prefers-reduced-motion: reduce) {
   .undo-button,
   .undo-button__bar {
-    transition: none;
+    transition-duration: var(--ember-duration-effects);
+    transition-timing-function: var(--ember-ease-effects);
   }
 }
 </style>

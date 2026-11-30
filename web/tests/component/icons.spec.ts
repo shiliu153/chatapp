@@ -3,20 +3,25 @@ import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import type { Component } from 'vue'
 import { describe, expect, it } from 'vitest'
+import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconCaretLeftFill from '@/components/icons/IconCaretLeftFill.vue'
 import IconChatCircle from '@/components/icons/IconChatCircle.vue'
 import IconChatCircleFill from '@/components/icons/IconChatCircleFill.vue'
+import IconEye from '@/components/icons/IconEye.vue'
+import IconEyeFill from '@/components/icons/IconEyeFill.vue'
 import IconFunnel from '@/components/icons/IconFunnel.vue'
 import IconFunnelFill from '@/components/icons/IconFunnelFill.vue'
 import IconGear from '@/components/icons/IconGear.vue'
 import IconGearFill from '@/components/icons/IconGearFill.vue'
 import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import IconSparkle from '@/components/icons/IconSparkle.vue'
 import IconUser from '@/components/icons/IconUser.vue'
 import IconUserFill from '@/components/icons/IconUserFill.vue'
 import IconWaves from '@/components/icons/IconWaves.vue'
 import IconWavesFill from '@/components/icons/IconWavesFill.vue'
+import IconX from '@/components/icons/IconX.vue'
 
 /**
  * 图标体系的自证(W-5.0 page spec §3.1 / §6.1 第 4 条):
@@ -27,20 +32,25 @@ import IconWavesFill from '@/components/icons/IconWavesFill.vue'
  *    与本目录的文件一一对上(漏写清单 = 下一单找不到路径,抄错形状 = 换了图标却没人发现)。
  */
 const ICONS: { file: string; component: Component }[] = [
+  { file: 'IconArrowCounterClockwise', component: IconArrowCounterClockwise },
   { file: 'IconCaretLeft', component: IconCaretLeft },
   { file: 'IconCaretLeftFill', component: IconCaretLeftFill },
   { file: 'IconChatCircle', component: IconChatCircle },
   { file: 'IconChatCircleFill', component: IconChatCircleFill },
+  { file: 'IconEye', component: IconEye },
+  { file: 'IconEyeFill', component: IconEyeFill },
   { file: 'IconFunnel', component: IconFunnel },
   { file: 'IconFunnelFill', component: IconFunnelFill },
   { file: 'IconGear', component: IconGear },
   { file: 'IconGearFill', component: IconGearFill },
   { file: 'IconHeart', component: IconHeart },
   { file: 'IconHeartFill', component: IconHeartFill },
+  { file: 'IconSparkle', component: IconSparkle },
   { file: 'IconUser', component: IconUser },
   { file: 'IconUserFill', component: IconUserFill },
   { file: 'IconWaves', component: IconWaves },
   { file: 'IconWavesFill', component: IconWavesFill },
+  { file: 'IconX', component: IconX },
 ]
 
 const DIR = resolve(process.cwd(), 'src/components/icons')
