@@ -22,8 +22,13 @@ const props = withDefaults(
     durationMs: number
     /** 显示上限(秒):聊天 60,资料语音 30 */
     maxSeconds?: number
+    /**
+     * 波形与进度的着色:聊天里自己那侧是 `brand.on`、对方那侧是 `brand.default`
+     * (page spec §3.4「语音消息」);资料页(试听 / 他人资料)不在气泡里,默认 `peer`。
+     */
+    tone?: 'self' | 'peer'
   }>(),
-  { maxSeconds: 60 },
+  { maxSeconds: 60, tone: 'peer' },
 )
 
 /** 倍速档位:点一下 +1 档,最后一档回到 1.0x */
@@ -137,7 +142,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="voice" :class="{ 'voice--empty': !playable }" :style="{ width: `${width}px` }">
+  <div
+    class="voice"
+    :class="[{ 'voice--empty': !playable }, `voice--${props.tone}`]"
+    :style="{ width: `${width}px` }"
+  >
     <button
       type="button"
       class="voice__play"
@@ -187,24 +196,27 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 语音条:一行排开「播放 / 进度 / 秒数 / 倍速」,颜色一律 `currentColor` ——
+   放进气泡时它继承气泡的字色(自己 `brand.on` / 对方 `text.primary`),
+   资料页里继承卡片正文色,所以这里**不写死任何颜色**(page spec §3.4)。 */
 .voice {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-8);
   min-height: 28px;
   border: none;
   background: none;
   color: inherit;
   font: inherit;
 }
-/* 播放/暂停按钮:只包图标,点击区域仍然按 24px 给足 */
+/* 播放/暂停:可见图标 24 + **热区 44**(§8.4)—— 热区给足,不靠缩图标省地方 */
 .voice__play {
   flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: var(--size-touch-web);
+  height: var(--size-icon-24);
   padding: 0;
   border: none;
   background: none;
@@ -212,8 +224,12 @@ onBeforeUnmount(() => {
   font: inherit;
   cursor: pointer;
 }
+.voice__play:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
 .voice__icon {
-  font-size: var(--text-badge);
+  font-size: var(--font-size-caption);
   line-height: 1;
 }
 /* 不可播放时保持同宽,但去掉可点击暗示 */
@@ -221,14 +237,19 @@ onBeforeUnmount(() => {
   cursor: default;
   opacity: 0.6;
 }
-/* 进度条:用 accent-color 跟随主色,暗色主题下也由 token 覆盖 */
+/* 进度条:取「这一侧该用的那个色」——自己 `brand.on`、对方 `brand.default`
+   (page spec §3.4「波形条自己 `brand.on` / 对方 `brand.default`」)。
+   不写 currentColor 是有意的:对方那侧气泡的字是 `text.primary`,而规范要的是 brand。 */
 .voice__progress {
   flex: 1;
   min-width: 0;
-  height: 16px;
-  accent-color: var(--color-brand);
+  height: var(--space-16);
+  accent-color: var(--color-brand-default);
   background: none;
   cursor: pointer;
+}
+.voice--self .voice__progress {
+  accent-color: var(--color-brand-on);
 }
 .voice__progress:disabled {
   cursor: default;
@@ -236,27 +257,33 @@ onBeforeUnmount(() => {
 }
 .voice__seconds {
   flex: none;
-  font-size: var(--text-body);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   white-space: nowrap;
 }
+/* 播放失败:颜色之外还有「播放失败,点击重试」的文案(§8.4),红字只是加成 */
 .voice__seconds--failed {
-  color: var(--color-danger);
-  font-size: var(--text-caption);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
 }
-/* 倍速:小药丸,一眼看出当前档位 */
+/* 倍速:小药丸,描边取 currentColor 才能在两种底色上都立得住 */
 .voice__rate {
   flex: none;
-  padding: 0 var(--space-xs);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
+  padding-inline: var(--space-8);
+  border: 1px solid currentColor;
+  border-radius: var(--radius-pill);
+  background: none;
   color: inherit;
   font: inherit;
-  font-size: var(--text-badge);
-  line-height: 1.6;
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
   cursor: pointer;
 }
 .voice__rate:hover {
-  background: var(--hover-overlay);
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+.voice__rate:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
 }
 </style>

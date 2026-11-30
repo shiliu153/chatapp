@@ -12,12 +12,15 @@ const emit = defineEmits<{
   action: ['copy' | 'delete' | 'multi' | 'retry' | 'recall' | 'quote']
 }>()
 
-const MENU_WIDTH = 160
+/** 浮层宽度与最坏高度(六项都出时):够收边用,不参与样式 */
+const MENU_WIDTH = 168
+const MENU_HEIGHT = 260
 
 /** 靠近右/下边缘时向内收,别让菜单跑出窗口(spec §6.4) */
 const style = computed(() => ({
   left: `${Math.min(props.x, Math.max(window.innerWidth - MENU_WIDTH, 0))}px`,
-  top: `${Math.min(props.y, Math.max(window.innerHeight - 160, 0))}px`,
+  top: `${Math.min(props.y, Math.max(window.innerHeight - MENU_HEIGHT, 0))}px`,
+  width: `${MENU_WIDTH}px`,
 }))
 
 const canCopy = computed(
@@ -65,11 +68,19 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="message-menu" :style="style" role="menu">
+  <!-- 浮层视觉在 `.ember-popover`(surface.card + radius.md + elev.2;深色改描边无阴影),
+       行内操作行 40 / `body` 15 —— 与 `ConversationMenu` 同一组类(page spec §3.3)。
+       定位、`Esc`、点外面关闭的时序仍归本组件(page spec §8 第 3 条:不引 `primevue/menu`)。 -->
+  <div
+    class="message-menu ember-popover"
+    :style="style"
+    role="menu"
+    aria-label="消息操作"
+  >
     <button
       v-if="canQuote(props.message)"
       type="button"
-      class="message-menu__quote"
+      class="message-menu__quote ember-popover__item"
       role="menuitem"
       data-testid="menu-quote"
       @click.stop="emit('action', 'quote')"
@@ -79,7 +90,7 @@ onUnmounted(() => {
     <button
       v-if="canRecall(props.message)"
       type="button"
-      class="message-menu__recall"
+      class="message-menu__recall ember-popover__item"
       role="menuitem"
       @click.stop="emit('action', 'recall')"
     >
@@ -88,7 +99,7 @@ onUnmounted(() => {
     <button
       v-if="canCopy"
       type="button"
-      class="message-menu__copy"
+      class="message-menu__copy ember-popover__item"
       role="menuitem"
       @click.stop="emit('action', 'copy')"
     >
@@ -99,7 +110,7 @@ onUnmounted(() => {
     <button
       v-if="props.message.isFailed && !props.message.localFileGone"
       type="button"
-      class="message-menu__retry"
+      class="message-menu__retry ember-popover__item"
       role="menuitem"
       @click.stop="emit('action', 'retry')"
     >
@@ -108,17 +119,18 @@ onUnmounted(() => {
     <button
       v-if="canSelect"
       type="button"
-      class="message-menu__multi"
+      class="message-menu__multi ember-popover__item"
       role="menuitem"
       data-testid="menu-multi"
       @click.stop="emit('action', 'multi')"
     >
       多选
     </button>
+    <!-- 删除是危险动作:1px status.danger 描边 + 红字(§8.3「危险按钮 default」) -->
     <button
       v-if="props.message.isSelf && !props.message.isPending"
       type="button"
-      class="message-menu__delete"
+      class="message-menu__delete ember-popover__item ember-popover__item--danger"
       role="menuitem"
       @click.stop="emit('action', 'delete')"
     >
@@ -128,31 +140,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 定位与层级是页面本地的事(浮层视觉在 `.ember-popover`);
+   z-index 140:高于内容区,低于 Toast / 顶号遮罩。 */
 .message-menu {
   position: fixed;
   z-index: 140;
-  display: flex;
-  flex-direction: column;
-  min-width: 120px;
-  padding: var(--space-xs);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-chip);
-  background: var(--color-bg-card);
-  box-shadow: var(--shadow-floating-bar);
-}
-.message-menu button {
-  padding: var(--space-sm) var(--space-md);
-  border: none;
-  border-radius: var(--radius-chip);
-  background: none;
-  font-size: var(--text-caption);
-  text-align: left;
-  cursor: pointer;
-}
-.message-menu button:hover {
-  background: var(--hover-overlay);
-}
-.message-menu__delete {
-  color: var(--color-danger);
 }
 </style>

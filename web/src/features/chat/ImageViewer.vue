@@ -6,11 +6,18 @@
  * ① 缩放(滚轮 + 双击,`transform: scale`);② 左右切(`←` / `→` 键 + 左右按钮);
  * ③ 页码 `i / n`。
  *
+ * W-5.4b 只换视觉(page spec §3.4「大图查看器」):遮罩取 `overlay.scrim`、关闭按钮
+ * `x` 热区 44、左右切换 `caret-left/right` —— 手势(滚轮 / 双击)、键位(← → Esc)、
+ * 索引与缩放的逻辑一行未改。
+ *
  * 当前下标是**组件内部状态**(初值取 `props.index`)而不是受控 prop:聊天页只在
  * 「打开」那一刻关心从哪张开始,之后切换是纯查看行为,没必要再往上传一层事件
  * (传上去还得再同步回来,反而多一条会打架的回路)。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import IconCaretRight from '@/components/icons/IconCaretRight.vue'
+import IconX from '@/components/icons/IconX.vue'
 
 const props = defineProps<{ urls: string[]; index: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -88,9 +95,24 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </script>
 
 <template>
-  <div class="image-viewer" role="dialog" aria-modal="true">
+  <div
+    class="image-viewer"
+    role="dialog"
+    aria-modal="true"
+    aria-label="查看大图"
+  >
     <!-- 遮罩铺满整屏且在图片之下:点图片不会冒泡到遮罩 -->
     <div class="image-viewer__mask" @click="emit('close')" />
+
+    <button
+      type="button"
+      class="image-viewer__close"
+      aria-label="关闭"
+      data-testid="viewer-close"
+      @click="emit('close')"
+    >
+      <IconX :size="24" />
+    </button>
 
     <button
       v-if="canSwitch"
@@ -100,7 +122,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       data-testid="viewer-prev"
       @click="go(-1)"
     >
-      ‹
+      <IconCaretLeft :size="24" />
     </button>
 
     <img
@@ -121,7 +143,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       data-testid="viewer-next"
       @click="go(1)"
     >
-      ›
+      <IconCaretRight :size="24" />
     </button>
 
     <p v-if="canSwitch" class="image-viewer__page" data-testid="viewer-page">
@@ -139,10 +161,11 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   align-items: center;
   justify-content: center;
 }
+/* 遮罩:overlay.scrim(与 Toast / Sheet 的 scrim 不同,这是「压在内容之上」的那一层) */
 .image-viewer__mask {
   position: absolute;
   inset: 0;
-  background: var(--color-photo-scrim);
+  background-color: var(--color-overlay-scrim);
   cursor: zoom-out;
 }
 .image-viewer__img {
@@ -150,52 +173,69 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   z-index: 1;
   max-width: 92vw;
   max-height: 92vh;
-  border-radius: var(--radius-image);
-  box-shadow: var(--shadow-floating-bar);
+  border-radius: var(--radius-lg);
   cursor: zoom-in;
-  transition: transform var(--motion-fast) var(--ease-out);
+  transition: transform var(--ember-duration-fast) var(--ember-ease-fast);
 }
 /* 放大之后指针改成「缩小」:同一个位置再点一下就是还原 */
 .image-viewer__img--zoomed {
   cursor: zoom-out;
 }
-/* 左右切换:贴边居中,不抢图片的视线 */
+/* 关闭 / 左右切换:热区 44(§8.4),圆形按钮压在遮罩上 */
+.image-viewer__close,
 .image-viewer__nav {
   position: absolute;
-  top: 50%;
   z-index: 2;
-  width: 48px;
-  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  padding: 0;
   border: none;
-  border-radius: var(--radius-full);
-  background: var(--hover-overlay-strong);
-  color: var(--color-text1);
-  font-size: var(--text-title);
-  line-height: 1;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-overlay-scrim);
+  color: var(--color-overlay-on);
   cursor: pointer;
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.image-viewer__close:hover,
+.image-viewer__nav:hover {
+  background-color: color-mix(in srgb, var(--color-overlay-scrim) 80%, var(--color-overlay-on));
+}
+.image-viewer__close:focus-visible,
+.image-viewer__nav:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-overlay-on);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 关闭:右上角;左右:贴边居中 */
+.image-viewer__close {
+  top: var(--space-20);
+  right: var(--space-20);
+}
+.image-viewer__nav {
+  top: 50%;
   transform: translateY(-50%);
 }
-.image-viewer__nav:hover {
-  background: var(--scrim-strong);
-}
 .image-viewer__nav--prev {
-  left: var(--space-section-gap);
+  left: var(--space-20);
 }
 .image-viewer__nav--next {
-  right: var(--space-section-gap);
+  right: var(--space-20);
 }
-/* 页码:底部居中半透明药丸,照片深浅都不影响可读 */
+/* 页码:底部居中,overlay 的底 + 字保证在深浅照片上都可读 */
 .image-viewer__page {
   position: absolute;
-  bottom: var(--space-section-gap);
+  bottom: var(--space-20);
   left: 50%;
   z-index: 2;
   margin: 0;
-  padding: var(--space-xs) var(--space-md);
-  border-radius: var(--radius-full);
-  background: var(--scrim-strong);
-  color: var(--color-bg-card);
-  font-size: var(--text-badge);
+  padding: var(--space-4) var(--space-12);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-overlay-scrim);
+  color: var(--color-overlay-on);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
   transform: translateX(-50%);
 }
 </style>

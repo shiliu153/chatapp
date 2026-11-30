@@ -7,8 +7,13 @@
  *   资源是打包进 `public/stickers/` 的 PNG,消息里只传 id。
  *
  * 默认停在表情 tab:表情是高频操作,贴纸是「额外一步」。
+ *
+ * W-5.4b 只换视觉(page spec §3.4「表情面板」):`surface.card` 底 + `radius.lg` 上圆角
+ * (贴着输入栏向上弹出),两个分类用 `EmberChip`(选中 = brand 实底)。表情与贴纸的
+ * 数据、默认 tab、`Esc` 关闭全部原样保留。
  */
 import { onMounted, onUnmounted, ref } from 'vue'
+import EmberChip from '@/components/ember/EmberChip.vue'
 import { CHAT_STICKERS } from './stickers'
 
 const emit = defineEmits<{ pick: [string]; sticker: [string]; close: [] }>()
@@ -34,24 +39,22 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 <template>
   <div class="emoji-panel">
     <div class="emoji-panel__tabs">
-      <button
-        type="button"
+      <EmberChip
         class="emoji-panel__tab"
-        :class="{ 'emoji-panel__tab--active': tab === 'emoji' }"
+        :selected="tab === 'emoji'"
         data-testid="panel-tab-emoji"
         @click="tab = 'emoji'"
       >
         表情
-      </button>
-      <button
-        type="button"
+      </EmberChip>
+      <EmberChip
         class="emoji-panel__tab"
-        :class="{ 'emoji-panel__tab--active': tab === 'sticker' }"
+        :selected="tab === 'sticker'"
         data-testid="panel-tab-sticker"
         @click="tab = 'sticker'"
       >
         贴纸
-      </button>
+      </EmberChip>
     </div>
 
     <div v-if="tab === 'emoji'" class="emoji-panel__grid">
@@ -83,61 +86,54 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 </template>
 
 <style scoped>
+/* 面板:贴输入栏向上弹出,所以只有上圆角(radius.lg),底取 surface.card
+   (page spec §3.4「表情面板」;不是底部 sheet,不画拖把) */
 .emoji-panel {
-  border-top: 1px solid var(--color-divider);
-  background: var(--color-bg-card);
+  border-top: 1px solid var(--color-border-divider);
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
 }
 .emoji-panel__tabs {
   display: flex;
-  border-bottom: 1px solid var(--color-divider);
-}
-.emoji-panel__tab {
-  flex: 1;
-  height: 36px;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: none;
-  color: var(--color-text2);
-  font-size: var(--text-badge);
-  cursor: pointer;
-}
-.emoji-panel__tab--active {
-  border-bottom-color: var(--color-brand);
-  color: var(--color-text1);
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  border-bottom: 1px solid var(--color-border-divider);
 }
 .emoji-panel__grid {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  gap: var(--space-xs);
-  padding: var(--space-md);
+  gap: var(--space-4);
+  padding: var(--space-12);
 }
+/* 表情格:36×36 的可见块,点按热区靠行高与 gap 撑(表情是纯字符,不画底色) */
 .emoji-panel__item {
-  height: 36px;
+  height: var(--size-touch-web);
   border: none;
-  border-radius: var(--radius-chip);
+  border-radius: var(--radius-xs);
   background: none;
-  font-size: var(--text-subtitle);
+  font-size: var(--font-size-subtitle);
+  line-height: var(--font-line-height-subtitle);
   cursor: pointer;
 }
 .emoji-panel__item:hover {
-  background: var(--hover-overlay);
+  background-color: var(--color-surface-sunken);
 }
 .emoji-panel__stickers {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-sm);
-  padding: var(--space-md);
+  gap: var(--space-8);
+  padding: var(--space-12);
 }
 .emoji-panel__sticker {
   border: none;
-  border-radius: var(--radius-image);
+  border-radius: var(--radius-sm);
   background: none;
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 表情格内边距 2px:space 档位从 4 起,这是 56px 点按热区里的贴边留白;到期:E-5 迁移聊天页时按 §8.3 重定热区后清掉 */
-  padding: 2px;
+  padding: var(--space-4);
   cursor: pointer;
 }
 .emoji-panel__sticker:hover {
-  background: var(--hover-overlay);
+  background-color: var(--color-surface-sunken);
 }
 .emoji-panel__sticker-img {
   width: 100%;

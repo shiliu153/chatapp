@@ -94,6 +94,16 @@
   --ember-avatar-glow-ring: 2.5px;
   --ember-empty-art-min: 72px;
   --ember-empty-art-max: 96px;
+  /* 聊天气泡(W-5.4b;spec §8.2「消息气泡」/ §8.3「气泡」):
+     72% 是**相对消息区**的最大宽,6 是「靠头像侧上角」那个收口,内边距 12/16 走 space 档;
+     12 是发送中转圈直径(比按钮上的 16 小一档,气泡里塞 16 会顶起行高)。 */
+  --ember-bubble-max-ratio: 72%;
+  --ember-bubble-tail-radius: 6px;
+  --ember-bubble-spinner-size: 12px;
+  /* 批量选择:2px brand 描边(spec §8.3「卡片 selected」口径 —— **不放大**,放大等于布局跳动) */
+  --ember-bubble-selected-outline: 2px;
+  /* 聊天页顶栏(§3.4):56,比二级页顶栏 52 高一档 —— 里面要放 40 的头像与两行字 */
+  --ember-chat-head-height: 56px;
   /* 在线点呼吸周期(§7.3 允许的两处循环动画之一;比骨架慢一档,免得读起来像「闪烁=出错」) */
   --ember-breathe-cycle: 1600ms;
 }
@@ -628,6 +638,50 @@
   background-color: var(--color-status-danger);
   color: var(--color-status-on-danger);
 }
+
+/* ============================================================
+   `.ember-bubble`(W-5.4 page spec §3.2 第 4 行):**气泡几何类,不是组件**
+   ------------------------------------------------------------
+   取值逐字照 spec §8.2「消息气泡」/ §8.3「气泡」:
+   自己 `brand.default` 实底 + `brand.on` 字;对方 `surface.card` 底 + `text.primary` 字;
+   `radius.md` + 靠头像侧上角 6;内边距 12/16。
+
+   **为什么自己那侧的字必须取 `brand.on`**(page spec §7 第 1 条):深色下 `brand.default`
+   是亮橙,白字压在上面只有约 2:1,而 `brand.on` 在深色下是深墨、浅色下是白 ——
+   它是**跟着 brand 走的那一个**配对色,写死白色就等于把深色模式丢掉。这条由
+   `tests/component/ember-bubble.spec.ts` 读本文件钉住(jsdom 拿不到真实层叠)。
+
+   **气泡不带阴影**:§8.2 的气泡行没有 elevation,深色更不许用阴影(§5.3),所以这里
+   不引 `--ember-card-shadow` —— 气泡靠底色分层,不像卡片那样浮起来。
+   最大宽 72% 记在 `--ember-bubble-max-ratio`,由使用方设在**整行**(头像 + 气泡)上:
+   百分比落在气泡自身时,父级宽度是由内容撑出来的,会出现「越算越宽」的循环。
+   ============================================================ */
+.ember-bubble {
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  word-break: break-word;
+}
+/* 对方:靠头像那侧(左上)收成 6 */
+.ember-bubble--peer {
+  border-top-left-radius: var(--ember-bubble-tail-radius);
+}
+/* 自己:brand 实底 + brand.on 字,收口在右上 */
+.ember-bubble--self {
+  border-top-right-radius: var(--ember-bubble-tail-radius);
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+}
+/* 批量选择:只加 2px 描边,**不放大**(spec §8.3「卡片 selected」;放大等于布局跳动) */
+.ember-bubble--selected {
+  outline: var(--ember-bubble-selected-outline) solid var(--color-brand-default);
+  outline-offset: calc(var(--ember-bubble-selected-outline) * -1);
+}
+
 /* ============================================================
    EmberNavItem(侧栏导航行,W-5.0 page spec §3.2 / §3.3 / §4)
    ------------------------------------------------------------
