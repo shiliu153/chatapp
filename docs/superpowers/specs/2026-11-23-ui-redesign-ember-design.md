@@ -1,6 +1,6 @@
 # UI 设计语言「余烬 Ember」— 从零重建的设计规范
 
-> **立项**：2026-11-23 · **状态**：**v1.1 生效**（v1.0 于 2026-11-23 评审通过并转正；v1.1 于 2026-11-30 增补 §7.4）· 唯一在用的 UI 规范
+> **立项**：2026-11-23 · **状态**：**v1.2 生效**（v1.0 于 2026-11-23 评审通过并转正；v1.1 于 2026-11-30 增补 §7.4；v1.2 同日补记 `overlay.on`）· 唯一在用的 UI 规范
 > **实施计划**：[../plans/2026-11-23-ui-redesign-ember.md](../plans/2026-11-23-ui-redesign-ember.md)
 > **取代**：[2026-09-15-ui-design-language-design.md](../archive/specs/2026-09-15-ui-design-language-design.md)（「心跳」，v1.5，**已归档**）。
 > 那份文档的全部视觉口径（品牌色、渐变、字阶、圆角、动效、组件皮肤）自本文 **v1.0 生效起作废**，只作历史证据保留。
@@ -12,6 +12,7 @@
 > | v0.1 | 2026-11-23 | 首版草案 → 同日评审通过（主人审批），进入实施期（双轨：新页按本文、存量页仍按「心跳」） |
 > | **v1.0** | 2026-11-23 | **转正生效**：token 链路（E-1）与两端接线（E-2 [#470](https://github.com/shiliu153/chatapp/pull/470) / E-3 [#468](https://github.com/shiliu153/chatapp/pull/468)）已合并、六道设计门禁在 `contract` 轨常驻；首个页面（E-5.1 底栏 shell，[#476](https://github.com/shiliu153/chatapp/pull/476)）按本规范交付并通过模拟器验收 —— §12 的三项齐备。同日旧「心跳」规范归档，**双轨结束、单轨生效** |
 > | **v1.1** | 2026-11-30 | 新增 **§7.4「Web 实现映射」**：纯 CSS 无法表达 spring，Web 侧按「时长 + 缓动」四档等价替身落地，取值收敛到 `web/src/styles/ember-components.css` 一处，并保留 `prefers-reduced-motion` 降级。触发源是 Web 线首单（W-5.1 准入页）—— 规范原先只覆盖 Dart 侧，Web 页面会各自发明曲线 |
+> | **v1.2** | 2026-11-30 | **补记 `overlay.on`**（Toast 的「遮罩底 + 前景字」配对，W-5.6a，[#562](https://github.com/shiliu153/chatapp/issues/562)）：§3.3 语义表新增 `overlay.on` 浅 / 深两行（两模式均 `#FFFFFF` —— Toast 底 `overlay.scrim` 两模式都是近黑，与 `brand.on` 深色取近黑字不同），§8.2 Toast 行与 §8.3 Toast 行改为引用 `overlay.on`，§8.3 Toast 行的底色 token 名由不存在的 `surface.scrim` 改回 `overlay.scrim`。token 源、`design/contrast-pairs.toml` 的 `overlay.on` ↔ `overlay.scrim` 双模式配对与三份生成物已随 [#475](https://github.com/shiliu153/chatapp/pull/475)（2026-11-23）入库并由 `contract` 轨常驻把关，**本版只补一直没有的版本记录并纠正这一处 token 名**，视觉取值零变更 |
 >
 > 「余烬（Ember）」是**设计语言代号**，不是产品名。
 
@@ -400,7 +401,7 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 气泡 | loading(发送中) | 气泡保持，右下角 12 转圈；不显示时间 |
 | 气泡 | error(发送失败) | 气泡左侧 `status.danger` 感叹号 + 点按重发（**不静默丢弃**） |
 | Sheet | default | `surface.card` + 上圆角 24 + 拖把 36×4 `border.divider`；进入 `spring.gentle`；scrim `surface.scrim` |
-| Toast | default | `surface.scrim` 底 + `overlay.on` 字 13 + `radius.md`；底栏上方 12；`spring.effects`；2s 自动消失；不可堆叠（新的顶替旧的） |
+| Toast | default | `overlay.scrim` 底 + `overlay.on` 字 13 + `radius.md`；底栏上方 12；`spring.effects`；2s 自动消失；不可堆叠（新的顶替旧的） |
 | 空态 | default | 插画 72–96 + 标题 17/w600 + 说明 13 `text.secondary` + 可选主按钮；**禁止灰色图标占位** |
 | 骨架 | default | `surface.sunken`，透明度 .5↔1，1.2s 循环，形状按目标内容 |
 
