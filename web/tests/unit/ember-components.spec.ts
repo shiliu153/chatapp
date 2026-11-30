@@ -116,6 +116,37 @@ describe('ember-components.css:层级与焦点(spec §5.3 / §8.4)', () => {
     expect(withoutOutlineOnly, '这些规则只去掉了焦点环、没给替代视觉').toEqual([])
   })
 
+  it('`.ember-popover` 按 W-5.4 page spec §3.2 取值(浅色 elev.2 / 深色描边无阴影 / 行高 40 / body 15)', () => {
+    const popover = /\.ember-popover \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(popover, '.ember-popover 缺失').not.toBe('')
+    expect(popover).toContain('background-color: var(--color-surface-card);')
+    expect(popover).toContain('border-radius: var(--radius-md);')
+    expect(popover).toContain('box-shadow: var(--ember-popover-shadow);')
+
+    const explicit = /\[data-theme='dark'\] \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    const system =
+      /@media \(prefers-color-scheme: dark\) \{([\s\S]*?)\n {2}\}\n\}/.exec(css)?.[1] ?? ''
+    for (const [name, block] of [
+      ['[data-theme=dark]', explicit],
+      ['prefers-color-scheme: dark', system],
+    ]) {
+      expect(block, `${name} 没取消浮层阴影`).toContain('--ember-popover-shadow: none;')
+      expect(block, `${name} 没把浮层改成描边`).toContain(
+        '--ember-popover-border: var(--color-border-divider);',
+      )
+    }
+
+    const item = /\.ember-popover__item \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(item, '.ember-popover__item 缺失').not.toBe('')
+    expect(item).toContain('min-height: var(--space-40);') // 行高 40
+    expect(item).toContain('font-size: var(--font-size-body);') // 行内 body 15
+
+    // 危险行只描边(§8.3 危险按钮 default),实底留给按压
+    const danger = /\.ember-popover__item--danger \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(danger).toContain('border-color: var(--color-status-danger);')
+    expect(danger).toContain('color: var(--color-status-danger);')
+  })
+
   it('Web 布局几何四条齐全(page spec §3.2 第 4 条)', () => {
     for (const name of [
       '--ember-form-card-min',

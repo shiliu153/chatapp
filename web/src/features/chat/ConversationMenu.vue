@@ -7,6 +7,12 @@
  *   按下那一刻父组件就把菜单置空、组件被卸载,随后的 click 落在不存在的节点上,
  *   表现为「三项全都点不动」;
  * - 打开菜单的那次点击还在冒泡链上,所以「点外面关闭」的监听要等下一拍再挂。
+ *
+ * Ember 口径(W-5.4 page spec §2 / §3.3):浮层 **`surface.card` + `radius.md` + `elev.2`**
+ * (深色改 1px 描边无阴影),行内操作行 40/`body` 15,删除走危险描边 —— 这三样全部落在
+ * `.ember-popover` / `.ember-popover__item` 两个类里(`ember-components.css`)。
+ * **只换视觉**:坐标定位(含视口边界收边)、`Esc` 关闭、焦点进菜单都原样保留,
+ * 没有换成 `primevue/menu`(page spec §8 第 3 条)。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 
@@ -14,12 +20,13 @@ const props = defineProps<{ pinned: boolean; muted: boolean; x: number; y: numbe
 const emit = defineEmits<{ close: []; action: ['pin' | 'mute' | 'delete'] }>()
 
 const MENU_WIDTH = 168
-const MENU_HEIGHT = 132
+const MENU_HEIGHT = 152
 
 /** 靠近右/下边缘时向内收,别让菜单跑出窗口 */
 const style = computed(() => ({
   left: `${Math.min(props.x, Math.max(window.innerWidth - MENU_WIDTH, 0))}px`,
   top: `${Math.min(props.y, Math.max(window.innerHeight - MENU_HEIGHT, 0))}px`,
+  width: `${MENU_WIDTH}px`,
 }))
 
 const firstItem = ref<HTMLButtonElement | null>(null)
@@ -54,7 +61,7 @@ onUnmounted(() => {
 
 <template>
   <div
-    class="conversation-menu"
+    class="conversation-menu ember-popover"
     :style="style"
     role="menu"
     aria-label="会话操作"
@@ -62,7 +69,7 @@ onUnmounted(() => {
     <button
       ref="firstItem"
       type="button"
-      class="conversation-menu__pin"
+      class="conversation-menu__pin ember-popover__item"
       role="menuitem"
       data-testid="menu-pin"
       @click.stop="emit('action', 'pin')"
@@ -71,7 +78,7 @@ onUnmounted(() => {
     </button>
     <button
       type="button"
-      class="conversation-menu__mute"
+      class="conversation-menu__mute ember-popover__item"
       role="menuitem"
       data-testid="menu-mute"
       @click.stop="emit('action', 'mute')"
@@ -80,7 +87,7 @@ onUnmounted(() => {
     </button>
     <button
       type="button"
-      class="conversation-menu__delete"
+      class="conversation-menu__delete ember-popover__item ember-popover__item--danger"
       role="menuitem"
       data-testid="menu-delete"
       @click.stop="emit('action', 'delete')"
@@ -91,35 +98,10 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 定位与层级是页面本地的事(浮层视觉在 `.ember-popover`);
+   z-index 140:高于内容区,低于 Toast / 顶号遮罩。 */
 .conversation-menu {
   position: fixed;
   z-index: 140;
-  display: flex;
-  flex-direction: column;
-  min-width: 140px;
-  padding: var(--space-xs);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-chip);
-  background: var(--color-bg-card);
-  box-shadow: var(--shadow-floating-bar);
-}
-.conversation-menu button {
-  padding: var(--space-sm) var(--space-md);
-  border: none;
-  border-radius: var(--radius-chip);
-  background: none;
-  color: var(--color-text1);
-  font-size: var(--text-caption);
-  text-align: left;
-  cursor: pointer;
-}
-.conversation-menu button:hover {
-  background: var(--hover-overlay);
-}
-.conversation-menu button:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
-}
-.conversation-menu__delete {
-  color: var(--color-danger);
 }
 </style>

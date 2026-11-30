@@ -49,6 +49,9 @@
   /* 卡片层级:浅色用 elev.1,深色改描边(spec §5.3;下面深色块会改写这两条) */
   --ember-card-shadow: var(--elevation-1);
   --ember-card-border: transparent;
+  /* 浮层层级:浅色 elev.2(比卡片高一档,浮在内容之上),深色同样改 1px 描边无阴影 */
+  --ember-popover-shadow: var(--elevation-2);
+  --ember-popover-border: transparent;
   /* 按压反馈(spec §8.3):按钮 .97、可点卡片 .98 */
   --ember-press-scale: 0.97;
   --ember-card-press-scale: 0.98;
@@ -88,6 +91,8 @@
   --ember-glow-pressed: none;
   --ember-card-shadow: none;
   --ember-card-border: var(--color-border-divider);
+  --ember-popover-shadow: none;
+  --ember-popover-border: var(--color-border-divider);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -96,6 +101,8 @@
     --ember-glow-pressed: none;
     --ember-card-shadow: none;
     --ember-card-border: var(--color-border-divider);
+    --ember-popover-shadow: none;
+    --ember-popover-border: var(--color-border-divider);
   }
 }
 
@@ -246,6 +253,23 @@
   white-space: nowrap;
   clip-path: inset(50%);
   border: 0;
+}
+/* 输入框与控制的外框(`#prefix` 槽用):图标在左、输入框吃掉剩余宽度 */
+.ember-field__control {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+}
+.ember-field__prefix {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--color-text-tertiary); /* 图标未选中 = text.tertiary(spec §6) */
+}
+.ember-field__control > .ember-field__input {
+  flex: 1;
+  min-width: 0;
 }
 .ember-field__input {
   width: 100%;
@@ -525,6 +549,70 @@
   border-radius: var(--radius-lg);
   background-color: var(--color-surface-card);
   box-shadow: var(--ember-card-shadow);
+}
+
+/* ============================================================
+   `.ember-popover`(W-5.4 page spec §3.2):**浮层容器类,不是组件**
+   ------------------------------------------------------------
+   `surface.card` + `radius.md` + `elev.2`;深色改 1px `border.divider`、无阴影
+   (与 `.ember-card` 同一组变量口径,只把 elev.1 换成 elev.2)。
+   行内操作行 `.ember-popover__item`:最小行高 40、字 `body` 15(规范直接给的绝对值,
+   40 就是 `space-40`),按压换 `surface.sunken`;`--danger` 变体按 §8.3「危险按钮 default」
+   走 1px `status.danger` 描边 + 红字,确认后才是实底(这里只做**描边**那一态)。
+
+   为什么是类而不是 `EmberPopover.vue`:菜单的**坐标定位**已经跑通(含视口边界收边、
+   键盘打开时的元素矩形定位、`Esc` 关闭、点外面关闭的时序),换组件等于重写这套逻辑
+   (page spec §8 第 3 条「不引 `primevue/menu`」)。所以本类只管「浮层长什么样」,
+   定位与关闭仍归使用方。
+   ============================================================ */
+.ember-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--ember-popover-border);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-card);
+  box-shadow: var(--ember-popover-shadow);
+}
+.ember-popover__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--space-40); /* 行高 40(spec §3.2),可点区域就是整行 */
+  padding-inline: var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body); /* 行内 body 15 */
+  line-height: var(--font-line-height-body);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    border-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-popover__item:hover {
+  background-color: var(--color-surface-sunken);
+}
+.ember-popover__item:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 危险行:1px status.danger 描边 + 红字;按压才实底 + onDanger(spec §8.3 危险按钮) */
+.ember-popover__item--danger {
+  border-color: var(--color-status-danger);
+  color: var(--color-status-danger);
+}
+.ember-popover__item--danger:hover {
+  background-color: var(--ember-danger-tint);
+}
+.ember-popover__item--danger:active {
+  background-color: var(--color-status-danger);
+  color: var(--color-status-on-danger);
 }
 /* ============================================================
    EmberNavItem(侧栏导航行,W-5.0 page spec §3.2 / §3.3 / §4)
@@ -1091,6 +1179,7 @@ button.ember-chip:not(:disabled):active {
   .legal-gate,
   .ember-action-button,
   .ember-chip,
+  .ember-popover__item,
   .ember-segmented__tab,
   .ember-dialog-panel,
   .ember-avatar__online,

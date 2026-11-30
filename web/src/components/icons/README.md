@@ -31,9 +31,15 @@
 | 逆时针箭头 | `IconArrowCounterClockwise.vue` | `arrow-counter-clockwise` | 发现页撤销钮字形(W-5.2a) |
 | 书签 | `IconBookmark.vue` / `IconBookmarkFill.vue` | `bookmark` | 回声页动态卡「收藏」(未收 Regular / 已收 Fill,W-5.3) |
 | 三点 | `IconDotsThree.vue` | `dots-three` | 回声页「更多」入口(W-5.3,本单未落地按钮,图标先备) |
+| 放大镜 | `IconMagnifyingGlass.vue` / `IconMagnifyingGlassFill.vue` | `magnifying-glass` | 对话页搜索入口与搜索框前缀(W-5.4a) |
+| 铃铛 | `IconBell.vue` / `IconBellFill.vue` | `bell` | 对话页通知入口(W-5.4a) |
+| 铃铛斜杠 | `IconBellSlash.vue` | `bell-slash` | 对话页会话行的「免打扰」标记(W-5.4a;只有 Regular) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。
+
+> `bell-slash` 只搬 Regular:免打扰是**状态标记**而不是可选中位置,规范 §6 的「选中 = Fill」
+> 在这里没有落点,多搬一份没人用的 Fill 只会让清单变长(与 `x` / `sparkle` 同例)。
 
 ## 怎么加新图标(三步,形状不许改)
 
@@ -50,8 +56,8 @@
 
 - **依赖锁变动属「永远不算低风险」**(`AGENTS.md` §五),而 W-5.0 的红线是 `package.json` /
   lock 零改动。
-- 整包体积:Phosphor 有数千枚图标、六种字重;我们目前只用 7 枚,引包会把全部塞进产物或逼着上
-  tree-shaking 的额外配置。
+- 整包体积:Phosphor 有数千枚图标、六种字重;我们只用了上面清单里那几枚(份数以本目录文件为准),
+  引包会把全部塞进产物或逼着上 tree-shaking 的额外配置。
 - 手搬的代价是每枚 6 行(<1000 字节),收益是「用了哪些图标」在仓库里**一眼可数**,升级/替换
   时也只影响被引用的那几个文件。
 

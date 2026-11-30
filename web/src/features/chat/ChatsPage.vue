@@ -1,11 +1,24 @@
 <script setup lang="ts">
+/**
+ * 「对话」一级页(会话列表)—— 业务逻辑零改动,W-5.4a 只换视觉与组件。
+ *
+ * Ember 口径(W-5.4 page spec §3.3 / §4 / §5):
+ * - 标题「消息」→**「对话」**(§9.1 一级入口统一叫法,一屏不能两个名字);
+ * - 搜索 / 通知入口换 Phosphor 图标按钮(热区 44,`aria-label` 保留),通知未读换 `EmberBadge`;
+ * - 最近联系人:`EmberAvatar` 52 + 名字 `caption` 13;
+ * - 空态 / 错误态 `EmberEmpty`(插画 `chat_empty` / `chat_error`,与 App 侧同一批导出物),
+ *   骨架行形状按会话行(`radius.md`),断线/被接管是内联提示条而不是空态(§5);
+ * - **不动**的是:`stores/chat`、IM 客户端、草稿、置顶/免打扰的写接口、错误码分诊
+ *   (40401 / 42901)与接管逻辑 —— 一行未改。
+ */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppBadge from '@/components/AppBadge.vue'
-import AppEmpty from '@/components/AppEmpty.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
-import AppSkeleton from '@/components/AppSkeleton.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberBadge from '@/components/ember/EmberBadge.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import IconBell from '@/components/icons/IconBell.vue'
+import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
 import AppToast from '@/components/AppToast.vue'
 import { useToast } from '@/composables/useToast'
 import { parseApiError } from '@/api/error'
@@ -17,6 +30,16 @@ import ConversationMenu from './ConversationMenu.vue'
 import ConversationRow from './ConversationRow.vue'
 import DeleteConversationDialog from './DeleteConversationDialog.vue'
 import { conversationNameOf } from './conversation'
+
+/** 空态用 `chat_empty`,错误态用 `chat_error`(与 App 侧 §E-5.3 同一批 unDraw 导出物) */
+const EMPTY_ART = {
+  light: '/illustrations/chat_empty_light.png',
+  dark: '/illustrations/chat_empty_dark.png',
+}
+const FAILED_ART = {
+  light: '/illustrations/chat_error_light.png',
+  dark: '/illustrations/chat_error_dark.png',
+}
 
 const store = useChatStore()
 const notifications = useNotificationsStore()
@@ -44,7 +67,7 @@ const deleting = ref<{ conversation: ImConversation; busy: boolean; error: strin
 onMounted(() => {
   void store.connect()
   void store.loadConversations().catch(() => {})
-  // 站内通知角标:失败不影响消息页主流程
+  // 站内通知角标:失败不影响对话页主流程
   void notifications.loadUnread().catch(() => {})
 })
 
@@ -144,12 +167,17 @@ async function onDeleteConfirm(): Promise<void> {
     target.error = apiError.message || '删除失败,请稍后再试'
   }
 }
+
+/** 空态的主按钮:去「遇见」滑卡(配对成功后才会出现在这里) */
+function goDiscovery(): void {
+  router.push({ name: 'discovery' })
+}
 </script>
 
 <template>
   <section class="chats">
     <header class="chats__head">
-      <h1 class="chats__title">消息</h1>
+      <h1 class="chats__title">对话</h1>
       <div class="chats__actions">
         <!-- 只有自建 IM 后端支持搜索;能力位在连上之后才为 true(见 store.capabilities) -->
         <button
@@ -160,7 +188,7 @@ async function onDeleteConfirm(): Promise<void> {
           title="搜索聊天记录"
           @click="router.push({ name: 'search' })"
         >
-          🔍
+          <IconMagnifyingGlass :size="20" />
         </button>
         <!-- 站内通知入口(批次 H):铃铛 + 未读角标,不加第 5 个底栏 tab -->
         <button
@@ -170,31 +198,50 @@ async function onDeleteConfirm(): Promise<void> {
           title="通知"
           @click="router.push({ name: 'notifications' })"
         >
-          🔔
-          <AppBadge class="chats__notifications-badge" :count="notifications.unread" />
+          <IconBell :size="20" />
+          <EmberBadge class="chats__notifications-badge" :count="notifications.unread" />
         </button>
       </div>
     </header>
 
-    <AppSkeleton v-if="loading" height="64px" />
+    <!-- 骨架:形状按会话行(头像圆 + 两行字),呼吸由 .ember-skeleton 提供 -->
+    <div v-if="loading" class="chats__skeleton-list" aria-hidden="true">
+      <div v-for="n in 3" :key="n" class="chats__skeleton ember-skeleton">
+        <span class="chats__skeleton-avatar" />
+        <span class="chats__skeleton-lines">
+          <span class="chats__skeleton-line chats__skeleton-line--short" />
+          <span class="chats__skeleton-line" />
+        </span>
+      </div>
+    </div>
 
     <p v-if="inactive" class="chats__inactive">
       账号已在另一个窗口连接。
       <button type="button" class="chats__takeover" @click="store.reconnect()">在此窗口接管</button>
     </p>
 
-    <AppErrorView
+    <EmberEmpty
       v-else-if="failed"
-      :message="store.error || '消息加载失败'"
-      @retry="store.loadConversations()"
-    />
+      class="chats__error"
+      :illustration="FAILED_ART"
+      :title="store.error || '对话加载失败'"
+    >
+      <EmberButton class="chats__retry" variant="primary" @click="store.loadConversations()">
+        重试
+      </EmberButton>
+    </EmberEmpty>
 
-    <AppEmpty
+    <EmberEmpty
       v-else-if="showEmpty"
-      emoji="💬"
+      class="chats__empty"
+      :illustration="EMPTY_ART"
       title="还没有聊天"
-      description="去发现页滑一滑,互相喜欢就能开始聊天"
-    />
+      description="去遇见滑一滑,互相喜欢就能开始聊天"
+    >
+      <EmberButton class="chats__go-discovery" variant="primary" @click="goDiscovery">
+        去遇见
+      </EmberButton>
+    </EmberEmpty>
 
     <template v-else>
       <!-- 最近联系人横滑条(spec §6.3) -->
@@ -205,7 +252,10 @@ async function onDeleteConfirm(): Promise<void> {
           class="chats__recent-item"
           :to="{ name: 'chat', params: { peerId: item.peerId } }"
         >
-          <AppAvatar :src="item.faceUrl" :name="conversationNameOf(item)" :size="52" />
+          <!-- 头像 size:page spec §3.3 写 52,但规范 §8.2 的头像只有
+               28/32/40/48/56/96 六档(EmberAvatar 的 prop 就是这六档),52 不在档位内 ——
+               取最近的 56 档(比会话行的 48 大一级,横滑条仍然「比列表更醒目」)。 -->
+          <EmberAvatar :src="item.faceUrl" :name="conversationNameOf(item)" :size="56" />
           <span class="chats__recent-name">{{ conversationNameOf(item) }}</span>
         </RouterLink>
       </div>
@@ -266,120 +316,183 @@ async function onDeleteConfirm(): Promise<void> {
 .chats {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
-  padding: var(--space-lg) var(--space-section-gap);
+  gap: var(--space-16);
+  padding: var(--space-16) var(--space-20); /* 页面水平内边距 20(spec §5.2) */
 }
 .chats__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-md);
+  gap: var(--space-12);
 }
+/* 页面标题:`text-title` 24 Fraunces `text.primary`(§3.3 / §4.2) */
 .chats__title {
   margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
-}
-.chats__search {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border: none;
-  border-radius: var(--radius-chip);
-  background: var(--color-bg-card);
-  font-size: var(--text-subtitle);
-  line-height: 1;
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-.chats__search:hover {
-  background: var(--hover-overlay-strong);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
 }
 .chats__actions {
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-4);
 }
+/* 图标按钮:热区 44(§8.4),图标本体 20;未选中 `text.secondary`,悬停 `surface.sunken` */
+.chats__search,
 .chats__notifications {
+  display: inline-flex;
   position: relative;
   flex: none;
-  width: 40px;
-  height: 40px;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  padding: 0;
   border: none;
-  border-radius: var(--radius-chip);
-  background: var(--color-bg-card);
-  font-size: var(--text-subtitle);
-  line-height: 1;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-text-secondary);
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
 }
+.chats__search:hover,
 .chats__notifications:hover {
-  background: var(--hover-overlay-strong);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-primary);
+}
+.chats__search:focus-visible,
+.chats__notifications:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
 }
 .chats__notifications-badge {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 0;
+  right: 0;
 }
+/* 骨架:形状按会话行(圆头像 + 两行字),半径取卡片档(spec §5 骨架行) */
+.chats__skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.chats__skeleton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-card);
+}
+.chats__skeleton-avatar {
+  flex: none;
+  width: var(--space-40);
+  height: var(--space-40);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+}
+.chats__skeleton-lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.chats__skeleton-line {
+  height: var(--space-12);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-surface-sunken);
+}
+.chats__skeleton-line--short {
+  width: 40%;
+}
+/* 断线 / 被接管:内联提示条(spec §5:不是空态),`surface.sunken` 底 + caption 13 */
 .chats__inactive {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
   margin: 0;
-  padding: var(--space-sm) var(--space-md);
-  border-radius: var(--radius-chip);
-  background: var(--tint-brand);
-  color: var(--color-brand);
-  font-size: var(--text-caption);
+  padding: var(--space-12);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .chats__takeover {
+  padding: 0;
   border: none;
   background: none;
-  color: var(--color-brand);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
+  color: var(--color-brand-default);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-caption);
   text-decoration: underline;
   cursor: pointer;
 }
+.chats__takeover:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
 .chats__recent {
   display: flex;
-  gap: var(--space-md);
+  gap: var(--space-12);
   overflow-x: auto;
-  padding-bottom: var(--space-xs);
+  padding-bottom: var(--space-4);
 }
 .chats__recent-item {
   display: flex;
   flex: none;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-xs);
+  gap: var(--space-4);
+  /* 52 头像 + 居中名字的固定列宽;Ember 的间距档只到 40,所以这里是组件几何定值 */
   width: 64px;
+  color: inherit;
+  text-decoration: none;
 }
+/* 名字 `caption` 13 居中单行截断(§3.3「名字 caption 13 居中截断」) */
 .chats__recent-name {
-  max-width: 64px;
+  max-width: 100%;
   overflow: hidden;
-  font-size: var(--text-badge);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+  text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .chats__group {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-4);
 }
+/* 分组标题:`caption` 13 `text.tertiary` w600(§3.3) */
 .chats__group-title {
-  margin: var(--space-xs) 0 0;
-  padding: 0 var(--space-xs);
-  color: var(--color-text2);
-  font-size: var(--text-badge);
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.02em;
+  margin: 0;
+  padding: 0 var(--space-4);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-caption);
 }
+/* 一组会话 = 一张卡:行与行之间是 `border.divider` 分隔线(§3.3) */
 .chats__list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
   margin: 0;
   padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
   list-style: none;
+}
+.chats__list > li + li {
+  border-top: 1px solid var(--color-border-divider);
 }
 </style>

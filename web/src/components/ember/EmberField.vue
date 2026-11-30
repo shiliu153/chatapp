@@ -14,6 +14,9 @@ import type { InputTextPassThroughOptions } from 'primevue/inputtext'
  *   所以渲染一个视觉隐藏的 `<label for>`(文案缺省取 placeholder);
  * - `error`:除了渲染 13 号红字,还把 `aria-invalid` 与 `aria-describedby` 指到那段文案
  *   —— 「颜色不是唯一线索」是 §8.4 的硬要求。
+ *
+ * `#prefix` 槽(W-5.4a 起):搜索框的放大镜前缀图标。槽内容按**装饰**处理(`aria-hidden`),
+ * 语义仍由 `label` 承担;图标只占左侧、不参与 Tab 顺序,所以不会把焦点拐走。
  */
 const props = withDefaults(
   defineProps<{
@@ -68,21 +71,26 @@ const pt: InputTextPassThroughOptions = {
     <label v-if="accessibleLabel" class="ember-field__label" :for="inputId">
       {{ accessibleLabel }}
     </label>
-    <InputText
-      :id="inputId"
-      unstyled
-      :pt="pt"
-      :model-value="modelValue"
-      :type="resolvedType"
-      :inputmode="resolvedInputmode"
-      :placeholder="placeholder"
-      :maxlength="maxlength"
-      :disabled="disabled"
-      :autocomplete="autocomplete"
-      :invalid="!!error"
-      :aria-describedby="error ? errorId : undefined"
-      @update:model-value="emit('update:modelValue', $event as string)"
-    />
+    <div class="ember-field__control">
+      <span v-if="$slots.prefix" class="ember-field__prefix" aria-hidden="true">
+        <slot name="prefix" />
+      </span>
+      <InputText
+        :id="inputId"
+        unstyled
+        :pt="pt"
+        :model-value="modelValue"
+        :type="resolvedType"
+        :inputmode="resolvedInputmode"
+        :placeholder="placeholder"
+        :maxlength="maxlength"
+        :disabled="disabled"
+        :autocomplete="autocomplete"
+        :invalid="!!error"
+        :aria-describedby="error ? errorId : undefined"
+        @update:model-value="emit('update:modelValue', $event as string)"
+      />
+    </div>
     <p v-if="error" :id="errorId" class="ember-field__error">{{ error }}</p>
   </div>
 </template>

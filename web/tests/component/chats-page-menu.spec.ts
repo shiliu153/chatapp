@@ -5,6 +5,7 @@ import { ApiError } from '@/api/error'
 import ChatsPage from '@/features/chat/ChatsPage.vue'
 import { useChatStore } from '@/stores/chat'
 import { freshPinia } from '../support/pinia'
+import { primevuePlugin } from '../support/ember'
 import type { ImConversation } from '@/im/types'
 
 /**
@@ -43,8 +44,12 @@ function stubChatStore(conversations: ImConversation[]) {
 }
 
 function mountPage(pinia: ReturnType<typeof freshPinia>) {
+  // primevuePlugin:W-5.4a 起页面里是 Ember 组件(EmberButton / Dialog 走 PrimeVue 无样式模式)
   return mount(ChatsPage, {
-    global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: {
+      plugins: [pinia, primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
 }
 
@@ -133,12 +138,14 @@ describe('ChatsPage 会话菜单', () => {
     const mutedRow = w.findAll('.chats__row')[0]
     expect(mutedRow.find('.chats__muted').exists()).toBe(true)
     expect(mutedRow.find('.chats__unread-dot').exists()).toBe(true)
-    expect(mutedRow.find('.app-badge').exists()).toBe(false)
+    expect(mutedRow.find('.ember-badge').exists()).toBe(false)
+    // 圆点只给了颜色与形状,条数必须由读屏念出来(W-5.4 page spec §7.2 第 2 条 / §8.4)
+    expect(mutedRow.find('.chats__unread-dot').attributes('aria-label')).toContain('未读 5 条')
 
     // 未免打扰的行照旧显示数字
     const normalRow = w.findAll('.chats__row')[1]
     expect(normalRow.find('.chats__muted').exists()).toBe(false)
-    expect(normalRow.find('.app-badge').text()).toBe('2')
+    expect(normalRow.find('.ember-badge').text()).toBe('2')
   })
 
   it('免打扰且没有未读:只有静音图标,不出现灰点', async () => {

@@ -6,6 +6,7 @@ import ChatsPage from '@/features/chat/ChatsPage.vue'
 import SearchPage from '@/features/chat/SearchPage.vue'
 import { useChatStore } from '@/stores/chat'
 import { freshPinia } from '../support/pinia'
+import { primevuePlugin } from '../support/ember'
 import type { ImSearchHit, ImSearchResult } from '@/im/types'
 
 function hit(overrides: Partial<ImSearchHit> = {}): ImSearchHit {
@@ -43,7 +44,8 @@ function mountSearch(pinia: ReturnType<typeof freshPinia>) {
     ],
   })
   void router.push('/search')
-  const w = mount(SearchPage, { global: { plugins: [pinia, router] } })
+  // primevuePlugin:搜索框自 W-5.4a 起是 EmberField(primevue/inputtext 无样式模式)
+  const w = mount(SearchPage, { global: { plugins: [pinia, router, primevuePlugin] } })
   return { w, router }
 }
 
@@ -133,7 +135,7 @@ describe('SearchPage', () => {
     await typeAndWait(w, '火锅')
     expect(w.text()).toContain('网络开小差了')
 
-    await w.find('.app-error button').trigger('click')
+    await w.find('.search__retry').trigger('click')
     await flushPromises()
     expect(w.find('[data-msg-id="42"]').exists()).toBe(true)
   })
@@ -155,7 +157,10 @@ describe('消息页搜索入口', () => {
     return {
       router,
       w: mount(ChatsPage, {
-        global: { plugins: [pinia, router], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+        global: {
+          plugins: [pinia, router, primevuePlugin],
+          stubs: { RouterLink: { template: '<a><slot /></a>' } },
+        },
       }),
     }
   }

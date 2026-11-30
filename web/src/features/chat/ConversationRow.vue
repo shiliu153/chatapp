@@ -1,16 +1,25 @@
 <script setup lang="ts">
 /**
- * 消息页的一行会话(批次 N 从 `ChatsPage` 抽出来)。
+ * 对话页的一行会话(批次 N 从 `ChatsPage` 抽出来;W-5.4a 迁移 Ember)。
  *
  * 抽成组件的原因:置顶后同一行的结构要在「置顶」与「全部会话」两个分组里各渲染一次,
  * 复制两遍模板迟早会改一处忘一处。行内还要放「更多」入口(`⋯` 按钮 + 右键),
  * 与整行跳转的 `RouterLink` 是两个不同的交互目标 —— 按钮必须放在链接**外面**,
  * 不能把 `<button>` 套进 `<a>` 里。
+ *
+ * Ember 口径(W-5.4 page spec §3.3「会话行」/ §4 状态清单):
+ * - 头像 `EmberAvatar` 48(在线点由头像自己画:11px `status.success` + 2px `surface.card` 描边);
+ * - 名字 `body` 15/w600、最后一条 `caption` 13 `text.secondary` 单行截断、时间 `micro` 11 `text.tertiary`;
+ * - 未读 `EmberBadge`;**免打扰行改 8px 圆点**(不出数字 —— 数字会读成「有东西必须马上处理」),
+ *   圆点的 `aria-label` 必须念出条数(§7.2 第 2 条 / §8.4「颜色不是唯一线索」);
+ * - 行高 = 头像 48 + 上下 12 = 72(§3.3 的 68–76 区间),行间分隔线 `border.divider`,
+ *   按压/悬停 `surface.sunken`。
  */
 import { computed } from 'vue'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppBadge from '@/components/AppBadge.vue'
-import OnlineDot from '@/components/OnlineDot.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberBadge from '@/components/ember/EmberBadge.vue'
+import IconBellSlash from '@/components/icons/IconBellSlash.vue'
+import IconDotsThree from '@/components/icons/IconDotsThree.vue'
 import type { ImConversation } from '@/im/types'
 import { conversationNameOf, conversationSummaryOf, conversationTimeOf } from './conversation'
 import { hasDraft } from './draft'
@@ -34,6 +43,14 @@ const target = computed(() => ({
   params: { peerId: props.conversation.peerId },
 }))
 
+/** 免打扰 + 有未读 → 出圆点(0 条时只留静音图标,不挂一个空心点) */
+const mutedUnread = computed(() => props.conversation.muted && props.conversation.unreadCount > 0)
+/**
+ * 免打扰圆点的读屏文案(W-5.4 page spec §7.2 第 2 条):
+ * 圆点只有颜色与形状,**条数必须说出来** —— 「免打扰,未读 5 条」。
+ */
+const mutedDotLabel = computed(() => `免打扰,未读 ${props.conversation.unreadCount} 条`)
+
 /**
  * `⋯` 按钮点击:锚到按钮自身的下沿,而不是鼠标坐标。
  *
@@ -54,13 +71,19 @@ function onContextMenu(event: MouseEvent): void {
 <template>
   <div class="chats__item" @contextmenu.prevent="onContextMenu">
     <RouterLink class="chats__row" :to="target">
-      <AppAvatar :src="props.conversation.faceUrl" :name="name" :size="48" />
-      <OnlineDot :online="props.online" />
+      <EmberAvatar
+        :src="props.conversation.faceUrl"
+        :name="name"
+        :size="48"
+        :online="props.online"
+      />
       <div class="chats__main">
         <div class="chats__line">
           <span class="chats__name">
             <span class="chats__name-text">{{ name }}</span>
-            <!-- 免打扰(批次 N):静音图标;未读只出灰点,不出数字 -->
+            <!-- 免打扰(§3.3):静音铃铛是**形状**线索;未读另给圆点,两者各说一件事。
+                 Phosphor 的尺寸档只有 16 / 20 / 24(§6),所以这里是 16 而不是 page spec
+                 写的 18 —— 与 App 侧 `sizeIcon16` 同档,图标的形状未改、只是画小一档。 -->
             <span
               v-if="props.conversation.muted"
               class="chats__muted"
@@ -68,7 +91,7 @@ function onContextMenu(event: MouseEvent): void {
               aria-label="消息免打扰"
               title="消息免打扰"
             >
-              🔕
+              <IconBellSlash :size="16" />
             </span>
           </span>
           <span class="chats__time">{{ time }}</span>
@@ -79,12 +102,12 @@ function onContextMenu(event: MouseEvent): void {
         </p>
       </div>
       <span
-        v-if="props.conversation.muted && props.conversation.unreadCount > 0"
+        v-if="mutedUnread"
         class="chats__unread-dot"
         role="img"
-        aria-label="有未读消息"
+        :aria-label="mutedDotLabel"
       />
-      <AppBadge v-else-if="!props.conversation.muted" :count="props.conversation.unreadCount" />
+      <EmberBadge v-else-if="!props.conversation.muted" :count="props.conversation.unreadCount" />
     </RouterLink>
     <button
       type="button"
@@ -93,7 +116,7 @@ function onContextMenu(event: MouseEvent): void {
       title="更多操作"
       @click.stop="onMoreClick"
     >
-      ⋯
+      <IconDotsThree :size="20" />
     </button>
   </div>
 </template>
@@ -102,43 +125,54 @@ function onContextMenu(event: MouseEvent): void {
 .chats__item {
   display: flex;
   align-items: center;
-  gap: var(--space-xs);
-  padding-right: var(--space-xs);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
-  transition: background var(--motion-fast) var(--ease-out);
+  gap: var(--space-4);
+  padding-right: var(--space-8);
+  background-color: var(--color-surface-card);
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
 }
-.chats__item:hover {
-  background: var(--hover-overlay);
+/* 按压/悬停整行换 surface.sunken(§3.3);键盘焦点在链接或按钮上也一样看得见 */
+.chats__item:hover,
+.chats__item:focus-within {
+  background-color: var(--color-surface-sunken);
 }
 .chats__row {
   display: flex;
   flex: 1;
   min-width: 0;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md);
+  gap: var(--space-12);
+  /* 头像 48 + 上下 12 = 行高 72(§3.3 的 68–76 区间) */
+  padding: var(--space-12);
+  color: inherit;
+  text-decoration: none;
+}
+.chats__row:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: calc(-1 * (var(--ember-focus-ring-width) + var(--space-4)));
+  border-radius: var(--radius-lg);
 }
 .chats__main {
   display: flex;
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-4);
 }
 .chats__line {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: var(--space-sm);
+  gap: var(--space-8);
 }
 .chats__name {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--space-xs);
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
+  gap: var(--space-4);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-body);
 }
 .chats__name-text {
   overflow: hidden;
@@ -146,53 +180,64 @@ function onContextMenu(event: MouseEvent): void {
   white-space: nowrap;
 }
 .chats__muted {
+  display: inline-flex;
   flex: none;
-  font-size: var(--text-badge);
+  align-items: center;
+  color: var(--color-text-tertiary);
 }
 .chats__time {
   flex: none;
-  font-size: var(--text-badge);
-  color: var(--color-text3);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
 }
 .chats__summary {
   margin: 0;
   overflow: hidden;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 /* 草稿前缀:用主色标出「这是你没发出去的话」,与对端的摘要区分开 */
 .chats__draft {
-  color: var(--color-brand);
-  font-weight: var(--weight-semibold);
+  color: var(--color-brand-default);
+  font-weight: var(--font-weight-semibold);
 }
+/* 免打扰的未读:直径 8 `text.tertiary` 实心圆(§8.3「小场景点」同档),不显示数字。
+   8 是组件定值而不是间距档 —— 与 `.ember-badge--dot` 同一个口径。 */
 .chats__unread-dot {
   flex: none;
   width: 8px;
   height: 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-text3);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-text-tertiary);
 }
-/* 「更多」入口:常驻可见(不做 hover 才出现),触屏与键盘都能按到 */
+/* 「更多」入口:常驻可见(不做 hover 才出现),触屏与键盘都能按到;热区 44(§8.4) */
 .chats__more {
+  display: inline-flex;
   flex: none;
-  width: 32px;
-  height: 32px;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  padding: 0;
   border: none;
-  border-radius: var(--radius-chip);
-  background: none;
-  color: var(--color-text3);
-  font-size: var(--text-subtitle);
-  line-height: 1;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
 }
 .chats__more:hover {
-  background: var(--hover-overlay-strong);
-  color: var(--color-text1);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-primary);
 }
 .chats__more:focus-visible {
-  outline: 2px solid var(--color-focus-ring);
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
 }
 </style>
