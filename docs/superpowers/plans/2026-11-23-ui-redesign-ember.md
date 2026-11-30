@@ -167,7 +167,7 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
 7. **W-5.6 二级与公共（收尾）**：通知 / 统计 / 喜欢我的人 / 谁看过我 / 收藏 / 我的动态 / 点赞列表、
    举报弹窗、被顶下线遮罩、`MobileGuard`、`dev/ComponentsPage` —— **page spec 已定稿**（2026-11-30，
    [W-5.6 收尾规格](../specs/2026-11-30-w5-6-final-cleanup-page-spec.md)），**拆三单三栈**：
-   **a `flow`** 补 `overlay.on` token（Toast 的那笔账，双模式 + 对比度配对）→ **b `web`** 页面与公共组件
+   **a `docs`** token 口径整改（`overlay.on` 早在 [#475](https://github.com/shiliu153/chatapp/pull/475) 就已存在，只需改 §8.3 里写错的 `surface.scrim`；2026-11-30 更正）→ **b `web`** 页面与公共组件
    （含 `EmberToast` / `EmberKickedOverlay`）→ **c `web`** 删 `ember-compat.css`（72 条别名）与退役存量 `AppXxx`。
    顺序不能反：6c 是纯删除，必须最后单独一单（§6 风险）。收口判据见 spec §7
 

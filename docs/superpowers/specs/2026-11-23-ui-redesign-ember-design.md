@@ -400,7 +400,7 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 气泡 | 自己 / 对方 | 自己 `brand.default` + `brand.on`；对方 `surface.card` + `text.primary`；`radius.md`，靠头像侧上角 6，最大宽 72%，内边距 12/16 |
 | 气泡 | loading(发送中) | 气泡保持，右下角 12 转圈；不显示时间 |
 | 气泡 | error(发送失败) | 气泡左侧 `status.danger` 感叹号 + 点按重发（**不静默丢弃**） |
-| Sheet | default | `surface.card` + 上圆角 24 + 拖把 36×4 `border.divider`；进入 `spring.gentle`；scrim `surface.scrim` |
+| Sheet | default | `surface.card` + 上圆角 24 + 拖把 36×4 `border.divider`；进入 `spring.gentle`；scrim `overlay.scrim` |
 | Toast | default | `overlay.scrim` 底 + `overlay.on` 字 13 + `radius.md`；底栏上方 12；`spring.effects`；2s 自动消失；不可堆叠（新的顶替旧的） |
 | 空态 | default | 插画 72–96 + 标题 17/w600 + 说明 13 `text.secondary` + 可选主按钮；**禁止灰色图标占位** |
 | 骨架 | default | `surface.sunken`，透明度 .5↔1，1.2s 循环，形状按目标内容 |
