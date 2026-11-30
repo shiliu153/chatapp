@@ -15,7 +15,7 @@
 
 | 单 | 栈 | 覆盖 |
 |---|---|---|
-| **W-5.6a** Toast 补口 | `flow` + `docs` | `design/tokens/*.json` 补 `overlay.on` 双模式 + 规范 §3.3 / §8.3 的表同改 + 生成物重生成 + 对比度配对 |
+| **W-5.6a** token 口径整改（**已基本完成**） | `docs` | 只补 §8.3 Sheet 行写错的 token 名（`surface.scrim` → `overlay.scrim`）；`overlay.on` 早在 [#475](https://github.com/shiliu153/chatapp/pull/475) 就已落地，无需新增 |
 | **W-5.6b** 页面与公共组件 | `web` | `notifications/NotificationsPage`、`stats/StatsPage`、`discovery/{LikesPage,VisitsPage}`、`square/{FavoritesPage,MyPostsPage,PostLikesPage}`、`components/ReportDialog`、`components/AppKickedOverlay`、`components/AppToast`（→ `EmberToast`）、`layouts/MobileGuard`、`features/dev/ComponentsPage` |
 | **W-5.6c** 拆脚手架 | `web` | 删 `styles/ember-compat.css`（72 条别名）、删除已被替代的存量组件、把剩余 `--radius-*` / `--space-*` 旧别名引用清零 |
 
@@ -28,7 +28,17 @@
 
 ## 3. 各单细则
 
-### 3.1 W-5.6a：补 `overlay.on`（`flow` + `docs`，最小改动）
+### 3.1 W-5.6a：token 口径整改（`docs`，**不是新增 token**）
+
+> **2026-11-30 更正**：开单时判断「`design/tokens` 缺 `overlay.on`」是**错的** —— 这一对早在
+> [#475](https://github.com/shiliu153/chatapp/pull/475) 就落地了（`--color-overlay-on` 双模式 `#FFFFFF`，
+> 规范 §3.3 也有对应两行，`contrast-pairs.toml` 也已配对）。本单真正的缺口是**规范 §8.3 里两处 token 名写错**：
+> Toast 行与 Sheet 行都写着 `surface.scrim`，而 `design/tokens/*.json` 里不存在这个名字（真名是 `overlay.scrim`）。
+>
+> 已由 [#565](https://github.com/shiliu153/chatapp/pull/565) 修掉 Toast 行并补了 v1.2 版本记录；
+> **本单剩下的动作只有一条**：把 §8.3 的 Sheet 行 `surface.scrim` 也改成 `overlay.scrim`，
+> 顺带清掉 `web/src/styles/primevue-pass-through.ts` 顶部那段「tokens 缺 on-overlay」的过期注释（那条属 `web` 栈，
+> 并进 W-5.6b 做）。
 
 - `design/tokens/semantic.{light,dark}.json` 增加 `overlay.on`（浅色 `#FFFFFF`、深色 `#FFFFFF` —— 与 `brand.on` 的深色取值**不同**：Toast 底是
   `overlay.scrim`（两种模式都是近黑），所以两种模式都用白字），并在 §3.3 语义对照表补对应两行。
@@ -105,7 +115,7 @@
 
 | # | 问题 | 结论 | 理由 |
 |---|---|---|---|
-| 1 | 为什么把「补 `overlay.on` token」单独拆成 `flow` 单？ | **拆**（6a） | AGENTS §二：一单一条栈；token 改动属 `flow`，页面属 `web`，混着做等于同时动规则与实现 |
+| 1 | 为什么把 token 口径整改单独拆一单？ | **拆**（6a） | 一单一条栈：规范与 token 名属 `docs`，页面属 `web`。**但结论变了**：`overlay.on` 早已存在（#475），6a 缩成「改一个写错的 token 名」 |
 | 2 | `EmberToast` 是否等 6a 完成再做？ | **是**，6b 依赖 6a | Toast 的「遮罩底 + 白字」缺 `overlay.on` 就没法合规实现（这是 W-5.2 起一直挂着的账） |
 | 3 | 6c 是否与 6b 合并？ | **不合并** | 6c 是纯删除，回滚面与审核方式都不同；合并会让「删错了」和「写错了」混在一个 diff 里 |
 | 4 | `AppSidebar` 文件是否改名？ | **不改名**，只在文件头注明 | 改名会牵连 `DesktopShell`、`layout.ts` 与既有测试；收益只是命名整齐 |
