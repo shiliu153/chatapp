@@ -43,8 +43,8 @@
 | `.ember-page-header`（类） | 二级页顶栏 | 高 52；返回图标 22 `text.primary`（热区 44）；标题 `text-subtitle` 17/w600 居中；滚动加下边线 |
 | `EmberSettingsTile.vue` | 设置/列表行：`title` + `subtitle?` + 右侧 slot（值 / 开关 / 箭头） | 行高 68–76；按压 `surface.sunken`；disabled 文字 `text.tertiary`；箭头 `caret-right` 18 `text.tertiary` |
 | `EmberSwitch.vue` | 开关（`primevue/toggleswitch` unstyled + 类） | 开：`brand.default` 轨道 + `brand.on` 滑块；关：`surface.sunken` 轨道；focus-visible 焦点环；disabled `text.tertiary` |
-| `EmberPhotoGrid.vue` | 照片格（替换 `PhotoGrid` 的内部视觉） | 我方卡：3 列、`radius.sm`、`surface.sunken` 空位 + 加号；上传中骨架 + 进度；失败 `status.danger` 角标 + 点按重试；第一张标「主图」`micro` 11 |
-| `EmberTagPicker.vue` | 标签多选（替换 `TagPicker` 的内部视觉） | 用 `EmberChip`（选中 `brand.default`）；分组标题 `caption` 13 `text.tertiary`；超出折叠「展开全部」文字按钮 |
+| `EmberPhotoGrid.vue` | 照片格（替换 `PhotoGrid` 的内部视觉） | 我方卡：3 列、`radius.sm`、`surface.sunken` 空位 + 加号；上传中骨架 + `aria-busy`（`api/users.uploadPhoto` 没有 progress 事件，**不伪造百分比**）；失败 `status.danger` 角标 + 点按重试；第一张标「主图」`micro` 11 |
+| `EmberTagPicker.vue` | 标签多选（替换 `TagPicker` 的内部视觉） | 用 `EmberChip`（选中 `brand.default`），**纯流式排布**：标签池是后端给的扁平数据（`GET /users/tags` 只有 `id/name/icon`），App 侧 `TagSelector` 也是流式；**不做分组标题、不做「展开全部」折叠、不做数量上限**（`users/serializers.py::validate_tag_ids` 只校验 id 存在，凭空造上限等于新增业务概念） |
 | 图标补三个 | `components/icons/`：`caret-right`、`pencil-simple`、`sign-out` | 按 README 加 |
 
 > `EmberPhotoGrid` / `EmberTagPicker` 是**纯展示替换**：props / emits 与现有 `PhotoGrid` / `TagPicker` 一一对应，

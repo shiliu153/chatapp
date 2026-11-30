@@ -19,7 +19,7 @@
 |---|---|
 | **W-5.4a** 会话列表 + 搜索 | `ChatsPage.vue`、`ConversationRow.vue`、`ConversationMenu.vue`、`DeleteConversationDialog.vue`、`SearchPage.vue` |
 | **W-5.4b** 聊天页主体 | `ChatPage.vue`、`MessageBubble.vue`、`MessageImage.vue`、`MessageVoice.vue`、`MessageMenu.vue`、`EmojiPanel.vue`、`VoiceRecordBar.vue`、`DeleteMessagesDialog.vue`、`UnmatchDialog.vue`、`ImageViewer.vue` |
-| **W-5.4c** 收尾 | 与 W-5.6 合并评估：`ChatMoreMenu.vue`、贴纸面板（`stickers.ts` 的展示层）、以及 a/b 留下的兼容层别名清理 |
+| **W-5.4c** 收尾 | 与 W-5.6 合并评估：贴纸面板（`stickers.ts` 的展示层）、以及 a/b 留下的兼容层别名清理。**`ChatMoreMenu.vue` 已在 2026-11-30 挪进 W-5.4b**（它在聊天页头部，留到 c 会让同一屏新旧混排） |
 
 ## 2. 层级形态（§9.1 / §9.3）
 
@@ -54,10 +54,10 @@
 |---|---|---|
 | 页面标题 | 「消息」→**「对话」**（§9.1），`text-title` 24 Fraunces `text.primary` | — |
 | 搜索 / 通知入口 | 图标按钮：`magnifying-glass` / `bell` + `EmberBadge`（通知未读数） | 热区 ≥44；`aria-label` 保留 |
-| 最近联系人条 | `EmberAvatar` 52（档位内）+ 名字 `caption` 13 居中截断 | 横滑，不改交互 |
+| 最近联系人条 | `EmberAvatar` **56**（头像档位只有 28/32/40/48/56/96，52 不在档内；取 56 比会话行的 48 大一级）+ 名字 `caption` 13 居中截断 | 横滑，不改交互 |
 | 分组标题（置顶 / 全部会话） | `caption` 13 `text.tertiary` w600 | — |
 | 会话行 | `ConversationRow` 改造：`EmberAvatar` 48 + 名字 `body` w600 + 最后一条 `caption` 13 `text.secondary` 单行截断 + 时间 `micro` 11 `text.tertiary` + `EmberBadge` 未读 + 在线点 | 行高 68–76；分隔线 `border.divider`；按压 `surface.sunken` |
-| 免打扰 | 名字右侧 `bell-slash` 类小图标（18 `text.tertiary`）+ 未读改**圆点**而非数字 | 颜色不是唯一线索（§8.4） |
+| 免打扰 | 名字右侧 `bell-slash` 类小图标（**16** `text.tertiary`：Phosphor 尺寸档只有 16/20/24，18 不在档内）+ 未读改**圆点**而非数字 | 颜色不是唯一线索（§8.4） |
 | 会话菜单 | `.ember-popover` + 行内文字按钮（置顶 / 免打扰 / 删除；删除走危险描边） | 保留坐标定位与 `Esc` 关闭 |
 | 删除会话 Dialog | `primevue/dialog` + `.ember-dialog-panel` + 「取消」（次）/「删除」（危险，默认焦点取消） | 保留 busy / error 两态 |
 | 断线 / 被接管提示 | 内联提示条：`surface.sunken` 底 + `caption` + 「在此窗口接管」文字按钮 | 只有 `inactive` 时出现 |
@@ -106,7 +106,7 @@
 | 会话列表为空 | `EmberEmpty`：`chat_empty` 插画 + 「还没有聊天」+ 「去遇见滑一滑，互相喜欢就能开始聊天」+ 主按钮「去遇见」 |
 | 会话列表加载失败 | `EmberEmpty`：`chat_error` 插画 + 后端文案 + 「重试」 |
 | 聊天页历史为空 | 文案「打个招呼吧」居中（不用插画，聊天区空间宝贵） |
-| 搜索无结果 | 文案「没有找到相关聊天记录」 |
+| 搜索无结果 | 文案「没有找到相关消息」（与 App `search_page.dart` 及现有 Web 用例一致；本单是视觉迁移，不借机改文案） |
 | 断线 / 被接管 | 内联提示条（不是空态），保留「在此窗口接管」 |
 | 解除配对 | 输入栏替换为提示条「你们已解除配对」 |
 
@@ -141,5 +141,5 @@
 
 1. **左右分栏的会话视图**（列表 + 聊天同屏）—— 属 IA 改动，需单独设计（含移动端窄窗降级）。
 2. `AppToast` 与 `overlay.on` token 缺口 → W-5.6 前处理。
-3. 贴纸面板（`stickers.ts` 的展示层）与 `ChatMoreMenu` → W-5.4c / W-5.6 合并评估。
+3. 贴纸面板（`stickers.ts` 的展示层）→ W-5.4c / W-5.6 合并评估（`ChatMoreMenu` 已并入 W-5.4b）。
 4. 聊天全量 e2e（8 条）在 CI 不跑：本单的聊天真栈手测由 root 会话合并前完成。
