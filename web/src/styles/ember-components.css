@@ -1,0 +1,601 @@
+/* ============================================================
+   「余烬 Ember」组件层样式表(W-5.1 页单 §3.2,四个职责)
+   ------------------------------------------------------------
+   1. 动效映射(spec §7.4):CSS 没有 spring,把三档 spring 换成「时长 + 缓动」,
+      取值**只在本文件出现一次**,页面与组件只引用变量;外加 reduced-motion 降级块。
+   2. 焦点环(spec §8.4):`:focus-visible` = 2px brand + 2px 间隙;禁止只写
+      `outline: none` 而无替代视觉。
+   3. emberGlow(spec §8.2 / page spec §3.2):主按钮的光晕用 brand 透明度派生;
+      深色模式取消光晕(靠实底分层,§5.3「深色不用阴影」)。
+   4. Web 布局几何(spec §3.2 / §3.3):准入页卡片宽度、阅读宽、闸门宽。
+
+   为什么组件常态取值也写在这里,而不是继续用 `primevue-pass-through.ts` 的内联样式
+   ------------------------------------------------------------------------------
+   `pt` 只能给**内联**样式,而内联样式表达不了 `:hover` / `:active` / `:disabled` /
+   ':focus-visible' 这些伪类,也表达不了 `[data-theme='dark']` 的分支。而按钮有四个
+   variant、输入框有 error 态、卡片在深色下要换成描边 —— 这些都必须由类来切换。
+   所以 `components/ember/` 的五个组件传的是「只带 class、`style: {}`」的本地 pt:
+   PrimeVue 的 part 合并是**整格替换**(同一个 part 的 style 对象会被本地那份整体顶掉),
+   传空对象即把全局 pt 的内联常态值让给本文件的类。全局 pt 仍服务于 Toast / Avatar /
+   Badge / 骨架等还没被组件层接管的组件。
+
+   硬约束(与 `ember-compat.css` 同口径,stylelint 的 `color-no-hex` / 单位规则会拦):
+   本文件**不许出现写死的色值**(十六进制或色彩函数形式),只允许 `var(--…)` 与
+   `color-mix(… var(--…) …)`;字号 / 间距 / 圆角一律取 token,不写字面量。
+   ============================================================ */
+
+:root {
+  /* ---------- 1. 动效映射(spec §7.4:spring → 时长 + 缓动) ---------- */
+  --ember-duration-fast: 150ms; /* spring.fast:按压、开关、chip 选中 */
+  --ember-duration-standard: 220ms; /* spring.standard:展开收起、列表入场 */
+  --ember-duration-gentle: 320ms; /* spring.gentle:大卡片、sheet 上浮 */
+  --ember-duration-effects: 120ms; /* spring.effects:纯透明度 / 颜色 */
+  --ember-ease-fast: cubic-bezier(0.2, 0.9, 0.2, 1);
+  --ember-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ember-ease-gentle: cubic-bezier(0.25, 1, 0.3, 1);
+  --ember-ease-effects: linear;
+  /* 循环动画只有两处允许(spec §7.3):转圈与骨架 */
+  --ember-spin-cycle: 800ms;
+  --ember-skeleton-cycle: 1200ms;
+
+  /* ---------- 2. 光晕 / 焦点 / 描边(全部由 brand 派生) ---------- */
+  --ember-glow: 0 10px 24px color-mix(in srgb, var(--color-brand-default) 35%, transparent);
+  /* 按压时光晕降到 50%(spec §8.3「pressed」) */
+  --ember-glow-pressed: 0 10px 24px color-mix(in srgb, var(--color-brand-default) 18%, transparent);
+  --ember-focus-ring-width: 2px;
+  --ember-focus-ring: color-mix(in srgb, var(--color-brand-default) 12%, transparent);
+  /* 卡片内错误条的 8% 淡底(spec §4「全局失败」) */
+  --ember-danger-tint: color-mix(in srgb, var(--color-status-danger) 8%, transparent);
+  /* 卡片层级:浅色用 elev.1,深色改描边(spec §5.3;下面深色块会改写这两条) */
+  --ember-card-shadow: var(--elevation-1);
+  --ember-card-border: transparent;
+  /* 按压反馈(spec §8.3):按钮 .97、可点卡片 .98 */
+  --ember-press-scale: 0.97;
+  --ember-card-press-scale: 0.98;
+
+  /* ---------- 3. Web 布局几何(Web 专属,无 Dart / 无 Ember token 对应) ---------- */
+  --ember-form-card-min: 420px;
+  --ember-form-card-max: 520px;
+  --ember-form-card-ratio: 32%;
+  --ember-legal-max: 720px;
+  --ember-dialog-width: 480px;
+  --ember-checkbox-size: 20px;
+  --ember-spinner-size: 16px;
+  --ember-spinner-width: 2px;
+}
+
+/* 深色:取消主按钮光晕、卡片改 1px 描边(spec §5.3 / page spec §3.2 第 3 条)。
+   显式选了 light 的用户不受系统偏好影响,所以两个入口都要写,与 tokens.generated.css 同构。 */
+[data-theme='dark'] {
+  --ember-glow: none;
+  --ember-glow-pressed: none;
+  --ember-card-shadow: none;
+  --ember-card-border: var(--color-border-divider);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --ember-glow: none;
+    --ember-glow-pressed: none;
+    --ember-card-shadow: none;
+    --ember-card-border: var(--color-border-divider);
+  }
+}
+
+/* ============================================================
+   EmberButton
+   variant: primary / secondary / text / danger;size: md / lg;block;loading
+   ============================================================ */
+.ember-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-8);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-family-body);
+  /* spec §4.2:按钮文字走 body 档(15),字重 w600–700 由 variant 定 */
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  cursor: pointer;
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    border-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast),
+    box-shadow var(--ember-duration-fast) var(--ember-ease-fast),
+    transform var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-button--md {
+  height: var(--size-touch-web); /* 44:Web 最小触控(spec §8.4) */
+  padding-inline: var(--space-16);
+}
+.ember-button--lg {
+  height: var(--size-control-height); /* 52 */
+  padding-inline: var(--space-24);
+}
+.ember-button--block {
+  width: 100%;
+}
+.ember-button:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+
+/* 主按钮:brand 实底 + brand.on 字 + 胶囊 + 光晕(spec §8.2) */
+.ember-button--primary {
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+  font-weight: var(--font-weight-bold);
+  box-shadow: var(--ember-glow);
+}
+.ember-button--primary:not(:disabled):hover {
+  background-color: color-mix(in srgb, var(--color-brand-default) 92%, var(--color-brand-on));
+}
+.ember-button--primary:not(:disabled):active {
+  transform: scale(var(--ember-press-scale));
+  box-shadow: var(--ember-glow-pressed);
+}
+
+/* 次按钮:surface.card 底 + 1px divider 描边 + text.primary(spec §8.2) */
+.ember-button--secondary {
+  background-color: var(--color-surface-card);
+  border-color: var(--color-border-divider);
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+.ember-button--secondary:not(:disabled):hover {
+  background-color: var(--color-surface-sunken);
+}
+.ember-button--secondary:not(:disabled):active {
+  background-color: var(--color-surface-sunken);
+  transform: scale(var(--ember-press-scale));
+}
+
+/* 文字按钮:brand 字、无底(spec §8.2) */
+.ember-button--text {
+  background-color: transparent;
+  color: var(--color-brand-default);
+  font-weight: var(--font-weight-semibold);
+}
+.ember-button--text:not(:disabled):hover,
+.ember-button--text:not(:disabled):active {
+  background-color: var(--color-surface-sunken);
+}
+
+/* 危险按钮:status.danger 描边 + 字(spec §8.3;实底只在二次确认后) */
+.ember-button--danger {
+  background-color: transparent;
+  border-color: var(--color-status-danger);
+  color: var(--color-status-danger);
+  font-weight: var(--font-weight-semibold);
+}
+.ember-button--danger:focus-visible {
+  outline-color: var(--color-status-danger);
+}
+.ember-button--danger:not(:disabled):active {
+  background-color: var(--color-status-danger);
+  color: var(--color-status-on-danger);
+}
+
+/* 禁用:surface.sunken 底 + text.tertiary 字 + 无光晕无按压(spec §8.3) */
+.ember-button:disabled {
+  background-color: var(--color-surface-sunken);
+  border-color: transparent;
+  color: var(--color-text-tertiary);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* loading:保持底与字,尾随 16 转圈(spec §8.3)。转圈取 currentColor,
+   主按钮是 brand.on 的白、次按钮单独改成 brand(规范里写了「转圈取 brand.default」)。 */
+.ember-button__spinner {
+  flex: none;
+  width: var(--ember-spinner-size);
+  height: var(--ember-spinner-size);
+  border: var(--ember-spinner-width) solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: ember-button-spin var(--ember-spin-cycle) var(--ember-ease-effects) infinite;
+}
+.ember-button--secondary .ember-button__spinner {
+  border-color: var(--color-brand-default);
+  border-top-color: transparent;
+}
+
+@keyframes ember-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ============================================================
+   EmberField(输入框 + 可见性隐藏的 label + 错误文案)
+   ============================================================ */
+.ember-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: 100%;
+}
+/* 视觉上仍是「占位符即标签」的旧形态,但读屏与 axe 需要一个真正的 label */
+.ember-field__label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
+}
+.ember-field__input {
+  width: 100%;
+  height: var(--size-control-height); /* 52(spec §8.3) */
+  padding-inline: var(--space-16);
+  border: 1px solid var(--color-border-divider);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  transition:
+    border-color var(--ember-duration-fast) var(--ember-ease-fast),
+    box-shadow var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-field__input::placeholder {
+  color: var(--color-text-tertiary);
+}
+/* focus:2px brand 描边 + 2px 外扩 12%(spec §8.3)。border 宽度变化会抖布局,
+   所以「第二层描边」用 inset 阴影画,视觉等价、布局不动。 */
+.ember-field__input:focus {
+  border-color: var(--color-brand-default);
+  box-shadow:
+    inset 0 0 0 1px var(--color-brand-default),
+    0 0 0 var(--ember-focus-ring-width) var(--ember-focus-ring);
+  outline: none;
+}
+/* error:2px status.danger 描边 + 下方 13 红字(文字必须在,不能只变红) */
+.ember-field--error .ember-field__input {
+  border-color: var(--color-status-danger);
+  box-shadow: inset 0 0 0 1px var(--color-status-danger);
+}
+.ember-field--error .ember-field__input:focus {
+  box-shadow:
+    inset 0 0 0 1px var(--color-status-danger),
+    0 0 0 var(--ember-focus-ring-width) var(--ember-danger-tint);
+}
+.ember-field__error {
+  margin: 0;
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-field--disabled .ember-field__input {
+  border-color: transparent;
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+}
+
+/* ============================================================
+   EmberCheckbox(primevue/checkbox + 原生 label)
+   ============================================================ */
+.ember-checkbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.ember-checkbox__row {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+}
+.ember-checkbox__control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: var(--ember-checkbox-size);
+  height: var(--ember-checkbox-size);
+}
+/* 输入本体铺满方块、完全透明:视觉由 .ember-checkbox__box 画,
+   但热区仍是原生 input(键盘与读屏走的是它) */
+.ember-checkbox__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1; /* 压在方块之上:真实点击落在原生 input 上(端到端 .check() 也才能命中) */
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ember-checkbox__box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  /* 未选中描边取 text.tertiary,不用 border.divider:后者在深色下只有约 1.15:1,
+     而这个方框是协议闸门唯一的阻断开关,不能靠凑近看;text.tertiary 深色 ≈4.5:1 /
+     浅色 ≈4.3:1(2026-11-30 主人真浏览器截图后拍的)。 */
+  border: 1px solid var(--color-text-tertiary);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-surface-card);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    border-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-checkbox__control[data-p-checked='true'] .ember-checkbox__box {
+  border-color: var(--color-brand-default);
+  background-color: var(--color-brand-default);
+}
+.ember-checkbox__icon {
+  width: var(--size-icon-16);
+  height: var(--size-icon-16);
+  color: var(--color-brand-on);
+}
+.ember-checkbox__input:focus-visible + .ember-checkbox__box {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+.ember-checkbox__label {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  cursor: pointer;
+}
+.ember-checkbox--error .ember-checkbox__box {
+  border-color: var(--color-status-danger);
+}
+.ember-checkbox--disabled .ember-checkbox__box {
+  background-color: var(--color-surface-sunken);
+  border-color: transparent;
+}
+.ember-checkbox__error {
+  margin: 0;
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+
+/* ============================================================
+   EmberRadioChip(原生 radio 视觉隐藏 + 胶囊 label)
+   ============================================================ */
+.ember-radio-chip {
+  display: flex;
+  gap: var(--space-8);
+}
+.ember-radio-chip__option {
+  position: relative;
+  display: flex;
+}
+.ember-radio-chip--block .ember-radio-chip__option {
+  flex: 1;
+}
+.ember-radio-chip__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1; /* 同复选框:点击与 .click() 都落在原生 radio 上 */
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ember-radio-chip__label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: var(--size-touch-web);
+  padding-inline: var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+  cursor: pointer;
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-radio-chip__input:checked + .ember-radio-chip__label {
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+}
+.ember-radio-chip__input:focus-visible + .ember-radio-chip__label {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+.ember-radio-chip__input:disabled + .ember-radio-chip__label {
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+
+/* ============================================================
+   EmberFormCard(通用表单卡壳:居中 + 卡片 + 标题/说明/错误条;
+   准入页与后续二级页共用,几何取自 `--ember-form-card-*`)
+   ============================================================ */
+.ember-auth-card-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  padding: var(--space-20);
+  background-color: var(--color-surface-page);
+}
+.ember-auth-card {
+  width: clamp(var(--ember-form-card-min), var(--ember-form-card-ratio), var(--ember-form-card-max));
+  max-width: 100%;
+  border: 1px solid var(--ember-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
+  box-shadow: var(--ember-card-shadow);
+}
+/* 窄窗兜底:左右 20 内边距 + 占满(page spec §2;不是移动端适配) */
+@media (max-width: 560px) {
+  .ember-auth-card {
+    width: 100%;
+  }
+}
+.ember-auth-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+}
+.ember-auth-card__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-24);
+}
+.ember-auth-card__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display); /* Fraunces,spec §3.3 */
+  font-size: var(--font-size-display); /* 32 */
+  font-weight: var(--font-weight-bold);
+  line-height: var(--font-line-height-display);
+  letter-spacing: -0.02em;
+}
+.ember-auth-card__desc {
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body); /* 15(spec §3.3) */
+  line-height: var(--font-line-height-body);
+}
+/* 卡片内错误条:status.danger 字 13 + 8% 淡底;不弹全局 Toast(spec §4 / §5) */
+.ember-auth-card__error {
+  margin: 0;
+  padding: var(--space-12) var(--space-16);
+  border-radius: var(--radius-md);
+  background-color: var(--ember-danger-tint);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+
+/* ============================================================
+   骨架屏(spec §8.3「骨架 default」):surface.sunken + 透明度 .5↔1、1.2s 循环
+   ============================================================ */
+.ember-skeleton {
+  animation: ember-skeleton-breathe var(--ember-skeleton-cycle) var(--ember-ease-effects) infinite;
+}
+
+@keyframes ember-skeleton-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* ============================================================
+   准入页闸门 Dialog(spec §3.3):面板 surface.card + radius.lg + 宽 480 + 内边距 24,
+   遮罩走全局 pt 的 overlay.scrim(见 primevue-pass-through.ts 的 dialog.mask)
+   PrimeVue 的过渡名是写死的 `p-dialog`,所以下面这组类只能带那个前缀。
+   ============================================================ */
+.legal-gate__mask {
+  /* 阻断层压在页面之上(旧的闸门是 90;比 Toast 20 高、比顶号遮罩 100 低) */
+  z-index: 90;
+  overflow-y: auto;
+  padding: var(--space-20);
+}
+.legal-gate {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  width: var(--ember-dialog-width);
+  max-width: 100%;
+  padding: var(--space-24);
+  border: 1px solid var(--ember-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
+  box-shadow: var(--ember-card-shadow);
+  transition:
+    opacity var(--ember-duration-gentle) var(--ember-ease-gentle),
+    transform var(--ember-duration-gentle) var(--ember-ease-gentle);
+}
+.legal-gate__content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+}
+.legal-gate__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-title); /* 24 */
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
+}
+.legal-gate__desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+}
+.legal-gate__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding-left: var(--space-20);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+}
+.legal-gate__list a {
+  color: var(--color-brand-default);
+  text-decoration: underline;
+}
+.legal-gate__hint {
+  margin: 0;
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.p-dialog-enter-active,
+.p-dialog-leave-active {
+  transition:
+    opacity var(--ember-duration-gentle) var(--ember-ease-gentle),
+    transform var(--ember-duration-gentle) var(--ember-ease-gentle);
+}
+.p-dialog-enter-from,
+.p-dialog-leave-to {
+  opacity: 0;
+  transform: translateY(var(--space-8));
+}
+
+/* ============================================================
+   reduced-motion(spec §7.3 / §8.4):所有过渡 → 120ms linear,无位移无缩放
+   只作用于 Ember 组件层,不做全局 `transform: none` —— 那会把滑卡、
+   图片查看器这类**有功能语义**的位移一起干掉。
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  .ember-button,
+  .ember-field__input,
+  .ember-checkbox__box,
+  .ember-radio-chip__label,
+  .ember-auth-card,
+  .legal-gate,
+  .p-dialog-enter-active,
+  .p-dialog-leave-active,
+  .ember-skeleton {
+    transition-duration: var(--ember-duration-effects) !important;
+    transition-timing-function: var(--ember-ease-effects) !important;
+    animation-duration: var(--ember-duration-effects) !important;
+    animation-iteration-count: 1 !important;
+  }
+  .ember-button:not(:disabled):active,
+  .ember-button--secondary:not(:disabled):active {
+    transform: none;
+  }
+  .p-dialog-enter-from,
+  .p-dialog-leave-to {
+    transform: none;
+  }
+}

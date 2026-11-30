@@ -4,6 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
 import LoginPage from '@/features/auth/LoginPage.vue'
 import { tokenStore } from '@/api/token-store'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -23,7 +24,10 @@ async function mountLogin() {
   await router.isReady()
 
   const w = mount(LoginPage, {
-    global: { plugins: [pinia, router], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: {
+      plugins: [pinia, router, primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
   await flushPromises()
   return { w, router }
@@ -71,7 +75,7 @@ describe('LoginPage', () => {
   it('验证码位数不足时不提交', async () => {
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[inputmode="numeric"]').setValue('12')
+    await w.find('input[placeholder="6 位验证码"]').setValue('12')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -87,7 +91,7 @@ describe('LoginPage', () => {
     )
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[inputmode="numeric"]').setValue('000000')
+    await w.find('input[placeholder="6 位验证码"]').setValue('000000')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -103,7 +107,7 @@ describe('LoginPage', () => {
     )
     const { w, router } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[inputmode="numeric"]').setValue('123456')
+    await w.find('input[placeholder="6 位验证码"]').setValue('123456')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -119,7 +123,7 @@ describe('LoginPage', () => {
     )
     const { w, router } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[inputmode="numeric"]').setValue('123456')
+    await w.find('input[placeholder="6 位验证码"]').setValue('123456')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -137,7 +141,7 @@ describe('LoginPage', () => {
     )
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[inputmode="numeric"]').setValue('000000')
+    await w.find('input[placeholder="6 位验证码"]').setValue('000000')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 

@@ -126,8 +126,8 @@
   --chatlist-max: 360px;
   --bubble-max-ratio: 72%;
   --feed-card-max: 520px;
-  --form-card-ratio: 32%;
-  --form-card-min: 420px;
+  /* 准入页卡片的 min / ratio 已随 W-5.1 迁到 ember-components.css 的
+     `--ember-form-card-*`;`--form-card-max` 仍有别的页面在用,留到那几页迁完再删。 */
   --form-card-max: 520px;
 }
 

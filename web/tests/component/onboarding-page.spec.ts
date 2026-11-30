@@ -3,6 +3,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { describe, expect, it, vi } from 'vitest'
 import OnboardingPage from '@/features/onboarding/OnboardingPage.vue'
 import { useProfileStore } from '@/stores/profile'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -41,7 +42,7 @@ async function mountPage(me: Record<string, unknown> = emptyMe) {
   )
   const pinia = freshPinia()
   const store = useProfileStore()
-  const w = mount(OnboardingPage, { global: { plugins: [pinia] } })
+  const w = mount(OnboardingPage, { global: { plugins: [pinia, primevuePlugin] } })
   await flushPromises()
   return { w, store }
 }
@@ -68,12 +69,12 @@ describe('OnboardingPage', () => {
       }),
     )
     const pinia = freshPinia()
-    const w = mount(OnboardingPage, { global: { plugins: [pinia] } })
+    const w = mount(OnboardingPage, { global: { plugins: [pinia, primevuePlugin] } })
     await flushPromises()
 
     await nicknameInput(w).setValue('阿泽')
-    await w.find('.onboarding__chip').trigger('click') // 女生
-    await w.find('.app-button').trigger('click')
+    await w.find('input[type="radio"][value="female"]').setValue(true) // 女生
+    await w.find('.onboarding__submit').trigger('click')
     await flushPromises()
 
     expect(body).toMatchObject({ nickname: '阿泽', gender: 'female' })
@@ -93,13 +94,13 @@ describe('OnboardingPage', () => {
       ),
     )
     const pinia = freshPinia()
-    const w = mount(OnboardingPage, { global: { plugins: [pinia] } })
+    const w = mount(OnboardingPage, { global: { plugins: [pinia, primevuePlugin] } })
     await flushPromises()
 
-    await w.find('.app-button').trigger('click')
+    await w.find('.onboarding__submit').trigger('click')
     await flushPromises()
 
-    expect(w.find('.app-input__error').text()).toContain('未满 18 岁不能使用')
+    expect(w.find('.ember-auth-card__error').text()).toContain('未满 18 岁不能使用')
     expect(push).not.toHaveBeenCalled()
   })
 })

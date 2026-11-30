@@ -4,15 +4,20 @@
  * 1. `tokens.generated.css` —— 「余烬 Ember」生成物(`design/tokens/*.json` →
  *    `scripts/design_tokens.py`),**唯一的事实来源,禁手改**。
  * 2. `ember-compat.css` —— 过渡期兼容层:存量页面还在用「心跳」的变量名
- *    (`--color-text1` / `--space-md` …),这里把它们映射到 Ember 语义 token。
- *    E-5 逐页迁移完即删。
+ *    (`--color-*` / `--space-*` / `--radius-*` 那批),这里把它们映射到 Ember
+ *    语义 token。E-5 逐页迁移完即删。
  * 3. `base.css` —— 全局重置、@font-face、焦点圈。
- * 4. `tailwind.css` —— `@theme inline` 把 token 转发成语义工具类(`bg-surface-card` 等),
+ * 4. `ember-components.css` —— 「余烬 Ember」组件层(W-5.1):动效映射(§7.4)、
+ *    焦点环、`emberGlow`、Web 布局几何,以及 `components/ember/` 五个组件的类。
+ *    它在 base.css **之后**:reduced-motion 的 120ms 线性降级要能盖住 base.css 的
+ *    `0.01ms` 全局兜底(两条都是 `!important`,靠层叠顺序定胜负)。
+ * 5. `tailwind.css` —— `@theme inline` 把 token 转发成语义工具类(`bg-surface-card` 等),
  *    供 E-5 起的新页面使用;不引 preflight(见该文件头注释)。
  */
 import './styles/tokens.generated.css'
 import './styles/ember-compat.css'
 import './styles/base.css'
+import './styles/ember-components.css'
 import './styles/tailwind.css'
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'

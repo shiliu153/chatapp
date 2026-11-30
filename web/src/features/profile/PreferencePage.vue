@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import AppButton from '@/components/AppButton.vue'
 import AppInput from '@/components/AppInput.vue'
-import FormCard from '@/features/auth/FormCard.vue'
+import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import { useProfileStore } from '@/stores/profile'
 import type { Gender } from '@/api/types'
 
@@ -44,7 +44,7 @@ async function onSubmit() {
 </script>
 
 <template>
-  <FormCard title="想找的人" description="偏好只影响推荐,随时可以改">
+  <EmberFormCard title="想找的人" description="偏好只影响推荐,随时可以改">
     <div class="preference__gender">
       <button
         v-for="option in [
@@ -89,7 +89,7 @@ async function onSubmit() {
     >
       保存
     </AppButton>
-  </FormCard>
+  </EmberFormCard>
 </template>
 
 <style scoped>
