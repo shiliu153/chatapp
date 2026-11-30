@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatsPage from '@/features/chat/ChatsPage.vue'
 import { useChatStore, type ChatStatus } from '@/stores/chat'
 import { freshPinia } from '../support/pinia'
+import { primevuePlugin } from '../support/ember'
 import { clearDraft, resetDrafts, saveDraft } from '@/features/chat/draft'
 import type { ImConversation } from '@/im/types'
 
@@ -22,8 +23,12 @@ function stubChatStore(conversations: ImConversation[], status: ChatStatus = 're
 }
 
 function mountPage(pinia: ReturnType<typeof freshPinia>) {
+  // primevuePlugin:W-5.4a 起页面里是 Ember 组件(EmberButton / Dialog 走 PrimeVue 无样式模式)
   return mount(ChatsPage, {
-    global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: {
+      plugins: [pinia, primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
 }
 
@@ -68,7 +73,28 @@ describe('ChatsPage', () => {
     const { pinia } = stubChatStore([])
     const w = mountPage(pinia)
     await flushPromises()
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
+  })
+
+  it('标题是「对话」而不是「消息」(§9.1 一级入口统一叫法)', async () => {
+    const { pinia } = stubChatStore([])
+    const w = mountPage(pinia)
+    await flushPromises()
+
+    expect(w.find('.chats__title').text()).toBe('对话')
+    expect(w.text()).not.toContain('消息')
+  })
+
+  it('空态文案指向「遇见」并给主按钮(W-5.4 page spec §5)', async () => {
+    const { pinia } = stubChatStore([])
+    const w = mountPage(pinia)
+    await flushPromises()
+
+    const empty = w.find('.chats__empty')
+    expect(empty.text()).toContain('还没有聊天')
+    expect(empty.text()).toContain('去遇见滑一滑')
+    expect(empty.text()).not.toContain('发现页')
+    expect(empty.find('.chats__go-discovery').text()).toBe('去遇见')
   })
 
   it('系统通知置顶并显示未读角标', async () => {
@@ -99,7 +125,7 @@ describe('ChatsPage', () => {
 
     const rows = w.findAll('.chats__row')
     expect(rows[0].text()).toContain('系统通知')
-    expect(rows[0].find('.app-badge').text()).toBe('1')
+    expect(rows[0].find('.ember-badge').text()).toBe('1')
   })
 
   it('连接中展示骨架', async () => {
@@ -107,7 +133,7 @@ describe('ChatsPage', () => {
     const { pinia } = stubChatStore([], 'connecting')
     const w = mountPage(pinia)
     await flushPromises()
-    expect(w.find('.app-skeleton').exists()).toBe(true)
+    expect(w.find('.chats__skeleton').exists()).toBe(true)
   })
 
   it('同端被另一个窗口接管时,提示并提供手动接管', async () => {
@@ -117,7 +143,7 @@ describe('ChatsPage', () => {
     await flushPromises()
 
     expect(w.find('.chats__inactive').exists()).toBe(true)
-    expect(w.find('.app-skeleton').exists()).toBe(false) // 不能一直转圈
+    expect(w.find('.chats__skeleton').exists()).toBe(false) // 不能一直转圈
     await w.find('.chats__takeover').trigger('click')
     expect(store.reconnect).toHaveBeenCalled()
   })
@@ -127,8 +153,8 @@ describe('ChatsPage', () => {
     const w = mountPage(pinia)
     await flushPromises()
 
-    expect(w.find('.app-error').exists()).toBe(true)
-    await w.find('.app-error button').trigger('click')
+    expect(w.find('.chats__error').exists()).toBe(true)
+    await w.find('.chats__retry').trigger('click')
     expect(store.loadConversations).toHaveBeenCalled()
   })
   // --- 草稿前缀(批次 T)---

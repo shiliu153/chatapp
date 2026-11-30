@@ -75,6 +75,26 @@ describe('EmberField', () => {
     expect(w.classes()).toContain('ember-field--disabled')
   })
 
+  it('#prefix 槽:前缀图标按装饰处理(aria-hidden),输入框仍是唯一的 Tab 停靠点', () => {
+    const w = mount(EmberField, {
+      props: { modelValue: '', label: '搜索聊天记录', placeholder: '搜索聊天记录' },
+      slots: { prefix: '<svg data-testid="prefix-icon" />' },
+      global: { plugins: [primevuePlugin] },
+    })
+
+    const prefix = w.find('.ember-field__prefix')
+    expect(prefix.exists()).toBe(true)
+    expect(prefix.attributes('aria-hidden')).toBe('true')
+    expect(prefix.find('[data-testid="prefix-icon"]').exists()).toBe(true)
+    // 没有额外的可聚焦元素:输入框仍是唯一停靠点
+    expect(w.findAll('input')).toHaveLength(1)
+    expect(w.findAll('[tabindex]')).toHaveLength(0)
+  })
+
+  it('不给 #prefix 槽时不渲染前缀容器(DOM 与迁移前一致)', () => {
+    expect(mountField({ placeholder: '手机号' }).find('.ember-field__prefix').exists()).toBe(false)
+  })
+
   it('autocomplete 透传', () => {
     expect(mountField({ autocomplete: 'tel' }).find('input').attributes('autocomplete')).toBe('tel')
   })
