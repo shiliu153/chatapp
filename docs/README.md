@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **96** 份 / **14** 个目录(不含本文件)。
+共 **97** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -173,7 +173,7 @@ owner: scripts/docs_index.py
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 
-### `docs/superpowers/specs/`(17 份)
+### `docs/superpowers/specs/`(18 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -194,6 +194,7 @@ owner: scripts/docs_index.py
 | [2026-11-30-w5-3-square-page-spec.md](superpowers/specs/2026-11-30-w5-3-square-page-spec.md) | W-5.3 页面规格：Web「回声」（广场）—— 列表、动态详情、评论与发帖 |
 | [2026-11-30-w5-4-chat-page-spec.md](superpowers/specs/2026-11-30-w5-4-chat-page-spec.md) | W-5.4 页面规格：Web「对话」—— 会话列表、聊天页、气泡与搜索 |
 | [2026-11-30-w5-5-profile-settings-page-spec.md](superpowers/specs/2026-11-30-w5-5-profile-settings-page-spec.md) | W-5.5 页面规格：Web「我」—— 我的资料、资料编辑、照片/标签/语音与设置 |
+| [2026-11-30-w5-6-final-cleanup-page-spec.md](superpowers/specs/2026-11-30-w5-6-final-cleanup-page-spec.md) | W-5.6 页面规格：Web 收尾 —— 二级与公共页、Toast 补口、删掉兼容层 |
 
 ## 2. 归档
 
