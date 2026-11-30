@@ -214,3 +214,31 @@ Ember §11.2 的「裸值」一行在 Web 侧落地成 `web-raw-values`(`npm run
   —— 形态各判一半,别把 `npx stylelint` 塞进 contract 轨(会红在「没有 `node_modules`」)。
   行为面另有一条 vitest 用例钉住(`web/tests/unit/stylelint-raw-values.spec.ts`:三类裸值必判红、
   `var()` 派生写法不误报、生成物整文件排除)。
+
+## PrimeVue 无样式模式的四个必踩坑(Ember E-3 / W-5.1 起,2026-11-30)
+
+W-5.1(PR [#545](https://github.com/shiliu153/chatapp/pull/545))把准入页挂上 `primevue/dialog` /
+`primevue/button` / `primevue/inputtext` / `primevue/checkbox` 时**逐个踩过**,下一个页单照这条抄:
+
+- **组件测试必须装 PrimeVue 插件,否则 TypeError 而不是「降级成无样式」**。`inputtext` / `checkbox`
+  的渲染期会读 `$primevue.config`;`mount()` 里不装插件就报 `Cannot read properties of undefined`,
+  很容易误判成自己的组件写错了。测试侧的 `tests/support/ember.ts` 导出的 `primevuePlugin` 就是干这个的。
+- **pt 的 part 合并是「整格替换」**。本地 `pt` 给某个 part 传了 `style`,会把全局
+  `src/styles/primevue-pass-through.ts` 里那份内联常态值**整体顶掉**(不是深合并)。所以组件层传
+  `style: {}` 把内联常量让位给 CSS 类 —— 类才能表达 `:hover` / `:active` / `:disabled` /
+  `:focus-visible` 与 `[data-theme='dark']` 分支。
+- **`Button` 的禁用态是 `$attrs.disabled || loading`**:attrs 里带 `disabled: false/undefined`
+  会把 loading 派生的禁用顶掉(于是 loading 时还能点)。只能是「不禁用时这个键根本不存在」。
+- **`Dialog` 的 `aria-labelledby` 恒为 `${id}_header`**,而 `:show-header="false"` 时那个
+  元素根本不存在 → axe 判 **critical**。要么把 `${id}_header` 挂到自己渲染的标题上,要么显式给
+  `aria-labelledby`。W-5.1 选的是前者(LegalGate)。
+
+## 深色模式下「描边型控件」别用 `border.divider`(2026-11-30,W-5.1 真浏览器发现)
+
+`border.divider` 深色是 `#2E2723`,落在 `surface.card` `#1E1916` 上只有约 **1.15:1** ——
+复选框、单选框、空心胶囊这类**没有底色的描边控件**在深色下会整块隐身。
+判据:**描边要能独立表达「这是个可点控件」时,取 `text.tertiary`**(深色 `#A39789` ≈4.5:1 /
+浅色 `#8F8478` ≈4.3:1);`border.divider` 只用于「分隔线」这种不需要被看见边界的场合。
+协议闸门那个必须勾选的方框就是这么漏过去的:单测、类型检查、门窗禁全绿,只有真浏览器截图能看出来。
+落点:`web/src/styles/ember-components.css` 的 `.ember-checkbox__box`,由
+`tests/component/ember-checkbox.spec.ts` 钉住。
