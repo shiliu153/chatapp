@@ -169,7 +169,7 @@ function onChat() {
       :illustration="EMPTY_ART"
       :title="store.filtersActive ? '这个范围里暂时没人' : '附近的卡都滑完了'"
       :description="
-        store.filtersActive ? '把年龄、城市或标签放宽一点' : '过一会儿再来看看,或者去广场逛逛'
+        store.filtersActive ? '把年龄、城市或标签放宽一点' : '过一会儿再来看看,或者去回声逛逛'
       "
     >
       <EmberButton
