@@ -37,15 +37,16 @@ test('冒烟：注册登录 → 完善资料 → 发现页与消息页能拉到'
   await expect(page).toHaveURL(/\/home\/discovery/)
 
   // 3) 发现页：真后端拉候选。CI 空库里没有别人 → 空态；本地有数据 → 有卡。两者都算通过。
-  // 发现页的空态自 W-5.2a 起由 EmberEmpty 渲染(`.ember-empty`);广场页仍走 `.app-empty`。
+  // 发现页的空态自 W-5.2a 起由 EmberEmpty 渲染(`.ember-empty`);回声页(原广场)自 W-5.3 起同样。
   await expect(page.locator('.candidate-card, .ember-empty, .app-empty').first()).toBeVisible({
     timeout: 15_000,
   })
   await expectNoCriticalA11y(page, '发现页')
 
-  // 4) 广场页：拉 /posts 列表（这一步验证 Django 列表接口）。
+  // 4) 回声页（原「广场」）：拉 /posts 列表（这一步验证 Django 列表接口）。
   //    不用消息页 —— 会话列表走 imserver 的 /im/api/conversations，冒烟轨不起 imserver。
   await page.goto('/home/square')
-  await expect(page.locator('.post-card, .app-empty').first()).toBeVisible({ timeout: 15_000 })
-  await expectNoCriticalA11y(page, '广场页')
+  // 有数据 = `.post-card`；空库 = `EmberEmpty`(`.ember-empty`,标题「回声还很安静」)
+  await expect(page.locator('.post-card, .ember-empty').first()).toBeVisible({ timeout: 15_000 })
+  await expectNoCriticalA11y(page, '回声页')
 })

@@ -1,10 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import CommentList from '@/features/square/CommentList.vue'
 import { useSessionStore } from '@/stores/session'
 import type { Comment } from '@/api/types'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 const replyTo = { user_id: 9, nickname: '阿哲' }
@@ -37,7 +38,7 @@ function mountList(comments: Comment[], count = comments.length) {
   return mount(CommentList, {
     props: { postId: 5, comments, count },
     global: {
-      plugins: [createPinia()],
+      plugins: [createPinia(), primevuePlugin],
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
     },
   })
@@ -95,7 +96,6 @@ describe('CommentList 楼中楼', () => {
   })
 
   it('自己的评论显示删除,确认后回调', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     server.use(
       mswHttp.delete('/api/v1/posts/5/comments/1', () => new HttpResponse(null, { status: 204 })),
     )
@@ -105,12 +105,58 @@ describe('CommentList 楼中楼', () => {
     const mine = comment({ author: { user_id: 7, nickname: '我', avatar_url: null } })
     const w = mount(CommentList, {
       props: { postId: 5, comments: [mine], count: 1 },
-      global: { plugins: [pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+      global: {
+        plugins: [pinia, primevuePlugin],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
     })
 
     await w.find('.comment-list__delete').trigger('click')
     await flushPromises()
+    await w.find('.comment-list__dialog-confirm').trigger('click')
+    await flushPromises()
 
     expect(w.emitted('deleted')?.[0]).toEqual([mine])
+  })
+
+  it('删除确认:取消则不发请求、不回调', async () => {
+    const deletes: string[] = []
+    server.use(
+      mswHttp.delete('/api/v1/posts/5/comments/1', () => {
+        deletes.push('called')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSessionStore().userId = 7
+    const mine = comment({ author: { user_id: 7, nickname: '我', avatar_url: null } })
+    const w = mount(CommentList, {
+      props: { postId: 5, comments: [mine], count: 1 },
+      global: {
+        plugins: [pinia, primevuePlugin],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+
+    await w.find('.comment-list__delete').trigger('click')
+    await flushPromises()
+    expect(w.find('.comment-list__dialog').exists()).toBe(true)
+
+    await w.find('.comment-list__dialog-cancel').trigger('click')
+    await flushPromises()
+
+    expect(w.find('.comment-list__dialog').exists()).toBe(false)
+    expect(deletes).toEqual([])
+    expect(w.emitted('deleted')).toBeUndefined()
+  })
+
+  it('头像走规范六档:主评论 32、楼中楼 28', () => {
+    const w = mountList([comment({ reply_count: 1, replies: [reply(2, '回复一')] })])
+
+    expect(w.find('.comment-list__item > .ember-avatar').classes()).toContain('ember-avatar--32')
+    expect(w.find('.comment-list__reply-item .ember-avatar').classes()).toContain(
+      'ember-avatar--28',
+    )
   })
 })

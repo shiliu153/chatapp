@@ -4,6 +4,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import PostComposePage from '@/features/square/PostComposePage.vue'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 async function mountPage() {
@@ -16,7 +17,9 @@ async function mountPage() {
   })
   await router.push('/')
   await router.isReady()
-  const w = mount(PostComposePage, { global: { plugins: [createPinia(), router] } })
+  const w = mount(PostComposePage, {
+    global: { plugins: [createPinia(), router, primevuePlugin] },
+  })
   await flushPromises()
   return { w, router }
 }
@@ -29,7 +32,16 @@ describe('PostComposePage', () => {
     await w.find('.post-compose__submit').trigger('click')
     await flushPromises()
 
-    expect(w.text()).toContain('写点文字或选张图片吧')
+    // 校验失败落字段级 error(spec §5),不弹全局 Toast
+    expect(w.find('.ember-field__error').text()).toContain('写点文字或选张图片吧')
+  })
+
+  it('正文走 EmberTextarea(maxlength=500)', async () => {
+    const { w } = await mountPage()
+    const textarea = w.find('textarea')
+
+    expect(textarea.attributes('maxlength')).toBe('500')
+    expect(textarea.classes()).toContain('ember-textarea__input')
   })
 
   it('提交成功跳回广场', async () => {

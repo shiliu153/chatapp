@@ -296,6 +296,21 @@
 }
 
 /* ============================================================
+   EmberTextarea(W-5.3;spec §8.3「输入框」的四态 + 多行高度自适应)
+   ------------------------------------------------------------
+   复用 `.ember-field` / `.ember-field__input` 的四态取值(底色、描边、focus 双层环、
+   error 红框 + 13 红字、disabled 置灰),这里只把**固定 52 高**换成「按行数长、可纵向拉伸」。
+   为什么能复用:两种输入框的差别只有几何,状态取值必须只有一处,否则改一处忘另一处。
+   ============================================================ */
+.ember-textarea__input {
+  height: auto;
+  min-height: var(--size-control-height);
+  padding-block: var(--space-12);
+  line-height: var(--font-line-height-body);
+  /* 高度自适应由 primevue/textarea 的 autoResize 负责;这里只允许用户再手拉高,不许压到一行的矮条 */
+  resize: vertical;
+}
+/* ============================================================
    EmberCheckbox(primevue/checkbox + 原生 label)
    ============================================================ */
 .ember-checkbox {
@@ -494,6 +509,23 @@
   line-height: var(--font-line-height-caption);
 }
 
+/* ============================================================
+   `.ember-card`(W-5.3 page spec §3.2):**通用卡容器类,不是组件**
+   ------------------------------------------------------------
+   `surface.card` + `radius.lg` + `elev.1` + 内边距 20;深色改 1px `border.divider`、无阴影
+   (靠 `--ember-card-border` / `--ember-card-shadow` 两条变量,与表单卡同一组口径)。
+   为什么只给类:它就是 `EmberFormCard` 去掉标题区,建第二个卡组件会让两边取值漂移;
+   卡片内部的排布(间距、行高)由使用方自己的类决定,这里只负责「一张卡长什么样」。
+   可点卡片的按压(scale .98)由使用方在自己的可点区域上写,不在这里统一加 ——
+   卡片本身不一定是可点元素。
+   ============================================================ */
+.ember-card {
+  padding: var(--space-20);
+  border: 1px solid var(--ember-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
+  box-shadow: var(--ember-card-shadow);
+}
 /* ============================================================
    EmberNavItem(侧栏导航行,W-5.0 page spec §3.2 / §3.3 / §4)
    ------------------------------------------------------------
@@ -836,6 +868,46 @@ button.ember-chip:not(:disabled):active {
 }
 
 /* ============================================================
+   EmberSegmented(W-5.3 page spec §3.2):两段式视图切换 tabs
+   未选 surface.sunken + text.secondary / 选中 brand 12% 底 + brand 字 w600
+   ------------------------------------------------------------
+   与 Chip 的差别:chip 选中是**实底 + brand.on 字**(筛选「已生效」),分段控件选中是
+   **12% 淡底 + brand 字** —— 它是导航(在哪一屏),不是开关(开没开),实底会让整行抢视线。
+   每段 44 高 = Web 触控下限(§8.4),分段本身不可再缩。
+   ============================================================ */
+.ember-segmented {
+  display: inline-flex;
+  gap: var(--space-8);
+}
+.ember-segmented__tab {
+  height: var(--size-touch-web); /* 44 */
+  padding-inline: var(--space-16);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  cursor: pointer;
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-segmented__tab:not(.ember-segmented__tab--active):hover {
+  color: var(--color-text-primary);
+}
+.ember-segmented__tab--active {
+  background-color: color-mix(in srgb, var(--color-brand-default) 12%, transparent);
+  color: var(--color-brand-default);
+  /* 颜色之外再给一条线索(§8.4「颜色不是唯一线索」) */
+  font-weight: var(--font-weight-semibold);
+}
+.ember-segmented__tab:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* ============================================================
    EmberAvatar(spec §8.2 / §8.3「头像」):圆形 + 首字兜底 + 在线点 + 新配对环
    ------------------------------------------------------------
    容器**不加** `overflow: hidden`(会把右下角的在线点裁掉);图片自己 `border-radius: inherit`
@@ -1019,6 +1091,7 @@ button.ember-chip:not(:disabled):active {
   .legal-gate,
   .ember-action-button,
   .ember-chip,
+  .ember-segmented__tab,
   .ember-dialog-panel,
   .ember-avatar__online,
   .p-dialog-enter-active,

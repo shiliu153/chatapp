@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import PostDetailPage from '@/features/square/PostDetailPage.vue'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 const post = {
@@ -35,7 +36,10 @@ const paged = (results: unknown[]) => ({
 function mountPage(id = '5') {
   return mount(PostDetailPage, {
     props: { id },
-    global: { plugins: [createPinia()], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: {
+      plugins: [createPinia(), primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
 }
 
@@ -52,6 +56,8 @@ describe('PostDetailPage', () => {
 
     expect(w.text()).toContain('正文')
     expect(w.text()).toContain('不错')
+    // 卡片容器是 .ember-card(AppCard 已随 Ember 迁移下线)
+    expect(w.findAll('.ember-card').length).toBe(2)
   })
 
   it('没有评论时展示空态', async () => {

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import PostCard from '@/features/square/PostCard.vue'
 import type { Post } from '@/api/types'
+import { primevuePlugin } from '../support/ember'
 
 const base: Post = {
   id: 1,
@@ -24,7 +25,7 @@ const RouterLinkStub = {
 function mountCard(overrides: Partial<Post> = {}, mine = false) {
   return mount(PostCard, {
     props: { post: { ...base, ...overrides }, mine },
-    global: { stubs: { RouterLink: RouterLinkStub } },
+    global: { plugins: [primevuePlugin], stubs: { RouterLink: RouterLinkStub } },
   })
 }
 
@@ -33,15 +34,24 @@ describe('PostCard', () => {
     const w = mountCard()
     expect(w.text()).toContain('小雨')
     expect(w.text()).toContain('今天天气不错')
-    expect(w.find('.post-card__like').text()).toBe('♥')
+    // 点赞 / 评论 / 收藏是 Phosphor 图标 + 数字(emoji 已随 Ember 迁移下线)
+    expect(w.find('.post-card__like svg').exists()).toBe(true)
     expect(w.find('.post-card__like-count').text()).toBe('2')
     expect(w.find('.post-card__comment').text()).toContain('1')
+    expect(w.find('.post-card__comment svg').exists()).toBe(true)
+    expect(w.find('.post-card__favorite svg').exists()).toBe(true)
+  })
+
+  it('卡容器走 .ember-card,作者头像取 40 档(spec §8.2 的六档之内)', () => {
+    const w = mountCard()
+    expect(w.classes()).toContain('ember-card')
+    expect(w.find('.ember-avatar').classes()).toContain('ember-avatar--40')
   })
 
   it('已点赞时按钮为选中态', () => {
-    expect(mountCard({ liked_by_me: true }).find('.post-card__like').classes()).toContain(
-      'post-card__like--active',
-    )
+    const w = mountCard({ liked_by_me: true })
+    expect(w.find('.post-card__like').classes()).toContain('post-card__like--active')
+    expect(w.find('.post-card__like').attributes('aria-pressed')).toBe('true')
   })
 
   it('点击点赞按钮派发 like 事件', async () => {
@@ -95,11 +105,35 @@ describe('PostCard', () => {
     expect(mountCard({ images: ['a', 'b', 'c'] }).find('.post-card__images--many').exists()).toBe(true)
   })
 
-  it('是自己的动态才显示删除', async () => {
+  it('是自己的动态才显示删除', () => {
     expect(mountCard({}, true).find('.post-card__delete').exists()).toBe(true)
     expect(mountCard({}, false).find('.post-card__delete').exists()).toBe(false)
+  })
+
+  it('删除要过确认:取消则不删除', async () => {
     const w = mountCard({}, true)
     await w.find('.post-card__delete').trigger('click')
+
+    expect(w.find('.post-card__dialog').exists()).toBe(true)
+    await w.find('.post-card__dialog-cancel').trigger('click')
+
+    expect(w.emitted('delete')).toBeUndefined()
+    expect(w.find('.post-card__dialog').exists()).toBe(false)
+  })
+
+  it('删除要过确认:确认才删除', async () => {
+    const w = mountCard({}, true)
+    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__dialog-confirm').trigger('click')
+
     expect(w.emitted('delete')).toHaveLength(1)
+  })
+
+  it('图片加载失败时退成占位,不显示破图', async () => {
+    const w = mountCard({ images: ['/broken.png'] })
+    await w.find('.post-card__image').trigger('error')
+
+    expect(w.find('.post-card__image').exists()).toBe(false)
+    expect(w.find('.post-card__image-fallback').exists()).toBe(true)
   })
 })

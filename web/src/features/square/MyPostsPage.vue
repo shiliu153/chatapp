@@ -62,6 +62,7 @@ async function onReport(type: ReportType, detail: string) {
         :key="item.id"
         :post="item"
         mine
+        :confirm-delete="false"
         @like="store.toggleLike(item)"
         @favorite="store.toggleFavorite(item)"
         @delete="onDelete(item)"

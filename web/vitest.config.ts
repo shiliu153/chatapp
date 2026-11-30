@@ -14,6 +14,8 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    // jsdom 没有 ResizeObserver(primevue/textarea 的 autoResize 要用),桩见该文件
+    setupFiles: ['tests/support/jsdom-setup.ts'],
     include: ['tests/**/*.spec.ts'],
     exclude: ['tests/e2e/**'],
     coverage: {
