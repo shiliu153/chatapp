@@ -128,21 +128,27 @@
 ### Web 线（`web` 栈）
 
 **现状**：E-3 只接底座 —— `tokens.generated.css` 已进样式入口、PrimeVue 走 unstyled + passThrough、
-`ember-compat.css` 承接旧变量名；**页面视觉仍是「旧布局 + 新色值」**。裸 hex 只剩
-`features/discovery/CandidateCard.vue` 与 `DailyStrip.vue` 各一处；axe 门禁已随 E-3.3 落地。
+`ember-compat.css` 承接旧变量名；**页面视觉仍是「旧布局 + 新色值」**。裸 hex 已于 2026-11-28 的
+Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清零（`stylelint` 的
+`color-no-hex` + 单位规则常驻 `web` 轨）；axe 门禁已随 E-3.3 落地。
 
 顺序同样按「停留时长 × 改动面」，每单一页 spec 一单工单：
 
-1. **W-5.1 登录 + 引导**：`auth/LoginPage`、`onboarding/OnboardingPage`、`legal/LegalGate`、`app/ForceUpdate`
+1. **W-5.1 登录 + 引导**：`auth/LoginPage`、`auth/FormCard`、`onboarding/OnboardingPage`、
+   `legal/LegalGate`、`legal/LegalPage`、`app/ForceUpdate` —— **page spec 已定稿**（2026-11-30，
+   [W-5.1 准入页规格](../specs/2026-11-30-w5-1-auth-page-spec.md)），同单先落地 Web 组件层
+   `web/src/components/ember/`（五个组件）+ `ember-components.css`，W-5.2–5.6 只消费
 2. **W-5.2 发现**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
    `LikesPage`、`VisitsPage`
 3. **W-5.3 回声（广场）**：`square/` 的列表、详情、评论
 4. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
-5. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料
-6. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、举报弹窗、`dev/ComponentsPage` 对齐新组件
+5. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）
+6. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、举报弹窗、`dev/ComponentsPage` 对齐新组件；
+   收尾时删除 `ember-compat.css` 与退役的 `components/AppXxx`
 
-每单固定验收：`scripts/verify.sh app`（或 `web`）绿 + 该页 golden + 模拟器手测截图
-（App）/ 真浏览器截图（Web）。**不得声称 ready**：App UI 可见改动的 PR 一律 draft，等主人验收。
+每单固定验收：`scripts/verify.sh web` 绿（含 `stylelint` 裸值门禁）+ axe 零 critical（`Web E2E` 轨）+
+真浏览器明暗截图。**2026-11-30 起 Web 线的审核与合并由 root 会话做**（主人授权「无需经手」）：
+worker 只交付待审 PR，不声称 ready。App 侧口径不变（UI 可见改动的 PR 一律 draft，等模拟器验收）。
 
 开工前先按 spec §11.3 写一页纸 page spec（目标 / 层级形态 / 用的组件 / 状态清单 / 空态与错误态），
 评审通过再开工单 —— 否则第一单就没有「新规范下的验收基线」。
@@ -193,3 +199,11 @@
   结论:三单视觉与交互符合 Ember;**未验**的是发帖页与照片格的滚动区（golden 与用例已覆盖取值）。
   同轮还确认了 [#513](https://github.com/shiliu153/chatapp/issues/513) 那条读屏缺陷的真实表现:
   真机上 `全部已读` / `退出登录` 这类 Ember 按钮的标签确实是「动词 + 换行 + 动词」。
+- 2026-11-30：**Web 线开工** —— W-5.1 准入页 page spec 定稿（
+  [W-5.1 准入页规格](../specs/2026-11-30-w5-1-auth-page-spec.md)），同批把 Ember 规范升到 **v1.1**
+  （新增 §7.4「Web 实现映射」：CSS 没有弹簧，spring 三档 → 时长 + 缓动四档，取值收敛到
+  `web/src/styles/ember-components.css` 一处，并保留 `prefers-reduced-motion` 降级）。
+  口径变更一处：**Web 线的审核与合并改由 root 会话做**（主人当轮授权「修改由你审核后合并、无需经手」），
+  worker 仍只交付待审 PR；App 侧「draft + 等模拟器验收」不变。
+  同时订正本节 Web 线的过期描述：裸 hex 早在 2026-11-28 的 Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）
+  就清零了，不是「还剩 CandidateCard / DailyStrip 各一处」。

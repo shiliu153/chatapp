@@ -1,6 +1,6 @@
 # UI 设计语言「余烬 Ember」— 从零重建的设计规范
 
-> **立项**：2026-11-23 · **状态**：**v1.0 生效**（2026-11-23 评审通过，同日转正）· 唯一在用的 UI 规范
+> **立项**：2026-11-23 · **状态**：**v1.1 生效**（v1.0 于 2026-11-23 评审通过并转正；v1.1 于 2026-11-30 增补 §7.4）· 唯一在用的 UI 规范
 > **实施计划**：[../plans/2026-11-23-ui-redesign-ember.md](../plans/2026-11-23-ui-redesign-ember.md)
 > **取代**：[2026-09-15-ui-design-language-design.md](../archive/specs/2026-09-15-ui-design-language-design.md)（「心跳」，v1.5，**已归档**）。
 > 那份文档的全部视觉口径（品牌色、渐变、字阶、圆角、动效、组件皮肤）自本文 **v1.0 生效起作废**，只作历史证据保留。
@@ -11,6 +11,7 @@
 > |---|---|---|
 > | v0.1 | 2026-11-23 | 首版草案 → 同日评审通过（主人审批），进入实施期（双轨：新页按本文、存量页仍按「心跳」） |
 > | **v1.0** | 2026-11-23 | **转正生效**：token 链路（E-1）与两端接线（E-2 [#470](https://github.com/shiliu153/chatapp/pull/470) / E-3 [#468](https://github.com/shiliu153/chatapp/pull/468)）已合并、六道设计门禁在 `contract` 轨常驻；首个页面（E-5.1 底栏 shell，[#476](https://github.com/shiliu153/chatapp/pull/476)）按本规范交付并通过模拟器验收 —— §12 的三项齐备。同日旧「心跳」规范归档，**双轨结束、单轨生效** |
+> | **v1.1** | 2026-11-30 | 新增 **§7.4「Web 实现映射」**：纯 CSS 无法表达 spring，Web 侧按「时长 + 缓动」四档等价替身落地，取值收敛到 `web/src/styles/ember-components.css` 一处，并保留 `prefers-reduced-motion` 降级。触发源是 Web 线首单（W-5.1 准入页）—— 规范原先只覆盖 Dart 侧，Web 页面会各自发明曲线 |
 >
 > 「余烬（Ember）」是**设计语言代号**，不是产品名。
 
@@ -290,6 +291,26 @@
 - 尊重系统减弱动态效果：`MediaQuery.disableAnimations` / `prefers-reduced-motion` 为真时，所有 spring 替换为 120ms linear 淡入，取消位移与缩放。
 - 动效不阻塞交互；超过 400ms 的动画必须可跳过。
 - **禁止纯装饰的循环动画**，例外只有两处：在线点呼吸、骨架屏。
+
+### 7.4 Web 实现映射（v1.1 新增，2026-11-30）
+
+CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。Web 侧把三档 spring 映射成「时长 + 缓动」，
+取值只在 `web/src/styles/ember-components.css` 定义**一处**，页面与组件只引用变量：
+
+| spring | 时长 | 缓动 | 用途 |
+|---|---|---|---|
+| `spring.fast` | 150ms | `cubic-bezier(0.2, 0.9, 0.2, 1)` | 按压、开关、chip 选中 |
+| `spring.standard` | 220ms | `cubic-bezier(0.2, 0.8, 0.2, 1)` | 展开收起、列表入场 |
+| `spring.gentle` | 320ms | `cubic-bezier(0.25, 1, 0.3, 1)` | 大卡片、sheet 上浮 |
+| `spring.effects` | 120ms | `linear` | 纯透明度 / 颜色过渡（无位移） |
+
+规则：
+
+- 这四组是 spring 的**等价替身**，不是新的设计档位：Dart 侧照旧走 `spring.*`，不得据此改 App。
+- 位移类动画必须同时给出 `prefers-reduced-motion: reduce` 分支：120ms、linear、取消位移与缩放（§7.3）。
+- **CSS 里只有这一处 curve 常量**：页面与组件里出现 `cubic-bezier(` / `ease-in-out` / 写死时长属违规，
+  与「裸 hex / 裸字号」同性质。
+- 选档规则不变：有位移用 spatial 三档，只有透明度/颜色用 `effects`。
 
 ---
 
@@ -598,6 +619,7 @@ scripts/design_tokens.py  （DTCG 解析 + 代码生成，纯标准库）
 | 对比度阈值归属 | 阈值只在规范 §3.4，脚本解析这张表 | 代码里再写一份阈值必然分叉；解析不出来时 fail-closed 判红 |
 | 规范评审 | **通过**（2026-11-23 主人审批 v0.1），实施解封：E-5 逐页迁移可开工 | 视觉口径必须先定稿才能派单，否则 worker 按未定稿施工 |
 | CSS 产物命名 | `tokens.generated.css`（过渡期与旧 `tokens.css` 并存） | 避免同一次改动同时动规则与被旧测试锁定的实现 |
+| Web 动效 | spring 三档 → 「时长 + 缓动」四档等价替身（§7.4） | 纯 CSS 无弹簧；不给映射，曲线会散落在每个页面里，reduced-motion 也无人统一降级 |
 
 ---
 
