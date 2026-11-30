@@ -7,14 +7,16 @@ import { parseApiError } from '@/api/error'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
+import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
 import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
-import PhotoGrid from '@/features/profile/PhotoGrid.vue'
-import TagPicker from '@/features/profile/TagPicker.vue'
+import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import { useProfileStore } from '@/stores/profile'
 
 /**
  * 完善资料页(W-5.1):业务逻辑与提交字段**一行没改**,只换外壳。
- * `PhotoGrid` / `TagPicker` 按 page spec §8 明确不动(它们随 W-5.5「我」迁)。
+ * 照片格与标签选择在 W-5.5a 换成了 `EmberPhotoGrid` / `EmberTagPicker`(旧组件已删),
+ * 这里只改 import 与标签名 —— props / emits 与旧组件一一对应,行为不变。
+ * **`.photo-grid__input` 这个类名是 e2e 契约**(`ci-smoke` 靠它上传照片并等过审)。
  */
 const router = useRouter()
 const store = useProfileStore()
@@ -108,8 +110,8 @@ async function onSubmit(): Promise<void> {
         autocomplete="address-level2"
       />
       <EmberField v-model="bio" placeholder="一句话介绍自己" :maxlength="200" />
-      <TagPicker v-model="tagIds" />
-      <PhotoGrid />
+      <EmberTagPicker v-model="tagIds" />
+      <EmberPhotoGrid />
       <EmberButton
         class="onboarding__submit"
         variant="primary"

@@ -4,6 +4,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import PreferencePage from '@/features/profile/PreferencePage.vue'
 import { useProfileStore } from '@/stores/profile'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -40,7 +41,7 @@ describe('PreferencePage', () => {
     const pinia = freshPinia()
     const store = useProfileStore()
     await store.load()
-    const w = mount(PreferencePage, { global: { plugins: [pinia], stubs: { RouterLink: true } } })
+    const w = mount(PreferencePage, { global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } } })
     await flushPromises()
 
     await w.find('.preference__gender button').trigger('click') // 第一个是「不限」
@@ -63,7 +64,7 @@ describe('PreferencePage', () => {
     const pinia = freshPinia()
     const store = useProfileStore()
     await store.load()
-    const w = mount(PreferencePage, { global: { plugins: [pinia], stubs: { RouterLink: true } } })
+    const w = mount(PreferencePage, { global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } } })
     await flushPromises()
 
     await w.find('.preference__submit').trigger('click')

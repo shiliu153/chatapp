@@ -63,10 +63,10 @@ async function mountCard(payload: Record<string, unknown> = me) {
 
 /** 录一段(2.5 秒)并点「保存语音」,用于断言各种上传失败提示。 */
 async function recordAndSave(w: ReturnType<typeof mount>) {
-  await w.find('.voice-card__mic').trigger('click')
+  await w.find('.voice-card__record').trigger('click')
   await flushPromises()
   vi.advanceTimersByTime(2500)
-  await w.find('.voice-bar__send').trigger('click')
+  await w.find('.voice-card__record--recording').trigger('click')
   await flushPromises()
   await w.find('.voice-card__save').trigger('click')
   await flushPromises()
@@ -117,9 +117,9 @@ describe('ProfileVoiceCard', () => {
 
   it('没录过语音时露出麦克风入口与 30 秒说明', async () => {
     const { w } = await mountCard()
-    expect(w.find('.voice-card__mic').exists()).toBe(true)
+    expect(w.find('.voice-card__record').exists()).toBe(true)
     expect(w.text()).toContain('最长 30 秒')
-    expect(w.find('.voice-bar').exists()).toBe(false)
+    expect(w.find('.voice-card__recording').exists()).toBe(false)
   })
 
   it('点麦克风进入录音条,停止后可试听并保存(part MIME 必为白名单值)', async () => {
@@ -136,17 +136,19 @@ describe('ProfileVoiceCard', () => {
     )
     const { w, store } = await mountCard()
 
-    await w.find('.voice-card__mic').trigger('click')
+    await w.find('.voice-card__record').trigger('click')
     await flushPromises()
-    expect(w.find('.voice-bar').exists()).toBe(true)
-    expect(w.text()).toContain('停止')
+    expect(w.find('.voice-card__recording').exists()).toBe(true)
+    // 录制中:圆钮切 status.danger 且可读名变成「停止录音」(颜色之外还有文案,§8.4)
+    expect(w.find('.voice-card__record--recording').attributes('aria-label')).toBe('停止录音')
+    expect(w.find('.voice-card__countdown').text()).toContain('还剩')
 
     vi.advanceTimersByTime(2500)
-    await w.find('.voice-bar__send').trigger('click')
+    await w.find('.voice-card__record--recording').trigger('click')
     await flushPromises()
 
     // 已录好:本地播放条 + 重录 / 保存
-    expect(w.find('.voice-bar').exists()).toBe(false)
+    expect(w.find('.voice-card__recording').exists()).toBe(false)
     expect(w.text()).toContain('3″')
     expect(w.find('.voice-card__save').exists()).toBe(true)
 
@@ -213,14 +215,14 @@ describe('ProfileVoiceCard', () => {
     )
     const { w } = await mountCard()
 
-    await w.find('.voice-card__mic').trigger('click')
+    await w.find('.voice-card__record').trigger('click')
     await flushPromises()
     vi.advanceTimersByTime(2000)
-    await w.find('.voice-bar__cancel').trigger('click')
+    await w.find('.voice-card__cancel').trigger('click')
     await flushPromises()
 
-    expect(w.find('.voice-bar').exists()).toBe(false)
-    expect(w.find('.voice-card__mic').exists()).toBe(true)
+    expect(w.find('.voice-card__recording').exists()).toBe(false)
+    expect(w.find('.voice-card__record').exists()).toBe(true)
     expect(uploaded).toBe(false)
   })
 
@@ -235,7 +237,7 @@ describe('ProfileVoiceCard', () => {
     )
     const { w } = await mountCard()
 
-    await w.find('.voice-card__mic').trigger('click')
+    await w.find('.voice-card__record').trigger('click')
     await flushPromises()
     vi.advanceTimersByTime(5000)
     w.unmount()
@@ -267,18 +269,18 @@ describe('ProfileVoiceCard', () => {
     expect(deleted).toBe(true)
     expect(store.profile?.voice).toBeNull()
     expect(w.text()).toContain('已删除')
-    expect(w.find('.voice-card__mic').exists()).toBe(true)
+    expect(w.find('.voice-card__record').exists()).toBe(true)
   })
 
   it('浏览器不支持录音时点击麦克风说明原因,而不是静默', async () => {
     vi.unstubAllGlobals() // 回到 jsdom:没有 MediaRecorder
     const { w } = await mountCard()
 
-    expect(w.find('.voice-card__mic').attributes('aria-disabled')).toBe('true')
-    await w.find('.voice-card__mic').trigger('click')
+    expect(w.find('.voice-card__record').attributes('aria-disabled')).toBe('true')
+    await w.find('.voice-card__record').trigger('click')
     await flushPromises()
 
-    expect(w.find('.voice-bar').exists()).toBe(false)
+    expect(w.find('.voice-card__recording').exists()).toBe(false)
     expect(w.text()).toContain('当前浏览器不支持录音')
   })
 })

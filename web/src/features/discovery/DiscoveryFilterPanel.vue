@@ -5,7 +5,7 @@ import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
 import IconX from '@/components/icons/IconX.vue'
-import TagPicker from '@/features/profile/TagPicker.vue'
+import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import type { DiscoveryFilters, Preference } from '@/api/types'
 
 /**
@@ -162,7 +162,7 @@ function onApply() {
       />
 
       <p class="filter-panel__label">兴趣标签(可多选,命中其一即可)</p>
-      <TagPicker v-model="tagIds" />
+      <EmberTagPicker v-model="tagIds" />
 
       <p v-if="error" class="filter-panel__error">{{ error }}</p>
     </div>

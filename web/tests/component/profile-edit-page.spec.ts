@@ -4,6 +4,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import ProfileEditPage from '@/features/profile/ProfileEditPage.vue'
 import { useProfileStore } from '@/stores/profile'
+import { primevuePlugin } from '../support/ember'
 import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 
@@ -25,13 +26,22 @@ const me = {
   preference: { target_gender: null, age_min: 18, age_max: 99, city: '' },
 }
 
+const tags = [
+  { id: 1, name: '旅行', icon: 'plane' },
+  { id: 2, name: '电影', icon: 'film' },
+]
+
 async function mountPage() {
-  server.use(mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)))
+  server.use(
+    mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
+    // 表单里嵌了 EmberTagPicker,它挂载时自己拉标签池(users.md §2.3)
+    mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+  )
   const pinia = freshPinia() // 预置状态的 pinia 必须与挂载时用的是同一个
   const store = useProfileStore()
   await store.load()
   const w = mount(ProfileEditPage, {
-    global: { plugins: [pinia], stubs: { RouterLink: true } },
+    global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } },
   })
   await flushPromises()
   return w
@@ -49,6 +59,7 @@ describe('ProfileEditPage', () => {
     let body: Record<string, unknown> | null = null
     server.use(
       mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
+      mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
       mswHttp.patch('/api/v1/users/me', async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>
         return HttpResponse.json({ ...me, nickname: '阿泽' })
@@ -57,7 +68,7 @@ describe('ProfileEditPage', () => {
     const pinia = freshPinia()
     const store = useProfileStore()
     await store.load()
-    const w = mount(ProfileEditPage, { global: { plugins: [pinia], stubs: { RouterLink: true } } })
+    const w = mount(ProfileEditPage, { global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } } })
     await flushPromises()
 
     await w.find('input[type="text"]').setValue('阿泽')
@@ -71,6 +82,7 @@ describe('ProfileEditPage', () => {
   it('未满 18 岁时展示后端文案', async () => {
     server.use(
       mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
+      mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
       mswHttp.patch('/api/v1/users/me', () =>
         HttpResponse.json(
           { code: 40001, message: '未满 18 周岁不能使用本服务', request_id: 'r' },
@@ -81,7 +93,7 @@ describe('ProfileEditPage', () => {
     const pinia = freshPinia()
     const store = useProfileStore()
     await store.load()
-    const w = mount(ProfileEditPage, { global: { plugins: [pinia], stubs: { RouterLink: true } } })
+    const w = mount(ProfileEditPage, { global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } } })
     await flushPromises()
 
     await w.find('.profile-edit__submit').trigger('click')
