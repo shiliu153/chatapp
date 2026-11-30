@@ -11,6 +11,7 @@ import IconBookmark from '@/components/icons/IconBookmark.vue'
 import IconBookmarkFill from '@/components/icons/IconBookmarkFill.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconCaretLeftFill from '@/components/icons/IconCaretLeftFill.vue'
+import IconCaretRight from '@/components/icons/IconCaretRight.vue'
 import IconChatCircle from '@/components/icons/IconChatCircle.vue'
 import IconChatCircleFill from '@/components/icons/IconChatCircleFill.vue'
 import IconDotsThree from '@/components/icons/IconDotsThree.vue'
@@ -24,10 +25,14 @@ import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
 import IconMagnifyingGlassFill from '@/components/icons/IconMagnifyingGlassFill.vue'
+import IconMicrophone from '@/components/icons/IconMicrophone.vue'
+import IconPencilSimple from '@/components/icons/IconPencilSimple.vue'
+import IconSignOut from '@/components/icons/IconSignOut.vue'
 import IconSparkle from '@/components/icons/IconSparkle.vue'
 import IconUser from '@/components/icons/IconUser.vue'
 import IconUserFill from '@/components/icons/IconUserFill.vue'
 import IconWaves from '@/components/icons/IconWaves.vue'
+import IconWarning from '@/components/icons/IconWarning.vue'
 import IconWavesFill from '@/components/icons/IconWavesFill.vue'
 import IconX from '@/components/icons/IconX.vue'
 
@@ -48,6 +53,7 @@ const ICONS: { file: string; component: Component }[] = [
   { file: 'IconBookmarkFill', component: IconBookmarkFill },
   { file: 'IconCaretLeft', component: IconCaretLeft },
   { file: 'IconCaretLeftFill', component: IconCaretLeftFill },
+  { file: 'IconCaretRight', component: IconCaretRight },
   { file: 'IconChatCircle', component: IconChatCircle },
   { file: 'IconChatCircleFill', component: IconChatCircleFill },
   { file: 'IconDotsThree', component: IconDotsThree },
@@ -61,9 +67,13 @@ const ICONS: { file: string; component: Component }[] = [
   { file: 'IconHeartFill', component: IconHeartFill },
   { file: 'IconMagnifyingGlass', component: IconMagnifyingGlass },
   { file: 'IconMagnifyingGlassFill', component: IconMagnifyingGlassFill },
+  { file: 'IconMicrophone', component: IconMicrophone },
+  { file: 'IconPencilSimple', component: IconPencilSimple },
+  { file: 'IconSignOut', component: IconSignOut },
   { file: 'IconSparkle', component: IconSparkle },
   { file: 'IconUser', component: IconUser },
   { file: 'IconUserFill', component: IconUserFill },
+  { file: 'IconWarning', component: IconWarning },
   { file: 'IconWaves', component: IconWaves },
   { file: 'IconWavesFill', component: IconWavesFill },
   { file: 'IconX', component: IconX },

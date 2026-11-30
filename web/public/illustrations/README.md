@@ -1,7 +1,7 @@
 # 空态插画(Web,W-5.2 起用)
 
 [unDraw](https://undraw.co) 插画,服务发现页(W-5.2 page spec §3.3 / §5)、回声页(W-5.3 page spec §3.4 / §5)
-与对话页(W-5.4 page spec §3.3 / §5)的空 / 错误态。
+与对话页(W-5.4 page spec §3.3 / §5)、「我」/ 资料页(W-5.5a page spec §5)的空 / 错误态。
 
 这批文件是**从 App 侧同一批导出物原样复制的**(字节相同):
 源头在 `app/assets/illustrations/`,配色与导出口径见那里的 `README.md`。
@@ -15,7 +15,7 @@
 | `square_empty_light/dark.png` | [Online posts](https://undraw.co/illustration/online-posts_avfn) | 回声页推荐流 / 关注流为空(W-5.3) |
 | `square_error_light/dark.png` | [Connection lost](https://undraw.co/illustration/connection-lost_am29) | 回声页列表拉取失败(W-5.3) |
 | `chat_empty_light/dark.png` | [Chatting](https://undraw.co/illustration/chatting_29rn) | 会话列表为空(「还没有聊天」,W-5.4a) |
-| `chat_error_light/dark.png` | [Connection lost](https://undraw.co/illustration/connection-lost_am29) | 会话列表拉取失败(W-5.4a) |
+| `chat_error_light/dark.png` | [Connection lost](https://undraw.co/illustration/connection-lost_am29) | 会话列表拉取失败(W-5.4a) / 「我」·资料页加载失败(W-5.5a,同一张图两处复用) |
 
 ## 为什么明暗各一份
 

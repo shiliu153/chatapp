@@ -34,6 +34,11 @@
 | 放大镜 | `IconMagnifyingGlass.vue` / `IconMagnifyingGlassFill.vue` | `magnifying-glass` | 对话页搜索入口与搜索框前缀(W-5.4a) |
 | 铃铛 | `IconBell.vue` / `IconBellFill.vue` | `bell` | 对话页通知入口(W-5.4a) |
 | 铃铛斜杠 | `IconBellSlash.vue` | `bell-slash` | 对话页会话行的「免打扰」标记(W-5.4a;只有 Regular) |
+| 右箭头 | `IconCaretRight.vue` | `caret-right` | 设置行 / 列表行尾部「可以进去」的指示(W-5.5a) |
+| 铅笔 | `IconPencilSimple.vue` | `pencil-simple` | 「我」页「编辑资料」入口(W-5.5a) |
+| 退出 | `IconSignOut.vue` | `sign-out` | 设置页「退出登录」(W-5.5a 搬入、W-5.5b 消费) |
+| 警告三角 | `IconWarning.vue` | `warning` | 「我」页资料不完整提示 `status.warning`(W-5.5a) |
+| 麦克风 | `IconMicrophone.vue` | `microphone` | 资料语音自我介绍「录制」圆钮(W-5.5a;原先这里是 🎙 emoji,按 §6 纪律换掉) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。

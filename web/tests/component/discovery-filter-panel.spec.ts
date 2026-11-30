@@ -17,7 +17,7 @@ const tags = [
 ]
 
 function mountPanel(initial: DiscoveryFilters = {}) {
-  // 标签池由 TagPicker 挂载时自己拉(users.md §2.1)
+  // 标签池由 EmberTagPicker 挂载时自己拉(users.md §2.1)
   server.use(mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)))
   return mount(DiscoveryFilterPanel, {
     props: { preference, initial },
@@ -52,7 +52,7 @@ describe('DiscoveryFilterPanel', () => {
     expect((ageMin.element as HTMLInputElement).value).toBe('30')
     expect((ageMax.element as HTMLInputElement).value).toBe('40')
     expect((city.element as HTMLInputElement).value).toBe('杭州')
-    expect(w.find('.tag-picker__chip--active').text()).toBe('电影')
+    expect(w.find('.ember-chip--selected').text()).toBe('电影')
   })
 
   it('只改城市时只发 city(覆盖语义:不发年龄与标签)', async () => {
@@ -79,7 +79,7 @@ describe('DiscoveryFilterPanel', () => {
   it('多选标签时发升序的 tag_ids', async () => {
     const w = mountPanel()
     await flushPromises()
-    const chips = w.findAll('.tag-picker__chip')
+    const chips = w.findAll('.ember-chip')
 
     await chips[2].trigger('click') // 读书
     await chips[0].trigger('click') // 运动

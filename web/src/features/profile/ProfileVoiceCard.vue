@@ -1,24 +1,32 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { parseApiError } from '@/api/error'
-import AppButton from '@/components/AppButton.vue'
+import EmberActionButton from '@/components/ember/EmberActionButton.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import IconMicrophone from '@/components/icons/IconMicrophone.vue'
 import MessageVoice from '@/features/chat/MessageVoice.vue'
-import VoiceRecordBar from '@/features/chat/VoiceRecordBar.vue'
 import { VOICE_TEXT, useVoiceRecorder } from '@/features/chat/useVoiceRecorder'
 import { canRecordVoice } from '@/im/self/voice'
 import { useProfileStore } from '@/stores/profile'
 import { PROFILE_VOICE_MAX_MS, PROFILE_VOICE_MAX_SECONDS } from './voiceIntro'
 
 /**
- * 编辑资料页的「语音自我介绍」卡(批次 R-3 · Web)。
+ * 编辑资料页的「语音自我介绍」卡(批次 R-3 · Web;W-5.5a 换 Ember 皮肤)。
  *
- * 交互:点麦克风录音(最长 30 秒自动停)→ 本地试听 / 重录 / 保存语音 → 存好后变成
- * 「已保存」(试听 / 重录 / 删除)。录音状态机复用 `useVoiceRecorder`(资料侧只改上限
- * 参数),录音条是 `VoiceRecordBar`,播放条是 `MessageVoice` —— 三件都不复制第二份。
+ * 交互与上传口径**一行未改**:点麦克风录音(最长 30 秒自动停)→ 本地试听 / 重录 /
+ * 保存语音 → 存好后变成「已保存」(试听 / 重录 / 删除)。录音状态机仍复用
+ * `useVoiceRecorder`(资料侧只改上限参数),播放条仍是 `MessageVoice` —— 不复制第二份。
  *
  * 转码(M-3):保存时服务端可能回 202 受理(转码槽被占),这段时间旧语音已经下线,
  * 卡片显示「正在转码」并锁住按钮;`ready` 才变成播放条,`failed` 提示原因并**保留本地
  * 草稿**(再点一次「保存语音」= 重试)。服务端回 404 表示没有语音,按「未录制」渲染。
+ *
+ * W-5.5a 的视觉改动(page spec §3.3「语音自我介绍」那格):
+ * - 卡壳 `.ember-card`;
+ * - 录制入口换 `EmberActionButton`(primary 圆钮 + Phosphor `microphone`;迁移前这里是
+ *   🎙 emoji,§6 不许页面里写 emoji 图标),**录制中切成 `status.danger`**,倒计时写在
+ *   旁边 —— 颜色之外还有「还剩 N 秒」这句文案,不靠颜色单独表达状态(§8.4);
+ * - 试听 / 重录 = 文字按钮,删除 = 危险按钮。
  *
  * 数据只经由 store(`uploadVoice` / `removeVoice`),本组件不直接调 http。
  */
@@ -46,6 +54,15 @@ const recorder = useVoiceRecorder({
     hint.value = text
   },
 })
+
+/** 录制中(含请求权限那一小段):圆钮切 danger、露出倒计时与「取消」 */
+const recording = computed(
+  () => recorder.phase.value === 'recording' || recorder.phase.value === 'requesting',
+)
+/** 还剩几秒(30 - 已录秒数),只在录制中有意义 */
+const remainingSeconds = computed(() =>
+  Math.max(0, PROFILE_VOICE_MAX_SECONDS - recorder.seconds.value),
+)
 
 /** jsdom 里没有 createObjectURL,测试会打桩;拿不到就退回不可播放的占位。 */
 function createPreviewUrl(blob: Blob): string {
@@ -93,7 +110,7 @@ function onCancelRecording(): void {
   void recorder.cancel()
 }
 
-/** 停止录音:录音条上的「停止」;到 30 秒也会自动走到这里 */
+/** 停止录音:圆钮点第二下 / 到 30 秒自动停都会走到这里 */
 function onStopRecording(): void {
   void recorder.stopAndSend()
 }
@@ -150,22 +167,35 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="voice-card">
+  <div class="voice-card ember-card">
     <h2 class="voice-card__title">语音自我介绍</h2>
     <p class="voice-card__desc">
       录一段最长 {{ PROFILE_VOICE_MAX_SECONDS }} 秒的自我介绍,任何能看你资料的人都能听。
     </p>
 
-    <VoiceRecordBar
-      v-if="recorder.phase.value !== 'idle'"
-      :phase="recorder.phase.value"
-      :seconds="recorder.seconds.value"
-      :max-seconds="PROFILE_VOICE_MAX_SECONDS"
-      confirm-label="停止"
-      sending-label="处理中…"
-      @cancel="onCancelRecording"
-      @send="onStopRecording"
-    />
+    <!-- 录制中:圆钮切 danger(第二下=停止),旁边给倒计时与取消 -->
+    <div v-if="recording" class="voice-card__row voice-card__recording">
+      <EmberActionButton
+        class="voice-card__record voice-card__record--recording"
+        variant="primary"
+        :size="56"
+        label="停止录音"
+        @click="onStopRecording"
+      >
+        <IconMicrophone :size="24" />
+      </EmberActionButton>
+      <span class="voice-card__countdown" role="status">
+        还剩 {{ remainingSeconds }} 秒
+      </span>
+      <EmberButton
+        class="voice-card__cancel"
+        variant="text"
+        size="md"
+        @click="onCancelRecording"
+      >
+        取消
+      </EmberButton>
+    </div>
 
     <template v-else>
       <!-- 转码中(202 受理):旧语音已下线、新地址还没出来,这行只表达「在等」 -->
@@ -185,15 +215,24 @@ onBeforeUnmount(() => {
           :duration-ms="localDurationMs"
           :max-seconds="PROFILE_VOICE_MAX_SECONDS"
         />
-        <AppButton
+        <EmberButton
           class="voice-card__rerecord"
-          variant="ghost"
+          variant="text"
+          size="md"
           :disabled="busy"
           @click="onRerecord"
         >
           重录
-        </AppButton>
-        <AppButton class="voice-card__save" :loading="busy" @click="onSave">保存语音</AppButton>
+        </EmberButton>
+        <EmberButton
+          class="voice-card__save"
+          variant="primary"
+          size="md"
+          :loading="busy"
+          @click="onSave"
+        >
+          保存语音
+        </EmberButton>
       </div>
 
       <!-- 已保存:试听 + 重录 / 删除 -->
@@ -203,36 +242,41 @@ onBeforeUnmount(() => {
           :duration-ms="saved.duration_ms"
           :max-seconds="PROFILE_VOICE_MAX_SECONDS"
         />
-        <AppButton
+        <EmberButton
           class="voice-card__rerecord"
-          variant="ghost"
+          variant="text"
+          size="md"
           :disabled="busy"
           @click="onStartRecording"
         >
           重录
-        </AppButton>
-        <AppButton
+        </EmberButton>
+        <EmberButton
           class="voice-card__delete"
           variant="danger"
+          size="md"
           :disabled="busy"
           @click="onDelete"
         >
           删除语音
-        </AppButton>
+        </EmberButton>
       </div>
 
       <!-- 还没录:露出麦克风入口(点一下开录,PC 不是按住) -->
       <div v-else class="voice-card__row">
-        <button
-          type="button"
-          class="voice-card__mic"
+        <EmberActionButton
+          class="voice-card__record"
+          variant="primary"
+          :size="56"
+          label="录制语音自我介绍"
           :aria-disabled="!canRecordVoice() || store.voiceProcessing"
-          aria-label="录制语音自我介绍"
           @click="onStartRecording"
         >
-          🎙
-        </button>
-        <span class="voice-card__status">点麦克风开始录音,最长 {{ PROFILE_VOICE_MAX_SECONDS }} 秒</span>
+          <IconMicrophone :size="24" />
+        </EmberActionButton>
+        <span class="voice-card__status">
+          点麦克风开始录音,最长 {{ PROFILE_VOICE_MAX_SECONDS }} 秒
+        </span>
       </div>
     </template>
 
@@ -244,60 +288,63 @@ onBeforeUnmount(() => {
 .voice-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
-  padding: var(--space-lg);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
+  gap: var(--space-12);
 }
 .voice-card__title {
   margin: 0;
-  font-size: var(--text-subtitle);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text1);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
 }
 .voice-card__desc {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .voice-card__row {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-12);
 }
 .voice-card__row--local,
 .voice-card__row--saved,
 .voice-card__row--pending {
   flex-wrap: wrap;
 }
-.voice-card__mic {
-  flex: none;
-  width: 48px;
-  height: 48px;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-page);
-  color: var(--color-text1);
-  font-size: var(--text-subtitle);
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
+/* 录制中:圆钮切 status.danger(spec §8.3 危险实底),去掉光晕 —— 这一屏的主音是「正在录」 */
+.voice-card__record--recording,
+.voice-card__record--recording:hover,
+.voice-card__record--recording:active {
+  background-color: var(--color-status-danger);
+  color: var(--color-status-on-danger);
+  box-shadow: none;
 }
-.voice-card__mic:hover {
-  background: var(--color-divider);
+.voice-card__countdown {
+  color: var(--color-status-danger);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.voice-card__cancel {
+  margin-left: auto;
 }
 /* 能力不满足时置灰但保留点击(点击会说明原因),所以不用 disabled */
-.voice-card__mic[aria-disabled='true'] {
-  color: var(--color-text3);
-  cursor: default;
+.voice-card__record[aria-disabled='true'] {
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+  box-shadow: none;
 }
 .voice-card__status {
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .voice-card__hint {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 </style>

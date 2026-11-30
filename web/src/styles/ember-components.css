@@ -78,6 +78,20 @@
   --ember-avatar-online-size-sm: 8px;
   --ember-avatar-online-border: 2px;
   --ember-avatar-glow-ring: 2.5px;
+  /* 页头 / 设置行 / 开关 / 照片格(W-5.5a):同样是**组件几何**而非间距档位 ——
+     顶栏 52 复用 `--size-control-height`;设置行取 §5.2「列表行高 68–76」的下沿;
+     开关是 44×24 轨道 + 18 滑块(轨道高 24 不是触控下限,热区由行高与 label 撑到 44); */
+  --ember-page-header-height: var(--size-control-height); /* 52(spec §9.4) */
+  --ember-settings-tile-height: 68px; /* §5.2「列表行高 68–76」下沿 */
+  --ember-switch-width: 44px;
+  --ember-switch-height: 24px;
+  --ember-switch-handle-size: 18px;
+  --ember-switch-handle-inset: 3px; /* (24 - 18) / 2 */
+  --ember-switch-handle-travel: 20px; /* 44 - 18 - 3 × 2 */
+  --ember-avatar-online-size: 11px;
+  --ember-avatar-online-size-sm: 8px;
+  --ember-avatar-online-border: 2px;
+  --ember-avatar-glow-ring: 2.5px;
   --ember-empty-art-min: 72px;
   --ember-empty-art-max: 96px;
   /* 在线点呼吸周期(§7.3 允许的两处循环动画之一;比骨架慢一档,免得读起来像「闪烁=出错」) */
@@ -1137,6 +1151,418 @@ button.ember-chip:not(:disabled):active {
 }
 
 /* ============================================================
+   二级页顶栏 `.ember-page-header`(W-5.5a;page spec §2 / §3.2 + spec §9.4)
+   ------------------------------------------------------------
+   为什么是类而不是组件:它只有「返回 / 标题 / 右侧动作」三个格子,做成组件就要为
+   「右边放不放东西」加一堆 slot(page spec §8 第 3 条的拍板)。右侧槽交给使用方塞
+   (筛选、举报、保存…),标题始终几何居中 —— 两侧列都是 `1fr`,所以右边塞多宽都不推标题。
+   顶栏 `position: sticky`:二级页不在 DesktopShell 里,滚动发生在窗口上。
+   滚动加下边线的做法是**常驻 1px 透明描边、只切颜色**:从「无」到「有」会顶掉整页
+   1px,滚动时内容会跳一下。
+   ============================================================ */
+.ember-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  height: var(--ember-page-header-height); /* 52 */
+  border-bottom: 1px solid transparent;
+  background-color: var(--color-surface-page);
+  transition: border-color var(--ember-duration-effects) var(--ember-ease-effects);
+}
+/* 滚动后只补一条 1px `border.divider`(page spec §4「二级页」那格) */
+.ember-page-header--scrolled {
+  border-bottom-color: var(--color-border-divider);
+}
+/* 返回:图标本体 22(spec §9.4),热区 44(§8.4 的 Web 下限),所以按钮自身就是 44×44 */
+.ember-page-header__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-page-header__back:hover {
+  background-color: var(--color-surface-sunken);
+}
+.ember-page-header__back:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 标题 17/w600 居中(§9.4);单行 + 省略号,长昵称不把返回键挤走 */
+.ember-page-header__title {
+  margin: 0;
+  text-align: center;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ember-page-header__right {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  min-width: var(--size-touch-web);
+}
+
+/* ============================================================
+   EmberSettingsTile(W-5.5a;page spec §3.2 / §3.4):设置行 / 列表入口
+   ------------------------------------------------------------
+   形态:`[图标] 标题 / 副标题 … [右侧 slot:值 / 开关 / 箭头]`。
+   取值:行高 68–76(`--ember-settings-tile-height` 取下沿,副标题长出来就自己顶高);
+   按压 `surface.sunken`(整行着色,**不做 scale** —— 整宽行缩放会让整列抖);
+   disabled 文字 `text.tertiary` 且不响应按压;箭头 `caret-right` 18 `text.tertiary`。
+   分隔线:`.ember-settings-tile + .ember-settings-tile`,使用方只要把几行放进同一个容器
+   就是一条列表(W-5.5b 的设置分组直接复用)。
+   ============================================================ */
+.ember-settings-tile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  width: 100%;
+  min-height: var(--ember-settings-tile-height);
+  padding-block: var(--space-12);
+  padding-inline: var(--space-16);
+  border: none;
+  background-color: transparent;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-settings-tile + .ember-settings-tile {
+  border-top: 1px solid var(--color-border-divider);
+}
+.ember-settings-tile:hover,
+.ember-settings-tile:active {
+  background-color: var(--color-surface-sunken);
+}
+/* 整宽行:焦点环画在内侧,否则左右会被视口切掉一半 */
+.ember-settings-tile:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: calc(var(--ember-focus-ring-width) * -1);
+}
+.ember-settings-tile__icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-secondary);
+}
+.ember-settings-tile__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.ember-settings-tile__title {
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle); /* 17/w600:§4.2「列表主文字」 */
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
+}
+.ember-settings-tile__subtitle {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-settings-tile__value {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+}
+.ember-settings-tile__chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--color-text-tertiary);
+}
+/* disabled:一处改三处跟(标题、副标题、图标与箭头一起退到三级色) */
+.ember-settings-tile--disabled,
+.ember-settings-tile:disabled {
+  background-color: transparent;
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+.ember-settings-tile--disabled .ember-settings-tile__title,
+.ember-settings-tile--disabled .ember-settings-tile__subtitle,
+.ember-settings-tile--disabled .ember-settings-tile__value,
+.ember-settings-tile--disabled .ember-settings-tile__icon,
+.ember-settings-tile--disabled .ember-settings-tile__chevron {
+  color: var(--color-text-tertiary);
+}
+
+/* ============================================================
+   EmberSwitch(W-5.5a;page spec §3.2 + spec §8.4)
+   ------------------------------------------------------------
+   开:轨道 `brand.default` + 滑块 `brand.on`;关:轨道 `surface.sunken` + 滑块
+   `text.tertiary`。关态的滑块**不能也取 `surface.card`**:浅色下卡片白落在凹陷底上
+   几乎看不见,而「颜色不是唯一线索」要求位置之外不能再丢掉「这是个开关」的可见性。
+   状态线索三条(不靠颜色单独表达,§8.4):滑块位置、`role="switch"` + `aria-checked`
+   (PrimeVue 的 input 给)、旁边**可见的文字标签**(`label` prop 或所在行的标题)。
+   ============================================================ */
+.ember-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--size-touch-web); /* 44:热区下限,轨道本身只有 24 高 */
+  cursor: pointer;
+}
+.ember-switch__control {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: var(--ember-switch-width);
+  height: var(--ember-switch-height);
+}
+/* 输入本体铺满轨道、完全透明:键盘、读屏与 `aria-checked` 走它(同复选框的做法) */
+.ember-switch__input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.ember-switch__slider {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    box-shadow var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-switch__handle {
+  position: absolute;
+  top: var(--ember-switch-handle-inset);
+  left: var(--ember-switch-handle-inset);
+  width: var(--ember-switch-handle-size);
+  height: var(--ember-switch-handle-size);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-text-tertiary);
+  transition:
+    transform var(--ember-duration-fast) var(--ember-ease-fast),
+    background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-switch__input:checked + .ember-switch__slider {
+  background-color: var(--color-brand-default);
+}
+.ember-switch__input:checked + .ember-switch__slider .ember-switch__handle {
+  background-color: var(--color-brand-on);
+  transform: translateX(var(--ember-switch-handle-travel));
+}
+.ember-switch__input:focus-visible + .ember-switch__slider {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* disabled:轨道与滑块一起退到三级色,并吞掉指针反馈 */
+.ember-switch__input:disabled + .ember-switch__slider {
+  background-color: var(--color-surface-sunken);
+  opacity: 0.6;
+}
+.ember-switch__input:disabled + .ember-switch__slider .ember-switch__handle {
+  background-color: var(--color-text-tertiary);
+}
+.ember-switch__input:disabled {
+  cursor: not-allowed;
+}
+.ember-switch__label {
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  cursor: pointer;
+}
+/* 视觉隐藏但仍是真有 label(行标题已经写着同一句话时用,§8.4 的语义标签不能省) */
+.ember-switch__label--hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+  border: 0;
+}
+.ember-switch--disabled,
+.ember-switch--disabled .ember-switch__label {
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+
+/* ============================================================
+   EmberPhotoGrid(W-5.5a;page spec §3.2 / §4 / §5)
+   ------------------------------------------------------------
+   3 列、`radius.sm`(12)、`surface.sunken` 空位 + 加号;我方卡(只读)空态给三个空位
+   加一句说明,而不是整屏空态(§5)。
+   **e2e 契约**:`.photo-grid__input`(上传 input)与 `.photo-grid__badge`(审核角标)两个
+   类名是从旧 `PhotoGrid` 原样留下的 —— `ci-smoke` 的完善资料流程靠它们上传照片并等过审,
+   改名等于把冒烟门槛一起砍掉(page spec §7 第 1 条)。类名保留不影响视觉重写。
+   ============================================================ */
+.ember-photo-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-8);
+}
+.ember-photo-grid__item,
+.ember-photo-grid__slot {
+  position: relative;
+  margin: 0;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface-sunken);
+}
+.ember-photo-grid__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* 审核角标:11/micro + pill;三种状态各自配「底 + 该底上的字」(不是笼统白字) */
+.photo-grid__badge {
+  position: absolute;
+  left: var(--space-4);
+  bottom: var(--space-4);
+  padding-block: var(--space-4);
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-status-warning);
+  color: var(--color-status-on-warning);
+  font-size: var(--font-size-micro);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--font-line-height-micro);
+}
+.photo-grid__badge--approved {
+  background-color: var(--color-status-success);
+  color: var(--color-status-on-success);
+}
+.photo-grid__badge--rejected {
+  background-color: var(--color-status-danger);
+  color: var(--color-status-on-danger);
+}
+/* 删图:热区 44(§8.4),可见圆点 24 —— 热区不能缩,但 44 的实心遮罩会盖掉半张图 */
+.ember-photo-grid__remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  color: var(--color-overlay-on);
+  cursor: pointer;
+}
+.ember-photo-grid__remove-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-icon-24);
+  height: var(--size-icon-24);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-overlay-scrim);
+}
+.ember-photo-grid__remove:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: calc(var(--ember-focus-ring-width) * -1);
+}
+/* 空位 / 加号格:同一个方块形态,加号格可点 */
+.ember-photo-grid__add {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-title);
+  cursor: pointer;
+  transition: color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-photo-grid__add:hover {
+  color: var(--color-brand-default);
+}
+/* 到上限:加号格不渲染,改由一句原因文案说明(§4「超出上限」) */
+.ember-photo-grid__add--full {
+  cursor: not-allowed;
+  color: var(--color-text-tertiary);
+}
+.ember-photo-grid__add:focus-within {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+.photo-grid__input {
+  display: none;
+}
+/* 上传中:骨架块 + 转圈(规范没给上传进度事件,进度只能表达成「在等」) */
+.ember-photo-grid__skeleton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ember-photo-grid__spinner {
+  width: var(--ember-spinner-size);
+  height: var(--ember-spinner-size);
+  border: var(--ember-spinner-width) solid var(--color-text-tertiary);
+  border-top-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: ember-button-spin var(--ember-spin-cycle) var(--ember-ease-effects) infinite;
+}
+.ember-photo-grid__hint {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-photo-grid__hint--error {
+  color: var(--color-status-danger);
+}
+
+/* ============================================================
+   EmberTagPicker(W-5.5a;page spec §3.2 / §4)
+   ------------------------------------------------------------
+   标签多选 = `EmberChip` 的流式排布(选中 `brand.default`,未选 `surface.sunken`)。
+   与 `EmberChip` 只有一件事不同:这里是**一组**,所以给 `role="group"` 留了容器名,
+   并提供错误行(标签池拉取失败时说明原因,而不是静默空着)。
+   ============================================================ */
+.ember-tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.ember-tag-picker__error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+
+/* ============================================================
    通用弹层面板(W-5.2 起):`primevue/dialog` 的 root 换成本类
    ------------------------------------------------------------
    几何与 `legal-gate` 同口径(480 / radius.lg / 内边距 24 / 深色改描边)——
@@ -1181,6 +1607,12 @@ button.ember-chip:not(:disabled):active {
   .ember-chip,
   .ember-popover__item,
   .ember-segmented__tab,
+  .ember-page-header,
+  .ember-settings-tile,
+  .ember-switch__slider,
+  .ember-switch__handle,
+  .ember-photo-grid__add,
+  .ember-photo-grid__remove,
   .ember-dialog-panel,
   .ember-avatar__online,
   .p-dialog-enter-active,
