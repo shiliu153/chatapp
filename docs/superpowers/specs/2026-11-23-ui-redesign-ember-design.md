@@ -467,58 +467,26 @@ scripts/design_tokens.py  （DTCG 解析 + 代码生成，纯标准库）
 | `app/lib/core/theme/tokens.g.dart` | Flutter 常量 | ✗ |
 | `web/src/styles/tokens.generated.css` | CSS 变量（过渡期与旧的 `tokens.css` 并存） | ✗ |
 
-### 10.3 Figma 侧（免费档）
+### 10.3 可视化编辑端：**不接 Figma**（2026-11-30 拍板）
 
-> **2026-11-28 按官方分档表复核过一次，本节已把当初的两条错误假设改掉。**
-> 依据：[Paid Figma plugin features](https://docs.tokens.studio/get-started/pro-licence)
-> 的 Free / Team 对照表（不是营销页的口径）。
-
-- 免费档 = 1 个项目 / 1 编辑者。**仓库 JSON 是事实来源，Figma 是可视化编辑端**，这条不变。
-
-| 能力 | 免费档 | Team 档 |
-|---|---|---|
-| token 数与 set 数 | 不限（**同名 token 允许存在于不同 set**，这正是双模式的基础） | 同 |
-| 同步到 Git / 外部存储 | ✅ 但**只能一个文件** | 多文件 + 分支 |
-| **新建 / 修改 Theme** | ❌ 只能切换别人建好的 Theme | ✅ |
-| 多模式 Figma Variables | ❌（依赖 Theme） | ✅ |
-
-两条被证伪的旧假设：
-
-1. ~~「Figma 内靠切换 theme 预览双模式」~~ —— **建 Theme 是付费项**，免费档建不出来。
-   免费档的替代是手动勾选 set 的 checkbox（启用 `light` / 停用 `dark`），能预览，
-   但每切一次要手点，且不保存成可切换的 Theme。
-   注：**Figma 原生 Variables 我们本来就不用**（消费者是 `design_tokens.py`），
-   所以「不支持多模式 Variable 同步」对我们不构成损失。
-2. ~~「连 GitHub raw URL 拉取」~~ —— 能连，但免费档只允许**单文件**同步；本仓库是
-   4 个文件，单文件同步会把它们合并/覆盖成一个。**所以本轮不接 sync provider，
-   走「本地 JSON 导入 + 导出」**：Tokens Studio 可以一次性吃下一个 set 的 JSON。
-
-工作方式（免费档下真实可行的形态）：
-
-- 一次只编辑**一个 set**（`light` / `dark` / `primitive` / `scale`），改完导出该 set 的
-  JSON，提交 PR —— 与代码改动走同一条评审。双模式 = 两轮，不是一轮。
-- **只允许在 Figma 里改值，不允许改结构**（token 名、层级、`$type`、`$description`、
-  新增分类一律走 PR）。
-- 这条纪律**不靠自觉**，靠机械判据：`python scripts/figma_tokens_roundtrip.py --export <导出文件>`
-  把差异分成「值变更 / 结构变更 / 悬空引用」三类，结构变更（路径增删、类型变更、描述变更）
-  与悬空引用（值被改成了仓库里不存在的 `{alias}`）**都拒绝落盘**，只有值变更可用 `--apply`
-  写回源文件；导出物里的 `$themes` / `$metadata` 包裹块、legacy 键名（`value` 而非 `$value`）、
-  `hex → rgba()` 改写、`"8px" → 8`、`fontFamily` 数组化都在该脚本里归一，不算结构变更。
-- **真实往返踩到的坑（2026-11-28 第一次导出）**：本项目的 set 根是 `color` 分组，Tokens Studio
-  会把引用写成 **set 内相对路径** `{ember.100}`，而仓库要求全路径 `{color.ember.100}`。
-  这种值进仓库就是悬空引用（`design_tokens.py` 会 fail-closed），所以校验器会拦下并直接提示
-  正确写法。**操作口径：在 Figma 里要设引用时，用 JSON 视图手输全路径 `{color.ember.100}`
-  （不要用取色器旁的下拉去选 token），导出后跑一次校验器确认没被判悬空。**
-- 落盘后照旧 `python scripts/design_tokens.py --write` 重生成三份生成物，
-  `--check` 必须绿（`scripts/verify.sh contract` 兜底）。
-
-**什么时候才值得升 Team（€39/月）**：当且仅当出现下面任一情况——
-① 双模式往返的频率高到「两轮手工导出」成为瓶颈；② 需要把多文件目录直接挂成 sync provider
-（省掉手工导出）；③ 需要 Figma 原生 Variables 的多模式做原型联动。
-在此之前**不付费**；升档只换同步方式，token 结构与纪律不变。
-（价格以 [tokens.studio/pricing](https://tokens.studio/pricing) 当期页面为准：官网写明
-所有插件付费能力已并入 Team 档，历史 Pro / Starter Plus / Essential 订阅自动迁移。）
-
+- **结论**：token 只在 `design/tokens/*.json` 里手改（改完跑 `python scripts/design_tokens.py --write`
+  重生成三份生成物），**不引入 Figma / Tokens Studio 这条编辑链路**。
+  「仓库 JSON 是事实来源」这条从 §10.1 起就没变过，本节只是把「谁来改 JSON」这件事定死：人直接改。
+- **为什么不做（留档，别再重新提议）**：Tokens Studio 免费档 = 1 个项目 / 1 编辑者，
+  **新建 Theme 与多模式 Figma Variables 都是付费项**，同步也**只能挂一个文件**，而本仓库是 4 个文件。
+  2026-11-28 做过一次真实往返（`primitive` set，27 个 token 结构全对），收益只剩「可视化改色」——
+  而改色本来只需改一行 JSON、跑一条命令。
+- 那次往返抓到的问题对该链路是**结构性**的：Tokens Studio 会把引用写成 **set 内相对路径**
+  `{ember.100}`，进仓库就是悬空引用（`design_tokens.py` 会 fail-closed，必须回写全路径
+  `{color.ember.100}`）。手改 JSON 不存在这个坑。
+- **已删除的产物（2026-11-30）**：`scripts/figma_tokens_roundtrip.py`、自测
+  `scripts/test_figma_tokens_roundtrip.py`、门禁 `contract-figma-tokens-roundtrip-selftest`。
+  它们当年存在的理由是「免费档下『只改值不改结构』只能靠机械判据兜住」：
+  不接编辑端，这个判据就没有输入，留着只是一笔要维护的死代码。
+- **守纪律的方式回到源头**：手改 JSON 时只动 `$value`；引用写全路径；结构（token 名、层级、
+  `$type`、`$description`、新增分类）一律走 PR，并同改 §3.2 / §3.3 的两张表
+  （`python scripts/design_spec_sync.py --check` 双向比对，漏改即红）。
+- 若哪天重新接可视化端：先按上面的免费档限制做取舍，且导出物进仓库只能带值变更。
 
 ### 10.4 过渡期双轨
 
@@ -619,7 +587,7 @@ scripts/design_tokens.py  （DTCG 解析 + 代码生成，纯标准库）
 | 重构范围 | 视觉 + 组件 + 信息架构全部重做 | 用户 2026-11-23 拍板 |
 | 品牌基座 | 全部换新，方案 A「余烬 Ember」 | 用户从三套方案中选定 A |
 | 双模式 | 浅色 + 深色，跟随系统 | 用户选定 |
-| token 工具链 | DTCG JSON 为源 + Style Dictionary 生成；Figma Variables + Tokens Studio 做可视化端 | 用户选定；免费档限制见 §10.3 |
+| token 工具链 | DTCG JSON 为源 + 自研生成器；**编辑端不接 Figma / Tokens Studio** | 2026-11-30 用户拍板（原方向为 Figma 可视化端）；免费档限制让编辑端收益为零，见 §10.3 |
 | Web 组件库 | PrimeVue unstyled + Tailwind + passThrough | 用户选定 |
 | 对比度口径 | WCAG 2.2 AA 底线 + APCA 分级 | 实测：旧 `text2` 在白卡上 APCA 不足，WCAG 4.5 对灰字过宽 |
 | 阴影 vs 描边 | 深色模式不用阴影 | 阴影在深底上不可见 |
@@ -642,7 +610,7 @@ scripts/design_tokens.py  （DTCG 解析 + 代码生成，纯标准库）
 |---|---|---|---|
 | ① 硬标准 | [WCAG 2.2](https://www.w3.org/TR/WCAG22/) 作底线 + [APCA](https://git.apcacontrast.com/documentation/APCA_FAQ) 作感知判据 | 实测：`#8A8F9E` 在白卡上 WCAG 4.5 过关、APCA 仅 54；只守 WCAG 会让灰字普遍偏浅 | 只守 WCAG AA（对中灰过于宽松，等于没管灰字） |
 | ② 结构参照 | [M3 的角色体系](https://m3.material.io/styles/color/the-color-system)（ColorScheme 角色 + tonal）+ [Ant Design 设计价值观](https://ant.design/docs/spec/values-cn) 的写法（规则 + 为什么 + 反例）+ [shadcn/ui](https://ui.shadcn.com/) 的组件页结构（variant × state 矩阵） | 三者各补一块：M3 给角色、Ant 给中文写作范式、shadcn 给可验收的组件页形态 | 直接套用任何一套的**视觉**（桌面后台气质 / Tailwind 默认调色板 / Material 系统感） |
-| ③ token 工具链 | DTCG JSON 为源 + Figma Variables / [Tokens Studio](https://docs.tokens.studio/) 免费档做编辑端 + 自研生成器（§10.1） | 免费档 1 项目 / 1 编辑者，够单人用；仓库 JSON 可 review、可进 CI | [Style Dictionary](https://styledictionary.com/)（JS 包，会把 Node 拉进只装 Python 的 `contract` 轨）；Tokens Studio Team 档 €39/月（多模式同步，暂不需要） |
+| ③ token 工具链 | DTCG JSON 为源 + 自研生成器（§10.1），**编辑端不接 Figma**（§10.3） | 仓库 JSON 可 review、可进 CI；改一个值 = 改一行 JSON + 一条 `--write` | [Style Dictionary](https://styledictionary.com/)（JS 包，会把 Node 拉进只装 Python 的 `contract` 轨）；[Tokens Studio](https://docs.tokens.studio/) 免费档（无 Theme、同步只能单文件，实测引用会写成 set 内相对路径 `{ember.100}` 而成为悬空引用）；Team 档 €39/月 |
 | ④ 组件库 | Flutter：M3 原生 + 自建 `core/ui`；Web：[PrimeVue 4 无样式模式](https://primevue.dev/theming/unstyled/) + Tailwind v4 `@theme` + passThrough | 无样式模式把「组件行为与无障碍」和「视觉」彻底分开，视觉全部由 token 注入 | Naive UI（主题只能整体覆盖，难锁单点）、Element Plus（视觉陈旧、性能弱）、Ant Design Vue（维护停滞） |
 | ⑤ 素材 | 头像 [DiceBear](https://www.dicebear.com/how-to-use/http-api/)；空态插画 [unDraw](https://undraw.co/)；字体 [Fraunces](https://fonts.google.com/specimen/Fraunces)（OFL，可变字体，仅标题）+ 系统中文字体 | DiceBear 可用 userId 作 seed 生成稳定头像；unDraw 免署名且可在线改主色 | Space Grotesk（与衬线标题气质不搭，且属旧品牌）；打包思源宋体（全量 20MB+，子集化维护成本高于收益）；Unsplash/Pexels **只允许做 demo 数据**，不入生产 |
 | ⑥ 动效 | [M3 Expressive 的 spring token](https://m3.material.io/styles/motion/overview/specs)（damping / stiffness 成对，值见 §7.1） | 弹簧可被手势打断；duration + curve 的动画在滑卡 / 拖拽面板上会「重启」 | Lottie / Rive 运行时（包体积 + 默认不满足 reduced-motion + 400ms 可跳过）；纯装饰循环动画 |
@@ -653,8 +621,9 @@ scripts/design_tokens.py  （DTCG 解析 + 代码生成，纯标准库）
 **许可纪律**：DiceBear 各 style 的许可不一致（CC0 与 CC-BY 混排），**逐款确认后再用**；
 unDraw 免署名；Fraunces 为 OFL，随包带许可文件；Unsplash / Pexels 只作 demo 图源。
 
-**协作工具的备选**：若 Figma 不可用，中文生态里的替代是即时设计 / 蓝湖（交付与标注），
-但 **token 的事实来源仍在 `design/tokens/`**，工具换来换去不影响门禁。
+**协作工具**：本项目**不用 Figma**（结论与理由见 §10.3），因此也没有「标注稿 → 实现」的交接环节；
+若将来要看交付标注，中文生态里的备选是即时设计 / 蓝湖，
+但 **token 的事实来源始终是 `design/tokens/`**，工具换来换去不影响门禁。
 
 ---
 
