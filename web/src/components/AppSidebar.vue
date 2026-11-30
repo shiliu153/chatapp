@@ -1,10 +1,34 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
 import { useRoute } from 'vue-router'
 import AppAvatar from './AppAvatar.vue'
-import AppBadge from './AppBadge.vue'
+import EmberNavItem from './ember/EmberNavItem.vue'
+import IconChatCircle from './icons/IconChatCircle.vue'
+import IconChatCircleFill from './icons/IconChatCircleFill.vue'
+import IconGear from './icons/IconGear.vue'
+import IconGearFill from './icons/IconGearFill.vue'
+import IconHeart from './icons/IconHeart.vue'
+import IconHeartFill from './icons/IconHeartFill.vue'
+import IconUser from './icons/IconUser.vue'
+import IconUserFill from './icons/IconUserFill.vue'
+import IconWaves from './icons/IconWaves.vue'
+import IconWavesFill from './icons/IconWavesFill.vue'
 import { useProfileStore } from '@/stores/profile'
 
+/**
+ * 侧栏(W-5.0 page spec §1 / §3.2 / §4):**每页都在里面渲染的壳**。
+ *
+ * 本单只换「皮」,不动「骨」:
+ * - 一级入口名称对齐规范 §9.1(发现→遇见、消息→对话、广场→回声、我的→我),
+ *   **路由 `name` 一行不改**(`discovery` / `chats` / `square` / `mine`),`currentSection`
+ *   的二级页归属逻辑原样保留 —— 它是 e2e 与既有测试的定位依据;
+ * - 图标 emoji → Phosphor(`components/icons/`),未选中 Regular、选中 Fill;
+ * - 选中态:心跳期的淡底 + 品牌色字 → 12% 朱砂药丸行(规范 §8.3 只给了底栏胶囊,Web 侧栏按
+ *   最接近的语义复用同一组 token,见 page spec §3.3);
+ * - **props / emit API 一行不改**(`width` / `iconOnly` / `unreadTotal` /
+ *   `resize-start` / `resize-reset`),几何与拖拽数学仍由 `src/layout.ts` +
+ *   `tests/unit/layout-consistency.spec.ts` 双向锁定,这里只负责画。
+ */
 const props = defineProps<{ width: number; iconOnly: boolean; unreadTotal?: number }>()
 const emit = defineEmits<{ 'resize-start': [PointerEvent]; 'resize-reset': [] }>()
 
@@ -21,11 +45,21 @@ const myAvatar = computed(() => profile.profile?.photos[0]?.url ?? null)
 
 type NavName = 'discovery' | 'chats' | 'square' | 'mine'
 
-const navItems: { name: NavName; label: string; icon: string; badge?: boolean }[] = [
-  { name: 'discovery', label: '发现', icon: '❤️' },
-  { name: 'chats', label: '消息', icon: '💬', badge: true },
-  { name: 'square', label: '广场', icon: '🌟' },
-  { name: 'mine', label: '我的', icon: '🙂' },
+interface NavEntry {
+  name: NavName
+  label: string
+  icon: Component
+  iconActive: Component
+  /** 是否挂未读角标(只有「对话」有) */
+  unread?: boolean
+}
+
+/** 四个一级入口:名称按规范 §9.1,图标按规范 §6(Regular 未选中 → Fill 选中)。 */
+const navItems: NavEntry[] = [
+  { name: 'discovery', label: '遇见', icon: IconHeart, iconActive: IconHeartFill },
+  { name: 'chats', label: '对话', icon: IconChatCircle, iconActive: IconChatCircleFill, unread: true },
+  { name: 'square', label: '回声', icon: IconWaves, iconActive: IconWavesFill },
+  { name: 'mine', label: '我', icon: IconUser, iconActive: IconUserFill },
 ]
 
 /** 当前子路由名(用于选中态);二级页高亮其所属一级页。 */
@@ -45,6 +79,22 @@ const currentSection = computed(() => {
   if (name === 'settings' || name === 'settings-blocks') return 'settings'
   return name
 })
+
+/**
+ * 拖动中:手柄自己要知道 `dragging`(spec §4 三态)。侧栏的 props 是冻结的,
+ * 所以这里用本地状态 + `pointerup` 收尾,不向 `DesktopShell` 再要一个 prop。
+ */
+const dragging = ref(false)
+
+function onHandleDown(event: PointerEvent): void {
+  dragging.value = true
+  const stop = (): void => {
+    dragging.value = false
+    window.removeEventListener('pointerup', stop)
+  }
+  window.addEventListener('pointerup', stop)
+  emit('resize-start', event)
+}
 </script>
 
 <template>
@@ -53,119 +103,114 @@ const currentSection = computed(() => {
     :class="{ 'app-sidebar--icon-only': props.iconOnly }"
     :style="{ width: `${props.width}px` }"
   >
-    <div class="app-sidebar__brand">♥<span v-if="!props.iconOnly"> 心跳</span></div>
+    <!-- 品牌行:Phosphor heart(Fill)+ 朱砂 + 产品名(Fraunces 17)。产品名仍是「心跳」 -->
+    <div class="app-sidebar__brand">
+      <IconHeartFill class="app-sidebar__brand-icon" :size="20" />
+      <span v-if="!props.iconOnly" class="app-sidebar__brand-name">心跳</span>
+    </div>
 
     <nav class="app-sidebar__nav">
-      <RouterLink
+      <EmberNavItem
         v-for="item in navItems"
         :key="item.name"
-        class="app-sidebar__item"
-        :class="{ 'app-sidebar__item--active': currentSection === item.name }"
-        :to="{ name: item.name }"
-        :title="props.iconOnly ? item.label : undefined"
-      >
-        <span class="app-sidebar__icon">{{ item.icon }}</span>
-        <span v-if="!props.iconOnly" class="app-sidebar__label">{{ item.label }}</span>
-        <AppBadge v-if="item.badge && !props.iconOnly" :count="props.unreadTotal ?? 0" />
-      </RouterLink>
+        :to="item.name"
+        :icon="item.icon"
+        :icon-active="item.iconActive"
+        :label="item.label"
+        :active="currentSection === item.name"
+        :badge="item.unread ? (props.unreadTotal ?? 0) : 0"
+        :icon-only="props.iconOnly"
+      />
     </nav>
 
     <div class="app-sidebar__foot">
-      <RouterLink
-        class="app-sidebar__item"
-        :class="{ 'app-sidebar__item--active': currentSection === 'settings' }"
-        :to="{ name: 'settings' }"
-        :title="props.iconOnly ? '设置' : undefined"
+      <EmberNavItem
+        to="settings"
+        :icon="IconGear"
+        :icon-active="IconGearFill"
+        label="设置"
+        :active="currentSection === 'settings'"
+        :icon-only="props.iconOnly"
+      />
+      <!--
+        底部「我」:头像(现成的 AppAvatar,28)+ 昵称。
+        选中态交给上面导航行的「我」—— 两行指向同一路由,同时高亮会在一屏出现两处同义的
+        选中态(spec §3.5「一处高音」),所以这行只保留 hover / focus;合并两行属 IA 改动,
+        留给 root 会话拍板(page spec §4 的口径见 PR 正文「遗留」)。
+      -->
+      <EmberNavItem
+        to="mine"
+        :label="myName"
+        :active="false"
+        :icon-only="props.iconOnly"
       >
-        <span class="app-sidebar__icon">⚙️</span>
-        <span v-if="!props.iconOnly" class="app-sidebar__label">设置</span>
-      </RouterLink>
-      <RouterLink class="app-sidebar__me" :to="{ name: 'mine' }" :title="myName">
-        <AppAvatar :src="myAvatar" :name="myName" :size="28" />
-        <span v-if="!props.iconOnly" class="app-sidebar__label">{{ myName }}</span>
-      </RouterLink>
+        <template #icon>
+          <AppAvatar :src="myAvatar" :name="myName" :size="28" />
+        </template>
+      </EmberNavItem>
     </div>
 
-    <!-- 拖拽手柄:悬停变左右拖拽指针;双击复位默认宽度 -->
+    <!--
+      拖拽手柄:1px 竖线(`border.divider`),hover / 拖动中换 `brand.default` 40%;
+      双击复位默认宽度。**几何一个字没改**(right: -3 / width: 6 与 layout.ts 是一对)。
+      键盘可操作性列为遗留(page spec §7 第 6 条):加 `tabindex` 却不能操作会更糟。
+    -->
     <div
       class="app-sidebar__handle"
+      :class="{ 'app-sidebar__handle--dragging': dragging }"
       role="separator"
       aria-orientation="vertical"
-      @pointerdown="emit('resize-start', $event)"
+      aria-label="调整侧栏宽度"
+      @pointerdown="onHandleDown"
       @dblclick="emit('resize-reset')"
     />
   </aside>
 </template>
 
 <style scoped>
+/* 侧栏容器:surface.card + 右 1px 描边;深色不用阴影(规范 §5.3) */
 .app-sidebar {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: none;
   height: 100vh;
-  padding: var(--space-lg) var(--space-md);
-  background: var(--color-bg-card);
-  border-right: 1px solid var(--color-divider);
+  padding: var(--space-16) var(--space-12);
+  background-color: var(--color-surface-card);
+  border-right: 1px solid var(--color-border-divider);
 }
 .app-sidebar__brand {
-  padding: 0 var(--space-sm) var(--space-lg);
-  font-size: var(--text-subtitle);
-  font-weight: var(--weight-bold);
-  color: var(--color-brand);
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-8) var(--space-16);
+}
+.app-sidebar__brand-icon {
+  flex: none;
+  color: var(--color-brand-default);
+}
+.app-sidebar__brand-name {
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display); /* Fraunces(规范 §4.1,page spec §3.3) */
+  font-size: var(--font-size-subtitle); /* 17 */
+  font-weight: var(--font-weight-bold);
+  line-height: var(--font-line-height-subtitle);
 }
 .app-sidebar__nav {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-xs);
-}
-.app-sidebar__item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  height: 44px;
-  padding: 0 var(--space-sm);
-  border-radius: var(--radius-chip);
-  color: var(--color-text1);
-  transition: background var(--motion-fast) var(--ease-out);
-}
-.app-sidebar__item:hover {
-  background: var(--hover-overlay);
-}
-/* 选中态:本屏唯一高音(spec §6.2) */
-.app-sidebar__item--active {
-  background: var(--tint-brand);
-  color: var(--color-brand);
-  font-weight: var(--weight-semibold);
-}
-.app-sidebar__icon {
-  font-size: var(--text-body);
-}
-.app-sidebar__label {
-  flex: 1;
-  font-size: var(--text-body);
+  gap: var(--space-4);
 }
 .app-sidebar__foot {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-4);
 }
-.app-sidebar__me {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  height: 44px;
-  padding: 0 var(--space-sm);
-  border-radius: var(--radius-chip);
-}
-.app-sidebar__me:hover {
-  background: var(--hover-overlay);
-}
-.app-sidebar--icon-only .app-sidebar__item,
-.app-sidebar--icon-only .app-sidebar__me {
+/* 图标-only:品牌行与两段导航都居中(角标缩成圆点由 EmberBadge 负责) */
+.app-sidebar--icon-only .app-sidebar__brand {
   justify-content: center;
-  padding: 0;
+  padding-inline: 0;
 }
 
 .app-sidebar__handle {
@@ -176,7 +221,20 @@ const currentSection = computed(() => {
   height: 100%;
   cursor: col-resize;
 }
-.app-sidebar__handle:hover {
-  background: var(--hover-overlay-strong);
+/* 手柄正中画 1px 竖线,left: 2px 让它**正好压住**侧栏的 border-right(6 宽、外移 3)
+   —— 几何没变,只是把那条描边换成一个可换色的元素 */
+.app-sidebar__handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 2px;
+  width: 1px;
+  height: 100%;
+  background-color: var(--color-border-divider);
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.app-sidebar__handle:hover::after,
+.app-sidebar__handle--dragging::after {
+  background-color: color-mix(in srgb, var(--color-brand-default) 40%, transparent);
 }
 </style>

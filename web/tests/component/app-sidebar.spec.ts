@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, type RouteLocationRaw } from 'vue-router'
 import { describe, expect, it } from 'vitest'
+import AppAvatar from '@/components/AppAvatar.vue'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { layout } from '@/layout'
 import { freshPinia } from '../support/pinia'
@@ -34,53 +35,79 @@ async function mountSidebar(width = 240, current: RouteLocationRaw = { name: 'di
 }
 
 describe('AppSidebar', () => {
-  it('宽态展示图标与文字', async () => {
+  it('宽态展示图标与文字,一级入口用 §9.1 的名字', async () => {
     const { w } = await mountSidebar(240)
-    expect(w.text()).toContain('发现')
-    expect(w.text()).toContain('广场')
+    expect(w.text()).toContain('遇见')
+    expect(w.text()).toContain('对话')
+    expect(w.text()).toContain('回声')
+    expect(w.text()).toContain('我')
     expect(w.classes()).not.toContain('app-sidebar--icon-only')
   })
 
-  it('窄态只显示图标,并给出 tooltip', async () => {
+  it('窄态只显示图标,并给出 tooltip(文案进 aria-label)', async () => {
     const { w } = await mountSidebar(120)
     expect(w.classes()).toContain('app-sidebar--icon-only')
-    expect(w.find('[title="发现"]').exists()).toBe(true)
+    expect(w.find('[title="遇见"]').exists()).toBe(true)
+    expect(w.find('[aria-label="遇见"]').exists()).toBe(true)
   })
 
   it('选中态跟随当前路由(唯一高音)', async () => {
     const { w } = await mountSidebar(240, { name: 'square' })
-    const active = w.findAll('.app-sidebar__item--active')
+    const active = w.findAll('.ember-nav-item--active')
     expect(active).toHaveLength(1)
-    expect(active[0].text()).toContain('广场')
+    expect(active[0].text()).toContain('回声')
+    expect(active[0].attributes('aria-current')).toBe('page')
   })
 
-  it('点赞列表与收藏页高亮「广场」(二级页归一级页)', async () => {
+  it('点赞列表与收藏页高亮「回声」(二级页归一级页)', async () => {
     const likes = await mountSidebar(240, { name: 'post-likes', params: { id: '1' } })
-    expect(likes.w.find('.app-sidebar__item--active').text()).toContain('广场')
+    expect(likes.w.find('.ember-nav-item--active').text()).toContain('回声')
 
     const favorites = await mountSidebar(240, { name: 'favorites' })
-    expect(favorites.w.find('.app-sidebar__item--active').text()).toContain('广场')
+    expect(favorites.w.find('.ember-nav-item--active').text()).toContain('回声')
   })
 
-  it('聊天详情页时高亮「消息」', async () => {
+  it('聊天详情页时高亮「对话」', async () => {
     const { w } = await mountSidebar(240, { name: 'chat', params: { peerId: 'u8' } })
-    expect(w.find('.app-sidebar__item--active').text()).toContain('消息')
+    expect(w.find('.ember-nav-item--active').text()).toContain('对话')
+  })
+
+  it('设置页高亮底部「设置」行', async () => {
+    const { w } = await mountSidebar(240, { name: 'settings' })
+    expect(w.find('.ember-nav-item--active').text()).toContain('设置')
   })
 
   it('宽态展示未读角标', async () => {
     const { w } = await mountSidebar(240)
-    expect(w.find('.app-badge').text()).toBe('3')
+    expect(w.find('.ember-badge').text()).toBe('3')
   })
 
-  it('窄态不展示角标(没地方放)', async () => {
+  it('窄态把角标缩成圆点,数量进 aria-label(读屏仍听得到)', async () => {
     const { w } = await mountSidebar(120)
-    expect(w.find('.app-badge').exists()).toBe(false)
+    const badge = w.find('.ember-badge')
+    expect(badge.classes()).toContain('ember-badge--dot')
+    expect(badge.text()).toBe('')
+    const chatRow = w
+      .findAll('.ember-nav-item')
+      .find((row) => (row.attributes('aria-label') ?? '').startsWith('对话'))
+    expect(chatRow?.attributes('aria-label')).toBe('对话,3 条未读')
+  })
+
+  it('底部「我」行用现成 AppAvatar,并显示昵称(资料没拉到时的降级文案)', async () => {
+    const { w } = await mountSidebar(240)
+    expect(w.findComponent(AppAvatar).exists()).toBe(true)
+    expect(w.text()).toContain('我的资料')
   })
 
   it('拖拽手柄按下时派发 resize-start', async () => {
     const { w } = await mountSidebar(240)
     await w.find('.app-sidebar__handle').trigger('pointerdown')
     expect(w.emitted('resize-start')).toHaveLength(1)
+  })
+
+  it('拖拽手柄带无障碍名(spec §4)', async () => {
+    const { w } = await mountSidebar(240)
+    expect(w.find('.app-sidebar__handle').attributes('aria-label')).toBe('调整侧栏宽度')
   })
 
   it('双击手柄复位', async () => {
