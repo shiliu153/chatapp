@@ -164,8 +164,12 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    [W-5.5 我页规格](../specs/2026-11-30-w5-5-profile-settings-page-spec.md)），**拆两单**：
    **a 我 + 资料**（含 `PhotoGrid` / `TagPicker` 改名重写为 `EmberPhotoGrid` / `EmberTagPicker`，了结 W-5.1 起的中间态）
    → **b 设置七页**；同批落地 `.ember-page-header`（§9.4 二级页 shell）与 `EmberSettingsTile` / `EmberSwitch`
-7. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、`discovery/{Likes,Visits}Page`、
-   举报弹窗、`dev/ComponentsPage` 对齐新组件；收尾时删除 `ember-compat.css` 与退役的 `components/AppXxx`
+7. **W-5.6 二级与公共（收尾）**：通知 / 统计 / 喜欢我的人 / 谁看过我 / 收藏 / 我的动态 / 点赞列表、
+   举报弹窗、被顶下线遮罩、`MobileGuard`、`dev/ComponentsPage` —— **page spec 已定稿**（2026-11-30，
+   [W-5.6 收尾规格](../specs/2026-11-30-w5-6-final-cleanup-page-spec.md)），**拆三单三栈**：
+   **a `flow`** 补 `overlay.on` token（Toast 的那笔账，双模式 + 对比度配对）→ **b `web`** 页面与公共组件
+   （含 `EmberToast` / `EmberKickedOverlay`）→ **c `web`** 删 `ember-compat.css`（72 条别名）与退役存量 `AppXxx`。
+   顺序不能反：6c 是纯删除，必须最后单独一单（§6 风险）。收口判据见 spec §7
 
 每单固定验收：`scripts/verify.sh web` 绿（含 `stylelint` 裸值门禁）+ axe 零 critical（`Web E2E` 轨）+
 真浏览器明暗截图。**2026-11-30 起 Web 线的审核与合并由 root 会话做**（主人授权「无需经手」）：
