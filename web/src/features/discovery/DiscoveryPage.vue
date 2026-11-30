@@ -1,9 +1,21 @@
 <script setup lang="ts">
+/**
+ * 「遇见」(发现)页 —— 一级页面,渲染在侧栏壳里(W-5.0)。
+ *
+ * Ember 口径(W-5.2 page spec §3.5 / §5):筛选入口 = `EmberChip` + `funnel`;
+ * 加载 = 卡面形骨架;空态 / 错误态 = `EmberEmpty` + unDraw 插画(明暗各一份);
+ * 区块间距 24、页面水平内边距 20(spec §5.2)。
+ *
+ * **业务逻辑零改动**:store(`discovery` / `likes` / `visits` / `presence` / `profile`)、
+ * 筛选口径、额度与撤销窗口语义一行未改;`AppToast` 也保持现状(spec §9 遗留 1:
+ * 它要 `overlay.on` 配对的 scrim 底,留给 W-5.6)。
+ */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import AppEmpty from '@/components/AppEmpty.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
-import AppSkeleton from '@/components/AppSkeleton.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberChip from '@/components/ember/EmberChip.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import IconFunnel from '@/components/icons/IconFunnel.vue'
 import AppToast from '@/components/AppToast.vue'
 import { useToast } from '@/composables/useToast'
 import type { DiscoveryFilters, Preference } from '@/api/types'
@@ -24,6 +36,16 @@ import VisitsEntry from './VisitsEntry.vue'
  * 守卫进发现页前一般已经 `GET /users/me` 过,这里只是兜底,不会把默认值当成用户偏好写回去。
  */
 const DEFAULT_PREFERENCE: Preference = { target_gender: null, age_min: 18, age_max: 99, city: '' }
+
+/** 空态 / 错误态的插画:与 App 侧同一批 unDraw 导出物(`public/illustrations/`) */
+const EMPTY_ART = {
+  light: '/illustrations/discovery_empty_light.png',
+  dark: '/illustrations/discovery_empty_dark.png',
+}
+const FAILED_ART = {
+  light: '/illustrations/discovery_load_failed_light.png',
+  dark: '/illustrations/discovery_load_failed_dark.png',
+}
 
 const store = useDiscoveryStore()
 const presence = usePresenceStore()
@@ -101,24 +123,16 @@ function onChat() {
     <MatchesList />
 
     <div class="discovery__toolbar">
-      <button
-        type="button"
+      <EmberChip
         class="discovery__filter"
         :class="{ 'discovery__filter--active': store.filtersActive }"
-        :aria-label="store.filtersActive ? '筛选,已生效' : '筛选'"
+        :selected="store.filtersActive"
+        :label="store.filtersActive ? '筛选,已生效' : '筛选'"
         @click="filterOpen = true"
       >
-        <svg class="discovery__filter-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path
-            d="M4 7h16M7 12h10M10 17h4"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-          />
-        </svg>
+        <IconFunnel :size="16" />
         筛选
-      </button>
+      </EmberChip>
       <p v-if="store.quotaVisible" class="discovery__quota">{{ store.quotaText }}</p>
     </div>
 
@@ -126,7 +140,6 @@ function onChat() {
 
     <div v-if="store.undoVisible" class="discovery__status">
       <UndoButton
-        v-if="store.undoVisible"
         :seconds-left="store.undoSecondsLeft"
         :progress="store.undoProgress"
         :busy="store.undoing"
@@ -134,24 +147,40 @@ function onChat() {
       />
     </div>
 
-    <p v-if="store.error" class="discovery__error">{{ store.error }}</p>
+    <p v-if="store.error && store.candidates.length > 0" class="discovery__error">{{ store.error }}</p>
 
-    <AppSkeleton v-if="store.loading" height="520px" radius="var(--radius-discovery-card)" />
+    <!-- 加载中:卡面形骨架(radius.xl + surface.sunken,透明度 .5↔1、1.2s),不遮住顶部入口与筛选行 -->
+    <div v-if="store.loading" class="discovery__skeleton ember-skeleton" aria-hidden="true" />
 
-    <AppErrorView
+    <EmberEmpty
       v-else-if="store.error && store.candidates.length === 0"
-      :message="store.error"
-      @retry="store.loadCandidates()"
-    />
+      class="discovery__empty"
+      :illustration="FAILED_ART"
+      :title="store.error"
+    >
+      <EmberButton class="discovery__retry" variant="primary" @click="store.loadCandidates()">
+        重试
+      </EmberButton>
+    </EmberEmpty>
 
-    <AppEmpty
+    <EmberEmpty
       v-else-if="showEmpty"
-      emoji="🫧"
+      class="discovery__empty"
+      :illustration="EMPTY_ART"
       :title="store.filtersActive ? '这个范围里暂时没人' : '附近的卡都滑完了'"
       :description="
-        store.filtersActive ? '把年龄、城市或标签放宽一点再试试' : '过一会儿再来看看,或者去广场逛逛'
+        store.filtersActive ? '把年龄、城市或标签放宽一点' : '过一会儿再来看看,或者去广场逛逛'
       "
-    />
+    >
+      <EmberButton
+        v-if="store.filtersActive"
+        class="discovery__reset"
+        variant="primary"
+        @click="onResetFilters"
+      >
+        重置筛选
+      </EmberButton>
+    </EmberEmpty>
 
     <SwipeDeck
       v-else
@@ -188,69 +217,53 @@ function onChat() {
 .discovery {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
+  gap: var(--space-24); /* 区块间距 24(spec §5.2) */
   height: 100%;
   min-height: 0;
-  padding: var(--space-lg) var(--space-section-gap);
+  padding: var(--space-16) var(--space-20); /* 页面水平内边距 20(spec §5.2) */
 }
 .discovery__entries {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
+  gap: var(--space-8);
 }
 .discovery__toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
+  gap: var(--space-12);
 }
-/* 筛选入口:与「喜欢我的人」等入口同款胶囊;有筛选生效时换成品牌色描边 + 淡底 */
-.discovery__filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: var(--space-xs) var(--space-md);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
-  color: var(--color-text2);
-  font-family: var(--font-latin);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  transition:
-    border-color var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out),
-    background var(--motion-fast) var(--ease-out);
-}
-.discovery__filter:hover {
-  background: var(--hover-overlay);
-}
-.discovery__filter--active {
-  border-color: var(--color-brand);
-  background: var(--tint-brand);
-  color: var(--color-brand);
-  font-weight: var(--weight-semibold);
-}
-.discovery__filter-icon {
-  width: 16px;
-  height: 16px;
+.discovery__quota {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .discovery__status {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-sm);
-  min-height: 40px;
-}
-.discovery__quota {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  gap: var(--space-12);
+  min-height: 48px;
 }
 .discovery__error {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-danger);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+/* 卡面形骨架:尺寸与滑卡台一致(宽高比 3:4),底板是 surface.sunken(呼吸由 .ember-skeleton 提供) */
+.discovery__skeleton {
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: 3 / 4;
+  max-width: 100%;
+  margin-inline: auto;
+  width: 100%;
+  border-radius: var(--radius-xl);
+  background-color: var(--color-surface-sunken);
+}
+.discovery__empty {
+  margin-block: auto;
 }
 </style>

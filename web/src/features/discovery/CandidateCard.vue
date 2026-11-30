@@ -1,18 +1,34 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { Candidate } from '@/api/types'
 
+/**
+ * 滑卡卡面(W-5.2 page spec §3.5 / §4):`radius.xl` 大卡 + 底部 `overlay.scrim` 渐变叠字。
+ *
+ * 取值口径(全部来自 `design/tokens`,页面里不写死色值):
+ * - 昵称 `title` 24 **Fraunces** `overlay.on`;年龄 / 城市 `caption` 13 `overlay.on` 90%;
+ *   简介 `caption` 13 85%;标签 `micro` 11 + `overlay.on` 22% 底 + `radius.pill`;
+ * - 无照片 / 图片失败 = `surface.sunken` + 昵称首字(`title` 24 `text.tertiary`)——
+ *   这是**内容占位**,不是空态插画(空态是 `EmberEmpty` 的事);
+ * - 在线点:直径 11 + `status.success` + 2px `surface.card` 描边,且必须**同时有语义**
+ *   (`aria-label="在线"`,§8.4「颜色不是唯一线索」)。
+ */
 const props = withDefaults(defineProps<{ candidate: Candidate; online?: boolean }>(), {
   online: false,
 })
 
-const photoUrl = computed(() => props.candidate.photos[0]?.url ?? null)
+/** 图片解码失败后不再重试同一张(否则会一直闪),直接落到首字兜底。 */
+const photoBroken = ref(false)
+
+const photoUrl = computed(() => (photoBroken.value ? null : (props.candidate.photos[0]?.url ?? null)))
 const tags = computed(() => props.candidate.tags.slice(0, 3))
 const meta = computed(() =>
   [props.candidate.age ? `${props.candidate.age} 岁` : '', props.candidate.city]
     .filter(Boolean)
     .join(' · '),
 )
+/** 无照片时的首字:用 `Array.from` 避免 emoji 昵称被劈成半个代理对。 */
+const initial = computed(() => (Array.from(props.candidate.nickname ?? '')[0] ?? '♥').trim())
 </script>
 
 <template>
@@ -22,8 +38,9 @@ const meta = computed(() =>
       class="candidate-card__photo"
       :src="photoUrl"
       alt=""
+      @error="photoBroken = true"
     />
-    <div v-else class="candidate-card__fallback">{{ props.candidate.nickname.charAt(0) || '♥' }}</div>
+    <div v-else class="candidate-card__fallback" aria-hidden="true">{{ initial }}</div>
 
     <span v-if="props.online" class="candidate-card__online" aria-label="在线" />
 
@@ -46,8 +63,13 @@ const meta = computed(() =>
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: var(--radius-discovery-card);
-  background: var(--color-divider);
+  border-radius: var(--radius-xl);
+  background-color: var(--color-surface-sunken);
+  transition: transform var(--ember-duration-fast) var(--ember-ease-fast);
+}
+/* 可点卡片的按压反馈(§8.3「卡片 pressed: scale .98」);拖拽中由滑卡台接管 transform */
+.candidate-card:active {
+  transform: scale(var(--ember-card-press-scale));
 }
 .candidate-card__photo {
   width: 100%;
@@ -60,58 +82,75 @@ const meta = computed(() =>
   justify-content: center;
   width: 100%;
   height: 100%;
-  background: var(--gradient-heart);
-  color: var(--color-bg-card);
-  font-size: var(--text-emoji);
+  color: var(--color-text-tertiary);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
 }
 .candidate-card__online {
   position: absolute;
-  top: var(--space-lg);
-  right: var(--space-lg);
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--color-bg-card);
-  border-radius: var(--radius-full);
-  background: var(--color-green);
-  box-shadow: 0 0 0 4px var(--glow-online);
+  top: var(--space-16);
+  right: var(--space-16);
+  width: var(--ember-avatar-online-size);
+  height: var(--ember-avatar-online-size);
+  border: var(--ember-avatar-online-border) solid var(--color-surface-card);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-status-success);
 }
-/* 照片叠字:透明 → photoScrim 的底部渐变(心跳附录 A.2) */
+/* 照片叠字:透明 → overlay.scrim 的底部渐变(spec §3.5) */
 .candidate-card__scrim {
   position: absolute;
   inset: auto 0 0 0;
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
-  padding: var(--space-xl) var(--space-lg) var(--space-lg);
-  background: linear-gradient(to bottom, transparent, var(--color-photo-scrim));
-  color: var(--color-bg-card);
+  gap: var(--space-4);
+  padding: var(--space-40) var(--space-20) var(--space-20);
+  background: linear-gradient(to bottom, transparent, var(--color-overlay-scrim));
+  color: var(--color-overlay-on);
 }
 .candidate-card__name {
   margin: 0;
-  font-size: var(--text-title);
-  font-weight: var(--weight-bold);
+  font-family: var(--font-family-display); /* Fraunces:title 档(spec §4.1) */
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
 }
 .candidate-card__meta {
   margin: 0;
-  font-size: var(--text-caption);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   opacity: 0.9;
 }
 .candidate-card__bio {
   margin: 0;
-  font-size: var(--text-caption);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   opacity: 0.85;
 }
 .candidate-card__tags {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-xs);
-  margin-top: var(--space-xs);
+  gap: var(--space-4);
+  margin-top: var(--space-4);
 }
 .candidate-card__tag {
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 卡片标签(描边式 chip)的 2px 纵向贴边:space 档位从 4 起;到期:E-5 迁移发现页时按 §8 标签规范重定 */
-  padding: 2px var(--space-sm);
-  border-radius: var(--radius-full);
-  background: var(--overlay-on-photo);
-  font-size: var(--text-badge);
+  padding-block: var(--space-4);
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-pill);
+  /* 「照片上的浅色 chip」:overlay.on 的 22% —— 两种模式下都是同一层白,照片不随主题变 */
+  background: color-mix(in srgb, var(--color-overlay-on) 22%, transparent);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
+}
+/* reduced-motion:取消按压缩放(spec §7.3 / §8.4) */
+@media (prefers-reduced-motion: reduce) {
+  .candidate-card {
+    transition-duration: var(--ember-duration-effects);
+    transition-timing-function: var(--ember-ease-effects);
+  }
+  .candidate-card:active {
+    transform: none;
+  }
 }
 </style>

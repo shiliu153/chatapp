@@ -4,6 +4,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import DiscoveryPage from '@/features/discovery/DiscoveryPage.vue'
 import type { Candidate } from '@/api/types'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 const card: Candidate = {
@@ -62,7 +63,7 @@ function mountPage(quota: Quota = unlimitedQuota, daily: Daily = emptyDaily) {
   )
   return mount(DiscoveryPage, {
     global: {
-      plugins: [createPinia()],
+      plugins: [createPinia(), primevuePlugin],
       stubs: {
         // 把 to 渲染成 data-to:精选卡要断言「点进去是对方资料页」
         RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' },
@@ -82,7 +83,7 @@ describe('DiscoveryPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
   })
 
   it('有候选时渲染滑卡台', async () => {
@@ -111,8 +112,8 @@ describe('DiscoveryPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-error').exists()).toBe(true)
-    await w.find('.app-error button').trigger('click')
+    expect(w.find('.ember-empty').exists()).toBe(true)
+    await w.find('.discovery__retry').trigger('click')
     await flushPromises()
     expect(w.find('.swipe-deck').exists()).toBe(true)
   })
@@ -188,7 +189,7 @@ describe('DiscoveryPage', () => {
     await w.find('.swipe-deck__pass').trigger('click')
     await flushPromises()
     expect(w.find('.undo-button').exists()).toBe(true)
-    expect(w.find('.app-empty').exists()).toBe(true) // 只有一张卡,划完即空态
+    expect(w.find('.ember-empty').exists()).toBe(true) // 只有一张卡,划完即空态
 
     await w.find('.undo-button').trigger('click')
     await flushPromises()
@@ -364,7 +365,7 @@ describe('DiscoveryPage', () => {
     await w.find('.filter-panel__apply').trigger('click')
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('这个范围里暂时没人')
     expect(w.find('.discovery__filter').classes()).toContain('discovery__filter--active')
     w.unmount()

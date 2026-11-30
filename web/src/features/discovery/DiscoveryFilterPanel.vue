@@ -1,19 +1,26 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import AppButton from '@/components/AppButton.vue'
-import AppInput from '@/components/AppInput.vue'
+import Dialog from 'primevue/dialog'
+import type { DialogPassThroughOptions } from 'primevue/dialog'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberField from '@/components/ember/EmberField.vue'
+import IconX from '@/components/icons/IconX.vue'
 import TagPicker from '@/features/profile/TagPicker.vue'
 import type { DiscoveryFilters, Preference } from '@/api/types'
 
 /**
- * 发现页筛选面板(批次 S,discovery.md §3.1)。
+ * 发现页筛选面板(批次 S,discovery.md §3.1;Ember 形态见 W-5.2 page spec §2 / §3.5)。
  *
  * 传进来的 `initial` 是**当前已生效的筛选**(空对象 = 完全按偏好),面板打开时
  * 的默认值 = `initial` 覆盖 `preference` —— 也就是「现在实际在用的范围」。
  *
- * 语义要点:面板上的值**减去偏好默认值**才是要发出去的筛选对象。改过的字段才发,
- * 没改的一个参数都不发(后端对缺省字段继续沿用偏好)。所以「只改城市」时
+ * 语义要点(与迁移前一行未改):面板上的值**减去偏好默认值**才是要发出去的筛选对象。
+ * 改过的字段才发,没改的一个参数都不发(后端对缺省字段继续沿用偏好)。所以「只改城市」时
  * `age_min` / `age_max` 必须缺席,不能把面板里的默认年龄区间当成筛选条件发出去。
+ *
+ * 形态:Web 没有底部 sheet(spec §2),所以是**居中弹层** —— `primevue/dialog` 提供真焦点陷阱
+ * 与 `aria-modal`,面板视觉复用 `.ember-dialog-panel`(480 / `radius.lg` / 内边距 24 / 深色描边,
+ * 与协议闸门同一组口径)。与闸门不同的是:筛选是**可取消**的操作,Esc 与点遮罩都关。
  */
 const props = defineProps<{
   /** 当前「想找的人」偏好:面板默认值的来源(设置页仍是偏好的唯一持久化入口) */
@@ -28,6 +35,11 @@ const emit = defineEmits<{ close: []; apply: [DiscoveryFilters]; reset: [] }>()
 const AGE_MIN = 18
 const AGE_MAX = 99
 
+const PANEL_ID = 'discovery-filter'
+
+/** 面板由父级 `v-if` 挂载,所以这里恒为打开;关闭只走 `close` 事件(父级负责卸载)。 */
+const open = ref(true)
+
 function clampAge(age: number): number {
   return Math.min(AGE_MAX, Math.max(AGE_MIN, age))
 }
@@ -37,6 +49,20 @@ const ageMax = ref(String(props.initial.age_max ?? clampAge(props.preference.age
 const city = ref(props.initial.city ?? props.preference.city)
 const tagIds = ref<number[]>([...(props.initial.tag_ids ?? [])])
 const error = ref('')
+
+/**
+ * PrimeVue 的 part 只带类名、`style: {}`(让全局 pt 的内联常态值退位,交给
+ * `ember-components.css`;理由见该文件头部)。遮罩同样换成 Ember 的类。
+ */
+const pt: DialogPassThroughOptions = {
+  root: { class: 'ember-dialog-panel filter-panel', style: {} },
+  mask: { class: 'ember-dialog-panel-mask' },
+}
+
+/** Esc / 点遮罩 / 关闭钮都汇到这一处:只发 close,不改筛选。 */
+function onVisibleChange(visible: boolean): void {
+  if (!visible) emit('close')
+}
 
 /**
  * 把面板上的值**减去偏好**得到筛选对象。
@@ -78,161 +104,166 @@ function onApply() {
 </script>
 
 <template>
-  <div
-    class="filter-panel"
-    role="dialog"
-    aria-modal="true"
-    aria-label="筛选"
-    @click.self="emit('close')"
+  <Dialog
+    :id="PANEL_ID"
+    v-model:visible="open"
+    :pt="pt"
+    :modal="true"
+    :show-header="false"
+    :draggable="false"
+    :close-on-escape="true"
+    :dismissable-mask="true"
+    append-to="self"
+    unstyled
+    @update:visible="onVisibleChange"
   >
-    <div class="filter-panel__card">
-      <header class="filter-panel__header">
-        <div>
-          <h2 class="filter-panel__title">筛选</h2>
-          <p class="filter-panel__hint">只影响这一次的候选池,不会改掉「想找的人」设置</p>
-        </div>
-        <button
-          type="button"
-          class="filter-panel__close"
-          aria-label="关闭"
-          @click="emit('close')"
-        >
-          ×
-        </button>
-      </header>
+    <header class="filter-panel__header">
+      <div>
+        <!-- PrimeVue 用 `${id}_header` 拼 aria-labelledby,这个 id 必须真实存在(否则 axe 判 critical) -->
+        <h2 :id="`${PANEL_ID}_header`" class="filter-panel__title">筛选</h2>
+        <p class="filter-panel__hint">只影响这一次的候选池,不会改掉「想找的人」设置</p>
+      </div>
+      <button
+        type="button"
+        class="filter-panel__close"
+        aria-label="关闭"
+        @click="emit('close')"
+      >
+        <IconX :size="20" />
+      </button>
+    </header>
 
-      <div class="filter-panel__body">
-        <p class="filter-panel__label">年龄区间</p>
-        <div class="filter-panel__ages">
-          <AppInput
-            v-model="ageMin"
-            class="filter-panel__age"
-            type="number"
-            inputmode="numeric"
-            placeholder="下限"
-          />
-          <span class="filter-panel__dash">—</span>
-          <AppInput
-            v-model="ageMax"
-            class="filter-panel__age"
-            type="number"
-            inputmode="numeric"
-            placeholder="上限"
-          />
-        </div>
-
-        <p class="filter-panel__label">城市</p>
-        <AppInput v-model="city" placeholder="留空 = 沿用偏好" :maxlength="50" />
-
-        <p class="filter-panel__label">兴趣标签(可多选,命中其一即可)</p>
-        <TagPicker v-model="tagIds" />
-
-        <p v-if="error" class="filter-panel__error">{{ error }}</p>
+    <div class="filter-panel__body">
+      <p class="filter-panel__label">年龄区间</p>
+      <div class="filter-panel__ages">
+        <EmberField
+          v-model="ageMin"
+          class="filter-panel__age"
+          type="numeric"
+          label="年龄下限"
+          placeholder="下限"
+        />
+        <span class="filter-panel__dash">—</span>
+        <EmberField
+          v-model="ageMax"
+          class="filter-panel__age"
+          type="numeric"
+          label="年龄上限"
+          placeholder="上限"
+        />
       </div>
 
-      <footer class="filter-panel__actions">
-        <AppButton
-          class="filter-panel__reset"
-          variant="ghost"
-          block
-          @click="emit('reset')"
-        >
-          重置
-        </AppButton>
-        <AppButton class="filter-panel__apply" block @click="onApply">应用</AppButton>
-      </footer>
+      <p class="filter-panel__label">城市</p>
+      <EmberField
+        v-model="city"
+        label="城市"
+        placeholder="留空 = 沿用偏好"
+        :maxlength="50"
+      />
+
+      <p class="filter-panel__label">兴趣标签(可多选,命中其一即可)</p>
+      <TagPicker v-model="tagIds" />
+
+      <p v-if="error" class="filter-panel__error">{{ error }}</p>
     </div>
-  </div>
+
+    <footer class="filter-panel__actions">
+      <EmberButton
+        class="filter-panel__reset"
+        variant="secondary"
+        block
+        @click="emit('reset')"
+      >
+        重置
+      </EmberButton>
+      <EmberButton
+        class="filter-panel__apply"
+        variant="primary"
+        block
+        @click="onApply"
+      >
+        应用
+      </EmberButton>
+    </footer>
+  </Dialog>
 </template>
 
 <style scoped>
-.filter-panel {
-  position: fixed;
-  inset: 0;
-  z-index: 150;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--scrim-strong);
-}
-.filter-panel__card {
-  display: flex;
-  flex-direction: column;
-  width: min(440px, calc(100vw - var(--space-xxl) * 2));
-  max-height: 82vh;
-  border-radius: var(--radius-sheet);
-  background: var(--color-bg-card);
-  box-shadow: var(--shadow-floating-bar);
-}
 .filter-panel__header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-xl) var(--space-xl) var(--space-sm);
+  gap: var(--space-12);
 }
 .filter-panel__title {
   margin: 0;
-  font-size: var(--text-title);
-  font-weight: var(--weight-bold);
-  color: var(--color-text1);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
 }
 .filter-panel__hint {
-  margin: var(--space-xs) 0 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  margin: var(--space-4) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .filter-panel__close {
+  display: inline-flex;
   flex: none;
-  width: 32px;
-  height: 32px;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web); /* 44:热区不缩,图标本体 20 */
+  height: var(--size-touch-web);
+  padding: 0;
   border: none;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text2);
-  font-size: var(--text-title);
-  line-height: 1;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-text-secondary);
   cursor: pointer;
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
 }
 .filter-panel__close:hover {
-  background: var(--hover-overlay);
+  background-color: var(--color-surface-sunken);
 }
-/* 内容超高时只有这一块滚动:滚动容器在面板里部,不接管指针事件
+/* 内容超高时只有这一块滚动:滚动容器在面板内部,不接管指针事件
    (别在它上面绑 touchmove / preventDefault,否则矮屏上会吞掉控件的点击) */
 .filter-panel__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-8);
   min-height: 0;
-  padding: var(--space-sm) var(--space-xl) var(--space-lg);
   overflow-y: auto;
+  padding-block: var(--space-4);
 }
 .filter-panel__label {
-  margin: var(--space-sm) 0 0;
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text2);
+  margin: var(--space-8) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-caption);
 }
 .filter-panel__ages {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-8);
 }
 .filter-panel__age {
   flex: 1;
 }
 .filter-panel__dash {
-  color: var(--color-text3);
+  color: var(--color-text-tertiary);
 }
 .filter-panel__error {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-danger);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .filter-panel__actions {
   display: flex;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-xl) var(--space-xl);
+  gap: var(--space-12);
 }
 .filter-panel__actions > * {
   flex: 1;

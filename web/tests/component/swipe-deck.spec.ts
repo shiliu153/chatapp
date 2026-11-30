@@ -1,7 +1,26 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import SwipeDeck from '@/features/discovery/SwipeDeck.vue'
+import { REDUCED_MOTION_QUERY } from '@/features/discovery/swipe'
 import type { Candidate } from '@/api/types'
+
+/** 把系统「减弱动态效果」偏好钉成指定值(jsdom 的 matchMedia 一律返回 false)。 */
+function stubReducedMotion(reduce: boolean): () => void {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({
+    matches: reduce && query === REDUCED_MOTION_QUERY,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+  return () => {
+    window.matchMedia = original
+  }
+}
 
 const candidate: Candidate = {
   user_id: 8,
@@ -67,5 +86,50 @@ describe('SwipeDeck', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
     expect(w.emitted('decide')).toBeUndefined()
     w.unmount()
+  })
+
+  it('拖拽时位移跟手(translateX + rotate,transition 关掉)', async () => {
+    const w = mount(SwipeDeck, { props: { candidate }, attachTo: document.body })
+    const stage = w.find('.swipe-deck__stage')
+
+    // 直接派发原生 PointerEvent:VTU 的 trigger 造的是 MouseEvent,clientX 只有 getter
+    stage.element.dispatchEvent(new PointerEvent('pointerdown', { clientX: 100 }))
+    window.dispatchEvent(new PointerEvent('pointermove', { clientX: 172 }))
+    await w.vm.$nextTick()
+
+    const style = stage.attributes('style') ?? ''
+    expect(style).toContain('translateX(72px)')
+    expect(style).toContain('rotate(3deg)')
+    expect(style).toContain('transition: none')
+
+    window.dispatchEvent(new PointerEvent('pointerup'))
+    w.unmount()
+  })
+
+  it('reduced-motion 下滑卡不位移也不旋转,松手即判定', async () => {
+    const restore = stubReducedMotion(true)
+    try {
+      const w = mount(SwipeDeck, { props: { candidate }, attachTo: document.body })
+      const stage = w.find('.swipe-deck__stage')
+      expect(stage.attributes('style')).toContain('transform: none')
+
+      stage.element.dispatchEvent(new PointerEvent('pointerdown', { clientX: 100 }))
+      window.dispatchEvent(new PointerEvent('pointermove', { clientX: 400 }))
+      await w.vm.$nextTick()
+
+      // 拖多远都一样:没有位移、没有旋转、没有过渡
+      const style = stage.attributes('style') ?? ''
+      expect(style).toContain('transform: none')
+      expect(style).not.toContain('translateX')
+
+      // 松手仍然按阈值判定(位移只是不画出来)
+      window.dispatchEvent(new PointerEvent('pointerup'))
+      await w.vm.$nextTick()
+      expect(w.emitted('decide')).toEqual([['like']])
+
+      w.unmount()
+    } finally {
+      restore()
+    }
   })
 })

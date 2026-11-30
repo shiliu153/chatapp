@@ -41,8 +41,6 @@
   /* brand 淡底(完善度提示条)与在线点外光晕 */
   --tint-brand: color-mix(in srgb, var(--color-brand-default) 8%, transparent);
   --glow-online: color-mix(in srgb, var(--color-status-success) 35%, transparent);
-  /* 照片上的浅色 chip:用卡片底色派生,深浅两模式下都跟随表面色 */
-  --overlay-on-photo: color-mix(in srgb, var(--color-surface-card) 22%, transparent);
   /* 需要压暗底下内容的遮罩(报告弹窗、筛选面板) */
   --scrim-strong: color-mix(in srgb, var(--color-text-primary) 55%, transparent);
 
@@ -91,7 +89,6 @@
   --radius-input: var(--radius-md); /* 16 */
   --radius-chip: var(--radius-xs); /* 8 */
   --radius-sheet: var(--radius-xl); /* 24 */
-  --radius-discovery-card: var(--radius-xl); /* 24 */
   --radius-bubble: var(--radius-md); /* 18 → 16,Ember 没有单独气泡档 */
   --radius-image: var(--radius-sm); /* 12 */
   --radius-full: var(--radius-pill); /* 999 */
@@ -105,7 +102,6 @@
      存量页面还在用 duration + curve,这里保留过渡期取值 */
   --motion-fast: 150ms;
   --motion-base: 220ms;
-  --motion-medium: 320ms;
   --motion-loop: 1200ms; /* 转圈 / 骨架循环 */
   --ease-out: cubic-bezier(0.215, 0.61, 0.355, 1); /* easeOutCubic */
 

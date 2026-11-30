@@ -1,9 +1,23 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Candidate } from '@/api/types'
+import EmberActionButton from '@/components/ember/EmberActionButton.vue'
+import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import IconX from '@/components/icons/IconX.vue'
 import CandidateCard from './CandidateCard.vue'
-import { swipeDirection } from './swipe'
+import { prefersReducedMotion, swipeDirection } from './swipe'
 
+/**
+ * 滑卡台(W-5.2 page spec §3.5 / §4):卡面 + 两个圆钮。
+ *
+ * 手感与业务语义**一行没改**:方向判定仍是 `swipe.ts::swipeDirection`(120 阈值),
+ * 额度只挡「喜欢」、`submitting` 时两个钮都停。换的只有两处:
+ * 1. 圆钮 = `EmberActionButton` 56(喜欢 = brand 实底 + `heart` Fill;跳过 = 卡片底 + `x`);
+ * 2. 动效口径 = `--ember-duration-standard` / `--ember-ease-standard`(spec §7.4 的 spring.standard
+ *    等价替身),`prefers-reduced-motion` 下**不做位移与旋转**:松手即判定,卡片直接换下一张。
+ *
+ * 为什么减弱动态效果要在 JS 里判:位移是跟着手指算的**行内 transform**,媒体查询管不到。
+ */
 const props = withDefaults(
   defineProps<{
     candidate: Candidate | null
@@ -75,10 +89,22 @@ watch(
   },
 )
 
-const cardStyle = computed(() => ({
-  transform: `translateX(${offsetX.value}px) rotate(${offsetX.value / 24}deg)`,
-  transition: dragging.value ? 'none' : 'transform var(--motion-base) var(--ease-out)',
-}))
+/**
+ * 卡的位移:跟手时 `translateX + rotate(Δx/24deg)`(手感不变),松手回弹走 standard 档;
+ * 减弱动态效果时**恒为 none** —— 不位移、不旋转,松手即判定(§4「滑卡 reduced-motion」)。
+ */
+const cardStyle = computed(() => {
+  if (prefersReducedMotion()) return { transform: 'none', transition: 'none' }
+  return {
+    transform: `translateX(${offsetX.value}px) rotate(${offsetX.value / 24}deg)`,
+    transition: dragging.value
+      ? 'none'
+      : 'transform var(--ember-duration-standard) var(--ember-ease-standard)',
+  }
+})
+
+/** 「喜欢」的读屏名:额度用完时补原因(§4「disabled 时 aria-label 补『今日额度已用完』」) */
+const likeLabel = computed(() => (props.likeDisabled ? '喜欢(今日额度已用完)' : '喜欢'))
 </script>
 
 <template>
@@ -86,6 +112,7 @@ const cardStyle = computed(() => ({
     <div
       v-if="props.candidate"
       class="swipe-deck__stage"
+      :class="{ 'swipe-deck__stage--dragging': dragging }"
       :style="cardStyle"
       @pointerdown="onPointerDown"
     >
@@ -93,24 +120,26 @@ const cardStyle = computed(() => ({
     </div>
 
     <div v-if="props.candidate" class="swipe-deck__actions">
-      <button
-        type="button"
-        class="swipe-deck__button swipe-deck__pass"
-        aria-label="不喜欢"
+      <EmberActionButton
+        class="swipe-deck__pass"
+        variant="neutral"
+        :size="56"
+        label="不喜欢"
         :disabled="props.submitting"
         @click="decide('pass')"
       >
-        ✕
-      </button>
-      <button
-        type="button"
-        class="swipe-deck__button swipe-deck__like"
-        :aria-label="props.likeDisabled ? '喜欢(今日额度已用完)' : '喜欢'"
+        <IconX :size="24" />
+      </EmberActionButton>
+      <EmberActionButton
+        class="swipe-deck__like"
+        variant="primary"
+        :size="56"
+        :label="likeLabel"
         :disabled="props.submitting || props.likeDisabled"
         @click="decide('like')"
       >
-        ♥
-      </button>
+        <IconHeartFill :size="24" />
+      </EmberActionButton>
     </div>
   </div>
 </template>
@@ -120,11 +149,11 @@ const cardStyle = computed(() => ({
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-lg);
+  gap: var(--space-16);
   height: 100%;
   min-height: 0;
 }
-/* 卡片按可用高度定尺(spec §6.3):宽高比锁 3:4,窗口矮就整体缩小 */
+/* 卡片按可用高度定尺:宽高比锁 3:4,窗口矮就整体缩小 */
 .swipe-deck__stage {
   flex: 1;
   min-height: 0;
@@ -135,35 +164,13 @@ const cardStyle = computed(() => ({
 .swipe-deck__stage:active {
   cursor: grabbing;
 }
+/* 拖拽中由行内 transform 接管:卡面自己的按压缩放要让位,否则两个 transform 打架 */
+.swipe-deck__stage--dragging :deep(.candidate-card) {
+  transform: none;
+}
 .swipe-deck__actions {
   display: flex;
-  gap: var(--space-xl);
+  gap: var(--space-20);
   flex: none;
-}
-.swipe-deck__button {
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
-  box-shadow: var(--shadow-card);
-  font-size: var(--text-title);
-  cursor: pointer;
-  transition:
-    transform var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
-}
-.swipe-deck__button:not(:disabled):hover {
-  transform: translateY(-2px);
-}
-.swipe-deck__button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.swipe-deck__pass:not(:disabled):hover {
-  color: var(--color-text2);
-}
-.swipe-deck__like:not(:disabled):hover {
-  color: var(--color-brand);
 }
 </style>

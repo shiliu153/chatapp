@@ -62,6 +62,23 @@
   --ember-checkbox-size: 20px;
   --ember-spinner-size: 16px;
   --ember-spinner-width: 2px;
+
+  /* ---------- 4. 组件级固定尺寸(W-5.2a 起;spec §8.2 / §8.3 的定值) ----------
+     这些是**组件几何**而不是间距档位:56 / 64 是圆钮直径、11 / 8 是在线点直径、2.5 是
+     新配对环宽、72–96 是空态插画区间 —— 规范直接给了绝对值,`scale.json` 里没有对应档
+     (与 App 侧 `EmberComponentSizes` 一一对应,将来补 token 时两处一起换)。 */
+  --ember-action-size-sm: 56px;
+  --ember-action-size-lg: 64px;
+  --ember-chip-height: var(--size-touch-web); /* 44:可点胶囊的热区下限(§8.4) */
+  --ember-chip-height-sm: 24px; /* 静态小号(配对行的共同标签):不可点,不占热区 */
+  --ember-avatar-online-size: 11px;
+  --ember-avatar-online-size-sm: 8px;
+  --ember-avatar-online-border: 2px;
+  --ember-avatar-glow-ring: 2.5px;
+  --ember-empty-art-min: 72px;
+  --ember-empty-art-max: 96px;
+  /* 在线点呼吸周期(§7.3 允许的两处循环动画之一;比骨架慢一档,免得读起来像「闪烁=出错」) */
+  --ember-breathe-cycle: 1600ms;
 }
 
 /* 深色:取消主按钮光晕、卡片改 1px 描边(spec §5.3 / page spec §3.2 第 3 条)。
@@ -658,6 +675,336 @@
 }
 
 /* ============================================================
+   EmberActionButton(W-5.2 page spec §3.2 / §4):圆形动作钮
+   variant: primary(实底 + 光晕)/ neutral(卡片底 + 描边);size: 56 / 64;loading
+   ------------------------------------------------------------
+   与 `EmberButton` 是**两个组件**而不是一个的变体:主按钮是胶囊 + 文字,动作钮是圆 + 图标,
+   状态矩阵也不同(动作钮没有 secondary / text / danger)。共用的只有光晕、按压与动效 token。
+   ============================================================ */
+.ember-action-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-card);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    border-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast),
+    box-shadow var(--ember-duration-fast) var(--ember-ease-fast),
+    transform var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-action-button--56 {
+  width: var(--ember-action-size-sm);
+  height: var(--ember-action-size-sm);
+}
+.ember-action-button--64 {
+  width: var(--ember-action-size-lg);
+  height: var(--ember-action-size-lg);
+}
+.ember-action-button__icon {
+  display: inline-flex;
+  flex: none;
+}
+.ember-action-button:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+
+/* primary(喜欢):brand 实底 + brand.on 图标 + emberGlow */
+.ember-action-button--primary {
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+  box-shadow: var(--ember-glow);
+}
+.ember-action-button--primary:not(:disabled):hover {
+  background-color: color-mix(in srgb, var(--color-brand-default) 92%, var(--color-brand-on));
+}
+.ember-action-button--primary:not(:disabled):active {
+  transform: scale(var(--ember-press-scale));
+  box-shadow: var(--ember-glow-pressed);
+}
+
+/* neutral(跳过):surface.card + 1px border.divider + text.tertiary 图标 */
+.ember-action-button--neutral {
+  background-color: var(--color-surface-card);
+  border-color: var(--color-border-divider);
+  color: var(--color-text-tertiary);
+  box-shadow: var(--ember-card-shadow);
+}
+.ember-action-button--neutral:not(:disabled):hover,
+.ember-action-button--neutral:not(:disabled):active {
+  background-color: var(--color-surface-sunken);
+}
+.ember-action-button--neutral:not(:disabled):active {
+  transform: scale(var(--ember-press-scale));
+}
+
+/* disabled(额度用完 / 请求在飞):surface.sunken + text.tertiary,无光晕无按压 */
+.ember-action-button:disabled {
+  background-color: var(--color-surface-sunken);
+  border-color: transparent;
+  color: var(--color-text-tertiary);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* loading:保持底与图标 + 16 转圈(spec §3.2)。`:disabled` 一旦置灰就破了「保持底」,
+   所以按 variant 把底色与图标色还原回来 —— 这两条必须写在 `:disabled` 之后。 */
+.ember-action-button--loading:disabled {
+  cursor: progress;
+}
+.ember-action-button--primary.ember-action-button--loading:disabled {
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+  box-shadow: var(--ember-glow);
+}
+.ember-action-button--neutral.ember-action-button--loading:disabled {
+  background-color: var(--color-surface-card);
+  border-color: var(--color-border-divider);
+  box-shadow: var(--ember-card-shadow);
+}
+.ember-action-button__spinner {
+  flex: none;
+  width: var(--ember-spinner-size);
+  height: var(--ember-spinner-size);
+  border: var(--ember-spinner-width) solid currentColor;
+  border-top-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: ember-button-spin var(--ember-spin-cycle) var(--ember-ease-effects) infinite;
+}
+
+/* ============================================================
+   EmberChip(spec §8.3「Chip」):未选 surface.sunken + text.secondary /
+   选 brand.default + brand.on / disabled surface.sunken + text.tertiary
+   ------------------------------------------------------------
+   热区:md 档高 44(Web 触控下限 §8.4),sm 档 24 只给**不可点**的静态小号
+   (配对行的共同标签)—— 可点元素不许用 sm,热区不能缩到 24。
+   ============================================================ */
+.ember-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding-inline: var(--space-12);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast),
+    transform var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-chip--md {
+  height: var(--ember-chip-height);
+}
+.ember-chip--sm {
+  height: var(--ember-chip-height-sm);
+  padding-inline: var(--space-8);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
+}
+button.ember-chip {
+  cursor: pointer;
+}
+button.ember-chip:not(:disabled):active {
+  transform: scale(var(--ember-press-scale));
+}
+.ember-chip--selected {
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+  /* 颜色之外再给一条线索(§8.4「颜色不是唯一线索」) */
+  font-weight: var(--font-weight-semibold);
+}
+.ember-chip--disabled {
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+.ember-chip:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+
+/* ============================================================
+   EmberAvatar(spec §8.2 / §8.3「头像」):圆形 + 首字兜底 + 在线点 + 新配对环
+   ------------------------------------------------------------
+   容器**不加** `overflow: hidden`(会把右下角的在线点裁掉);图片自己 `border-radius: inherit`
+   裁成圆。首字字号按尺寸档取 token 档位,不写死 px(§4.2 最小 11)。
+   ============================================================ */
+.ember-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
+  font-family: var(--font-family-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+}
+.ember-avatar__img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+.ember-avatar__initial {
+  display: block;
+}
+.ember-avatar--28,
+.ember-avatar--32 {
+  font-size: var(--font-size-micro);
+}
+.ember-avatar--40,
+.ember-avatar--48 {
+  font-size: var(--font-size-caption);
+}
+.ember-avatar--56 {
+  font-size: var(--font-size-subtitle);
+}
+.ember-avatar--96 {
+  font-size: var(--font-size-title);
+}
+/* 在线点:status.success + 2px surface.card 描边(§8.3「selected(在线)」) */
+.ember-avatar__online {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--ember-avatar-online-size);
+  height: var(--ember-avatar-online-size);
+  border: var(--ember-avatar-online-border) solid var(--color-surface-card);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-status-success);
+}
+.ember-avatar--online-small .ember-avatar__online {
+  width: var(--ember-avatar-online-size-sm);
+  height: var(--ember-avatar-online-size-sm);
+}
+/* 新配对:`emberGlow` 环 2.5px(spec §8.2「不画渐变,画光晕」)。光晕在这里直接用 brand 的
+   透明度派生,而不是 `--ember-glow`:那条在深色下是 `none`,而环**两种模式都要在**。 */
+.ember-avatar--glow {
+  box-shadow:
+    0 0 0 var(--ember-avatar-glow-ring) var(--color-brand-default),
+    0 8px 20px color-mix(in srgb, var(--color-brand-default) 30%, transparent);
+}
+/* 呼吸:只在用户没有要求减弱动态效果时跑(§7.3 允许的循环动画之一) */
+@media (prefers-reduced-motion: no-preference) {
+  .ember-avatar__online {
+    animation: ember-online-breathe var(--ember-breathe-cycle) var(--ember-ease-effects) infinite;
+  }
+}
+
+@keyframes ember-online-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+/* ============================================================
+   EmberEmpty(spec §8.3「空态」):插画 72–96 + 标题 17/w600 + 说明 13 + 可选主按钮
+   ------------------------------------------------------------
+   明暗两份插画由 CSS 切,两条路径与 tokens.generated.css 同构:显式 [data-theme] 优先,
+   其次系统偏好(且被 [data-theme='light'] 排除)。理由见 public/illustrations/README.md。
+   ============================================================ */
+.ember-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  padding: var(--space-24);
+  text-align: center;
+}
+.ember-empty__art {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--ember-empty-art-min);
+  max-width: var(--ember-empty-art-max);
+}
+.ember-empty__art-img {
+  width: 100%;
+  max-width: var(--ember-empty-art-max);
+  height: auto;
+}
+.ember-empty__art--dark {
+  display: none;
+}
+[data-theme='dark'] .ember-empty__art--light {
+  display: none;
+}
+[data-theme='dark'] .ember-empty__art--dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .ember-empty__art--light {
+    display: none;
+  }
+  :root:not([data-theme='light']) .ember-empty__art--dark {
+    display: block;
+  }
+}
+.ember-empty__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
+}
+.ember-empty__desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-empty__action {
+  margin-top: var(--space-16);
+}
+
+/* ============================================================
+   通用弹层面板(W-5.2 起):`primevue/dialog` 的 root 换成本类
+   ------------------------------------------------------------
+   几何与 `legal-gate` 同口径(480 / radius.lg / 内边距 24 / 深色改描边)——
+   协议闸门是**阻断性**弹层,Esc 与点遮罩都不关;本类给**可取消**的弹层(筛选等)用,
+   关闭行为由调用方的 Dialog prop 决定。遮罩仍走全局 pt 的 overlay.scrim。
+   ============================================================ */
+.ember-dialog-panel-mask {
+  z-index: 80;
+  overflow-y: auto;
+  padding: var(--space-20);
+}
+.ember-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  width: var(--ember-dialog-width);
+  max-width: 100%;
+  padding: var(--space-24);
+  border: 1px solid var(--ember-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-card);
+  box-shadow: var(--ember-card-shadow);
+  transition:
+    opacity var(--ember-duration-gentle) var(--ember-ease-gentle),
+    transform var(--ember-duration-gentle) var(--ember-ease-gentle);
+}
+
+/* ============================================================
    reduced-motion(spec §7.3 / §8.4):所有过渡 → 120ms linear,无位移无缩放
    只作用于 Ember 组件层,不做全局 `transform: none` —— 那会把滑卡、
    图片查看器这类**有功能语义**的位移一起干掉。
@@ -670,6 +1017,10 @@
   .ember-nav-item,
   .ember-auth-card,
   .legal-gate,
+  .ember-action-button,
+  .ember-chip,
+  .ember-dialog-panel,
+  .ember-avatar__online,
   .p-dialog-enter-active,
   .p-dialog-leave-active,
   .ember-skeleton {
@@ -679,7 +1030,9 @@
     animation-iteration-count: 1 !important;
   }
   .ember-button:not(:disabled):active,
-  .ember-button--secondary:not(:disabled):active {
+  .ember-button--secondary:not(:disabled):active,
+  .ember-action-button:not(:disabled):active,
+  .ember-chip:not(:disabled):active {
     transform: none;
   }
   .p-dialog-enter-from,
