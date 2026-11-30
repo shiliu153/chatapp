@@ -32,9 +32,12 @@ const chat = useChatStore()
 .shell--dragging {
   user-select: none;
 }
+/* 内容区(单栏滚动):底色取 `surface.page`、纵向可滚。
+   页面自己的内边距与卡片由各页负责,壳不插手(W-5.0 只补背景与溢出)。 */
 .shell__content {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  background-color: var(--color-surface-page);
 }
 </style>

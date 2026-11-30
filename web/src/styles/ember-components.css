@@ -478,6 +478,93 @@
 }
 
 /* ============================================================
+   EmberNavItem(侧栏导航行,W-5.0 page spec §3.2 / §3.3 / §4)
+   ------------------------------------------------------------
+   规范 §8.3 只给了「底栏胶囊」一种导航选中态,Web 侧栏按**最接近的语义复用同一组 token**
+   (page spec §3.3 的派生口径,不新增 token):
+   default 透明底 + `text.primary` 字 / `text.secondary` 图标 → hover `surface.sunken` →
+   active `brand.default` 12% 淡底 + 字 w600 `brand.default` + Fill 图标。
+   行高 44 = Web 触控下限(§8.4),图标 24(§6「24 导航」)。
+   ============================================================ */
+.ember-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: var(--size-touch-web); /* 44 */
+  padding-inline: var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+  transition:
+    background-color var(--ember-duration-fast) var(--ember-ease-fast),
+    color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.ember-nav-item__icon {
+  flex: none;
+  color: var(--color-text-secondary);
+}
+.ember-nav-item__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ember-nav-item:hover {
+  background-color: var(--color-surface-sunken);
+}
+/* 选中态:12% 朱砂药丸行 + Fill 图标 + w600 朱砂字(page spec §3.3) */
+.ember-nav-item--active,
+.ember-nav-item--active:hover {
+  background-color: color-mix(in srgb, var(--color-brand-default) 12%, transparent);
+  color: var(--color-brand-default);
+  font-weight: var(--font-weight-semibold);
+}
+.ember-nav-item--active .ember-nav-item__icon {
+  color: var(--color-brand-default);
+}
+.ember-nav-item:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 图标-only:只渲染图标并居中;文案进 `aria-label` / `title`,角标缩成圆点(§4) */
+.ember-nav-item--icon-only {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+/* ============================================================
+   EmberBadge(spec §8.3「角标 default」):brand 底 + brand.on 字 11/w700 +
+   radius.pill + 最小 18×18;`dot` 变体用于图标-only 侧栏(8px 圆点,数量进 aria-label)。
+   18 / 8 是**固定尺寸**而不是间距档位:`micro` 档不跟随字号缩放(§4.2 / §8.4),
+   角标一缩放就会撑破胶囊,所以这里不取 `space-*`。
+   ============================================================ */
+.ember-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-brand-default);
+  color: var(--color-brand-on);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-micro);
+  font-weight: var(--font-weight-bold);
+  line-height: 1;
+}
+.ember-badge--dot {
+  width: 8px;
+  min-width: 8px;
+  height: 8px;
+  padding-inline: 0;
+}
+
+/* ============================================================
    骨架屏(spec §8.3「骨架 default」):surface.sunken + 透明度 .5↔1、1.2s 循环
    ============================================================ */
 .ember-skeleton {
@@ -580,6 +667,7 @@
   .ember-field__input,
   .ember-checkbox__box,
   .ember-radio-chip__label,
+  .ember-nav-item,
   .ember-auth-card,
   .legal-gate,
   .p-dialog-enter-active,
