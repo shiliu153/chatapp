@@ -138,13 +138,20 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    `legal/LegalGate`、`legal/LegalPage`、`app/ForceUpdate` —— **page spec 已定稿**（2026-11-30，
    [W-5.1 准入页规格](../specs/2026-11-30-w5-1-auth-page-spec.md)），同单先落地 Web 组件层
    `web/src/components/ember/`（五个组件）+ `ember-components.css`，W-5.2–5.6 只消费
-2. **W-5.2 发现**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
-   `LikesPage`、`VisitsPage`
-3. **W-5.3 回声（广场）**：`square/` 的列表、详情、评论
-4. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
-5. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）
-6. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、举报弹窗、`dev/ComponentsPage` 对齐新组件；
-   收尾时删除 `ember-compat.css` 与退役的 `components/AppXxx`
+2. **W-5.0 壳与侧栏**（编号先于 5.1，**执行顺序排在 5.1 之后**）：`layouts/DesktopShell`、
+   `components/AppSidebar` + 新增 `components/icons/`（Phosphor 内联组件，**零新依赖**）与
+   `EmberNavItem`；四个一级入口改名对齐 §9.1（发现/消息/广场/我的 → 遇见/对话/回声/我，路由 `name` 不动）。
+   spec：[W-5.0 壳与侧栏规格](../specs/2026-11-30-w5-0-shell-page-spec.md)。**为什么补这一单**：
+   App 线是 E-5.1 先做壳，Web 线原本直接从页面开始，而侧栏是每页都在里面渲染的东西 ——
+   不做它，后面每单的截图基线都在变；顺带解决「Web 没有图标库」这个所有页单都会卡的问题
+3. **W-5.2 发现**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
+   `UndoButton`、`MatchesList`、`LikesEntry`、`VisitsEntry`、`DiscoveryFilterPanel`
+   （`LikesPage` / `VisitsPage` 两个二级列表页归 W-5.6，与 App E-5.2 同口径）
+4. **W-5.3 回声（广场）**：`square/` 的列表、详情、评论
+5. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
+6. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）
+7. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、`discovery/{Likes,Visits}Page`、
+   举报弹窗、`dev/ComponentsPage` 对齐新组件；收尾时删除 `ember-compat.css` 与退役的 `components/AppXxx`
 
 每单固定验收：`scripts/verify.sh web` 绿（含 `stylelint` 裸值门禁）+ axe 零 critical（`Web E2E` 轨）+
 真浏览器明暗截图。**2026-11-30 起 Web 线的审核与合并由 root 会话做**（主人授权「无需经手」）：
