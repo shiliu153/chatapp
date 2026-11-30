@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import SquarePage from '@/features/square/SquarePage.vue'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 import type { Post } from '@/api/types'
 
@@ -28,7 +29,10 @@ const page = (results: unknown[], overrides = {}) => ({
 
 function mountPage() {
   return mount(SquarePage, {
-    global: { plugins: [createPinia()], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: {
+      plugins: [createPinia(), primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
 }
 
@@ -46,12 +50,22 @@ describe('SquarePage', () => {
     expect(w.find('.square__grid').exists()).toBe(true)
   })
 
+  it('一级标题是「回声」,不再是「广场」(spec §5:一屏不能两个名字)', async () => {
+    server.use(mswHttp.get('/api/v1/posts', () => HttpResponse.json(page([post(1)]))))
+    const w = mountPage()
+    await flushPromises()
+
+    expect(w.find('.square__title').text()).toBe('回声')
+    expect(w.text()).not.toContain('广场')
+  })
+
   it('没有动态时展示空态', async () => {
     server.use(mswHttp.get('/api/v1/posts', () => HttpResponse.json(page([]))))
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty__title').text()).toBe('回声还很安静')
   })
 
   it('加载失败展示错误态,重试后恢复', async () => {
@@ -69,9 +83,10 @@ describe('SquarePage', () => {
     )
     const w = mountPage()
     await flushPromises()
-    expect(w.find('.app-error').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
+    expect(w.text()).toContain('服务器开小差了')
 
-    await w.find('.app-error button').trigger('click')
+    await w.find('.square__retry').trigger('click')
     await flushPromises()
     expect(w.findAll('.post-card')).toHaveLength(1)
   })
@@ -97,14 +112,14 @@ describe('SquarePage', () => {
     await flushPromises()
     expect(w.text()).toContain('第 1 条')
 
-    await w.findAll('.square__tab')[1].trigger('click')
+    await w.findAll('.ember-segmented__tab')[1].trigger('click')
     await flushPromises()
 
-    expect(w.find('.square__tab--active').text()).toBe('关注')
+    expect(w.find('.ember-segmented__tab--active').text()).toBe('关注')
     expect(w.text()).toContain('第 9 条')
     expect(w.text()).not.toContain('第 1 条')
 
-    await w.findAll('.square__tab')[0].trigger('click')
+    await w.findAll('.ember-segmented__tab')[0].trigger('click')
     await flushPromises()
     expect(w.text()).toContain('第 1 条')
   })
@@ -154,7 +169,7 @@ describe('SquarePage', () => {
     const w = mountPage()
     await flushPromises()
 
-    await w.findAll('.square__tab')[1].trigger('click')
+    await w.findAll('.ember-segmented__tab')[1].trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('还没有关注的人')

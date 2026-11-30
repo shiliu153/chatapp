@@ -4,10 +4,13 @@ import { mount } from '@vue/test-utils'
 import type { Component } from 'vue'
 import { describe, expect, it } from 'vitest'
 import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
+import IconBookmark from '@/components/icons/IconBookmark.vue'
+import IconBookmarkFill from '@/components/icons/IconBookmarkFill.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconCaretLeftFill from '@/components/icons/IconCaretLeftFill.vue'
 import IconChatCircle from '@/components/icons/IconChatCircle.vue'
 import IconChatCircleFill from '@/components/icons/IconChatCircleFill.vue'
+import IconDotsThree from '@/components/icons/IconDotsThree.vue'
 import IconEye from '@/components/icons/IconEye.vue'
 import IconEyeFill from '@/components/icons/IconEyeFill.vue'
 import IconFunnel from '@/components/icons/IconFunnel.vue'
@@ -33,10 +36,13 @@ import IconX from '@/components/icons/IconX.vue'
  */
 const ICONS: { file: string; component: Component }[] = [
   { file: 'IconArrowCounterClockwise', component: IconArrowCounterClockwise },
+  { file: 'IconBookmark', component: IconBookmark },
+  { file: 'IconBookmarkFill', component: IconBookmarkFill },
   { file: 'IconCaretLeft', component: IconCaretLeft },
   { file: 'IconCaretLeftFill', component: IconCaretLeftFill },
   { file: 'IconChatCircle', component: IconChatCircle },
   { file: 'IconChatCircleFill', component: IconChatCircleFill },
+  { file: 'IconDotsThree', component: IconDotsThree },
   { file: 'IconEye', component: IconEye },
   { file: 'IconEyeFill', component: IconEyeFill },
   { file: 'IconFunnel', component: IconFunnel },

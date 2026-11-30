@@ -61,10 +61,11 @@ test('主干流程:注册 → 配对 → 聊天 → 广场 → 拉黑', async ({
   await pageB.locator('.chat__picker').setInputFiles(fixturePhoto())
   await expect(pageB.locator('.message-image__img').last()).toBeVisible({ timeout: 30_000 })
 
-  // 7) 广场:发一条动态
+  // 7) 回声(原广场):发一条动态。空列表时页头与空态各有一个「发动态」按钮,取第一个(页头)
   await pageA.goto('/home/square')
-  await pageA.getByRole('button', { name: '发动态' }).click()
-  await pageA.locator('.post-compose__text').fill('第一条动态')
+  await pageA.getByRole('button', { name: '发动态' }).first().click()
+  // EmberTextarea 的外壳带 `post-compose__text`,真正的输入框是它里面的 textarea
+  await pageA.locator('.post-compose__text textarea').fill('第一条动态')
   await pageA.locator('.post-compose__submit').click()
   await expect(pageA.locator('.post-card').first()).toContainText('第一条动态', { timeout: 15_000 })
 

@@ -1,6 +1,7 @@
 # 空态插画(Web,W-5.2 起用)
 
-[unDraw](https://undraw.co) 插画,服务发现页的空 / 错误态(W-5.2 page spec §3.3 / §5)。
+[unDraw](https://undraw.co) 插画,服务发现页(W-5.2 page spec §3.3 / §5)与回声页(W-5.3 page spec §3.4 / §5)
+的空 / 错误态。
 
 这批文件是**从 App 侧同一批导出物原样复制的**(字节相同):
 源头在 `app/assets/illustrations/`,配色与导出口径见那里的 `README.md`。
@@ -11,6 +12,8 @@
 |---|---|---|
 | `discovery_empty_light/dark.png` | [No data](https://undraw.co/illustration/no-data_ig65) | 发现页候选耗尽(「附近的卡都滑完了」/「这个范围里暂时没人」) |
 | `discovery_load_failed_light/dark.png` | [Connection lost](https://undraw.co/illustration/connection-lost_am29) | 发现页拉取失败 |
+| `square_empty_light/dark.png` | [Online posts](https://undraw.co/illustration/online-posts_avfn) | 回声页推荐流 / 关注流为空(W-5.3) |
+| `square_error_light/dark.png` | [Connection lost](https://undraw.co/illustration/connection-lost_am29) | 回声页列表拉取失败(W-5.3) |
 
 ## 为什么明暗各一份
 

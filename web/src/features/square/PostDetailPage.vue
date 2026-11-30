@@ -1,12 +1,26 @@
 <script setup lang="ts">
+/**
+ * 动态详情(W-5.3 page spec §2 / §3.3 / §5):列表与详情是**同级路由**,
+ * 详情在内容区换路由、侧栏仍高亮「回声」。
+ *
+ * Ember 口径:`AppCard` 换成 `.ember-card`(同一个 `surface.card` + `radius.lg` + `elev.1`
+ * + 内边距 20);错误态换 `EmberEmpty` + `square_error` 插画。**404 仍是纯文案、不给重试**
+ * ——「动态不存在或不可见」时重试没有意义(沿用原 `fatal` 语义)。
+ */
 import { onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import * as feedApi from '@/api/feed'
-import AppCard from '@/components/AppCard.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import type { Comment, Post } from '@/api/types'
 import CommentList from './CommentList.vue'
 import PostCard from './PostCard.vue'
+
+/** 详情加载失败用 `square_error`(与列表页同一张图,同一套明暗) */
+const FAILED_ART = {
+  light: '/illustrations/square_error_light.png',
+  dark: '/illustrations/square_error_dark.png',
+}
 
 const props = defineProps<{ id: string }>()
 
@@ -80,14 +94,25 @@ async function onFavorite() {
 
 <template>
   <section class="post-detail">
-    <AppCard v-if="post" padding="lg">
-      <PostCard :post="post" @like="feedApi.likePost(post.id)" @favorite="onFavorite" />
-    </AppCard>
+    <!-- PostCard 自带卡容器(`.ember-card`),这里不再套一层,否则成为双卡 -->
+    <PostCard
+      v-if="post"
+      :post="post"
+      @like="feedApi.likePost(post.id)"
+      @favorite="onFavorite"
+    />
 
     <p v-if="error && fatal" class="post-detail__fatal">{{ error }}</p>
-    <AppErrorView v-else-if="error" :message="error" @retry="load" />
+    <EmberEmpty
+      v-else-if="error"
+      class="post-detail__failed"
+      :illustration="FAILED_ART"
+      :title="error"
+    >
+      <EmberButton class="post-detail__retry" variant="primary" @click="load">重试</EmberButton>
+    </EmberEmpty>
 
-    <AppCard v-if="post" padding="lg">
+    <div v-if="post" class="post-detail__card ember-card">
       <CommentList
         :post-id="Number(props.id)"
         :comments="comments"
@@ -95,7 +120,7 @@ async function onFavorite() {
         @added="onCommentAdded"
         @deleted="onCommentDeleted"
       />
-    </AppCard>
+    </div>
   </section>
 </template>
 
@@ -103,16 +128,20 @@ async function onFavorite() {
 .post-detail {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
+  gap: var(--space-16);
   width: clamp(560px, 56%, 760px);
   max-width: 100%;
   margin: 0 auto;
-  padding: var(--space-section-gap) var(--space-page-h);
+  padding: var(--space-16) var(--space-20); /* 页面水平内边距 20(spec §5.2) */
 }
 .post-detail__fatal {
   margin: 0;
-  font-size: var(--text-body);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
   text-align: center;
+}
+.post-detail__failed {
+  margin-block: auto;
 }
 </style>

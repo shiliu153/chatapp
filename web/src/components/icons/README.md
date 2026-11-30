@@ -29,6 +29,8 @@
 | 星芒 | `IconSparkle.vue` | `sparkle` | 发现页「今日精选」区块标题(W-5.2a) |
 | 眼睛 | `IconEye.vue` / `IconEyeFill.vue` | `eye` | 发现页「谁看过我」入口用 Fill(W-5.2a);Regular 留给 W-5.6 的列表页 |
 | 逆时针箭头 | `IconArrowCounterClockwise.vue` | `arrow-counter-clockwise` | 发现页撤销钮字形(W-5.2a) |
+| 书签 | `IconBookmark.vue` / `IconBookmarkFill.vue` | `bookmark` | 回声页动态卡「收藏」(未收 Regular / 已收 Fill,W-5.3) |
+| 三点 | `IconDotsThree.vue` | `dots-three` | 回声页「更多」入口(W-5.3,本单未落地按钮,图标先备) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。
