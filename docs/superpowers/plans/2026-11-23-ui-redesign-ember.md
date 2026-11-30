@@ -151,7 +151,10 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    + 复用 App 的 unDraw 插画 + 三个 Phosphor 图标）→ **W-5.2b 配对编排**（`MatchMoment` 的 `emberGlow`
    扩散与碰撞，动效验收方式与主流程不同，混一单压不住）。`LikesPage` / `VisitsPage` 两个二级列表页归 W-5.6
    （与 App E-5.2 同口径）
-4. **W-5.3 回声（广场）**：`square/` 的列表、详情、评论
+4. **W-5.3 回声（广场）**：`square/SquarePage`、`PostCard`、`PostDetailPage`、`CommentList`、`PostComposePage` ——
+   **page spec 已定稿**（2026-11-30，[W-5.3 回声页规格](../specs/2026-11-30-w5-3-square-page-spec.md)）：
+   标题改「回声」对齐 §9.1、卡容器只加 `.ember-card` 类（不建第二个卡组件）、删除确认换 Dialog、
+   头像 36/24 收敛到规范档位；`Favorites/MyPosts/PostLikes` 三个二级列表页归 W-5.6
 5. **W-5.4 对话**：`chat/ChatsPage`、`ChatPage`、气泡 / 输入栏 / 搜索 / 弹窗
 6. **W-5.5 我**：`profile/MyProfilePage`、`settings/`、编辑资料（含 `PhotoGrid` / `TagPicker`）
 7. **W-5.6 二级与公共**：`notifications/`、`stats/`、设备管理、`discovery/{Likes,Visits}Page`、
