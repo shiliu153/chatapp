@@ -3,7 +3,7 @@
 # 前端与接口同源(浏览器访问 /api/v1),因此不需要 VITE_API_BASE,
 # 用 web/src/api/http.ts 的默认值 /api/v1 即可。
 # L-3:两个 base 都钉「补丁版本 + 多架构 index digest」,registry 上同名 tag 被重推也不影响构建
-FROM node:22.23.5-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
 
 # 国内服务器默认走 npmmirror;可用 --build-arg NPM_REGISTRY=... 覆盖
 ARG NPM_REGISTRY=https://registry.npmmirror.com
