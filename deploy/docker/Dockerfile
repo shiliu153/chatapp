@@ -5,7 +5,7 @@
 # 钉 Debian 12(bookworm):比 floating slim(trixie)更稳,镜像站也一定有。
 # L-3:再钉「补丁版本 + 多架构 index digest」—— registry 上同名 tag 被重推也不影响构建结果。
 # 升 Python 补丁版时要同时改这里与 deploy/README.md §12.1 的 recipe。
-FROM python:3.11.18-slim-bookworm@sha256:a83ba18aef0f865b1a4a611c2cf460fe446f2795673bbb9fe43be570439e3b39
+FROM python:3.15.2-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c
 
 # 国内服务器默认走阿里云 PyPI / Debian 镜像;可用 --build-arg 覆盖
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
