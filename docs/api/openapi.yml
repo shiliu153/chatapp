@@ -386,6 +386,197 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/bots/bind:
+    post:
+      operationId: bots_bind_create
+      description: |-
+        绑定一个 bot(POST),或结束当前会话(DELETE)。
+
+        参数说明:
+            request: DRF 请求对象。POST 的 body 见 ``BotBindRequestSerializer``;
+                DELETE 支持 ``purge`` / ``retire`` 查询参数。
+
+        返回参数:
+            POST:201 绑定结果 / 200 已经绑过(幂等)/ 403 + 40303 原型不存在或已下线 /
+            503 IM 不可用(整笔已回滚);
+            DELETE:204 已结束 / 403 + 40304 当前没有绑定。
+
+        使用示例:
+            ``self.client.post("/api/v1/bots/bind", {"persona_slug": "xiaoman"}, format="json")``
+            ``self.client.delete("/api/v1/bots/bind?retire=1")``
+
+        备注信息:
+            POST 整笔在一个事务里:库写入 + ``ensure_account`` + ``pair_add`` 任一失败都回滚。
+            开场白与 ``bot:uids`` 的重建放在 ``on_commit`` 里 —— 提交之后才排任务,
+            避免 worker 在库还没落定时抢跑。DELETE 的分支见 ``_unbind``。
+      tags:
+      - bots
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotBindRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BotBindRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BotBindRequestRequest'
+        required: true
+      security:
+      - bearerAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotBindResponse'
+          description: ''
+    delete:
+      operationId: bots_bind_destroy
+      description: |-
+        绑定一个 bot(POST),或结束当前会话(DELETE)。
+
+        参数说明:
+            request: DRF 请求对象。POST 的 body 见 ``BotBindRequestSerializer``;
+                DELETE 支持 ``purge`` / ``retire`` 查询参数。
+
+        返回参数:
+            POST:201 绑定结果 / 200 已经绑过(幂等)/ 403 + 40303 原型不存在或已下线 /
+            503 IM 不可用(整笔已回滚);
+            DELETE:204 已结束 / 403 + 40304 当前没有绑定。
+
+        使用示例:
+            ``self.client.post("/api/v1/bots/bind", {"persona_slug": "xiaoman"}, format="json")``
+            ``self.client.delete("/api/v1/bots/bind?retire=1")``
+
+        备注信息:
+            POST 整笔在一个事务里:库写入 + ``ensure_account`` + ``pair_add`` 任一失败都回滚。
+            开场白与 ``bot:uids`` 的重建放在 ``on_commit`` 里 —— 提交之后才排任务,
+            避免 worker 在库还没落定时抢跑。DELETE 的分支见 ``_unbind``。
+      parameters:
+      - in: query
+        name: purge
+        schema:
+          type: boolean
+        description: 同时清空记忆(默认只结束会话)
+      - in: query
+        name: retire
+        schema:
+          type: boolean
+        description: 同时退休这个实例(默认保留,下次可继续用)
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/bots/binding:
+    patch:
+      operationId: bots_binding_partial_update
+      description: |-
+        改两个开关:长期记忆与主动消息(PATCH /api/v1/bots/binding)。
+
+        参数说明:
+            request: DRF 请求对象,body 见 ``BotBindingPatchSerializer``(两个字段都可选)。
+
+        返回参数:
+            200:当前两个开关的状态;403 + 40304:当前没有绑定。
+
+        使用示例:
+            ``self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")``
+
+        备注信息:
+            关掉记忆不会删已有记忆,只是不再抽取、不再检索;关掉主动消息后
+            ``proactive_checkin`` 不会再给这个 binding 发消息。
+      tags:
+      - bots
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBotBindingPatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedBotBindingPatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedBotBindingPatchRequest'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotBindingState'
+          description: ''
+  /api/v1/bots/recommended:
+    get:
+      operationId: bots_recommended_retrieve
+      description: |-
+        发现页卡片:推荐预览,已绑定则返回当前实例(GET /api/v1/bots/recommended)。
+
+        参数说明:
+            request: DRF 请求对象,可选 ``skip`` 查询参数。
+
+        返回参数:
+            200:``{"bound": false, "preview": {...}}`` 或 ``{"bound": true, "instance": {...}}``;
+            403 + 40303:一个可用原型都没有(``bot_seed`` 还没跑)。
+
+        使用示例:
+            ``self.client.get("/api/v1/bots/recommended")``(见 ``bot/tests.py``)
+
+        备注信息:
+            已有 active binding 时**直接返回它**,不换人 —— 「换一个」只对未绑定的用户生效。
+      parameters:
+      - in: query
+        name: skip
+        schema:
+          type: string
+        description: 已看过的原型代号,逗号分隔(「换一个」用)
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotRecommended'
+          description: ''
+  /api/v1/bots/status:
+    get:
+      operationId: bots_status_retrieve
+      description: |-
+        绑定态、是否在线、是否正在生成(GET /api/v1/bots/status)。
+
+        参数说明:
+            request: DRF 请求对象。
+
+        返回参数:
+            200:``{"bound", "online", "reply_pending", "session_id"}``;
+            403 + 40304:当前没有绑定。
+
+        使用示例:
+            ``self.client.get("/api/v1/bots/status")``
+
+        备注信息:
+            ``online`` 读的是 ``bot:online`` 集合(模型可用即在线),与心跳无关;
+            ``reply_pending`` 只看有没有 ``pending`` / ``generating`` 的轮次。
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotStatus'
+          description: ''
   /api/v1/client-errors:
     post:
       operationId: client_errors_create
@@ -3057,6 +3248,158 @@ components:
       - next
       - previous
       - results
+    BotBindRequestRequest:
+      type: object
+      description: '``POST /api/v1/bots/bind`` 的请求体。'
+      properties:
+        persona_slug:
+          type: string
+          minLength: 1
+          description: 来自 /bots/recommended 的 preview.persona_slug
+        preview_date:
+          type: string
+          format: date
+          nullable: true
+          description: 预览那天的日期(YYYY-MM-DD);不传按今天,用于跨零点仍绑定同一个人
+      required:
+      - persona_slug
+    BotBindResponse:
+      type: object
+      description: '``POST /api/v1/bots/bind`` 的响应。'
+      properties:
+        bound:
+          type: boolean
+        user_id:
+          type: integer
+        name:
+          type: string
+        city:
+          type: string
+        occupation:
+          type: string
+        avatar_url:
+          type: string
+        session_id:
+          type: integer
+          nullable: true
+      required:
+      - avatar_url
+      - bound
+      - city
+      - name
+      - occupation
+      - session_id
+      - user_id
+    BotBindingState:
+      type: object
+      description: '``PATCH /api/v1/bots/binding`` 的响应:当前两个开关的状态。'
+      properties:
+        memory_enabled:
+          type: boolean
+        proactive_enabled:
+          type: boolean
+      required:
+      - memory_enabled
+      - proactive_enabled
+    BotInstance:
+      type: object
+      description: 已绑定的那个实例(不含 bot 标识)。
+      properties:
+        user_id:
+          type: integer
+          description: bot 的账号 id,同时用于 IM 会话
+        name:
+          type: string
+        city:
+          type: string
+        occupation:
+          type: string
+        avatar_url:
+          type: string
+        session_id:
+          type: integer
+          nullable: true
+      required:
+      - avatar_url
+      - city
+      - name
+      - occupation
+      - session_id
+      - user_id
+    BotPreview:
+      type: object
+      description: 发现页卡片:今天推荐的那个人(未绑定时)。
+      properties:
+        persona_slug:
+          type: string
+          description: 原型代号,绑定时要原样带回
+        name:
+          type: string
+          description: 实例化出来的名字
+        gender:
+          type: string
+          description: female / male
+        age:
+          type: integer
+        city:
+          type: string
+        occupation:
+          type: string
+        avatar_url:
+          type: string
+          description: 头像地址(可能为空,客户端用默认头像)
+        tagline:
+          type: string
+          description: 一句话简介
+        online:
+          type: boolean
+          description: 模型可用即在线;不可用时为 false
+      required:
+      - age
+      - avatar_url
+      - city
+      - gender
+      - name
+      - occupation
+      - online
+      - persona_slug
+      - tagline
+    BotRecommended:
+      type: object
+      description: '``GET /api/v1/bots/recommended`` 的响应。'
+      properties:
+        bound:
+          type: boolean
+        preview:
+          allOf:
+          - $ref: '#/components/schemas/BotPreview'
+          nullable: true
+        instance:
+          allOf:
+          - $ref: '#/components/schemas/BotInstance'
+          nullable: true
+      required:
+      - bound
+    BotStatus:
+      type: object
+      description: '``GET /api/v1/bots/status`` 的响应。'
+      properties:
+        bound:
+          type: boolean
+        online:
+          type: boolean
+          description: 模型可用即在线
+        reply_pending:
+          type: boolean
+          description: 是否正在生成回复
+        session_id:
+          type: integer
+          nullable: true
+      required:
+      - bound
+      - online
+      - reply_pending
+      - session_id
     Candidate:
       type: object
       description: 候选卡片的对外表示。
@@ -3737,6 +4080,16 @@ components:
     NullEnum:
       enum:
       - null
+    PatchedBotBindingPatchRequest:
+      type: object
+      description: '``PATCH /api/v1/bots/binding`` 的请求体:只允许两个开关。'
+      properties:
+        memory_enabled:
+          type: boolean
+          description: 是否允许长期记忆
+        proactive_enabled:
+          type: boolean
+          description: 是否允许主动消息
     PatchedPreferenceRequest:
       type: object
       description: 择偶偏好的读写表示。

@@ -30,6 +30,8 @@ urlpatterns = [
     path("", include("telemetry.urls")),
     path("push/", include("notifications.urls")),
     path("stats/", include("stats.urls")),
+    # 感情 bot(P0):推荐 / 绑定 / 开关 / 状态。消息不走这里,走 IM WS。
+    path("bots/", include("bot.urls")),
     path("notifications", notifications_views.notification_list),
     path("notifications/", include("notifications.notification_urls")),
     path("matches", discovery_views.match_list),

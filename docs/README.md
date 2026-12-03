@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **99** 份 / **14** 个目录(不含本文件)。
+共 **100** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -36,13 +36,14 @@ owner: scripts/docs_index.py
 | [architecture.md](architecture.md) | 架构与技术要点 |
 | [milestones.md](milestones.md) | 里程碑时间线 |
 
-### `docs/api/`(16 份)
+### `docs/api/`(17 份)
 
 | 文档 | 标题 |
 |---|---|
 | [README.md](api/README.md) | 接口文档(API Reference) |
 | [app.md](api/app.md) | 应用配置 |
 | [auth.md](api/auth.md) | 账号与鉴权 |
+| [bot.md](api/bot.md) | 感情 bot |
 | [conventions.md](api/conventions.md) | 公共说明 |
 | [discovery.md](api/discovery.md) | 发现与配对 |
 | [errors.md](api/errors.md) | 错误码 |

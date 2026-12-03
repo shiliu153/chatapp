@@ -25,13 +25,19 @@
 import logging
 
 from celery import shared_task
+from django.utils import timezone
 
 from config import metrics
+from im import tasks as im_tasks
 
-from . import llm, services
-from .models import BotModelConfig
+from . import llm, selection, services
+from .models import BotBinding, BotModelConfig, BotSession
 
 logger = logging.getLogger(__name__)
+
+# 绑定/解绑这类「必须做成」的副作用:失败就退避重试,别让用户看到「绑定成功但发不出消息」
+RETRY_POLICY = dict(autoretry_for=(Exception,), retry_backoff=True, retry_jitter=True,
+                    max_retries=3)
 
 
 @shared_task
@@ -65,3 +71,79 @@ def probe_llm(config_id: int | None = None) -> str:
     if not ok:
         logger.warning("模型探针失败 config=%s model=%s", config.pk, config.chat_model)
     return "ok" if available else "down"
+
+
+@shared_task(**RETRY_POLICY)
+def open_binding(binding_id: int) -> str:
+    """绑定后的兜底:确保 IM 账号与配对,开第一段会话,发开场白。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        ``ok``(已完成)/ ``skipped``(绑定不存在或已结束)。
+
+    使用示例:
+        ``open_binding.delay(binding.id)``(见 ``bot/views.py`` 的 ``bind`` 的 ``on_commit``)
+
+    备注信息:
+        ``/bind`` 已经**同步**做完 ``ensure_account`` 与 ``pair_add``(失败要回滚),
+        这里只兜底重试 + 发开场白,所以重复执行是安全的:开场白只在
+        ``last_bot_msg_at`` 为空时发一次。开场白不写 ``BotTurn`` —— 它不是用户触发的一轮,
+        硬塞一个假 ``user_msg_id`` 会撞上唯一约束。
+    """
+    binding = (BotBinding.objects.select_related("instance__user", "instance__persona", "user")
+               .filter(pk=binding_id, status=BotBinding.Status.ACTIVE).first())
+    if binding is None:
+        return "skipped"
+
+    bot_user_id = binding.instance.user_id
+    if not im_tasks.ensure_account_now(bot_user_id):
+        raise RuntimeError("IM 账号创建失败")
+    if not im_tasks.pair_add_now(binding.user_id, bot_user_id):
+        raise RuntimeError("IM 配对失败")
+
+    session = (BotSession.objects.filter(binding=binding, seq=1).first()
+               or BotSession.objects.create(binding=binding, seq=1))
+    if binding.last_bot_msg_at is not None:
+        return "ok"
+
+    persona = binding.instance.persona
+    greetings = [str(item) for item in (persona.first_mes or []) if str(item).strip()]
+    if not greetings:
+        return "ok"
+    created = binding.created_at or timezone.now()
+    seed = selection.seed_for(binding.user_id, timezone.localdate(created), persona.slug)
+    text = greetings[seed % len(greetings)]
+    if im_tasks.send_text_to_user_now(bot_user_id, binding.user_id, text):
+        binding.last_bot_msg_at = timezone.now()
+        binding.save(update_fields=["last_bot_msg_at", "updated_at"])
+        session.turn_count = session.turn_count + 1
+        session.save(update_fields=["turn_count"])
+        return "ok"
+    raise RuntimeError("开场白发送失败")
+
+
+@shared_task(**RETRY_POLICY)
+def close_binding(binding_id: int) -> str:
+    """解绑后的清理:移除 IM 配对(幂等)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        ``ok``(已处理)/ ``skipped``(绑定不存在)。
+
+    使用示例:
+        ``close_binding.delay(binding.id)``(见 ``bot/views.py`` 的 ``unbind``)
+
+    备注信息:
+        只动 IM 侧的 ``im_pair``;绑定行本身由调用方在事务里改状态,两者分开是因为
+        IM 调用可能重试,而数据库状态必须当场落定(用户点了「结束」就该立刻结束)。
+    """
+    binding = BotBinding.objects.select_related("instance").filter(pk=binding_id).first()
+    if binding is None:
+        return "skipped"
+    if not im_tasks.pair_remove_now(binding.user_id, binding.instance.user_id):
+        raise RuntimeError("IM 解除配对失败")
+    return "ok"

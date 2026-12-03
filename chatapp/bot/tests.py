@@ -27,8 +27,11 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
+from config import error_codes
 from users import presence
 
 from . import crypto, personas as persona_data, services
@@ -375,3 +378,158 @@ class BotOpsModelsViewTests(TestCase):
         with patch("bot.ops_views.probe_llm.delay") as delayed:
             self.client.post(f"/ops/bots/models/{config.pk}/test")
         delayed.assert_called_once_with(config.pk)
+
+
+def _persona_row(slug="xiaoman", gender="female", age=25, **extra):
+    """直接建一条原型行(不跑 bot_seed,单测只关心选人与绑定)。"""
+    payload = {
+        "slug": slug, "version": 1, "gender": gender, "age": age,
+        "occupations": ["插画师"], "avatar_pool": ["xiaoman-1.webp"],
+        "tagline": "一个愿意听你说话的树洞", "personality": ["温和", "慢热"],
+        "speech_style": {"length": "short", "particles": ["嗯"], "forbidden": ["作为AI"]},
+        "scenario": "在交友软件上认识", "first_mes": ["嗨，今天过得怎么样？"],
+        "mes_example": [["用户：今天被骂了", "小满：因为什么事啊"],
+                        ["用户：不想说了", "小满：那就不说"]],
+        "emotion_ladder": {"0-3": "平静"}, "boundaries": ["不评判用户的选择"],
+        "anti_ai_rules": ["不复述用户原话"], "is_active": True,
+    }
+    payload.update(extra)
+    return BotPersona.objects.create(**payload)
+
+
+class BotRecommendedTests(APITestCase):
+    """发现页推荐:预览稳定、「换一个」换人、性别过滤、无原型报 40303。"""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000401")
+
+    def test_preview_is_stable_within_a_day(self):
+        """同一天两次请求拿到同一个人(预览与绑定同源的基础)。"""
+        _persona_row()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        first = self.client.get("/api/v1/bots/recommended").json()
+        second = self.client.get("/api/v1/bots/recommended").json()
+        self.assertFalse(first["bound"])
+        self.assertEqual(first["preview"], second["preview"])
+
+    def test_skip_moves_to_next_persona(self):
+        """带 skip 时换成另一个原型。"""
+        _persona_row("xiaoman")
+        _persona_row("ali")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        first = self.client.get("/api/v1/bots/recommended").json()["preview"]["persona_slug"]
+        other = self.client.get(f"/api/v1/bots/recommended?skip={first}").json()
+        self.assertNotEqual(other["preview"]["persona_slug"], first)
+
+    def test_gender_preference_filters_personas(self):
+        """偏好只要男性时,不会推荐女性原型。"""
+        from users.models import Preference, Profile
+
+        _persona_row("xiaoman", gender="female", age=25)
+        _persona_row("chenxu", gender="male", age=28)
+        profile = Profile.objects.create(user=self.user, nickname="小明", gender="female")
+        Preference.objects.create(profile=profile, target_gender="male", age_min=18, age_max=99)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        preview = self.client.get("/api/v1/bots/recommended").json()["preview"]
+        self.assertEqual(preview["persona_slug"], "chenxu")
+
+    def test_no_persona_returns_40303(self):
+        """一个可用原型都没有时返回 403 + 40303。"""
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        resp = self.client.get("/api/v1/bots/recommended")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_DISABLED)
+
+
+class BotBindTests(APITestCase):
+    """绑定全流程:实例化一致、幂等、IM 失败回滚、开关与解绑。"""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000501")
+        _persona_row("xiaoman")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+
+    def test_bind_creates_everything(self):
+        """绑定后:实例/绑定/会话都在,预览与绑定逐字段一致,bot:uids 里有它。"""
+        with self.settings(BOT_ENABLED=True), \
+                patch("bot.views.im_tasks.ensure_account_now", return_value=True), \
+                patch("bot.views.im_tasks.pair_add_now", return_value=True), \
+                patch("bot.views.open_binding.delay") as opened:
+            preview = self.client.get("/api/v1/bots/recommended").json()["preview"]
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.post("/api/v1/bots/bind",
+                                        {"persona_slug": "xiaoman"}, format="json")
+        self.assertEqual(resp.status_code, 201)
+        data = resp.json()
+        self.assertEqual(data["name"], preview["name"])
+        self.assertEqual(data["city"], preview["city"])
+        self.assertEqual(data["occupation"], preview["occupation"])
+        binding = BotBinding.objects.get(user=self.user)
+        self.assertEqual(binding.instance.display_name, preview["name"])
+        self.assertTrue(BotSession.objects.filter(binding=binding, seq=1).exists())
+        self.assertIn(binding.instance.user_id, services.bot_uids())
+        opened.assert_called_once_with(binding.pk)
+
+    def test_bind_is_idempotent(self):
+        """重复绑定返回 200 与同一个实例,不会建第二个。"""
+        with self.settings(BOT_ENABLED=True), \
+                patch("bot.views.im_tasks.ensure_account_now", return_value=True), \
+                patch("bot.views.im_tasks.pair_add_now", return_value=True), \
+                patch("bot.views.open_binding.delay"):
+            first = self.client.post("/api/v1/bots/bind",
+                                     {"persona_slug": "xiaoman"}, format="json")
+            second = self.client.post("/api/v1/bots/bind",
+                                      {"persona_slug": "xiaoman"}, format="json")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(first.json()["user_id"], second.json()["user_id"])
+        self.assertEqual(BotBinding.objects.filter(user=self.user).count(), 1)
+
+    def test_unknown_slug_returns_40303(self):
+        """原型不存在时 403 + 40303。"""
+        with self.settings(BOT_ENABLED=True):
+            resp = self.client.post("/api/v1/bots/bind", {"persona_slug": "nobody"}, format="json")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_DISABLED)
+
+    def test_im_failure_rolls_back(self):
+        """IM 建号失败时整笔回滚:没有绑定、没有 bot 账号,返回 503。"""
+        with self.settings(BOT_ENABLED=True), \
+                patch("bot.views.im_tasks.ensure_account_now", return_value=False):
+            resp = self.client.post("/api/v1/bots/bind",
+                                    {"persona_slug": "xiaoman"}, format="json")
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(BotBinding.objects.filter(user=self.user).count(), 0)
+        self.assertEqual(BotInstance.objects.count(), 0)
+
+    def test_status_and_switches_and_unbind(self):
+        """未绑定 40304;绑定后能改开关、能解绑,解绑后再查 40304。"""
+        resp = self.client.get("/api/v1/bots/status")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_NOT_BOUND)
+
+        with self.settings(BOT_ENABLED=True), \
+                patch("bot.views.im_tasks.ensure_account_now", return_value=True), \
+                patch("bot.views.im_tasks.pair_add_now", return_value=True), \
+                patch("bot.views.open_binding.delay"), \
+                patch("bot.views.close_binding.delay"):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post("/api/v1/bots/bind", {"persona_slug": "xiaoman"}, format="json")
+
+            status = self.client.get("/api/v1/bots/status").json()
+            self.assertTrue(status["bound"])
+            self.assertFalse(status["reply_pending"])
+
+            patched = self.client.patch("/api/v1/bots/binding",
+                                        {"memory_enabled": False}, format="json")
+            self.assertEqual(patched.status_code, 200)
+            self.assertFalse(patched.json()["memory_enabled"])
+            self.assertTrue(patched.json()["proactive_enabled"])
+
+            with self.captureOnCommitCallbacks(execute=True):
+                gone = self.client.delete("/api/v1/bots/bind?retire=1")
+            self.assertEqual(gone.status_code, 204)
+        self.assertEqual(self.client.get("/api/v1/bots/status").status_code, 403)
+        self.assertIsNotNone(BotInstance.objects.get().retired_at)
