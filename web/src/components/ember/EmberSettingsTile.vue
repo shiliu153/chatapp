@@ -15,11 +15,19 @@ import IconCaretRight from '@/components/icons/IconCaretRight.vue'
  * 交互元素上,否则键盘 Tab 找不到它、读屏也念不出「能进去」(§8.4)。
  *
  * - 给了 `to` 且未 disabled → `RouterLink`(整行就是一个链接);
- * - 否则 → `button`(页内动作,例如开关行旁边的「管理」)。`disabled` 时用原生禁用,
+ * - `static` → `div`(纯展示行,控件在右侧 slot 里,见下);
+ * - 否则 → `button`(页内动作,例如「管理」)。`disabled` 时用原生禁用,
  *   标题/副标题/图标/箭头一起退到三级色。
  *
- * 右侧 slot 是**默认插槽**:塞值(`.ember-settings-tile__value`)、塞 `EmberSwitch`
- * 都行;`chevron` 默认跟随「是不是链接」—— 开关行显式 `:chevron="false"`。
+ * 右侧 slot 是**默认插槽**:塞值(`.ember-settings-tile__value`)、塞 `EmberSwitch`、
+ * 塞「下线」按钮都行;`chevron` 默认跟随「是不是链接」—— 开关行显式 `:chevron="false"`。
+ *
+ * **`static` 是 W-5.5b 补的一档**(page spec §3.4 的开关行 / 设备行 / 黑名单行):
+ * 这几行真正可交互的是**右侧控件**(开关、下线、解除拉黑),外壳如果仍是 `button`,
+ * 就会把一个 `input` / `button` 套进另一个 `button` —— 嵌套交互元素是非法 HTML,
+ * 键盘与读屏也会拿到两个互相覆盖的「整行可点」。所以这些行的外壳退成 `div`:
+ * 不进 Tab 顺序、不派发 click,语义完全由右侧控件承担,标题仍作为开关的可见文字标签
+ * (`EmberSwitch` 的 `hideLabel` 就是这么用的)。
  */
 const props = withDefaults(
   defineProps<{
@@ -29,36 +37,44 @@ const props = withDefaults(
     subtitle?: string
     /** 给了就是链接行(二级页入口);不给就是页内动作 */
     to?: RouteLocationRaw
+    /** 纯展示行:外壳是 `div`(行内控件自带交互,见上) */
+    static?: boolean
     disabled?: boolean
     /** 尾部 `caret-right` 18;默认 = 给了 `to` 才显示 */
     chevron?: boolean
   }>(),
-  { subtitle: '', to: undefined, disabled: false, chevron: undefined },
+  { subtitle: '', to: undefined, static: false, disabled: false, chevron: undefined },
 )
 
 const emit = defineEmits<{ click: [MouseEvent] }>()
 
-/** 链接行只在「有 to 且未禁用」时成立;其余一律落到原生 button。 */
+/** 链接行只在「有 `to` 且未禁用」时成立;`static` 与其余情况分别落到 `div` / `button`。 */
 const isLink = computed(() => Boolean(props.to) && !props.disabled)
 
-/** 箭头:显式给了就听显式,没给就跟随「是不是链接」。 */
-const showChevron = computed(() => props.chevron ?? isLink.value)
+/** 外壳元素:`RouterLink` / 纯展示 `div` / 页内动作 `button`(`static` 优先于 `to`)。 */
+const tag = computed(() => {
+  if (props.static) return 'div'
+  return isLink.value ? RouterLink : 'button'
+})
+
+/** 箭头:显式给了就听显式;没给就跟随「是不是链接」(纯展示行不带箭头)。 */
+const showChevron = computed(() => props.chevron ?? (isLink.value && !props.static))
 
 /** 禁用行不派发业务事件(与 EmberButton 同口径)。 */
 function onClick(event: MouseEvent): void {
-  if (props.disabled) return
+  if (props.disabled || props.static) return
   emit('click', event)
 }
 </script>
 
 <template>
   <component
-    :is="isLink ? RouterLink : 'button'"
+    :is="tag"
     class="ember-settings-tile"
-    :class="{ 'ember-settings-tile--disabled': props.disabled }"
+    :class="{ 'ember-settings-tile--disabled': props.disabled, 'ember-settings-tile--static': props.static }"
     :to="isLink ? props.to : undefined"
-    :type="isLink ? undefined : 'button'"
-    :disabled="isLink ? undefined : props.disabled"
+    :type="tag === 'button' ? 'button' : undefined"
+    :disabled="tag === 'button' ? props.disabled : undefined"
     :aria-disabled="props.disabled ? 'true' : undefined"
     @click="onClick"
   >

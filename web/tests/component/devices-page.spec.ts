@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { HttpResponse, http as mswHttp } from 'msw'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import DevicesPage from '@/features/settings/DevicesPage.vue'
 import { freshPinia } from '../support/pinia'
@@ -28,8 +29,18 @@ const webDevice = (over: Record<string, unknown> = {}) => ({
 
 const listOf = (results: unknown[]) => HttpResponse.json({ results })
 
-function mountPage() {
-  return mount(DevicesPage, { global: { plugins: [freshPinia()] } })
+/** 页面顶栏的返回走 `useRouter()`,所以挂载时要给个 router(否则 inject 拿不到) */
+async function mountPage() {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/settings', name: 'settings', component: { template: '<div/>' } },
+    ],
+  })
+  await router.push('/')
+  await router.isReady()
+  return mount(DevicesPage, { global: { plugins: [freshPinia(), router] } })
 }
 
 describe('DevicesPage', () => {
@@ -37,22 +48,22 @@ describe('DevicesPage', () => {
 
   it('一行一个端:端名 + 首次登录 + 最近活跃', async () => {
     server.use(mswHttp.get('/api/v1/devices', () => listOf([appDevice(), webDevice()])))
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
-    expect(w.findAll('.devices__item')).toHaveLength(2)
-    const first = w.findAll('.devices__item')[0]
-    expect(first.find('.devices__label').text()).toContain('App')
-    expect(first.text()).toContain('首次登录 2026-11-09 10:20')
-    expect(first.text()).toContain('最近活跃 2026-11-09 10:55')
+    const rows = w.findAll('.ember-settings-tile')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].find('.ember-settings-tile__title').text()).toContain('App')
+    expect(rows[0].text()).toContain('首次登录 2026-11-09 10:20')
+    expect(rows[0].text()).toContain('最近活跃 2026-11-09 10:55')
   })
 
   it('当前端标「本机」且没有下线按钮,另一端有按钮', async () => {
     server.use(mswHttp.get('/api/v1/devices', () => listOf([appDevice(), webDevice()])))
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
-    const rows = w.findAll('.devices__item')
+    const rows = w.findAll('.ember-settings-tile')
     expect(rows[1].find('.devices__current').text()).toBe('本机')
     expect(rows[1].find('.devices__logout').exists()).toBe(false)
     expect(rows[0].find('.devices__current').exists()).toBe(false)
@@ -66,10 +77,10 @@ describe('DevicesPage', () => {
         listOf([appDevice({ last_active_at: null }), webDevice()]),
       ),
     )
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
-    const text = w.findAll('.devices__item')[0].text()
+    const text = w.findAll('.ember-settings-tile')[0].text()
     expect(text).toContain('尚未在此端刷新过')
     expect(text).not.toContain('null')
     expect(text).not.toContain('最近活跃 null')
@@ -85,7 +96,7 @@ describe('DevicesPage', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
     await w.find('.devices__logout').trigger('click')
@@ -94,7 +105,7 @@ describe('DevicesPage', () => {
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(confirm.mock.calls[0][0]).toContain('确定下线')
     expect(called).toBe(false)
-    expect(w.findAll('.devices__item')).toHaveLength(2)
+    expect(w.findAll('.ember-settings-tile')).toHaveLength(2)
   })
 
   it('确认后 DELETE 该端,该行消失并给出提示', async () => {
@@ -107,15 +118,15 @@ describe('DevicesPage', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
     await w.find('.devices__logout').trigger('click')
     await flushPromises()
 
     expect(deleted).toBe('/api/v1/devices/app')
-    expect(w.findAll('.devices__item')).toHaveLength(1)
-    expect(w.findAll('.devices__item')[0].text()).toContain('网页端')
+    expect(w.findAll('.ember-settings-tile')).toHaveLength(1)
+    expect(w.findAll('.ember-settings-tile')[0].text()).toContain('网页端')
     expect(w.find('.app-toast').text()).toContain('已下线')
   })
 
@@ -130,14 +141,14 @@ describe('DevicesPage', () => {
         ),
       ),
     )
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
     await w.find('.devices__logout').trigger('click')
     await flushPromises()
 
     expect(w.find('.devices__error').text()).toContain('服务器开小差了')
-    expect(w.findAll('.devices__item')).toHaveLength(2)
+    expect(w.findAll('.ember-settings-tile')).toHaveLength(2)
   })
 
   it('加载失败显示统一错误文案(401 走刷新通道,刷新失败才算真失败)', async () => {
@@ -149,10 +160,12 @@ describe('DevicesPage', () => {
         HttpResponse.json({ code: 401, message: '登录已过期', request_id: 'r' }, { status: 401 }),
       ),
     )
-    const w = mountPage()
+    const w = await mountPage()
     await flushPromises()
 
-    expect(w.find('.devices__error').text()).toContain('登录已过期')
-    expect(w.findAll('.devices__item')).toHaveLength(0)
+    // 首屏失败 = 整块错误态(spec §5:插画 + 文案 + 重试),文案在 .ember-empty__desc 里
+    expect(w.find('.devices__load-error').text()).toContain('登录已过期')
+    expect(w.find('.devices__load-error button').text()).toBe('重试')
+    expect(w.findAll('.ember-settings-tile')).toHaveLength(0)
   })
 })

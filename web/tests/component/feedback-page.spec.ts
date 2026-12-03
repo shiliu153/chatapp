@@ -3,6 +3,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
 import FeedbackPage from '@/features/settings/FeedbackPage.vue'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 async function mountPage() {
@@ -15,12 +16,7 @@ async function mountPage() {
   })
   await router.push('/')
   await router.isReady()
-  const w = mount(FeedbackPage, {
-    global: {
-      plugins: [router],
-      stubs: { RouterLink: { template: '<a><slot /></a>' } },
-    },
-  })
+  const w = mount(FeedbackPage, { global: { plugins: [router, primevuePlugin] } })
   await flushPromises()
   return { w, router }
 }
@@ -30,8 +26,23 @@ describe('FeedbackPage', () => {
     const { w } = await mountPage()
 
     expect(w.find('.feedback__submit').attributes('disabled')).toBeDefined()
-    await w.find('.feedback__content').setValue('太短了')
+    await w.find('.feedback__content textarea').setValue('太短了')
     expect(w.find('.feedback__submit').attributes('disabled')).toBeDefined()
+  })
+
+  it('类型四选一是原生 radio 组(键盘与读屏自带语义)', async () => {
+    const { w } = await mountPage()
+
+    const radios = w.findAll('input[type="radio"]')
+    expect(radios).toHaveLength(4)
+    expect(w.findAll('.ember-radio-chip__label').map((node) => node.text())).toEqual([
+      '功能建议',
+      '问题反馈',
+      '账号问题',
+      '其他',
+    ])
+    // 默认选中第一项(功能建议)
+    expect((radios[0].element as HTMLInputElement).checked).toBe(true)
   })
 
   it('选类型 + 填内容 + 提交成功后切成功态', async () => {
@@ -44,8 +55,9 @@ describe('FeedbackPage', () => {
     )
     const { w } = await mountPage()
 
-    await w.findAll('.feedback__type')[1].trigger('click')
-    await w.find('.feedback__content').setValue('消息偶尔重复出现两次')
+    // 第二项 = 问题反馈(bug)
+    await w.findAll('input[type="radio"]')[1].setValue(true)
+    await w.find('.feedback__content textarea').setValue('消息偶尔重复出现两次')
     await w.find('.feedback__contact input').setValue('a@b.com')
     await w.find('.feedback__submit').trigger('click')
     await flushPromises()
@@ -70,12 +82,13 @@ describe('FeedbackPage', () => {
     )
     const { w } = await mountPage()
 
-    await w.find('.feedback__content').setValue('消息偶尔重复出现两次')
+    await w.find('.feedback__content textarea').setValue('消息偶尔重复出现两次')
     await w.find('.feedback__submit').trigger('click')
     await flushPromises()
 
-    expect(w.find('.feedback__error').text()).toContain('操作太快了')
-    expect((w.find('.feedback__content').element as HTMLTextAreaElement).value).toBe(
+    // 卡片内错误条(EmberFormCard 的 error 槽),不弹全局 Toast
+    expect(w.find('.ember-auth-card__error').text()).toContain('操作太快了')
+    expect((w.find('.feedback__content textarea').element as HTMLTextAreaElement).value).toBe(
       '消息偶尔重复出现两次',
     )
   })

@@ -714,6 +714,13 @@
   height: 8px;
   padding-inline: 0;
 }
+/* 文案标记(W-5.5b 的「当前设备」):同一颗胶囊,左右内边距放宽到 8 —— 中文四字放在
+   `micro` 的字号里,4px 内边距会顶到圆角;高度随内容撑开,数字形态的 18 不受影响 */
+.ember-badge--text {
+  min-width: 0;
+  padding-inline: var(--space-8);
+  letter-spacing: 0;
+}
 
 /* ============================================================
    骨架屏(spec §8.3「骨架 default」):surface.sunken + 透明度 .5↔1、1.2s 循环
@@ -1149,6 +1156,11 @@ button.ember-chip:not(:disabled):active {
 .ember-empty__action {
   margin-top: var(--space-16);
 }
+/* 纯文案变体(W-5.5b page spec §5「黑名单为空」):没有插画那 72–96 的方块,
+   上下留白收一档,不然两行文案会在卡片里显得悬空 */
+.ember-empty--plain {
+  padding-block: var(--space-16);
+}
 
 /* ============================================================
    二级页顶栏 `.ember-page-header`(W-5.5a;page spec §2 / §3.2 + spec §9.4)
@@ -1309,6 +1321,15 @@ button.ember-chip:not(:disabled):active {
 .ember-settings-tile--disabled .ember-settings-tile__chevron {
   color: var(--color-text-tertiary);
 }
+/* 纯展示行(W-5.5b:开关行 / 设备行 / 黑名单行):外壳是 `div`,可交互的是右侧控件,
+   所以整行不该有任何「能点」的信号 —— 指针回到默认,按压底色也不给 */
+.ember-settings-tile--static {
+  cursor: default;
+}
+.ember-settings-tile--static:hover,
+.ember-settings-tile--static:active {
+  background-color: transparent;
+}
 
 /* ============================================================
    EmberSwitch(W-5.5a;page spec §3.2 + spec §8.4)
@@ -1411,6 +1432,19 @@ button.ember-chip:not(:disabled):active {
 .ember-switch--disabled .ember-switch__label {
   color: var(--color-text-tertiary);
   cursor: not-allowed;
+}
+/* 保存中(W-5.5b page spec §4「开关行」第四格):**禁用但保持视觉** ——
+   `busy` 自己也带 `disabled`,所以先把上面那条置灰规则收回来:轨道与滑块回到
+   正常的不透明度,开 / 关的状态(实底 / 凹陷)照旧看得见,只是不响应点击。
+   指针仍是 `progress` 而不是 `not-allowed` —— 这不是「你没权限」,是「正在落库」。 */
+.ember-switch--busy .ember-switch__input:disabled + .ember-switch__slider {
+  opacity: 1;
+}
+.ember-switch--busy .ember-switch__label {
+  color: var(--color-text-primary);
+}
+.ember-switch--busy .ember-switch__input {
+  cursor: progress;
 }
 
 /* ============================================================

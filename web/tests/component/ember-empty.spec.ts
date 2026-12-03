@@ -55,3 +55,27 @@ describe('EmberEmpty:主按钮插槽', () => {
     expect(mountEmpty().find('.ember-empty__action').exists()).toBe(false)
   })
 })
+
+/**
+ * 纯文案变体(W-5.5b page spec §5「黑名单为空」):手上没有那张插画时,
+ * 只给标题 + 说明 —— 而不是硬塞一个灰色图标顶替(§8.3 明令禁止)。
+ */
+describe('EmberEmpty:纯文案变体', () => {
+  it('不给 illustration:不渲染插画块,也不留任何占位图形', () => {
+    const w = mountEmpty({ illustration: undefined })
+    expect(w.find('.ember-empty__art').exists()).toBe(false)
+    expect(w.find('img').exists()).toBe(false)
+    expect(w.find('svg').exists()).toBe(false)
+  })
+
+  it('带 --plain 类,标题与说明照旧', () => {
+    const w = mountEmpty({ illustration: undefined, title: '黑名单是空的' })
+    expect(w.classes()).toContain('ember-empty--plain')
+    expect(w.find('.ember-empty__title').text()).toBe('黑名单是空的')
+    expect(w.find('.ember-empty__desc').text()).toBe('过一会儿再来看看')
+  })
+
+  it('给了 illustration 就不带 --plain(两种形态互斥)', () => {
+    expect(mountEmpty().classes()).not.toContain('ember-empty--plain')
+  })
+})

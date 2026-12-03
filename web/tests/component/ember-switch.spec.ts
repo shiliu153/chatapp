@@ -82,6 +82,34 @@ describe('EmberSwitch:disabled 与保存中', () => {
     // 原生 disabled 的 input 在浏览器里不会派发 change;jsdom 里 setValue 也不该产生值更新
     expect(w.emitted('update:modelValue')).toBeUndefined()
   })
+
+  /**
+   * 「保存中」(page spec §4「开关行」第四格,**本单首次上页面时补**):
+   * 请求在飞时禁用 + `aria-busy`,但**保持视觉** —— 所以是独立的 `busy` 而
+   * 不是让页面自己传 `disabled`(那样轨道会被置灰,像是整行失效了)。
+   */
+  it('busy:禁用 + aria-busy + 自己的类,点不动', async () => {
+    const w = mountSwitch({ busy: true })
+    const input = w.find('input[type="checkbox"]')
+    expect(input.attributes('disabled')).toBeDefined()
+    expect(input.attributes('aria-busy')).toBe('true')
+    expect(w.find('.ember-switch').classes()).toContain('ember-switch--busy')
+    // 不是单纯的 disabled:那一类不该同时出现(busy 负责把置灰收回来)
+    expect(w.find('.ember-switch').classes()).not.toContain('ember-switch--disabled')
+
+    await input.setValue(true)
+    expect(w.emitted('update:modelValue')).toBeUndefined()
+  })
+
+  it('busy 不改变开 / 关的读数(保存中仍看得出当前状态)', () => {
+    const input = mountSwitch({ busy: true, modelValue: true }).find('input[type="checkbox"]')
+    expect(input.attributes('aria-checked')).toBe('true')
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('非 busy 时没有 aria-busy(常态不该自称加载中)', () => {
+    expect(mountSwitch().find('input[type="checkbox"]').attributes('aria-busy')).toBeUndefined()
+  })
 })
 
 describe('EmberSwitch:两态取值(spec §3.2「开 brand.default / 关 surface.sunken」)', () => {
@@ -106,5 +134,11 @@ describe('EmberSwitch:两态取值(spec §3.2「开 brand.default / 关 surface.
     const focus = ruleOf('.ember-switch__input:focus-visible + .ember-switch__slider')
     expect(focus).toContain('outline: var(--ember-focus-ring-width) solid var(--color-brand-default);')
     expect(focus).toContain('outline-offset: var(--ember-focus-ring-width);')
+  })
+
+  it('保存中保持视觉:busy 把 disabled 的不透明度收回到 1(page spec §4「开关行」)', () => {
+    expect(
+      ruleOf('.ember-switch--busy .ember-switch__input:disabled + .ember-switch__slider'),
+    ).toContain('opacity: 1;')
   })
 })

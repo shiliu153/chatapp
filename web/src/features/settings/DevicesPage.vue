@@ -1,27 +1,65 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import AppButton from '@/components/AppButton.vue'
-import AppCard from '@/components/AppCard.vue'
-import AppEmpty from '@/components/AppEmpty.vue'
+import { useRouter } from 'vue-router'
+import { parseApiError } from '@/api/error'
 import AppSkeleton from '@/components/AppSkeleton.vue'
 import AppToast from '@/components/AppToast.vue'
-import { parseApiError } from '@/api/error'
+import EmberBadge from '@/components/ember/EmberBadge.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useToast } from '@/composables/useToast'
 import { useDevicesStore, type DeviceRow } from '@/stores/devices'
 
+/**
+ * 登录设备(W-5.5b page spec §3.4「设备管理」/ §4 / §5)。
+ *
+ * 口径全在后端(auth.md §1.6):`current` 由服务端给,当前端标「本机」且不给下线按钮;
+ * 单端下线仍是「二次确认 → `DELETE /devices/{client_type}` → 该行消失 + Toast」,
+ * 请求路径与失败处理**一字未改**。
+ *
+ * Ember 口径:
+ * - 每行 `EmberSettingsTile`(**`static`**:行内控件是「下线」按钮,外壳不能又是 button)
+ *   + `EmberBadge` 的文案变体标「本机」(spec §3.4 的「当前设备」标记);
+ * - 「首次登录 / 最近活跃」并成副标题一行(`最近活跃 … · 首次登录 …`),
+ *   `last_active_at == null` 时仍是「尚未在此端刷新过」,不印 null;
+ * - 加载失败走 `EmberEmpty` 错误形态 + 「重试」(不用灰色图标占位)。
+ *
+ * `AppToast` 按 spec §8 第 5 条**不换**(`EmberToast` 归 W-5.6)。
+ */
+const router = useRouter()
 const store = useDevicesStore()
 const toast = useToast()
+const scrolled = usePageScrolled()
 const error = ref('')
 const busyType = ref<string | null>(null)
 
-onMounted(async () => {
+/** 错误态插画:与 App 侧同一批 unDraw 导出物(见 public/illustrations/README.md) */
+const ERROR_ART = {
+  light: '/illustrations/chat_error_light.png',
+  dark: '/illustrations/chat_error_dark.png',
+}
+
+onMounted(() => {
+  void load()
+})
+
+async function load(): Promise<void> {
   error.value = ''
   try {
     await store.load()
   } catch (e) {
     error.value = parseApiError(e).message
   }
-})
+}
+
+/** 二级页返回:直接打开链接时没有上一页,退回设置。 */
+function goBack(): void {
+  if (window.history.length > 1) void router.back()
+  else void router.push({ name: 'settings' })
+}
 
 /**
  * 下线另一端的设备。
@@ -47,129 +85,120 @@ async function onLogout(row: DeviceRow) {
 </script>
 
 <template>
-  <section class="devices">
-    <h1 class="devices__title">登录设备</h1>
-    <p class="devices__desc">这里能看到你在哪些端登录过,并单独把某一端下线</p>
-    <p v-if="error" class="devices__error">{{ error }}</p>
+  <div class="devices">
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <button
+        type="button"
+        class="ember-page-header__back"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <IconCaretLeft :size="22" />
+      </button>
+      <h1 class="ember-page-header__title">登录设备</h1>
+      <div class="ember-page-header__right" />
+    </header>
 
-    <div v-if="store.loading && store.devices.length === 0" class="devices__skeleton">
-      <AppSkeleton height="72px" radius="var(--radius-card)" />
-      <AppSkeleton height="72px" radius="var(--radius-card)" />
+    <div class="devices__body">
+      <p class="devices__desc">这里能看到你在哪些端登录过,并单独把某一端下线</p>
+
+      <!-- 加载失败:错误形态 + 重试(spec §5);失败信息就是后端文案 -->
+      <EmberEmpty
+        v-if="error && store.devices.length === 0"
+        class="devices__load-error"
+        :illustration="ERROR_ART"
+        title="设备列表没能加载出来"
+        :description="error"
+      >
+        <EmberButton variant="primary" size="md" @click="load">重试</EmberButton>
+      </EmberEmpty>
+
+      <div v-else-if="store.loading && store.devices.length === 0" class="devices__skeleton">
+        <AppSkeleton height="72px" radius="var(--radius-lg)" />
+        <AppSkeleton height="72px" radius="var(--radius-lg)" />
+      </div>
+
+      <template v-else>
+        <!-- 动作失败(下线没成功):行还在,后端文案就地提示 -->
+        <p v-if="error" class="devices__error" role="alert">{{ error }}</p>
+
+        <div v-if="store.devices.length" class="ember-card devices__list">
+          <EmberSettingsTile
+            v-for="row in store.devices"
+            :key="row.clientType"
+            static
+            :title="row.label"
+            :subtitle="`${row.lastActiveText} · ${row.firstLoginText}`"
+          >
+            <EmberBadge
+              v-if="row.current"
+              class="devices__current"
+              text="本机"
+            />
+            <EmberButton
+              v-else
+              class="devices__logout"
+              variant="text"
+              size="md"
+              :loading="busyType === row.clientType"
+              @click="onLogout(row)"
+            >
+              下线
+            </EmberButton>
+          </EmberSettingsTile>
+        </div>
+
+        <!-- 极少见:列表为空(spec §5 的纯文案变体) -->
+        <EmberEmpty v-else title="只有一个设备在线" description="别的设备登录后会出现在这里" />
+      </template>
     </div>
 
-    <AppEmpty
-      v-else-if="store.devices.length === 0"
-      emoji="📱"
-      title="没有登录记录"
-      description="登录过的端会出现在这里"
-    />
-
-    <AppCard v-else padding="lg">
-      <ul class="devices__list">
-        <li v-for="row in store.devices" :key="row.clientType" class="devices__item">
-          <div class="devices__info">
-            <p class="devices__label">
-              {{ row.label }}
-              <span v-if="row.current" class="devices__current">本机</span>
-            </p>
-            <p class="devices__meta">{{ row.firstLoginText }}</p>
-            <p class="devices__meta">{{ row.lastActiveText }}</p>
-          </div>
-          <AppButton
-            v-if="row.canLogout"
-            class="devices__logout"
-            variant="ghost"
-            :loading="busyType === row.clientType"
-            @click="onLogout(row)"
-          >
-            下线
-          </AppButton>
-        </li>
-      </ul>
-    </AppCard>
-
     <AppToast :text="toast.text.value" />
-  </section>
+  </div>
 </template>
 
 <style scoped>
 .devices {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
+  min-height: 100%;
+  background-color: var(--color-surface-page);
+}
+/* 二级页内容区:水平内边距 20(规范 §9.4) */
+.devices__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
   width: clamp(480px, 48%, 640px);
   max-width: 100%;
   margin: 0 auto;
-  padding: var(--space-section-gap) var(--space-page-h);
-}
-.devices__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
+  padding: var(--space-20);
 }
 .devices__desc {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .devices__error {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-danger);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .devices__skeleton {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-8);
 }
+/* 行自带左右内边距,卡只负责圆角与层级 */
 .devices__list {
   display: flex;
   flex-direction: column;
-  margin: 0;
   padding: 0;
-  list-style: none;
-}
-.devices__item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-md) 0;
-  border-bottom: 1px solid var(--color-divider);
-}
-.devices__list li:last-child {
-  border-bottom: none;
-}
-.devices__info {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  min-width: 0;
-}
-.devices__label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  margin: 0;
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text1);
+  overflow: hidden;
 }
 .devices__current {
-  padding: 0 var(--space-sm);
-  border-radius: var(--radius-chip);
-  background: var(--tint-brand);
-  color: var(--color-brand);
-  font-size: var(--text-badge);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-}
-.devices__meta {
-  margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
-}
-.devices__logout {
-  flex: none;
+  margin-left: var(--space-8);
 }
 </style>
