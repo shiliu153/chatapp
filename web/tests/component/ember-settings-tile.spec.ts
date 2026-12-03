@@ -102,3 +102,38 @@ describe('EmberSettingsTile:交互与 disabled', () => {
     expect(w.find('.ember-settings-tile__chevron').exists()).toBe(false)
   })
 })
+
+/**
+ * 纯展示行(W-5.5b 补的 `static` 档:开关行 / 设备行 / 黑名单行)。
+ *
+ * 这几行真正可交互的是右侧控件,外壳如果还是 `button`,就会出现「button 套 input」
+ * 「button 套 button」这种非法嵌套 —— 键盘与读屏会拿到两个互相覆盖的整行可点。
+ */
+describe('EmberSettingsTile:static 纯展示行', () => {
+  it('外壳是 div:不是按钮也不是链接,没有 type / disabled 属性', () => {
+    const w = mountTile({ static: true })
+    expect(w.element.tagName).toBe('DIV')
+    expect(w.attributes('type')).toBeUndefined()
+    expect(w.classes()).toContain('ember-settings-tile--static')
+  })
+
+  it('不派发 click(整行不可点,语义归右侧控件)', async () => {
+    const w = mountTile({ static: true })
+    await w.trigger('click')
+    expect(w.emitted('click')).toBeUndefined()
+  })
+
+  it('static 压过 to:即使给了 to 也不渲染成链接(避免和行内控件抢语义)', () => {
+    const w = mountTile({ static: true, to: '/settings' })
+    expect(w.element.tagName).toBe('DIV')
+  })
+
+  it('行内可以放真正的控件(开关 / 按钮),不再嵌套在 button 里', () => {
+    const w = mountTile(
+      { static: true, title: '隐身浏览' },
+      { default: () => h('button', { class: 'row-action' }, '下线') },
+    )
+    expect(w.find('button.row-action').exists()).toBe(true)
+    expect(w.element.tagName).toBe('DIV')
+  })
+})

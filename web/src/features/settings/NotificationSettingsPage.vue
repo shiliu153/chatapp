@@ -1,131 +1,108 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { useRouter } from 'vue-router'
+import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
+import EmberSwitch from '@/components/ember/EmberSwitch.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
+
+/**
+ * 通知设置(W-5.5b page spec §3.4「通知设置」:设置行 + 开关 ×N)。
+ *
+ * 推送本身还没做(消息推送已明确不做,见 CLAUDE.md「下一步」),所以这两个开关是
+ * **占位**:恒为关、`disabled`、右边标「即将上线」。口径与迁移前一致 —— 不调接口、
+ * 不写任何本地设置,页面底部那句话说清楚「不会保存任何设置」。
+ *
+ * 两个开关都用 `hideLabel`:可见文字标签由 `EmberSettingsTile` 的行标题承担
+ * (spec §7 第 2 条:开关必须有可见文字,但不许同一句话在屏幕上演两遍)。
+ */
+const router = useRouter()
+const scrolled = usePageScrolled()
 
 const rows = [
   { title: '新配对提醒', desc: '有人和你互相喜欢时提醒你' },
   { title: '新消息提醒', desc: '收到新消息时提醒你' },
 ]
+
+/** 二级页返回:直接打开链接时没有上一页,退回设置。 */
+function goBack(): void {
+  if (window.history.length > 1) void router.back()
+  else void router.push({ name: 'settings' })
+}
 </script>
 
 <template>
-  <section class="notify">
-    <header class="notify__header">
-      <RouterLink class="notify__back" :to="{ name: 'settings' }">← 返回</RouterLink>
-      <h1 class="notify__title">通知设置</h1>
+  <div class="notify">
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <button
+        type="button"
+        class="ember-page-header__back"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <IconCaretLeft :size="22" />
+      </button>
+      <h1 class="ember-page-header__title">通知设置</h1>
+      <div class="ember-page-header__right" />
     </header>
 
-    <ul class="notify__list">
-      <li v-for="row in rows" :key="row.title" class="notify__row">
-        <span class="notify__meta">
-          <span class="notify__name">{{ row.title }}</span>
-          <span class="notify__desc">{{ row.desc }}</span>
-        </span>
-        <span class="notify__soon">即将上线</span>
-        <button
-          type="button"
-          class="notify__switch"
-          role="switch"
-          aria-checked="false"
-          disabled
+    <div class="notify__body">
+      <div class="ember-card notify__list">
+        <EmberSettingsTile
+          v-for="row in rows"
+          :key="row.title"
+          static
+          :title="row.title"
+          :subtitle="row.desc"
         >
-          <span class="notify__knob" />
-        </button>
-      </li>
-    </ul>
+          <span class="notify__soon ember-settings-tile__value">即将上线</span>
+          <EmberSwitch
+            class="notify__switch"
+            :model-value="false"
+            :label="row.title"
+            hide-label
+            disabled
+          />
+        </EmberSettingsTile>
+      </div>
 
-    <p class="notify__hint">
-      推送功能将在后续版本上线,届时可以分别控制这两类提醒。当前开关仅为占位,不会保存任何设置。
-    </p>
-  </section>
+      <p class="notify__hint">
+        推送功能将在后续版本上线,届时可以分别控制这两类提醒。当前开关仅为占位,不会保存任何设置。
+      </p>
+    </div>
+  </div>
 </template>
 
 <style scoped>
 .notify {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
-  max-width: var(--form-card-max);
-  margin: 0 auto;
-  padding: var(--space-xl) var(--space-section-gap);
+  min-height: 100%;
+  background-color: var(--color-surface-page);
 }
-.notify__header {
+/* 二级页内容区:水平内边距 20(规范 §9.4) */
+.notify__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-12);
+  width: clamp(480px, 48%, 640px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: var(--space-20);
 }
-.notify__back {
-  align-self: flex-start;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-  text-decoration: none;
-}
-.notify__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
-}
+/* 行自带左右内边距,卡只负责圆角与层级 */
 .notify__list {
   display: flex;
   flex-direction: column;
-  margin: 0;
   padding: 0;
-  list-style: none;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
-  box-shadow: var(--shadow-card);
-}
-.notify__row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  border-bottom: 1px solid var(--color-divider);
-}
-.notify__row:last-child {
-  border-bottom: none;
-}
-.notify__meta {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 通知项「名称/说明」两行的 2px 行间隙:space 档位从 4 起;到期:E-5 迁移设置页时清掉 */
-  gap: 2px;
-}
-.notify__name {
-  color: var(--color-text1);
-  font-size: var(--text-body);
-}
-.notify__desc {
-  color: var(--color-text2);
-  font-size: var(--text-caption);
+  overflow: hidden;
 }
 .notify__soon {
-  color: var(--color-text3);
-  font-size: var(--text-micro);
-}
-.notify__switch {
-  position: relative;
-  width: 44px;
-  height: 26px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: var(--color-divider);
-  cursor: not-allowed;
-}
-.notify__knob {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
+  margin-right: var(--space-12);
 }
 .notify__hint {
   margin: 0;
-  color: var(--color-text3);
-  font-size: var(--text-caption);
-  line-height: 1.6;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 </style>

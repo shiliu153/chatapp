@@ -1,12 +1,31 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
-import AppButton from '@/components/AppButton.vue'
-import AppInput from '@/components/AppInput.vue'
+import { useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
 import { submitFeedback, type FeedbackType } from '@/api/settings'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberField from '@/components/ember/EmberField.vue'
+import EmberFormCard from '@/components/ember/EmberFormCard.vue'
+import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
+import EmberTextarea from '@/components/ember/EmberTextarea.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import IconSparkle from '@/components/icons/IconSparkle.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 
+/**
+ * 意见反馈(W-5.5b page spec §3.4「反馈页」):`EmberFormCard` + `EmberTextarea` + 主按钮。
+ *
+ * 提交口径未改:`POST /feedback` 的 `type` / `content` / `contact`(选填不填就不带)、
+ * 内容不足 10 字时按钮禁用、失败显示后端文案并保留输入。
+ *
+ * 三类控件都换成 Ember 组件:类型四选一用 `EmberRadioChip`(原生 radio,键盘与读屏
+ * 自带语义),正文用 `EmberTextarea`(与 `EmberField` 同一套四态取值),联系方式用
+ * `EmberField`。卡片标题写「反馈内容」而不是「意见反馈」——页面名已经在顶栏,
+ * 再写一遍就是同一句话出现两次(§9.4 的 shell 负责标题)。
+ */
 const router = useRouter()
+const scrolled = usePageScrolled()
+
 const TYPES: { value: FeedbackType; label: string }[] = [
   { value: 'feature', label: '功能建议' },
   { value: 'bug', label: '问题反馈' },
@@ -21,9 +40,13 @@ const submitting = ref(false)
 const error = ref('')
 const submitted = ref(false)
 
-const canSubmit = computed(
-  () => !submitting.value && content.value.trim().length >= 10,
-)
+const canSubmit = computed(() => !submitting.value && content.value.trim().length >= 10)
+
+/** 二级页返回:直接打开链接时没有上一页,退回设置。 */
+function goBack(): void {
+  if (window.history.length > 1) void router.back()
+  else void router.push({ name: 'settings' })
+}
 
 async function onSubmit() {
   if (!canSubmit.value) return
@@ -45,167 +68,164 @@ async function onSubmit() {
 </script>
 
 <template>
-  <section v-if="submitted" class="feedback feedback--done">
-    <span class="feedback__check" aria-hidden="true">✓</span>
-    <h1 class="feedback__done-title">已收到你的反馈</h1>
-    <p class="feedback__done-desc">我们会认真看每一条建议,感谢你帮助心跳变得更好。</p>
-    <AppButton block size="lg" @click="router.push({ name: 'settings' })">返回设置</AppButton>
-  </section>
-
-  <section v-else class="feedback">
-    <header class="feedback__header">
-      <RouterLink class="feedback__back" :to="{ name: 'settings' }">← 返回</RouterLink>
-      <h1 class="feedback__title">意见反馈</h1>
+  <div class="feedback">
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <button
+        type="button"
+        class="ember-page-header__back"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <IconCaretLeft :size="22" />
+      </button>
+      <h1 class="ember-page-header__title">意见反馈</h1>
+      <div class="ember-page-header__right" />
     </header>
 
-    <div class="feedback__types">
-      <button
-        v-for="item in TYPES"
-        :key="item.value"
-        type="button"
-        class="feedback__type"
-        :class="{ 'feedback__type--active': type === item.value }"
-        @click="type = item.value"
+    <div class="feedback__body">
+      <!-- 提交成功:一条确认 + 回设置(轻量结果反馈,不打断流程) -->
+      <div v-if="submitted" class="ember-card feedback--done">
+        <span class="feedback__check" aria-hidden="true"><IconSparkle :size="28" /></span>
+        <h2 class="feedback__done-title">已收到你的反馈</h2>
+        <p class="feedback__done-desc">我们会认真看每一条建议,感谢你帮助心跳变得更好。</p>
+        <EmberButton block size="lg" @click="router.push({ name: 'settings' })">
+          返回设置
+        </EmberButton>
+      </div>
+
+      <EmberFormCard
+        v-else
+        title="反馈内容"
+        description="说说遇到了什么,或希望我们做什么(至少 10 字)"
+        :error="error"
       >
-        {{ item.label }}
-      </button>
+        <div class="feedback__types">
+          <span class="feedback__label">反馈类型</span>
+          <EmberRadioChip
+            v-model="type"
+            :options="TYPES"
+            label="反馈类型"
+            block
+          />
+        </div>
+
+        <div class="feedback__field">
+          <EmberTextarea
+            v-model="content"
+            class="feedback__content"
+            label="反馈内容"
+            placeholder="说说遇到了什么,或希望我们做什么(至少 10 字)"
+            :rows="6"
+            :maxlength="500"
+            :disabled="submitting"
+          />
+          <span class="feedback__count">{{ content.length }}/500</span>
+        </div>
+
+        <EmberField
+          v-model="contact"
+          class="feedback__contact"
+          label="联系方式(选填)"
+          placeholder="手机号 / 邮箱 / 微信,方便我们回复你"
+          :maxlength="64"
+          :disabled="submitting"
+        />
+
+        <EmberButton
+          class="feedback__submit"
+          block
+          size="lg"
+          :disabled="!canSubmit"
+          :loading="submitting"
+          @click="onSubmit"
+        >
+          提交反馈
+        </EmberButton>
+      </EmberFormCard>
     </div>
-
-    <label class="feedback__label">反馈内容</label>
-    <textarea
-      v-model="content"
-      class="feedback__content"
-      maxlength="500"
-      rows="6"
-      placeholder="说说遇到了什么,或希望我们做什么(至少 10 字)"
-    />
-    <span class="feedback__count">{{ content.length }}/500</span>
-
-    <label class="feedback__label">联系方式(选填)</label>
-    <div class="feedback__contact">
-      <AppInput
-        v-model="contact"
-        :maxlength="64"
-        placeholder="手机号 / 邮箱 / 微信,方便我们回复你"
-      />
-    </div>
-
-    <p v-if="error" class="feedback__error">{{ error }}</p>
-
-    <AppButton
-      class="feedback__submit"
-      block
-      size="lg"
-      :disabled="!canSubmit"
-      :loading="submitting"
-      @click="onSubmit"
-    >
-      提交反馈
-    </AppButton>
-  </section>
+  </div>
 </template>
 
 <style scoped>
 .feedback {
   display: flex;
   flex-direction: column;
-  gap: var(--space-md);
-  max-width: var(--form-card-max);
-  margin: 0 auto;
-  padding: var(--space-xl) var(--space-section-gap);
+  min-height: 100%;
+  background-color: var(--color-surface-page);
 }
-.feedback--done {
-  align-items: center;
-  gap: var(--space-lg);
-  padding-top: var(--space-xxl);
-  text-align: center;
-}
-.feedback__header {
+/* 二级页内容区:水平内边距 20(规范 §9.4) */
+.feedback__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-16);
+  width: clamp(480px, 48%, 640px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: var(--space-20);
 }
-.feedback__back {
-  align-self: flex-start;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-  text-decoration: none;
+/* `EmberFormCard` 自带的外壳是按「整页准入表单」写的(100vh + 居中 + 页面底色),
+   这里是带顶栏的二级页,外壳的三件事都已经由页面与顶栏承担 —— 就地退掉,
+   否则会多出一屏高、卡片被垂直居中 */
+.feedback__body :deep(.ember-auth-card-wrap) {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  background-color: transparent;
 }
-.feedback__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
-}
-.feedback__types {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: var(--space-sm);
-}
-.feedback__type {
-  height: 44px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-input);
-  background: var(--color-bg-card);
-  color: var(--color-text1);
-  font-size: var(--text-body);
-  cursor: pointer;
-}
-.feedback__type--active {
-  border-color: var(--color-brand);
-  color: var(--color-brand);
-}
-.feedback__label {
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-}
-.feedback__content {
+.feedback__body :deep(.ember-auth-card) {
   width: 100%;
-  padding: var(--space-md);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-input);
-  background: var(--color-bg-card);
-  color: var(--color-text1);
-  font-family: var(--font-latin);
-  font-size: var(--text-body);
-  line-height: 1.6;
-  resize: vertical;
+  max-width: 100%;
 }
-.feedback__content:focus {
-  border-color: var(--color-brand);
-  outline: none;
-  box-shadow: var(--focus-glow);
-}
-.feedback__count {
-  align-self: flex-end;
-  color: var(--color-text3);
-  font-size: var(--text-micro);
-}
-.feedback__error {
-  margin: 0;
-  color: var(--color-danger);
-  font-size: var(--text-caption);
+.feedback--done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-16);
+  text-align: center;
 }
 .feedback__check {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 64px;
   height: 64px;
-  border-radius: var(--radius-full);
-  background: var(--gradient-heart);
-  color: var(--color-bg-card);
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 反馈成功页大标题 28px:字阶只有 title(24)/display(32),没有 28 档;到期:补字阶 token 或随 Ember 迁移改成 var(--text-display)(会改视觉,需一次验收) */
-  font-size: 28px;
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-brand-default);
 }
 .feedback__done-title {
   margin: 0;
-  font-size: var(--text-title);
-  font-weight: var(--weight-bold);
+  color: var(--color-text-primary);
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-title);
 }
 .feedback__done-desc {
   margin: 0;
-  color: var(--color-text2);
-  font-size: var(--text-body);
-  line-height: 1.6;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+}
+.feedback__types {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+.feedback__label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.feedback__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.feedback__count {
+  align-self: flex-end;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
 }
 </style>
