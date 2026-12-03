@@ -277,6 +277,18 @@ CELERY_TASK_ROUTES = {
 # ack p99 从 93ms 涨到秒级。0 = 不限速。
 IM_NOTICE_RATE_PER_SEC = int(os.getenv("IM_NOTICE_RATE_PER_SEC", "50"))
 
+# --- 定时任务(Celery beat)---
+# 服务器上目前**没有常驻 beat**:定时任务走服务器 crontab 里的 ``manage.py`` 命令
+# (见 docs/ops/runbook.md)。所以这张表只有在起了 beat 进程时才生效;没起 beat 时用
+# ``manage.py bot_probe_llm`` 挂 cron —— 两者调的是同一个函数,不会出现两套口径。
+CELERY_BEAT_SCHEDULE = {
+    # 模型健康探针:写 bot:llm:ok:{id},并刷新 bot:online(bot 的在线状态来源)
+    "bot-probe-llm": {
+        "task": "bot.tasks.probe_llm",
+        "schedule": float(os.getenv("BOT_PROBE_INTERVAL", "60")),
+    },
+}
+
 
 # --- 密码校验(Django 内置四条;本项目登录走短信验证码,此处主要约束 admin 账号) ---
 

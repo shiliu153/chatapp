@@ -5,6 +5,11 @@
     「在线」= 最近 ``ONLINE_WINDOW_SECONDS`` 秒内有过认证请求 —— 客户端 45 秒一次
     心跳,窗口取 2 倍多一点留余量。
 
+    **bot 是例外**:bot 账号永远没有心跳,它的「在线」等于**模型可用**(设计稿 §0.1)。
+    bot 的探针任务把当前可用的 bot 账号 id 写进 Redis ``bot:online``,本模块只按名字读
+    这个键做集合判断 —— 不 import ``bot``(依赖方向是 bot → users,反过来不允许),
+    因此 App / Web 零改动就能看到 bot 的在线点。
+
 注意事项:
     在线状态是**公开信息**,不依赖配对关系,任何登录用户都能查询他人。
     所有读写都吞异常只记日志:presence 是点缀,绝不能拖累业务请求。
@@ -23,6 +28,28 @@ logger = logging.getLogger(__name__)
 PRESENCE_TTL_SECONDS = 7 * 24 * 3600   # 最后活跃最多记 7 天,更久视为未知
 ONLINE_WINDOW_SECONDS = 120            # 最近 2 分钟内有活动 = 在线(45s 心跳 ×2 + 余量)
 PRESENCE_MAX_IDS = 100                 # 单次批量查询上限
+# 感情 bot 的在线集合(键名是跨模块契约:与 bot/services.py 的 BOT_ONLINE_KEY 同名)
+BOT_ONLINE_KEY = "bot:online"
+
+
+def _bot_online_ids() -> set[int]:
+    """读 bot 的在线集合;读不到就当全部离线。
+
+    返回参数:
+        当前算在线的 bot 账号 id 集合。
+
+    使用示例:
+        ``bot_ids = _bot_online_ids()``(见本模块 ``get_presence``)
+
+    备注信息:
+        值由 ``bot.tasks.probe_llm`` 每 ``BOT_PROBE_INTERVAL`` 秒刷新一次;
+        模型不可用时集合为空,于是 bot 显示离线、用户再发消息也不会得到回复。
+    """
+    try:
+        return {int(uid) for uid in (cache.get(BOT_ONLINE_KEY) or [])}
+    except Exception:  # noqa: BLE001  presence 不能因为 Redis 抖动报错
+        logger.warning("读取 bot:online 失败", exc_info=True)
+        return set()
 
 
 def _key(user_id: int) -> str:
@@ -104,15 +131,22 @@ def get_presence(user_ids: list[int]) -> dict[int, dict]:
     备注信息:
         无记录 / Redis 不可用 → online=False、last_active_at=None(前端不显示)。
         一次 ``cache.get_many`` 读全部键,不做逐条查询。
+        bot 账号的 ``online`` 由 ``bot:online`` 集合覆盖(模型可用即在线),且
+        ``last_active_at`` 恒为 None —— bot 没有「最后活跃」这回事。
     """
     now_ts = int(time.time())
     result = {uid: {"online": False, "last_active_at": None} for uid in user_ids}
+    bot_ids = _bot_online_ids()
     try:
         values = cache.get_many([_key(uid) for uid in user_ids])
     except Exception:
         logger.warning("presence 查询失败", exc_info=True)
-        return result
+        values = {}
     for uid in user_ids:
+        if uid in bot_ids:
+            # bot 的在线是「模型可用」,与心跳无关,优先于下面的时间戳判断
+            result[uid] = {"online": True, "last_active_at": None}
+            continue
         ts = values.get(_key(uid))
         if ts is None:
             continue

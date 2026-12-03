@@ -21,15 +21,19 @@
 
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
+from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from accounts.models import User
+from users import presence
 
-from . import personas as persona_data
+from . import crypto, personas as persona_data, services
 from .models import BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession, BotTurn
+from .tasks import probe_llm
 
 
 def _make_persona(slug="xiaoman"):
@@ -208,3 +212,166 @@ class BotSeedCommandTests(TestCase):
             rows = BotPersona.objects.filter(slug="xiaoman").order_by("version")
             self.assertEqual([row.version for row in rows], [1, 2])
             self.assertEqual([row.is_active for row in rows], [False, True])
+
+
+class BotCryptoTests(TestCase):
+    """模型密钥加解密:往返一致、缺密钥拒绝、掩码不泄漏明文。"""
+
+    def test_roundtrip_and_mask(self):
+        """加密能解回原文,掩码只给指纹不给字符。"""
+        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            cipher = crypto.encrypt_secret("sk-very-secret-value")
+            self.assertNotIn("sk-very-secret-value", cipher)
+            self.assertEqual(crypto.decrypt_secret(cipher), "sk-very-secret-value")
+            mask = crypto.mask_secret(cipher)
+            self.assertIn("指纹", mask)
+            self.assertNotIn("sk-", mask)
+
+    def test_missing_secret_key_is_refused(self):
+        """没有 BOT_SECRET_KEY 时拒绝加密(不允许先存明文)。"""
+        with self.settings(BOT_SECRET_KEY=""):
+            with self.assertRaises(crypto.BotSecretKeyMissing):
+                crypto.encrypt_secret("sk-anything")
+            self.assertEqual(crypto.mask_secret("garbage"), "已配置(密文)")
+
+    def test_empty_cipher_is_not_configured(self):
+        """空密文表示「没配 key」,不产生一个解出空串的密文。"""
+        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            self.assertEqual(crypto.encrypt_secret(""), "")
+            self.assertEqual(crypto.mask_secret(""), "未配置")
+
+    def test_wrong_key_is_undecryptable(self):
+        """换过密钥之后旧密文解不开,掩码明说不可解密。"""
+        with self.settings(BOT_SECRET_KEY="first-secret-key-0123456789abcdef"):
+            cipher = crypto.encrypt_secret("sk-rotate-me")
+        with self.settings(BOT_SECRET_KEY="second-secret-key-0123456789abcde"):
+            with self.assertRaises(crypto.BotSecretUndecryptable):
+                crypto.decrypt_secret(cipher)
+            self.assertIn("不可解密", crypto.mask_secret(cipher))
+
+
+class BotProbeTests(TestCase):
+    """探针与在线状态:连续 3 次失败才判死,在线集合跟着探针走。"""
+
+    def setUp(self):
+        cache.clear()
+
+    def _make_config(self):
+        """造一条默认模型配置(密钥是测试用明文的密文)。"""
+        return BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True,
+        )
+
+    def test_probe_success_marks_available_and_online(self):
+        """探针成功:llm:ok=1,在线集合里出现已绑定的 bot 账号。"""
+        with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            config = self._make_config()
+            user = User.objects.create_user(phone="13900000201")
+            binding = _make_binding(user, _make_persona())
+            services.rebuild_uids()
+            with patch("bot.llm.probe", return_value=True):
+                self.assertEqual(probe_llm(config.pk), "ok")
+            self.assertTrue(services.llm_available(config))
+            self.assertEqual(services.online_bot_ids(), {binding.instance.user_id})
+
+    def test_three_consecutive_failures_mark_down(self):
+        """一次失败不翻脸,连续 3 次才置不可用;之后在线集合为空。"""
+        with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            config = self._make_config()
+            user = User.objects.create_user(phone="13900000202")
+            _make_binding(user, _make_persona())
+            services.rebuild_uids()
+            with patch("bot.llm.probe", return_value=True):
+                probe_llm(config.pk)
+            with patch("bot.llm.probe", return_value=False):
+                self.assertEqual(probe_llm(config.pk), "ok")      # 第 1 次失败:仍可用
+                self.assertEqual(probe_llm(config.pk), "ok")      # 第 2 次失败:仍可用
+                self.assertEqual(probe_llm(config.pk), "down")    # 第 3 次失败:判死
+            self.assertFalse(services.llm_available(config))
+            self.assertEqual(services.online_bot_ids(), set())
+
+    def test_disabled_config_is_not_available(self):
+        """配置停用后即使探针成功也不算可用。"""
+        with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            config = self._make_config()
+            with patch("bot.llm.probe", return_value=True):
+                probe_llm(config.pk)
+            config.enabled = False
+            config.save(update_fields=["enabled"])
+            self.assertFalse(services.llm_available(config))
+
+    def test_presence_overrides_bot_online(self):
+        """get_presence 对 bot 覆盖 online,且 last_active_at 恒为 None。"""
+        with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            config = self._make_config()
+            user = User.objects.create_user(phone="13900000203")
+            binding = _make_binding(user, _make_persona())
+            services.rebuild_uids()
+            with patch("bot.llm.probe", return_value=True):
+                probe_llm(config.pk)
+            bot_uid = binding.instance.user_id
+            data = presence.get_presence([bot_uid, user.id])
+            self.assertTrue(data[bot_uid]["online"])
+            self.assertIsNone(data[bot_uid]["last_active_at"])
+            self.assertFalse(data[user.id]["online"])
+
+
+class BotOpsModelsViewTests(TestCase):
+    """运维页 /ops/bots/models/:权限、保存加密、启停与设默认。"""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = User.objects.create_user(phone="13900000301", is_staff=True)
+        self.mortal = User.objects.create_user(phone="13900000302")
+
+    def test_non_staff_is_forbidden(self):
+        """非运营账号访问 403。"""
+        self.client.force_login(self.mortal)
+        self.assertEqual(self.client.get("/ops/bots/models/").status_code, 403)
+
+    def test_staff_sees_page(self):
+        """运营账号能打开列表页。"""
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/models/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "模型配置")
+
+    def test_save_encrypts_key(self):
+        """保存时 key 以密文入库,页面不回显明文。"""
+        self.client.force_login(self.staff)
+        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            resp = self.client.post("/ops/bots/models/save", {
+                "base_url": "https://wb.shiliu153.me/v1", "model": "cn:hy4flash-free",
+                "api_key": "sk-plain-never-in-db",
+            })
+            self.assertEqual(resp.status_code, 302)
+            config = BotModelConfig.objects.get(chat_model="cn:hy4flash-free")
+            self.assertNotIn("sk-plain-never-in-db", config.chat_api_key_cipher)
+            self.assertEqual(crypto.decrypt_secret(config.chat_api_key_cipher),
+                             "sk-plain-never-in-db")
+        self.assertEqual(config.updated_by, self.staff)
+
+    def test_default_is_unique(self):
+        """设默认时把其他行清掉(库不拦,代码拦)。"""
+        first = BotModelConfig.objects.create(chat_base_url="https://a", chat_model="m1",
+                                              is_default=True)
+        second = BotModelConfig.objects.create(chat_base_url="https://b", chat_model="m2")
+        self.client.force_login(self.staff)
+        self.client.post(f"/ops/bots/models/{second.pk}/default")
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertFalse(first.is_default)
+        self.assertTrue(second.is_default)
+
+    def test_toggle_and_test_enqueue(self):
+        """停用即时生效;测试连接只入队,不在请求里调模型。"""
+        config = BotModelConfig.objects.create(chat_base_url="https://a", chat_model="m1",
+                                              is_default=True)
+        self.client.force_login(self.staff)
+        self.client.post(f"/ops/bots/models/{config.pk}/toggle")
+        config.refresh_from_db()
+        self.assertFalse(config.enabled)
+        with patch("bot.ops_views.probe_llm.delay") as delayed:
+            self.client.post(f"/ops/bots/models/{config.pk}/test")
+        delayed.assert_called_once_with(config.pk)
