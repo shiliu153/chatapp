@@ -28,6 +28,8 @@
 | [specs/2026-11-08-superagent-automation-ladder-design.md](specs/2026-11-08-superagent-automation-ladder-design.md) | 进行中(**L1–L4 已实现**,L4 总闸默认未开) | 自动化阶梯 L0–L4:把「人出现在流程里的那几处」逐个换成确定性机制。**L1(closeout 一条命令)/ L2(白名单自动合)/ L3(模拟器进 CI)/ L4(需求自动入队)均已实现**(实施记录见该 spec §9):L4 是唯一「替人决定做什么」的一级,所以只开三类机器可判的信号、判不出来就不开单、派单仍由人;执行者是确定性 workflow,`eval.mode` 保持 `observe`(spec §6.2)。总闸 `L4_INTAKE` **默认 `off`**,启用是人的一次显式动作 |
 | [specs/2026-11-16-facts-numbers-design.md](specs/2026-11-16-facts-numbers-design.md) | **实现中** | 文档关键数字的机械化:正文里的统计数字(workflow 条数 / 门禁条数 / 接口数 / 文档份数 / 告警条数 / 业务码数)由 `scripts/facts.py` 计算并注入哨兵(`<!-- num:id -->值<!-- /num -->`),`--check` 双层判定(值对 + 裸数字判红);不可保真的数字(测试用例数等)改为禁用写法。承接治理第 3 节的「手写计数必然过期」,补上治理没覆盖的内联数字 |
 | [specs/2026-11-13-aws-distributed-deployment-design.md](specs/2026-11-13-aws-distributed-deployment-design.md) | **设计稿,待拍板**(无实施计划) | AWS 两台悉尼机的分布式部署设计:把「单机 + 宝塔」换成「两台机 + 托管数据库」。输入是 [双机 v2 设计](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 与 [双机 vs 升配决策](../ops/dual-server-vs-upgrade-2026-11-04.md)。**未改任何业务代码**,是否实施等主人拍板 |
+| [specs/2026-12-03-emotion-bot-design.md](specs/2026-12-03-emotion-bot-design.md) | **v2.1,设计已拍板**(§12 只剩输入清单) | 「感情 bot」:复用现有 IM 与离线事件、零 imserver 改动接入 DeepSeek;16 个人设、真人感、防破甲、字符记忆(Qdrant 文档库、零 embedding)、在线跟随模型健康。**未改任何业务代码** |
+| [plans/2026-12-03-emotion-bot.md](plans/2026-12-03-emotion-bot.md) | **待开工**(P0→P3 已拆好) | 上面那份 spec 的实施计划:T1–T14 每个 Task 带改动面与验收命令;P0/P1 是 `backend`,T12 是 `imserver`,P2 是 `app`/`web` |
 
 `specs/` 中的 [dual-server-load-balancing](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 已在
 2026-11-04 拍板「不做双机、暂不升配」,转为历史设计。批次 F–J 已于 2026-11-07 全部交付,
