@@ -127,10 +127,29 @@
 
 ### Web 线（`web` 栈）
 
-**现状**：E-3 只接底座 —— `tokens.generated.css` 已进样式入口、PrimeVue 走 unstyled + passThrough、
-`ember-compat.css` 承接旧变量名；**页面视觉仍是「旧布局 + 新色值」**。裸 hex 已于 2026-11-28 的
-Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清零（`stylelint` 的
-`color-no-hex` + 单位规则常驻 `web` 轨）；axe 门禁已随 E-3.3 落地。
+**现状（2026-12-03 收口：W-5.1–W-5.6c 已全部交付）**：`main` = `ad8a9a4`。过渡期的
+`ember-compat.css`（70 条旧别名）与 10 个存量组件（9 个 `App*.vue` + `OnlineDot.vue`）已随 W-5.6c 删除，
+`AppSidebar.vue` 按拍板保留（内容早已 Ember 化，只在文件头注明原因）；`var(--旧别名)` 在 `src/**` 里
+一条引用都不剩。裸 hex 早在 2026-11-28 的 Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清零（`stylelint` 的 `color-no-hex` +
+单位规则常驻 `web` 轨）；axe 门禁随 E-3.3 落地。
+
+| 单 | 交付 |
+|---|---|
+| W-5.1 准入（登录 / 完善资料 / 协议闸门 / 强制更新 + 组件层） | [#545](https://github.com/shiliu153/chatapp/pull/545) |
+| W-5.0 壳与侧栏（Phosphor 图标体系 + 四个一级入口对齐） | [#549](https://github.com/shiliu153/chatapp/pull/549) |
+| W-5.2a 遇见页主流程 | [#555](https://github.com/shiliu153/chatapp/pull/555) |
+| W-5.2b 配对编排 | [#559](https://github.com/shiliu153/chatapp/pull/559) |
+| W-5.3 回声（广场） | [#560](https://github.com/shiliu153/chatapp/pull/560) |
+| W-5.4a 对话（会话列表 + 搜索） | [#563](https://github.com/shiliu153/chatapp/pull/563) |
+| W-5.4b 聊天页主体 | [#571](https://github.com/shiliu153/chatapp/pull/571) |
+| W-5.5a 我 + 资料 | [#564](https://github.com/shiliu153/chatapp/pull/564) |
+| W-5.5b 设置七页 | [#576](https://github.com/shiliu153/chatapp/pull/576) |
+| W-5.6a token 口径整改（`docs`） | [#569](https://github.com/shiliu153/chatapp/pull/569) |
+| W-5.6b 二级与公共组件 | [#577](https://github.com/shiliu153/chatapp/pull/577) |
+| W-5.6c 拆脚手架 | [#579](https://github.com/shiliu153/chatapp/pull/579) |
+
+**W-5.4c 没有单独成单**：它原本是「贴纸面板 + `ChatMoreMenu`」的收尾，两件事在 W-5.4b 里一起收掉了
+（`ChatMoreMenu` 长在聊天页头部，留到 c 会让同一屏新旧两套浮层混排）。
 
 顺序同样按「停留时长 × 改动面」，每单一页 spec 一单工单：
 
@@ -164,12 +183,13 @@ Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）清�
    [W-5.5 我页规格](../specs/2026-11-30-w5-5-profile-settings-page-spec.md)），**拆两单**：
    **a 我 + 资料**（含 `PhotoGrid` / `TagPicker` 改名重写为 `EmberPhotoGrid` / `EmberTagPicker`，了结 W-5.1 起的中间态）
    → **b 设置七页**；同批落地 `.ember-page-header`（§9.4 二级页 shell）与 `EmberSettingsTile` / `EmberSwitch`
-7. **W-5.6 二级与公共（收尾）**：通知 / 统计 / 喜欢我的人 / 谁看过我 / 收藏 / 我的动态 / 点赞列表、
-   举报弹窗、被顶下线遮罩、`MobileGuard`、`dev/ComponentsPage` —— **page spec 已定稿**（2026-11-30，
-   [W-5.6 收尾规格](../specs/2026-11-30-w5-6-final-cleanup-page-spec.md)），**拆三单三栈**：
-   **a `docs`** token 口径整改（`overlay.on` 早在 [#475](https://github.com/shiliu153/chatapp/pull/475) 就已存在，只需改 §8.3 里写错的 `surface.scrim`；2026-11-30 更正）→ **b `web`** 页面与公共组件
-   （含 `EmberToast` / `EmberKickedOverlay`）→ **c `web`** 删 `ember-compat.css`（72 条别名）与退役存量 `AppXxx`。
-   顺序不能反：6c 是纯删除，必须最后单独一单（§6 风险）。收口判据见 spec §7
+7. ~~**W-5.6 二级与公共（收尾）**~~ ✅ **三单全部交付**：通知 / 统计 / 喜欢我的人 / 谁看过我 /
+   收藏 / 我的动态 / 点赞列表、举报弹窗、被顶下线遮罩、`MobileGuard`、`dev/ComponentsPage`。
+   page spec：[W-5.6 收尾规格](../specs/2026-11-30-w5-6-final-cleanup-page-spec.md)。
+   **a `docs`** token 口径整改（`overlay.on` 早在 [#475](https://github.com/shiliu153/chatapp/pull/475) 就已存在，只需改 §8.3 里写错的
+   `surface.scrim`；[#569](https://github.com/shiliu153/chatapp/pull/569)）→ **b `web`** 页面与公共组件（`EmberToast` / `EmberKickedOverlay`；
+   [#577](https://github.com/shiliu153/chatapp/pull/577)）→ **c `web`** 删 `ember-compat.css`（70 条别名）与退役 10 个存量组件（[#579](https://github.com/shiliu153/chatapp/pull/579)）。
+   顺序没有反：6c 是纯删除，最后单独一单。收口判据见 spec §7
 
 每单固定验收：`scripts/verify.sh web` 绿（含 `stylelint` 裸值门禁）+ axe 零 critical（`Web E2E` 轨）+
 真浏览器明暗截图。**2026-11-30 起 Web 线的审核与合并由 root 会话做**（主人授权「无需经手」）：
@@ -232,3 +252,21 @@ worker 只交付待审 PR，不声称 ready。App 侧口径不变（UI 可见改
   worker 仍只交付待审 PR；App 侧「draft + 等模拟器验收」不变。
   同时订正本节 Web 线的过期描述：裸 hex 早在 2026-11-28 的 Web 裸值门禁（[#538](https://github.com/shiliu153/chatapp/pull/538)）
   就清零了，不是「还剩 CandidateCard / DailyStrip 各一处」。
+- 2026-12-03：**Web 线收口** —— 五单连交付：W-5.4b [#571](https://github.com/shiliu153/chatapp/pull/571)、W-5.5b [#576](https://github.com/shiliu153/chatapp/pull/576)、
+  W-5.6b [#577](https://github.com/shiliu153/chatapp/pull/577)、W-5.6c [#579](https://github.com/shiliu153/chatapp/pull/579)，加之前已完成的 W-5.6a [#569](https://github.com/shiliu153/chatapp/pull/569)。均由 root 会话逐单审 diff 后
+  squash 合并（CI 全绿 + 本地 `verify.sh web` 6/6）。W-5.1–W-5.6c 至此全部交付。
+  过程中沉淀五条口径，后续页单照做：
+  ① **临时产物不许进提交**（`tmp_*` / `scratch_*`）—— W-5.6b 把 `gen_web_schema.py` 中断残留的
+  `web/src/api/tmpt54p0x2f.d.ts` 提交了，靠评审抓出来；根因是该脚本用
+  `NamedTemporaryFile(delete=False, dir=web/src/api)` + `finally` 删除，SIGTERM 不执行 `finally`。
+  ② **worker 的 `git fetch` 可能仍停在旧 `origin/main`**：W-5.5b 因此在 PR 里写下「#571 尚未合并、
+  无法消费 `.ember-bubble`」，其实合并时早已可用 —— 派单评论里要点名「先 fetch 再对齐」。
+  ③ **worker worktree 的文件权限是 `0600`**（worker 进程 umask 0077）：`docker-compose.ci.yml` 把
+  `chatapp/db_setup_ci.sql` 挂进 `docker-entrypoint-initdb.d` 后 mysql 容器读不了、直接 exit 1。
+  在 worktree 里跑 `verify.sh backend` 前先 `chmod 644`。
+  ④ **全量 vitest 在本机（20 核）会偶发红**，每次换一条不同的 spec（`legal-gate` / `preference-page` /
+  `feedback-page` / `chat-page` 的撤回用例）：单文件跑 6/6 全绿、CI 同 SHA 也绿、隔一次重跑全量也绿
+  —— 是跨文件时序干扰，不是回归。**判回归的口径是「同一套栈上 `main` 是否同样红」**。
+  ⑤ **「旧别名清零」的判据是 `var(--旧别名)` 使用处为空**，不是字面 grep 为空：Tailwind v4 的
+  `@theme` 键必须叫 `--text-<档>` / `--shadow-elevation-*` 才能生成工具类，那是 Ember 的**新**名字。
+  已写进 W-5.6 spec §7 第 2 条。
