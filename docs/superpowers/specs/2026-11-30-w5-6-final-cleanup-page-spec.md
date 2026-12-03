@@ -107,6 +107,10 @@
 
 1. `web/src` 里没有任何手写色值 / 裸字号 / 裸间距 / 裸圆角（`stylelint` + eslint 双门禁绿）。
 2. `ember-compat.css` 不存在；`AppXxx` 存量组件只剩 `AppSidebar`（已 Ember 化并注明原因）。
+   > **判据口径（2026-12-03 拍板）**：「旧别名清零」的判据是 **`var(--旧别名)` 的使用处为空**，
+   > 不是「字面 grep 为空」。Tailwind v4 的 `@theme` 键必须叫 `--text-<档>` / `--shadow-elevation-*`
+   > 才能生成 `text-body` / `shadow-elevation-2` 工具类，它们是 Ember 的**新**名字，会被宽泛正则命中；
+   > `tokens.generated.css` 是生成物，按 §3.3 第 1 条本就排除。实测见 W-5.6c（[#579](https://github.com/shiliu153/chatapp/pull/579)）。
 3. 所有页面走 `components/ember/` + `components/icons/`，无 emoji 充当图标。
 4. axe 零 critical（四页冒烟）+ 真浏览器明暗截图（root 会话）。
 5. 规范 §18「旧心跳 → 余烬」对照表可整体删除（迁移完成），`design_spec_sync.py` 对该节缺失不判红（已支持）。
