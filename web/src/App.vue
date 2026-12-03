@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
-import AppKickedOverlay from '@/components/AppKickedOverlay.vue'
+import EmberKickedOverlay from '@/components/ember/EmberKickedOverlay.vue'
 import LegalGate from '@/features/legal/LegalGate.vue'
 import { useThemeStore } from '@/stores/theme'
 
@@ -28,5 +28,5 @@ onUnmounted(() => {
 <template>
   <RouterView />
   <LegalGate />
-  <AppKickedOverlay />
+  <EmberKickedOverlay />
 </template>

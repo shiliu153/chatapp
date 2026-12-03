@@ -19,7 +19,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import IconBell from '@/components/icons/IconBell.vue'
 import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
-import AppToast from '@/components/AppToast.vue'
+import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
 import { parseApiError } from '@/api/error'
 import { useChatStore } from '@/stores/chat'
@@ -308,7 +308,7 @@ function goDiscovery(): void {
       @confirm="onDeleteConfirm"
     />
 
-    <AppToast :text="toast.text.value" />
+    <EmberToast :text="toast.text.value" />
   </section>
 </template>
 

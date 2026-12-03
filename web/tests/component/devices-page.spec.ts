@@ -127,7 +127,7 @@ describe('DevicesPage', () => {
     expect(deleted).toBe('/api/v1/devices/app')
     expect(w.findAll('.ember-settings-tile')).toHaveLength(1)
     expect(w.findAll('.ember-settings-tile')[0].text()).toContain('网页端')
-    expect(w.find('.app-toast').text()).toContain('已下线')
+    expect(w.find('.ember-toast').text()).toContain('已下线')
   })
 
   it('下线失败按统一错误处理(显示后端文案,行保留)', async () => {

@@ -1,17 +1,60 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppEmpty from '@/components/AppEmpty.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
-import AppSkeleton from '@/components/AppSkeleton.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import IconBell from '@/components/icons/IconBell.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useNotificationsStore } from '@/stores/notifications'
 import type { AppNotification } from '@/api/types'
 
+/**
+ * 通知中心(W-5.6b page spec §3.2):**二级页 shell** + 通知列表。
+ *
+ * Ember 口径:
+ * - 顶栏 `.ember-page-header`(返回 / 标题 / 右侧「全部已读」文字按钮,§9.4);
+ * - 通知行 = `EmberAvatar` 32 + 标题 `body` w600 + 摘要 `caption` `text.secondary` +
+ *   时间 `micro` `text.tertiary`;未读左侧 2px `brand.default` 竖条(§4 状态清单);
+ * - 空态 / 错误态 = `EmberEmpty` + unDraw 插画(禁止灰色图标占位,§8.3)。
+ *
+ * **业务逻辑零改动**:store(`notifications`)、游标分页、「先标已读再按 target 跳转」
+ * 的次序、`kind`/`target` 的取值一行未改。
+ */
 const store = useNotificationsStore()
 const router = useRouter()
+const scrolled = usePageScrolled()
 const hasMore = computed(() => store.items.length < store.count)
 const hasUnread = computed(() => store.items.some((item) => !item.is_read))
+
+/**
+ * 空态 / 错误态插画。通知没有自己的一套 unDraw 导出物(新增场景要单独立设计任务,
+ * W-5.6 spec §9 遗留 3),这里按「最接近的语义」复用会话页那对:通知与「有人找你」
+ * 是同一类事件,明暗两张都已就位。
+ */
+const EMPTY_ART = {
+  light: '/illustrations/chat_empty_light.png',
+  dark: '/illustrations/chat_empty_dark.png',
+}
+const FAILED_ART = {
+  light: '/illustrations/chat_error_light.png',
+  dark: '/illustrations/chat_error_dark.png',
+}
+
+/**
+ * 摘要行:取后端 `NotificationKind` 的中文标签(与 `notifications/models.py` 的
+ * choices 逐字一致)。为什么不在前端把 `text` 拆成标题 + 摘要:`text` 由服务端生成
+ * (双端各写一套文案必然漂移,见该模型 docstring),拆句就又是第二份事实来源。
+ */
+const KIND_LABELS: Record<string, string> = {
+  post_like: '动态被赞',
+  post_comment: '动态被评论',
+  comment_reply: '评论被回复',
+  match: '配对成功',
+  report_handled: '举报已处理',
+  system: '系统通知',
+}
 
 onMounted(() => {
   reload()
@@ -68,191 +111,202 @@ function formatWhen(iso: string): string {
 
 <template>
   <section class="notifications">
-    <header class="notifications__header">
-      <RouterLink class="notifications__back" :to="{ name: 'chats' }">← 返回</RouterLink>
-      <div class="notifications__title-row">
-        <h1 class="notifications__title">通知</h1>
-        <button
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <RouterLink class="ember-page-header__back" :to="{ name: 'chats' }" aria-label="返回">
+        <IconCaretLeft :size="22" />
+      </RouterLink>
+      <h1 class="ember-page-header__title">通知</h1>
+      <div class="ember-page-header__right">
+        <EmberButton
           v-if="hasUnread"
-          type="button"
           class="notifications__mark-all"
+          variant="text"
           @click="markAll"
         >
           全部已读
-        </button>
+        </EmberButton>
       </div>
     </header>
 
-    <p v-if="store.error && store.items.length > 0" class="notifications__error">
-      {{ store.error }}
-    </p>
+    <div class="notifications__body">
+      <p v-if="store.error && store.items.length > 0" class="notifications__error">
+        {{ store.error }}
+      </p>
 
-    <div v-if="store.loading && store.items.length === 0" class="notifications__skeleton">
-      <AppSkeleton v-for="i in 3" :key="i" height="64px" />
-    </div>
-    <AppErrorView
-      v-else-if="store.error && store.items.length === 0"
-      :message="store.error"
-      @retry="reload"
-    />
-    <AppEmpty
-      v-else-if="!store.loading && store.items.length === 0"
-      emoji="🔔"
-      title="还没有通知"
-      description="有人赞你、评论你,或者配对成功时,会在这里提醒你"
-    />
+      <!-- 加载中:行形骨架(radius.lg + surface.sunken,透明度 .5↔1、1.2s) -->
+      <div
+        v-if="store.loading && store.items.length === 0"
+        class="notifications__list"
+        aria-hidden="true"
+      >
+        <div v-for="i in 3" :key="i" class="notifications__skeleton ember-skeleton" />
+      </div>
+      <EmberEmpty
+        v-else-if="store.error && store.items.length === 0"
+        :illustration="FAILED_ART"
+        :title="store.error"
+      >
+        <EmberButton class="notifications__retry" variant="primary" @click="reload">
+          重试
+        </EmberButton>
+      </EmberEmpty>
+      <EmberEmpty
+        v-else-if="!store.loading && store.items.length === 0"
+        :illustration="EMPTY_ART"
+        title="还没有通知"
+        description="有人赞你、评论你,或者配对成功时,会在这里提醒你"
+      />
 
-    <ul v-else class="notifications__list">
-      <li v-for="item in store.items" :key="item.id">
-        <button
-          type="button"
-          class="notifications__row"
-          :class="{ 'notifications__row--unread': !item.is_read }"
-          @click="open(item)"
-        >
-          <AppAvatar
-            v-if="item.actor"
-            :src="item.actor.avatar"
-            :name="item.actor.nickname"
-            :size="44"
-          />
-          <span v-else class="notifications__system-mark" aria-hidden="true">🔔</span>
-          <span class="notifications__main">
-            <span class="notifications__text">{{ item.text }}</span>
+      <ul v-else class="notifications__list">
+        <li v-for="item in store.items" :key="item.id">
+          <button
+            type="button"
+            class="notifications__row"
+            :class="{ 'notifications__row--unread': !item.is_read }"
+            @click="open(item)"
+          >
+            <EmberAvatar
+              v-if="item.actor"
+              :src="item.actor.avatar"
+              :name="item.actor.nickname"
+              :size="32"
+            />
+            <span v-else class="notifications__system-mark" aria-hidden="true">
+              <IconBell :size="20" />
+            </span>
+            <span class="notifications__main">
+              <span class="notifications__text">{{ item.text }}</span>
+              <span class="notifications__summary">
+                {{ KIND_LABELS[item.kind] ?? '通知' }}
+              </span>
+            </span>
             <span class="notifications__time">{{ formatWhen(item.created_at) }}</span>
-          </span>
-          <span v-if="!item.is_read" class="notifications__dot" aria-label="未读" />
-        </button>
-      </li>
-    </ul>
+          </button>
+        </li>
+      </ul>
 
-    <button
-      v-if="hasMore"
-      type="button"
-      class="notifications__more"
-      @click="loadMore"
-    >
-      加载更多
-    </button>
+      <EmberButton
+        v-if="hasMore"
+        class="notifications__more"
+        variant="text"
+        block
+        @click="loadMore"
+      >
+        加载更多
+      </EmberButton>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.notifications {
+/* 二级页内容区:水平内边距 20(spec §9.4) */
+.notifications__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
-  max-width: var(--form-card-max);
+  gap: var(--space-12);
+  width: clamp(480px, 52%, 720px);
+  max-width: 100%;
   margin: 0 auto;
-  padding: var(--space-xl) var(--space-section-gap);
-}
-.notifications__header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-.notifications__back {
-  align-self: flex-start;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-  text-decoration: none;
-}
-.notifications__title-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-md);
-}
-.notifications__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
-}
-.notifications__mark-all {
-  border: none;
-  background: none;
-  color: var(--color-brand);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  cursor: pointer;
+  padding: var(--space-20);
 }
 .notifications__error {
   margin: 0;
-  color: var(--color-danger);
-  font-size: var(--text-caption);
-}
-.notifications__skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .notifications__list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.notifications__skeleton {
+  height: 64px;
 }
 .notifications__row {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md);
-  border: none;
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
+  gap: var(--space-12);
+  /* 常驻 2px 透明左边线:未读时只切颜色,读到未读不会把整行挤动 2px */
+  border: 0;
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-md);
+  padding: var(--space-12) var(--space-16);
+  background-color: var(--color-surface-card);
   text-align: left;
   cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out);
+  transition: background-color var(--ember-duration-fast) var(--ember-ease-fast);
 }
 .notifications__row:hover {
-  background: var(--hover-overlay);
+  background-color: var(--color-surface-sunken);
+}
+.notifications__row:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 未读:左侧 2px brand 竖条 + 标题 w600(§4 状态清单) */
+.notifications__row--unread {
+  border-left-color: var(--color-brand-default);
 }
 .notifications__system-mark {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
-  border-radius: var(--radius-full);
-  background: var(--tint-brand);
-  font-size: var(--text-subtitle);
+  width: var(--space-32);
+  height: var(--space-32);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-surface-sunken);
+  color: var(--color-text-secondary);
 }
 .notifications__main {
   display: flex;
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-4);
 }
+/* 已读:标题 w500 `text.secondary`;未读:标题回到主文字色 + w600(§4 状态清单) */
 .notifications__text {
   overflow: hidden;
-  color: var(--color-text1);
-  font-size: var(--text-body);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--font-line-height-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.notifications__row--unread .notifications__text {
+  color: var(--color-text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+.notifications__summary {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .notifications__time {
-  color: var(--color-text3);
-  font-size: var(--text-badge);
-}
-.notifications__dot {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-brand);
+  align-self: flex-start;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
+  font-variant-numeric: tabular-nums;
 }
 .notifications__more {
   align-self: center;
-  border: none;
-  background: none;
-  color: var(--color-brand);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-semibold);
-  cursor: pointer;
+}
+@media (prefers-reduced-motion: reduce) {
+  .notifications__row {
+    transition-duration: var(--ember-duration-effects);
+    transition-timing-function: var(--ember-ease-effects);
+  }
 }
 </style>

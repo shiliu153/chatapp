@@ -213,7 +213,7 @@ describe('ChatPage', () => {
     await flushPromises()
 
     // 核心:点了必须有反应(以前是静默 return,界面上什么都不发生)
-    expect(w.find('.app-toast').text()).toContain('图片已失效')
+    expect(w.find('.ember-toast').text()).toContain('图片已失效')
     // 气泡自己也要表明不可重试:按钮消失,改成说明文字
     expect(w.find('.message-bubble__retry').exists()).toBe(false)
     expect(w.find('[data-testid="local-file-gone"]').text()).toContain('请重新选择')
@@ -231,7 +231,7 @@ describe('ChatPage', () => {
     await flushPromises()
 
     expect(store.resend).toHaveBeenCalled()
-    expect(w.find('.app-toast').text()).toContain('网络连接失败')
+    expect(w.find('.ember-toast').text()).toContain('网络连接失败')
   })
 
   it('本地文件已失效的图片:菜单里不再给「重发」(不留点了没用的入口)', async () => {

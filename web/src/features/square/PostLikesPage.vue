@@ -1,19 +1,38 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppButton from '@/components/AppButton.vue'
-import AppEmpty from '@/components/AppEmpty.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
-import AppSkeleton from '@/components/AppSkeleton.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { usePostLikesStore } from '@/stores/feed'
 
-/** 路由 `/posts/:id/likes` 的 `id`(routes.ts 用 props: true 传进来) */
+/**
+ * 点赞列表(W-5.6b page spec §3.2):**二级页 shell** + 一行一个点赞者。
+ *
+ * Ember 口径:顶栏 `.ember-page-header`(返回动态详情);行 = `EmberAvatar` 40 +
+ * 昵称 `body` + 时间 `caption` `text.tertiary`;空态 / 错误态 = `EmberEmpty`。
+ *
+ * **业务逻辑零改动**:store(`postLikes`)、游标分页、「count 是过滤后可见人数」的口径
+ * (双向拉黑 / 重封禁不计)一行未改。
+ */
 const props = defineProps<{ id: string }>()
 
 const store = usePostLikesStore()
+const scrolled = usePageScrolled()
 const postId = computed(() => Number(props.id))
 
 const showEmpty = computed(() => !store.loading && !store.error && store.items.length === 0)
+
+/** 空态 / 错误态插画:与回声页同一对(点赞列表是回声的子集,不新增导出物) */
+const EMPTY_ART = {
+  light: '/illustrations/square_empty_light.png',
+  dark: '/illustrations/square_empty_dark.png',
+}
+const FAILED_ART = {
+  light: '/illustrations/square_error_light.png',
+  dark: '/illustrations/square_error_dark.png',
+}
 
 onMounted(reload)
 
@@ -38,118 +57,117 @@ function formatLikedAt(iso: string): string {
 
 <template>
   <section class="post-likes">
-    <header class="post-likes__header">
-      <RouterLink class="post-likes__back" :to="{ name: 'post-detail', params: { id: props.id } }">
-        ← 返回动态
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <RouterLink
+        class="ember-page-header__back"
+        :to="{ name: 'post-detail', params: { id: props.id } }"
+        aria-label="返回"
+      >
+        <IconCaretLeft :size="22" />
       </RouterLink>
-      <h1 class="post-likes__title">点赞的人</h1>
+      <h1 class="ember-page-header__title">点赞的人</h1>
+      <div class="ember-page-header__right" />
+    </header>
+
+    <div class="post-likes__body">
       <!-- count 是**过滤后**的可见人数(双向拉黑 / 重封禁账号不计),不保证等于卡片上的赞数 -->
       <p v-if="!store.loading && !store.error" class="post-likes__count">
         共 {{ store.count }} 人点赞
       </p>
-    </header>
 
-    <div v-if="store.loading && store.items.length === 0" class="post-likes__skeleton">
-      <AppSkeleton v-for="i in 3" :key="i" height="64px" />
-    </div>
+      <div
+        v-if="store.loading && store.items.length === 0"
+        class="post-likes__list"
+        aria-hidden="true"
+      >
+        <div v-for="i in 3" :key="i" class="post-likes__skeleton ember-skeleton" />
+      </div>
 
-    <AppErrorView
-      v-else-if="store.error && store.items.length === 0"
-      :message="store.error"
-      @retry="reload"
-    />
+      <EmberEmpty
+        v-else-if="store.error && store.items.length === 0"
+        :illustration="FAILED_ART"
+        :title="store.error"
+      >
+        <EmberButton class="post-likes__retry" variant="primary" @click="reload">
+          重试
+        </EmberButton>
+      </EmberEmpty>
 
-    <AppEmpty
-      v-else-if="showEmpty"
-      emoji="♡"
-      title="还没有人点赞"
-      description="把这条动态分享出去,或者再等等"
-    />
+      <EmberEmpty
+        v-else-if="showEmpty"
+        :illustration="EMPTY_ART"
+        title="还没有人点赞"
+        description="把这条动态分享出去,或者再等等"
+      />
 
-    <ul v-else class="post-likes__list">
-      <li v-for="liker in store.items" :key="liker.user_id" class="post-likes__row">
-        <RouterLink
-          class="post-likes__person"
-          :to="{ name: 'user-profile', params: { id: liker.user_id } }"
-        >
-          <AppAvatar :src="liker.avatar_url" :name="liker.nickname" :size="44" />
-          <span class="post-likes__meta">
-            <span class="post-likes__name">
-              {{ liker.nickname || `用户${liker.user_id}` }}
+      <ul v-else class="post-likes__list">
+        <li v-for="liker in store.items" :key="liker.user_id" class="post-likes__row ember-card">
+          <RouterLink
+            class="post-likes__person"
+            :to="{ name: 'user-profile', params: { id: liker.user_id } }"
+          >
+            <EmberAvatar :src="liker.avatar_url" :name="liker.nickname" :size="40" />
+            <span class="post-likes__meta">
+              <span class="post-likes__name">
+                {{ liker.nickname || `用户${liker.user_id}` }}
+              </span>
+              <span class="post-likes__time">{{ formatLikedAt(liker.liked_at) }}</span>
             </span>
-            <span class="post-likes__time">{{ formatLikedAt(liker.liked_at) }}</span>
-          </span>
-        </RouterLink>
-      </li>
-    </ul>
+          </RouterLink>
+        </li>
+      </ul>
 
-    <AppButton
-      v-if="store.hasMore"
-      class="post-likes__more"
-      variant="ghost"
-      block
-      @click="loadMore"
-    >
-      加载更多
-    </AppButton>
+      <EmberButton
+        v-if="store.hasMore"
+        class="post-likes__more"
+        variant="text"
+        block
+        @click="loadMore"
+      >
+        加载更多
+      </EmberButton>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.post-likes {
+/* 二级页内容区:水平内边距 20(spec §9.4) */
+.post-likes__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
-  max-width: var(--form-card-max);
+  gap: var(--space-12);
+  width: clamp(480px, 52%, 720px);
+  max-width: 100%;
   margin: 0 auto;
-  padding: var(--space-xl) var(--space-section-gap);
-}
-.post-likes__header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-.post-likes__back {
-  align-self: flex-start;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-  text-decoration: none;
-}
-.post-likes__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
+  padding: var(--space-20);
 }
 .post-likes__count {
   margin: 0;
-  color: var(--color-text3);
-  font-size: var(--text-caption);
-}
-.post-likes__skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .post-likes__list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-sm);
+  gap: var(--space-8);
   margin: 0;
   padding: 0;
   list-style: none;
 }
+.post-likes__skeleton {
+  height: 64px;
+}
 .post-likes__row {
   display: flex;
   align-items: center;
-  padding: var(--space-md);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
+  padding: var(--space-12) var(--space-16);
 }
 .post-likes__person {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: var(--space-md);
+  gap: var(--space-12);
   min-width: 0;
   color: inherit;
   text-decoration: none;
@@ -157,18 +175,24 @@ function formatLikedAt(iso: string): string {
 .post-likes__meta {
   display: flex;
   flex-direction: column;
-  gap: var(--space-xs);
+  gap: var(--space-4);
   min-width: 0;
 }
 .post-likes__name {
   overflow: hidden;
-  color: var(--color-text1);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--font-line-height-body);
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .post-likes__time {
-  color: var(--color-text3);
-  font-size: var(--text-caption);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.post-likes__more {
+  align-self: center;
 }
 </style>

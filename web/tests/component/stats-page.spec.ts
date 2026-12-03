@@ -28,7 +28,7 @@ function mountPage() {
 
 /** 卡片:每张卡一段数字 + 一段中文标签。 */
 function cards(w: ReturnType<typeof mountPage>) {
-  return w.findAll('.stats__grid .app-card').map((card) => ({
+  return w.findAll('.stats__grid .ember-card').map((card) => ({
     value: card.find('.stats__value').text(),
     label: card.find('.stats__label').text(),
   }))
@@ -101,16 +101,16 @@ describe('StatsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    const segments = w.findAll('.app-segmented__segment')
+    const segments = w.findAll('.ember-segmented__tab')
     expect(segments.map((node) => node.text())).toEqual(['周', '月', '年'])
-    expect(segments[0].attributes('aria-pressed')).toBe('true')
-    expect(segments[1].attributes('aria-pressed')).toBe('false')
+    expect(segments[0].attributes('aria-selected')).toBe('true')
+    expect(segments[1].attributes('aria-selected')).toBe('false')
 
     await segments[1].trigger('click')
     await flushPromises()
 
     expect(requested).toEqual(['week', 'month'])
-    expect(w.findAll('.app-segmented__segment')[1].attributes('aria-pressed')).toBe('true')
+    expect(w.findAll('.ember-segmented__tab')[1].attributes('aria-selected')).toBe('true')
     expect(w.find('.stats__range').text()).toBe('2026-11-01 ~ 2026-11-30')
     expect(cards(w)[0]).toEqual({ value: '7', label: '新的配对' })
   })
@@ -126,7 +126,7 @@ describe('StatsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    await w.findAll('.app-segmented__segment')[0].trigger('click')
+    await w.findAll('.ember-segmented__tab')[0].trigger('click')
     await flushPromises()
 
     expect(requested).toEqual(['week'])
@@ -142,13 +142,13 @@ describe('StatsPage', () => {
     const w = mountPage()
     await nextTick()
 
-    expect(w.findAll('.app-skeleton').length).toBeGreaterThan(0)
+    expect(w.findAll('.ember-skeleton').length).toBeGreaterThan(0)
     expect(w.findAll('.stats__value')).toHaveLength(0)
 
     await new Promise((resolve) => setTimeout(resolve, 60))
     await flushPromises()
 
-    expect(w.findAll('.app-skeleton')).toHaveLength(0)
+    expect(w.findAll('.ember-skeleton')).toHaveLength(0)
     expect(w.findAll('.stats__value')).toHaveLength(7)
   })
 
@@ -169,14 +169,14 @@ describe('StatsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-error').text()).toContain('服务器开小差了')
+    expect(w.find('.ember-empty').text()).toContain('服务器开小差了')
     expect(w.findAll('.stats__value')).toHaveLength(0)
 
-    await w.find('.app-error button').trigger('click')
+    await w.find('.ember-empty .ember-button').trigger('click')
     await flushPromises()
 
     expect(calls).toBe(2)
-    expect(w.find('.app-error').exists()).toBe(false)
+    expect(w.find('.ember-empty').exists()).toBe(false)
     expect(w.findAll('.stats__value')).toHaveLength(7)
   })
 
@@ -192,7 +192,7 @@ describe('StatsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-error').text()).toContain('登录已过期')
+    expect(w.find('.ember-empty').text()).toContain('登录已过期')
     expect(w.findAll('.stats__value')).toHaveLength(0)
   })
 })

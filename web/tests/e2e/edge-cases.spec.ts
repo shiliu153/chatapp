@@ -96,7 +96,7 @@ test('第二个标签页登录不会把第一个标签页登出(同端多实例�
   await second.waitForTimeout(3_000)
 
   // 第一个标签页仍应处于登录态:地址栏没有跳回 /login,也没有被顶号浮层
-  await expect(page.locator('.kicked-overlay')).toHaveCount(0)
+  await expect(page.locator('.ember-kicked-overlay')).toHaveCount(0)
   expect(new URL(page.url()).pathname).not.toBe('/login')
   await second.close()
 })

@@ -41,7 +41,7 @@ import { formatTime, shouldShowTime } from './time'
 import { ChatMessageKind } from '@/im/types'
 import type { ChatMessage } from '@/im/types'
 import { canRecordVoice } from '@/im/self/voice'
-import AppToast from '@/components/AppToast.vue'
+import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
 import VoiceRecordBar from './VoiceRecordBar.vue'
 import { VOICE_TEXT, useVoiceRecorder } from './useVoiceRecorder'
@@ -744,7 +744,7 @@ async function onPickImage(event: Event) {
       @close="showEmoji = false"
     />
 
-    <AppToast :text="toast.text.value" />
+    <EmberToast :text="toast.text.value" />
 
     <MessageMenu
       v-if="menu"

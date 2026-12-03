@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
 import AppSkeleton from '@/components/AppSkeleton.vue'
-import AppToast from '@/components/AppToast.vue'
+import EmberToast from '@/components/ember/EmberToast.vue'
 import EmberBadge from '@/components/ember/EmberBadge.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
@@ -27,7 +27,7 @@ import { useDevicesStore, type DeviceRow } from '@/stores/devices'
  *   `last_active_at == null` 时仍是「尚未在此端刷新过」,不印 null;
  * - 加载失败走 `EmberEmpty` 错误形态 + 「重试」(不用灰色图标占位)。
  *
- * `AppToast` 按 spec §8 第 5 条**不换**(`EmberToast` 归 W-5.6)。
+ * 结果提示走 `EmberToast`(W-5.6b 把最后一批 `AppToast` 调用点一起换掉了)。
  */
 const router = useRouter()
 const store = useDevicesStore()
@@ -153,7 +153,7 @@ async function onLogout(row: DeviceRow) {
       </template>
     </div>
 
-    <AppToast :text="toast.text.value" />
+    <EmberToast :text="toast.text.value" />
   </div>
 </template>
 

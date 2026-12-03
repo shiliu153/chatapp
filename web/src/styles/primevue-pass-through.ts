@@ -17,11 +17,6 @@ import type { PrimeVuePTOptions } from 'primevue/config'
  * 3. 只映射 spec §8.2 / §8.3 已经给值的**常态**那一格。状态(pressed / focus /
  *    disabled / loading)由页面的 CSS 类负责 —— pt 只能给内联样式,没有伪类可用,
  *    写成内联反而会盖住状态样式。
- *
- * 未覆盖的一处口径缺口(留给 E-5 补 token,不要在页面里临时写死):
- * Toast 的「遮罩底 + 白字」在 spec §8.3 有值,但 `design/tokens/` 里没有
- * `on-overlay` 这一对语义 token(现有 `overlay.scrim` 只有底色),深色模式下
- * 也没有可用的浅色文字 token 能与它配对,所以 toast 的文字色**故意不在这里给**。
  */
 
 /** 把一个组件的某一 part 写成"只含变量引用"的内联样式。 */
@@ -130,19 +125,6 @@ export const emberPassThrough: PrimeVuePTOptions = {
       fontWeight: 'var(--font-weight-semibold)',
     }),
     mask: style({ background: 'var(--color-overlay-scrim)' }),
-  },
-
-  /**
-   * Toast(spec §8.3「Toast default」):scrim 底 + radius.md + 13 号字。
-   * 文字色缺 token(见文件顶部「口径缺口」),故意留空。
-   */
-  toast: {
-    root: style({
-      background: 'var(--color-overlay-scrim)',
-      borderRadius: 'var(--radius-md)',
-      fontFamily: 'var(--font-family-body)',
-      fontSize: 'var(--font-size-caption)',
-    }),
   },
 
   /** 骨架屏(spec §8.3「骨架 default」):surface.sunken 色块;透明度循环由页面动画负责。 */

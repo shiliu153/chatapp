@@ -71,7 +71,7 @@ describe('PostLikesPage', () => {
     const w = mountPage('5')
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('还没有人点赞')
     expect(w.findAll('.post-likes__row')).toHaveLength(0)
   })

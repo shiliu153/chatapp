@@ -7,8 +7,8 @@
  * 区块间距 24、页面水平内边距 20(spec §5.2)。
  *
  * **业务逻辑零改动**:store(`discovery` / `likes` / `visits` / `presence` / `profile`)、
- * 筛选口径、额度与撤销窗口语义一行未改;`AppToast` 也保持现状(spec §9 遗留 1:
- * 它要 `overlay.on` 配对的 scrim 底,留给 W-5.6)。
+ * 筛选口径、额度与撤销窗口语义一行未改;提示走 `EmberToast`(W-5.6b 补齐
+ * `overlay.scrim` + `overlay.on` 这一对之后,它不再是被 `overlay.on` 卡住的那半页)。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -16,7 +16,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberChip from '@/components/ember/EmberChip.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import IconFunnel from '@/components/icons/IconFunnel.vue'
-import AppToast from '@/components/AppToast.vue'
+import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
 import type { DiscoveryFilters, Preference } from '@/api/types'
 import { useDiscoveryStore } from '@/stores/discovery'
@@ -209,7 +209,7 @@ function onChat() {
       @chat="onChat"
     />
 
-    <AppToast :text="toast.text.value" />
+    <EmberToast :text="toast.text.value" />
   </section>
 </template>
 

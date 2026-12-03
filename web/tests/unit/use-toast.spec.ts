@@ -5,11 +5,11 @@ describe('useToast', () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
-  it('show 之后 1.5 秒自动清空', () => {
+  it('show 之后 2 秒自动清空(spec §8.3 的 2s)', () => {
     const toast = useToast()
     toast.show('已复制')
     expect(toast.text.value).toBe('已复制')
-    vi.advanceTimersByTime(1500)
+    vi.advanceTimersByTime(2000)
     expect(toast.text.value).toBe('')
   })
 
@@ -20,7 +20,7 @@ describe('useToast', () => {
     toast.show('第二条')
     vi.advanceTimersByTime(1000)
     expect(toast.text.value).toBe('第二条')
-    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(1000)
     expect(toast.text.value).toBe('')
   })
 
