@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/ChatPage.vue'
+import { primevuePlugin } from '../support/ember'
 import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { freshPinia } from '../support/pinia'
@@ -81,7 +82,11 @@ async function mountPage(
   })
   const w = mount(ChatPage, {
     props: { peerId: 'u8' },
-    global: { plugins: [pinia, router], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    // primevuePlugin:W-5.4b 起输入框走 EmberTextarea、Dialog 走 primevue/dialog(无样式模式)
+    global: {
+      plugins: [pinia, router, primevuePlugin],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
   })
   return { w, store, discovery, router }
 }
@@ -139,12 +144,39 @@ describe('ChatPage', () => {
     const { w, store } = await mountPage()
     await flushPromises()
 
-    await w.find('input[type="text"]').setValue('在吗')
+    await w.find('textarea').setValue('在吗')
     await w.find('.chat__send').trigger('click')
     await flushPromises()
 
     expect(store.sendText).toHaveBeenCalledWith('u8', '在吗')
-    expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('')
+    expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('发送按钮:空输入时禁用;有文字后可点(§4「输入栏」)', async () => {
+    const { w } = await mountPage()
+    await flushPromises()
+
+    expect(w.get('.chat__send').attributes('disabled')).toBeDefined()
+
+    await w.find('textarea').setValue('在吗')
+    expect(w.get('.chat__send').attributes('disabled')).toBeUndefined()
+  })
+
+  it('多行输入:回车发送、Shift+回车不发送(换行留给浏览器)', async () => {
+    const { w, store } = await mountPage()
+    await flushPromises()
+
+    const textarea = w.find('textarea')
+    await textarea.setValue('在吗')
+    await textarea.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(store.sendText).toHaveBeenCalledWith('u8', '在吗')
+
+    ;(store.sendText as ReturnType<typeof vi.fn>).mockClear()
+    await textarea.setValue('第一行')
+    await textarea.trigger('keydown', { key: 'Enter', shiftKey: true })
+    await flushPromises()
+    expect(store.sendText).not.toHaveBeenCalled()
   })
 
   it('贴纸面板:切 tab 点选直接发送,不插输入框', async () => {
@@ -158,7 +190,7 @@ describe('ChatPage', () => {
 
     expect(store.sendSticker).toHaveBeenCalledWith('u8', 'sticker_01')
     // 贴纸是直接发送:输入框不该被写进任何东西
-    expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('')
+    expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('')
   })
 
   it('失败的消息可重发', async () => {
@@ -258,7 +290,7 @@ describe('ChatPage', () => {
     await flushPromises()
 
     expect(w.find('.chat__unmatched').exists()).toBe(true)
-    expect((w.find('input[type="text"]').element as HTMLInputElement).disabled).toBe(true)
+    expect((w.find('textarea').element as HTMLTextAreaElement).disabled).toBe(true)
   })
 
   it('会话被另一台设备删掉(多端在线 K-3):自动退回消息列表', async () => {
@@ -517,7 +549,7 @@ describe('ChatPage', () => {
     const { w } = await mountPage()
     await flushPromises()
 
-    expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('上次没说完')
+    expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('上次没说完')
   })
 
   it('草稿:输入防抖 300ms 落盘', async () => {
@@ -529,7 +561,7 @@ describe('ChatPage', () => {
 
     vi.useFakeTimers()
     try {
-      await w.find('input[type="text"]').setValue('这次接着说')
+      await w.find('textarea').setValue('这次接着说')
       // 300ms 内不落盘(边打字边写 localStorage 没必要)
       vi.advanceTimersByTime(299)
       expect(localStorage.getItem('chat_draft:u8')).toBeNull()
@@ -547,7 +579,7 @@ describe('ChatPage', () => {
 
     vi.useFakeTimers()
     try {
-      await w.find('input[type="text"]').setValue('马上发出去')
+      await w.find('textarea').setValue('马上发出去')
       vi.advanceTimersByTime(300)
       expect(localStorage.getItem('chat_draft:u8')).toBe('马上发出去')
     } finally {
@@ -558,7 +590,7 @@ describe('ChatPage', () => {
     await flushPromises()
 
     expect(localStorage.getItem('chat_draft:u8')).toBeNull()
-    expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('')
+    expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('')
   })
 
   it('草稿:清空输入框等于删掉草稿', async () => {
@@ -568,7 +600,7 @@ describe('ChatPage', () => {
 
     vi.useFakeTimers()
     try {
-      await w.find('input[type="text"]').setValue('')
+      await w.find('textarea').setValue('')
       vi.advanceTimersByTime(300)
       expect(localStorage.getItem('chat_draft:u8')).toBeNull()
     } finally {
@@ -580,7 +612,7 @@ describe('ChatPage', () => {
     const { w } = await mountPage()
     await flushPromises()
 
-    await w.find('input[type="text"]').setValue('打了一半就走')
+    await w.find('textarea').setValue('打了一半就走')
     w.unmount()
 
     expect(localStorage.getItem('chat_draft:u8')).toBe('打了一半就走')

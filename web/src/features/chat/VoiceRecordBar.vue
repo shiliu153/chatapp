@@ -1,12 +1,22 @@
 <script setup lang="ts">
-import type { VoicePhase } from './useVoiceRecorder'
-
 /**
- * 录音时替换整个输入栏的三段式:取消 | 计时 | 确认。
+ * 录音时替换整个输入栏的三段式:计时 | 波形 | 取消 / 发送。
  *
  * 聊天页用默认文案(取消 / 发送);资料页「语音自我介绍」传入自己的上限与文案
  * (30 秒 / 停止 / 处理中…),不复制一份布局。
+ *
+ * Ember 口径(W-5.4 page spec §3.4「语音录制条」):`surface.sunken` 底 + 计时 `body`,
+ * 取消 / 发送是两枚 `EmberActionButton`(取消 neutral、发送 primary)。这两个圆钮**只有图标**,
+ * 所以文案走 `aria-label`(§8.4「图标按钮必须有可读名」):
+ * 取消 → 「取消」,发送 → `confirmLabel`(聊天是「发送」、资料页是「停止」)。
+ * 权限申请失败、上传失败的提示不在这里(在 `useVoiceRecorder` 的 `onNotice` 里),
+ * 本单只换视觉,一行提示逻辑都没动。
  */
+import EmberActionButton from '@/components/ember/EmberActionButton.vue'
+import IconPaperPlaneRight from '@/components/icons/IconPaperPlaneRight.vue'
+import IconX from '@/components/icons/IconX.vue'
+import type { VoicePhase } from './useVoiceRecorder'
+
 const props = withDefaults(
   defineProps<{
     phase: VoicePhase
@@ -34,102 +44,122 @@ function clock(total: number): string {
 
 <template>
   <div class="voice-bar" role="group" aria-label="录音中">
-    <button
-      type="button"
-      class="voice-bar__cancel"
-      :disabled="props.phase === 'sending'"
-      @click="$emit('cancel')"
-    >
-      {{ props.cancelLabel }}
-    </button>
-
     <span class="voice-bar__clock">
-      <span class="voice-bar__dot" :class="{ 'voice-bar__dot--still': props.phase === 'sending' }" />
+      <!-- 计时是主信息:body 档;「录音中 / 发送中…」是状态说明(caption,弱化) -->
       <span class="voice-bar__seconds">{{ clock(props.seconds) }}</span>
+      <span class="voice-bar__status" aria-live="polite">
+        {{ props.phase === 'sending' ? props.sendingLabel : '录音中' }}
+      </span>
     </span>
 
-    <button
-      type="button"
-      class="voice-bar__send"
-      :disabled="props.phase === 'sending'"
-      @click="$emit('send')"
-    >
-      {{ props.phase === 'sending' ? props.sendingLabel : props.confirmLabel }}
-    </button>
+    <!-- 波形:纯装饰(真实波形要看 MediaRecorder 的采样,现有实现拿不到),所以画等宽条纹 -->
+    <span class="voice-bar__wave" aria-hidden="true">
+      <span
+        v-for="bar in 5"
+        :key="bar"
+        class="voice-bar__wave-bar"
+        :class="{ 'voice-bar__wave-bar--still': props.phase === 'sending' }"
+      />
+    </span>
+
+    <span class="voice-bar__actions">
+      <EmberActionButton
+        class="voice-bar__cancel"
+        variant="neutral"
+        :label="props.cancelLabel"
+        :disabled="props.phase === 'sending'"
+        @click="$emit('cancel')"
+      >
+        <IconX :size="24" />
+      </EmberActionButton>
+      <EmberActionButton
+        class="voice-bar__send"
+        variant="primary"
+        :label="props.confirmLabel"
+        :loading="props.phase === 'sending'"
+        @click="$emit('send')"
+      >
+        <IconPaperPlaneRight :size="24" />
+      </EmberActionButton>
+    </span>
   </div>
 </template>
 
 <style scoped>
+/* 整条与输入栏同高、同内边距:它**替换**输入栏,不是叠在上面(切换时不跳高度) */
 .voice-bar {
   display: flex;
   flex: 1;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-md);
+  gap: var(--space-12);
+  min-height: var(--size-touch-web);
+  padding-inline: var(--space-16);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-sunken);
 }
-
-.voice-bar__cancel,
-.voice-bar__send {
-  flex: none;
-  height: 40px;
-  padding: 0 var(--space-lg);
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-input);
-  background: var(--color-bg-card);
-  color: var(--color-text1);
-  font-size: var(--text-caption);
-  cursor: pointer;
-}
-
-.voice-bar__cancel:disabled,
-.voice-bar__send:disabled {
-  color: var(--color-text3);
-  cursor: default;
-}
-
-.voice-bar__send {
-  border-color: var(--color-brand);
-  background: var(--color-brand);
-  color: var(--color-bg-card);
-}
-
-.voice-bar__send:disabled {
-  border-color: var(--color-divider);
-  background: var(--color-divider);
-}
-
 .voice-bar__clock {
   display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  color: var(--color-text1);
+  align-items: baseline;
+  gap: var(--space-8);
+  color: var(--color-text-primary);
 }
-
-.voice-bar__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  background: var(--color-brand);
-  animation: voice-bar-pulse var(--motion-loop) var(--ease-out) infinite;
-}
-
-.voice-bar__dot--still {
-  animation: none;
-}
-
 .voice-bar__seconds {
-  font-size: var(--text-subtitle);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-body);
+  /* 等宽数字:秒数跳动时整条不抖 */
   font-variant-numeric: tabular-nums;
 }
-
-@keyframes voice-bar-pulse {
+.voice-bar__status {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+/* 波形:五根 3px 宽的小条,只在录音中呼吸(§7.3 允许的循环动画);发送中静止 */
+.voice-bar__wave {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.voice-bar__wave-bar {
+  width: 3px;
+  height: var(--space-24);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-brand-default);
+  animation: voice-bar-wave var(--ember-breathe-cycle) var(--ember-ease-effects) infinite;
+}
+.voice-bar__wave-bar:nth-child(2) {
+  animation-delay: 120ms;
+}
+.voice-bar__wave-bar:nth-child(3) {
+  animation-delay: 240ms;
+}
+.voice-bar__wave-bar:nth-child(4) {
+  animation-delay: 360ms;
+}
+.voice-bar__wave-bar:nth-child(5) {
+  animation-delay: 480ms;
+}
+.voice-bar__wave-bar--still {
+  animation: none;
+  opacity: 0.6;
+}
+@keyframes voice-bar-wave {
   50% {
-    opacity: 0.35;
+    transform: scaleY(0.45);
   }
 }
-
+.voice-bar__actions {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-8);
+}
 @media (prefers-reduced-motion: reduce) {
-  .voice-bar__dot {
+  .voice-bar__wave-bar {
     animation: none;
   }
 }

@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import type { Component } from 'vue'
 import { describe, expect, it } from 'vitest'
 import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
+import IconArrowLeft from '@/components/icons/IconArrowLeft.vue'
 import IconBell from '@/components/icons/IconBell.vue'
 import IconBellFill from '@/components/icons/IconBellFill.vue'
 import IconBellSlash from '@/components/icons/IconBellSlash.vue'
@@ -23,11 +24,14 @@ import IconGear from '@/components/icons/IconGear.vue'
 import IconGearFill from '@/components/icons/IconGearFill.vue'
 import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import IconImage from '@/components/icons/IconImage.vue'
 import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
 import IconMagnifyingGlassFill from '@/components/icons/IconMagnifyingGlassFill.vue'
 import IconMicrophone from '@/components/icons/IconMicrophone.vue'
+import IconPaperPlaneRight from '@/components/icons/IconPaperPlaneRight.vue'
 import IconPencilSimple from '@/components/icons/IconPencilSimple.vue'
 import IconSignOut from '@/components/icons/IconSignOut.vue'
+import IconSmiley from '@/components/icons/IconSmiley.vue'
 import IconSparkle from '@/components/icons/IconSparkle.vue'
 import IconUser from '@/components/icons/IconUser.vue'
 import IconUserFill from '@/components/icons/IconUserFill.vue'
@@ -46,6 +50,7 @@ import IconX from '@/components/icons/IconX.vue'
  */
 const ICONS: { file: string; component: Component }[] = [
   { file: 'IconArrowCounterClockwise', component: IconArrowCounterClockwise },
+  { file: 'IconArrowLeft', component: IconArrowLeft },
   { file: 'IconBell', component: IconBell },
   { file: 'IconBellFill', component: IconBellFill },
   { file: 'IconBellSlash', component: IconBellSlash },
@@ -65,11 +70,14 @@ const ICONS: { file: string; component: Component }[] = [
   { file: 'IconGearFill', component: IconGearFill },
   { file: 'IconHeart', component: IconHeart },
   { file: 'IconHeartFill', component: IconHeartFill },
+  { file: 'IconImage', component: IconImage },
   { file: 'IconMagnifyingGlass', component: IconMagnifyingGlass },
   { file: 'IconMagnifyingGlassFill', component: IconMagnifyingGlassFill },
   { file: 'IconMicrophone', component: IconMicrophone },
+  { file: 'IconPaperPlaneRight', component: IconPaperPlaneRight },
   { file: 'IconPencilSimple', component: IconPencilSimple },
   { file: 'IconSignOut', component: IconSignOut },
+  { file: 'IconSmiley', component: IconSmiley },
   { file: 'IconSparkle', component: IconSparkle },
   { file: 'IconUser', component: IconUser },
   { file: 'IconUserFill', component: IconUserFill },

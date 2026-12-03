@@ -39,6 +39,10 @@
 | 退出 | `IconSignOut.vue` | `sign-out` | 设置页「退出登录」(W-5.5a 搬入、W-5.5b 消费) |
 | 警告三角 | `IconWarning.vue` | `warning` | 「我」页资料不完整提示 `status.warning`(W-5.5a) |
 | 麦克风 | `IconMicrophone.vue` | `microphone` | 资料语音自我介绍「录制」圆钮(W-5.5a;原先这里是 🎙 emoji,按 §6 纪律换掉) |
+| 左箭头(直线) | `IconArrowLeft.vue` | `arrow-left` | 聊天页顶栏「返回」(W-5.4b;与二级页的 `caret-left` 是两枚不同形状:page spec §3.4 指定聊天页用 `arrow-left` 22) |
+| 笑脸 | `IconSmiley.vue` | `smiley` | 聊天输入栏「表情」入口(W-5.4b;原先这里是 😊 emoji) |
+| 纸飞机 | `IconPaperPlaneRight.vue` | `paper-plane-right` | 聊天页录音条「发送这段语音」(W-5.4b;`EmberActionButton` 只有图标,文案进 `aria-label`) |
+| 图片 | `IconImage.vue` | `image` | 聊天输入栏「发送图片」入口(W-5.4b;原先这里是 🖼️ emoji。page spec §3.4 的输入栏清单没列这一项,但发图是已上线功能、e2e 主干流程也在用 `chat__picker`,删掉就是功能回归 —— 图标按 §6 换成 Phosphor) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。

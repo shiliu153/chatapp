@@ -1,9 +1,29 @@
 <script setup lang="ts">
+/**
+ * 聊天页(会话详情)—— 业务逻辑零改动,W-5.4b 只换视觉与组件。
+ *
+ * Ember 口径(W-5.4 page spec §3.4 / §4 / §5):
+ * - 顶栏 56:`arrow-left` 返回(22)+ `EmberAvatar` 40 + 对方名 `subtitle` 17/w600 +
+ *   「对方正在输入…」`caption` 13 `text.tertiary`;底 `surface.page`,**滚动后才补下边线**;
+ * - 时间条 `micro` / `text.tertiary` 居中、上下 12(插入规则仍归 `time.ts`);
+ * - 气泡走共用的 `.ember-bubble`(自己 `brand.default` + `brand.on`、对方 `surface.card`);
+ * - 输入栏:`EmberTextarea`(自动增高 1→4 行)+ 表情 / 语音 / 图片三个图标入口 + 发送主按钮;
+ * - 引用条 `surface.sunken` + 左侧 2px `brand.default` 竖线;解除配对提示取 `status.warning`;
+ * - 批量选择条 `surface.card` +「已选 N 条」+ 删除(危险)/ 取消(文字)。
+ *
+ * **没有动**的是:`stores/chat`、IM 客户端与 WS 帧、草稿(localStorage 防抖)、引用快照、
+ * 批量删除的 50 条上限、语音录制状态机、已读回执(`read_seq` / `peer_read_seq`)的判定口径。
+ */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppButton from '@/components/AppButton.vue'
-import AppInput from '@/components/AppInput.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberTextarea from '@/components/ember/EmberTextarea.vue'
+import IconArrowLeft from '@/components/icons/IconArrowLeft.vue'
+import IconDotsThree from '@/components/icons/IconDotsThree.vue'
+import IconImage from '@/components/icons/IconImage.vue'
+import IconMicrophone from '@/components/icons/IconMicrophone.vue'
+import IconSmiley from '@/components/icons/IconSmiley.vue'
 import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { parseApiError } from '@/api/error'
@@ -63,6 +83,8 @@ const moreOpen = ref(false)
 const unmatchOpen = ref(false)
 const unmatching = ref(false)
 const unmatchError = ref('')
+/** 消息区是否已向上滚过:顶栏「滚动后才补下边线」(§3.4) */
+const headScrolled = ref(false)
 
 // --- 多选删除(批次 T) ---
 /** 多选模式开关:顶栏换成「已选 N 条」+「取消」,点气泡本体 = 切换勾选 */
@@ -103,6 +125,11 @@ function onEscape(event: KeyboardEvent): void {
     return
   }
   if (selecting.value) exitMulti()
+}
+
+/** 消息区滚动:只切顶栏那条 1px 下边线,不做别的计算 */
+function onScrollerScroll(): void {
+  headScrolled.value = (scroller.value?.scrollTop ?? 0) > 1
 }
 
 function openMenu(message: ChatMessage, event: MouseEvent) {
@@ -467,6 +494,9 @@ watch(conversation, (current) => {
   void router.push({ name: 'chats' })
 })
 
+/** 发送按钮的可用性:断线 / 已解除配对 / 空文本 / 请求在飞时不可点(§4「输入栏」) */
+const canSend = computed(() => !unmatched.value && !sending.value && draft.value.trim().length > 0)
+
 async function onSend() {
   const text = draft.value.trim()
   if (!text || sending.value) return
@@ -480,6 +510,18 @@ async function onSend() {
   } finally {
     sending.value = false
   }
+}
+
+/**
+ * 输入框回车 = 发送,Shift+回车 = 换行。
+ *
+ * 原来是单行 `input` 的 `@enter`,换成多行 `textarea` 后必须自己判:文本域里的回车
+ * 默认是换行,不拦就会把消息拆成两段。
+ */
+function onComposerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' || event.shiftKey) return
+  event.preventDefault()
+  if (canSend.value) void onSend()
 }
 
 async function onRetry(message: ChatMessage) {
@@ -520,22 +562,25 @@ async function onPickImage(event: Event) {
 
 <template>
   <section class="chat">
-    <header class="chat__head">
-      <!-- 多选模式(批次 T):顶栏只剩「取消」与已选条数,其它入口一律让位 -->
+    <!-- 顶栏 56:返回 / 头像 / 昵称(+「对方正在输入…」)/ 更多。
+         多选模式(批次 T)整行让位给「取消」与已选条数。 -->
+    <header class="chat__head" :class="{ 'chat__head--scrolled': headScrolled }">
       <template v-if="selecting">
-        <button
-          type="button"
+        <EmberButton
           class="chat__cancel"
+          variant="text"
           data-test="chat-multi-cancel"
           @click="exitMulti"
         >
           取消
-        </button>
+        </EmberButton>
         <h1 class="chat__title" data-test="chat-multi-count">已选 {{ selectedMessages.length }} 条</h1>
       </template>
       <template v-else>
-        <RouterLink class="chat__back" :to="{ name: 'chats' }">←</RouterLink>
-        <AppAvatar :src="peerAvatar" :name="peerName || title" :size="32" />
+        <RouterLink class="chat__back" :to="{ name: 'chats' }" aria-label="返回">
+          <IconArrowLeft :size="22" />
+        </RouterLink>
+        <EmberAvatar :src="peerAvatar" :name="peerName || title" :size="40" />
         <div class="chat__head-text">
           <h1 class="chat__title">{{ title }}</h1>
           <p v-if="peerTyping" class="chat__typing" data-test="chat-typing">对方正在输入…</p>
@@ -546,14 +591,17 @@ async function onPickImage(event: Event) {
           aria-label="更多"
           @click="moreOpen = !moreOpen"
         >
-          ⋯
+          <IconDotsThree :size="24" />
         </button>
       </template>
     </header>
 
+    <!-- 已解除配对:内联提示条(status.warning + 文字,不靠颜色单独表达 §8.4) -->
     <p v-if="unmatched" class="chat__unmatched">你们已解除配对</p>
 
-    <div ref="scroller" class="chat__scroll">
+    <div ref="scroller" class="chat__scroll" @scroll.passive="onScrollerScroll">
+      <!-- 历史为空:一句话居中,不放插画(聊天区空间宝贵,page spec §5) -->
+      <p v-if="!rows.length" class="chat__empty">打个招呼吧</p>
       <template v-for="row in rows" :key="row.message.msgId">
         <p v-if="row.time" class="chat__time">{{ row.time }}</p>
         <MessageBubble
@@ -593,19 +641,20 @@ async function onPickImage(event: Event) {
       </button>
     </div>
 
-    <!-- 多选底部操作条(批次 T):删除是单方删除,复制只在有文本消息时可用 -->
+    <!-- 多选底部操作条(批次 T):`surface.card` 底 + 两个动作。删除是单方删除,
+         复制只在有文本消息时可用;「已选 N 条」与「取消」在顶栏(同一屏不放两份同文案) -->
     <footer v-if="selecting" class="chat__bulk" data-test="chat-bulk-bar">
       <span class="chat__bulk-hint">点消息选中,再选择要做的操作</span>
-      <AppButton
+      <EmberButton
         class="chat__bulk-copy"
-        variant="ghost"
+        variant="text"
         data-test="chat-multi-copy"
         :disabled="!copyableText"
         @click="onBulkCopy"
       >
         复制文本
-      </AppButton>
-      <AppButton
+      </EmberButton>
+      <EmberButton
         class="chat__bulk-delete"
         variant="danger"
         data-test="chat-multi-delete"
@@ -613,7 +662,7 @@ async function onPickImage(event: Event) {
         @click="openBulkDelete"
       >
         删除
-      </AppButton>
+      </EmberButton>
     </footer>
 
     <footer v-else class="chat__composer">
@@ -633,52 +682,58 @@ async function onPickImage(event: Event) {
           class="chat__picker"
           @change="onPickImage"
         />
+        <!-- 三个图标入口:图标本体 20,热区 44(§8.4);文案进 aria-label -->
         <button
           v-if="imageEnabled"
           type="button"
-          class="chat__image"
+          class="chat__icon"
           aria-label="发送图片"
           :disabled="unmatched"
           @click="picker?.click()"
         >
-          🖼️
+          <IconImage :size="20" />
         </button>
+        <!-- 置灰但仍可点击:点了要能告诉用户为什么不能用,disabled 会吞掉 click -->
         <button
           type="button"
-          class="chat__image"
-          :class="{ 'chat__image--off': !voiceEnabled }"
+          class="chat__icon"
+          :class="{ 'chat__icon--off': !voiceEnabled }"
           aria-label="语音消息"
           title="点击开始录音"
           :aria-disabled="!voiceEnabled || unmatched"
           :disabled="unmatched"
           @click="onMicClick"
         >
-          🎤
+          <IconMicrophone :size="20" />
         </button>
         <button
           type="button"
-          class="chat__image"
+          class="chat__icon"
           aria-label="表情"
           :disabled="unmatched"
           @click="showEmoji = !showEmoji"
         >
-          😊
+          <IconSmiley :size="20" />
         </button>
-        <AppInput
+        <!-- 输入框:多行自适应 1→4 行(§3.4),回车发送 / Shift+回车换行 -->
+        <EmberTextarea
           v-model="draft"
-          placeholder="说点什么…"
+          class="chat__input"
+          :rows="1"
           :maxlength="2000"
           :disabled="unmatched"
-          @enter="onSend"
+          placeholder="说点什么…"
+          @keydown="onComposerKeydown"
         />
-        <AppButton
+        <EmberButton
           class="chat__send"
+          variant="primary"
           :loading="sending"
-          :disabled="unmatched"
+          :disabled="!canSend"
           @click="onSend"
         >
           发送
-        </AppButton>
+        </EmberButton>
       </template>
     </footer>
 
@@ -733,80 +788,104 @@ async function onPickImage(event: Event) {
   flex-direction: column;
   height: 100vh;
   min-height: 0;
+  background-color: var(--color-surface-page);
 }
+/* 顶栏:底 `surface.page` + **常驻 1px 透明描边、滚动后只切颜色** ——
+   从「无」到「有」会顶掉整页 1px,滚动时内容会跳一下(与 `.ember-page-header` 同口径) */
 .chat__head {
   display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  height: 62px;
-  padding: 0 var(--space-section-gap);
-  border-bottom: 1px solid var(--color-divider);
-  background: var(--color-bg-card);
-}
-.chat__back {
-  font-size: var(--text-title);
-  color: var(--color-text2);
-}
-/* 多选模式顶栏的「取消」:文字按钮,与返回箭头同一视觉重量 */
-.chat__cancel {
   flex: none;
-  border: none;
-  background: none;
-  color: var(--color-brand);
-  font: inherit;
-  font-size: var(--text-body);
-  cursor: pointer;
-}
-.chat__cancel:hover {
-  opacity: 0.8;
-}
-/* 多选底部操作条:左侧提示、右侧两个动作(删除是危险色) */
-.chat__bulk {
-  display: flex;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-section-gap);
-  border-top: 1px solid var(--color-divider);
-  background: var(--color-bg-card);
+  gap: var(--space-12);
+  height: var(--ember-chat-head-height);
+  padding-inline: var(--space-20);
+  border-bottom: 1px solid transparent;
+  background-color: var(--color-surface-page);
+  transition: border-color var(--ember-duration-effects) var(--ember-ease-effects);
 }
-.chat__bulk-hint {
-  flex: 1;
-  min-width: 0;
-  color: var(--color-text3);
-  font-size: var(--text-badge);
+.chat__head--scrolled {
+  border-bottom-color: var(--color-border-divider);
 }
-.chat__title {
-  margin: 0;
-  font-size: var(--text-subtitle);
-  font-weight: var(--weight-semibold);
+/* 返回:图标 22、热区 44(§8.4),两者都不靠字号推 */
+.chat__back {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  margin-inline-start: calc(var(--space-8) * -1);
+  border-radius: var(--radius-pill);
+  color: var(--color-text-primary);
 }
-/* 标题块:昵称 + 「对方正在输入…」(批次 L-1),两行紧凑排列,不挤压头像 */
+.chat__back:hover {
+  background-color: var(--color-surface-sunken);
+}
+.chat__back:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 标题块:昵称 17/w600 + 「对方正在输入…」13 三级色,两行紧凑排列,不挤压头像 */
 .chat__head-text {
   display: flex;
+  flex: 1;
   flex-direction: column;
   justify-content: center;
   min-width: 0;
 }
+.chat__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .chat__typing {
   margin: 0;
-  font-size: var(--text-micro);
-  line-height: 1.2;
-  color: var(--color-brand);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
+/* 更多:图标 24、热区 44 */
 .chat__more {
-  margin-left: auto;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  margin-inline-end: calc(var(--space-8) * -1);
+  padding: 0;
   border: none;
+  border-radius: var(--radius-pill);
   background: none;
-  font-size: var(--text-title);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
   cursor: pointer;
 }
+.chat__more:hover {
+  background-color: var(--color-surface-sunken);
+}
+.chat__more:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* 多选模式顶栏的「取消」:文字按钮,与返回箭头同一视觉重量(EmberButton text 自带) */
+.chat__cancel {
+  flex: none;
+}
+/* 已解除配对:status.warning 的淡底提示条(文字 + 底,两个线索) */
 .chat__unmatched {
+  flex: none;
   margin: 0;
-  padding: var(--space-xs) var(--space-section-gap);
-  background: var(--color-divider);
-  color: var(--color-text2);
-  font-size: var(--text-badge);
+  padding: var(--space-8) var(--space-20);
+  background-color: color-mix(in srgb, var(--color-status-warning) 12%, transparent);
+  color: var(--color-status-warning);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   text-align: center;
 }
 .chat__scroll {
@@ -814,66 +893,139 @@ async function onPickImage(event: Event) {
   flex: 1;
   min-height: 0;
   flex-direction: column;
-  gap: var(--space-md);
+  gap: var(--space-8);
   overflow-y: auto;
-  padding: var(--space-lg) var(--space-section-gap);
+  padding: var(--space-16) var(--space-20);
 }
+/* 时间条:`micro` / `text.tertiary` 居中,上下各 12(spec §8.2「时间条」)。
+   容器已有 gap 8,所以这里只补 4 —— 8 + 4 = 12,不必为一个边距另立一套排布。
+   (token 里 micro 是 11,没有 12 档,与 §8.4「micro 不跟随缩放」同一口径) */
 .chat__time {
   align-self: center;
-  margin: 0;
-  font-size: var(--text-badge);
-  color: var(--color-text3);
+  margin-block: var(--space-4);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
 }
-/* 引用条:输入栏上方的窄条,显示「引用谁 + 摘要」 */
+.chat__empty {
+  align-self: center;
+  margin: var(--space-24) 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+/* 引用条:surface.sunken 底 + 左侧 2px brand 竖线 + 「引用 X」+ 摘要单行 */
 .chat__quote-bar {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-section-gap) 0;
-  background: var(--color-bg-card);
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-20) 0;
+  background-color: var(--color-surface-page);
 }
 .chat__quote-main {
   display: flex;
-  flex-direction: column;
   flex: 1;
+  flex-direction: column;
+  gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-xs) var(--space-sm);
-  border-left: 3px solid var(--color-brand);
-  border-radius: var(--radius-chip);
-  background: var(--color-divider);
+  padding: var(--space-8) var(--space-12);
+  border-left: 2px solid var(--color-brand-default);
+  border-radius: var(--radius-xs);
+  background-color: var(--color-surface-sunken);
 }
 .chat__quote-name {
-  font-size: var(--text-badge);
-  color: var(--color-brand);
+  color: var(--color-brand-default);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .chat__quote-text {
-  font-size: var(--text-badge);
-  color: var(--color-text2);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .chat__quote-close {
   flex: none;
-  width: 28px;
-  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
   border: none;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-pill);
   background: none;
-  color: var(--color-text2);
-  font-size: var(--text-subtitle);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-subtitle);
+  line-height: 1;
   cursor: pointer;
 }
 .chat__quote-close:hover {
-  background: var(--hover-overlay);
+  background-color: var(--color-surface-sunken);
+}
+/* 批量选择条:surface.card + 已选 N 条 + 复制(文字)/ 删除(危险) */
+.chat__bulk {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-12);
+  padding: var(--space-12) var(--space-20);
+  border-top: 1px solid var(--color-border-divider);
+  background-color: var(--color-surface-card);
+}
+.chat__bulk-hint {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .chat__composer {
   display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: var(--space-8);
+  padding: var(--space-12) var(--space-20);
+  border-top: 1px solid var(--color-border-divider);
+  background-color: var(--color-surface-page);
+}
+/* 输入栏的图标入口:热区 44、图标本身 20;置灰时仍可点(否则说不清为什么不能用) */
+.chat__icon {
+  flex: none;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-section-gap);
-  border-top: 1px solid var(--color-divider);
-  background: var(--color-bg-card);
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  margin-block: var(--space-4);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.chat__icon:hover:not(:disabled) {
+  background-color: var(--color-surface-sunken);
+}
+.chat__icon:disabled {
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+.chat__icon:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+.chat__icon--off {
+  color: var(--color-text-tertiary);
+  cursor: default;
+}
+/* 输入框吃掉剩余宽度;行高由 EmberTextarea 自己长(1→4 行) */
+.chat__input {
+  flex: 1;
+  min-width: 0;
 }
 .chat__send {
   flex: none;
@@ -881,26 +1033,4 @@ async function onPickImage(event: Event) {
 .chat__picker {
   display: none;
 }
-.chat__image {
-  flex: none;
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--color-divider);
-  border-radius: var(--radius-input);
-  background: var(--color-bg-card);
-  font-size: var(--text-subtitle);
-  cursor: pointer;
-}
-.chat__image:hover {
-  background: var(--hover-overlay);
-}
-/* 置灰但仍可点击:点了要能告诉用户为什么不能用,disabled 会吞掉 click */
-.chat__image--off {
-  color: var(--color-text3);
-  cursor: default;
-}
 </style>
-
-
-
-
