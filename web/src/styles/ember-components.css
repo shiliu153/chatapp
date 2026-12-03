@@ -19,9 +19,10 @@
    传空对象即把全局 pt 的内联常态值让给本文件的类。全局 pt 仍服务于 Toast / Avatar /
    Badge / 骨架等还没被组件层接管的组件。
 
-   硬约束(与 `ember-compat.css` 同口径,stylelint 的 `color-no-hex` / 单位规则会拦):
+   硬约束(stylelint 的 `color-no-hex` / 单位规则会拦):
    本文件**不许出现写死的色值**(十六进制或色彩函数形式),只允许 `var(--…)` 与
    `color-mix(… var(--…) …)`;字号 / 间距 / 圆角一律取 token,不写字面量。
+   (兼容层 `ember-compat.css` 已在 W-5.6c 删除,本文件成为页面与组件唯一的样式底座。)
    ============================================================ */
 
 :root {
@@ -65,6 +66,20 @@
   --ember-checkbox-size: 20px;
   --ember-spinner-size: 16px;
   --ember-spinner-width: 2px;
+  /* 侧栏 / 两栏的几何(W-5.6c 从兼容层搬来):这些是**自适应布局的行为参数**,
+     `src/layout.ts` 里另有一份数字(拖拽数学要用),两边一致由
+     `tests/unit/layout-consistency.spec.ts` 双向锁兜底 —— 删兼容层不能把这层约束删掉
+     (page spec §3.3 第 4 条 / §8 第 5 条)。变量名沿用本文件的 `--ember-` 前缀约定 ——
+     旧名 `--sidebar-*` / `--chatlist-*` 只在兼容层存在,随它一起删掉。 */
+  --ember-sidebar-ratio: 16%;
+  --ember-sidebar-min: 208px;
+  --ember-sidebar-max: 264px;
+  --ember-sidebar-drag-min: 72px;
+  --ember-sidebar-drag-max: 360px;
+  --ember-sidebar-icon-threshold: 176px;
+  --ember-chatlist-ratio: 22%;
+  --ember-chatlist-min: 264px;
+  --ember-chatlist-max: 360px;
 
   /* ---------- 4. 组件级固定尺寸(W-5.2a 起;spec §8.2 / §8.3 的定值) ----------
      这些是**组件几何**而不是间距档位:56 / 64 是圆钮直径、11 / 8 是在线点直径、2.5 是

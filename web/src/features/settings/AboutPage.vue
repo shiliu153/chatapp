@@ -11,8 +11,8 @@ import { APP_ICP, APP_NAME, APP_VERSION } from './appInfo'
  * + 协议链接(文字按钮)。版本号仍读 `appInfo.ts`(生成自 `package.json` 的
  * `__APP_VERSION__`,升版本不需要动这里)。
  *
- * 品牌标记从「心跳」期的渐变方块换成 `surface.sunken` 圆底 + 朱砂填心:规范禁用装饰性
- * 渐变(§3.5 / §18.2),而 `--gradient-heart` 是「心跳」期的遗留变量。
+ * 品牌标记从旧设计体系的渐变方块换成 `surface.sunken` 圆底 + 朱砂填心:规范禁用装饰性
+ * 渐变(§3.5 / §18.2)。那套渐变变量已随兼容层在 W-5.6c 一并删除,本页不引用任何旧别名。
  *
  * page spec 里的「检查更新」**没有做**:Web 没有更新检查链路(版本护栏走
  * `/auth/version` 的 `MIN_APP_VERSION`),凭空点一个按钮什么都不会发生 —— 记进遗留。

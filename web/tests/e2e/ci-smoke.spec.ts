@@ -38,7 +38,7 @@ test('冒烟：注册登录 → 完善资料 → 发现页与消息页能拉到'
 
   // 3) 发现页：真后端拉候选。CI 空库里没有别人 → 空态；本地有数据 → 有卡。两者都算通过。
   // 发现页的空态自 W-5.2a 起由 EmberEmpty 渲染(`.ember-empty`);回声页(原广场)自 W-5.3 起同样。
-  await expect(page.locator('.candidate-card, .ember-empty, .app-empty').first()).toBeVisible({
+  await expect(page.locator('.candidate-card, .ember-empty').first()).toBeVisible({
     timeout: 15_000,
   })
   await expectNoCriticalA11y(page, '发现页')

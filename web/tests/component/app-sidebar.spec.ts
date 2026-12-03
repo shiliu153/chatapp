@@ -1,7 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, type RouteLocationRaw } from 'vue-router'
 import { describe, expect, it } from 'vitest'
-import AppAvatar from '@/components/AppAvatar.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import AppSidebar from '@/components/AppSidebar.vue'
 import { layout } from '@/layout'
 import { freshPinia } from '../support/pinia'
@@ -93,9 +93,9 @@ describe('AppSidebar', () => {
     expect(chatRow?.attributes('aria-label')).toBe('对话,3 条未读')
   })
 
-  it('底部「我」行用现成 AppAvatar,并显示昵称(资料没拉到时的降级文案)', async () => {
+  it('底部「我」行用 EmberAvatar,并显示昵称(资料没拉到时的降级文案)', async () => {
     const { w } = await mountSidebar(240)
-    expect(w.findComponent(AppAvatar).exists()).toBe(true)
+    expect(w.findComponent(EmberAvatar).exists()).toBe(true)
     expect(w.text()).toContain('我的资料')
   })
 

@@ -2,10 +2,10 @@
 /**
  * 两段式切换(W-5.3 page spec §3.2;回声页「推荐 / 关注」,后续设置页复用)。
  *
- * 与 `AppSegmented`(「心跳」期的 `role="group"` + `aria-pressed`)不是同一套语义:
+ * 与已退役的存量分段控件(`role="group"` + `aria-pressed`)不是同一套语义:
  * 这里表达的是**视图切换**(同一块内容换一份数据),所以按 WAI-ARIA 的 tabs 模式给
- * `role="tablist"` + `role="tab"` + `aria-selected`(`AppSegmented` 留给真正的
- * 「多选一设置项」用)。
+ * `role="tablist"` + `role="tab"` + `aria-selected`;那种 `aria-pressed` 的语义只适合
+ * 真正的「多选一设置项」,本组件不承担。
  *
  * 取值(spec §3.2,全部由 `ember-components.css` 的 `.ember-segmented*` 落地):
  * 未选 `surface.sunken` + `text.secondary`;选中 `brand.default` 12% 底 + `brand.default`

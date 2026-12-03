@@ -3,10 +3,11 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * 接线层门禁(E-3):兼容层与 Tailwind `@theme` 都不许自己造值。
+ * 接线层门禁(E-3):Tailwind `@theme` 不许自己造值。
  *
- * - `src/styles/ember-compat.css`(过渡期别名)只能从生成物派生;
- * - `src/styles/tailwind.css` 的 `@theme inline` 只能转发生成物里已有的变量。
+ * 历史:本文件原本还钉着过渡期兼容层 `src/styles/ember-compat.css`(旧「心跳」变量名
+ * → Ember 语义 token 的映射)。W-5.6c 把兼容层整体删掉后,那一组用例随之删除 ——
+ * 没有文件可判,留着只会变成空跑。现在只剩 Tailwind 这一组。
  *
  * 判据三条,都是"错了不会报错、只会静默失效"的那类:
  * 1. 引用的变量必须存在(错字 → 浏览器里静默无效);
@@ -14,7 +15,6 @@ import { describe, expect, it } from 'vitest'
  * 3. 不许覆盖生成物已声明的变量名(同名会让生成物失效,且暗色块对不上)。
  */
 const generated = readFileSync(resolve(process.cwd(), 'src/styles/tokens.generated.css'), 'utf8')
-const compat = readFileSync(resolve(process.cwd(), 'src/styles/ember-compat.css'), 'utf8')
 const tailwind = readFileSync(resolve(process.cwd(), 'src/styles/tailwind.css'), 'utf8')
 
 /** 生成物里声明过的变量名(带 --)。 */
@@ -35,39 +35,6 @@ function declarations(src: string): Declaration[] {
     value: value.trim(),
   }))
 }
-
-describe('兼容层 ember-compat.css', () => {
-  const decls = declarations(compat)
-  const compatNames = new Set(decls.map((d) => d.name))
-
-  it('别名数量符合预期(防文件被清空后空跑通过)', () => {
-    expect(decls.length).toBeGreaterThan(50)
-  })
-
-  it('引用的变量都存在(生成物或本文件先声明过)', () => {
-    const defined = new Set([...generatedNames, ...compatNames])
-    const missing = decls.flatMap(({ name, value }) =>
-      [...value.matchAll(/var\((--[\w-]+)\)/g)]
-        .map((m) => m[1])
-        .filter((ref) => !defined.has(ref))
-        .map((ref) => `${name} → ${ref}`),
-    )
-    expect(missing, `引用了不存在的变量:\n${missing.join('\n')}`).toEqual([])
-  })
-
-  it('不写裸色值(只能由 color-mix / var() 派生)', () => {
-    // 注意 `color-mix(in srgb, …)` 里的 srgb 不是 rgb(),所以正则要求 rgb/ hsl 后有左括号
-    const offenders = decls
-      .filter(({ value }) => /#[0-9a-fA-F]{3,8}\b/.test(value) || /\b(rgb|rgba|hsl|hsla)\(/i.test(value))
-      .map(({ name, value }) => `${name}: ${value}`)
-    expect(offenders, `兼容层里不许出现裸色值:\n${offenders.join('\n')}`).toEqual([])
-  })
-
-  it('不覆盖生成物里的变量名(同名会让生成物失效)', () => {
-    const shadowed = decls.filter((d) => generatedNames.has(d.name)).map((d) => d.name)
-    expect(shadowed, `这些名字生成物里已有,兼容层不许重定义:\n${shadowed.join('\n')}`).toEqual([])
-  })
-})
 
 describe('Tailwind @theme 转发', () => {
   const themeBlock = /@theme inline \{([\s\S]*?)\n\}/.exec(stripComments(tailwind))?.[1] ?? ''

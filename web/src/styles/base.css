@@ -1,5 +1,5 @@
 /* 全局重置、字体、焦点圈。数值只引用 CSS 变量(来源:design/tokens → tokens.generated.css;
-   存量页面的旧变量名由 ember-compat.css 映射,见 main.ts 的引入顺序)。 */
+   兼容层 `ember-compat.css` 已在 W-5.6c 删除,本文件只写 Ember 语义 token 名)。 */
 /* 标题字族: Fraunces 可变字体(「余烬 Ember」§4.1 —— 只用于 display / title 两档)。
    单条 @font-face 覆盖 wght 轴;页面里取字重靠 font-weight,浏览器会走真实可变轴。
    与 app/assets/fonts/Fraunces-Variable.ttf 必须同名同内容(web/tests/unit/fonts.spec.ts 双向比对)。 */
@@ -22,12 +22,12 @@ body,
 }
 
 body {
-  font-family: var(--font-latin);
-  font-size: var(--text-body);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-body);
-  color: var(--color-text1);
-  background: var(--color-bg-page);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--font-line-height-body);
+  color: var(--color-text-primary);
+  background: var(--color-surface-page);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -41,12 +41,15 @@ a {
   text-decoration: none;
 }
 
-/* 焦点圈:仅键盘聚焦时出现,中性色(不用 brand,避免一屏两个高音) */
+/* 焦点圈:仅键盘聚焦时出现,中性色(不用 brand,避免一屏两个高音)。
+   取值 = `text.primary` 45% 透明度:兼容层删掉后这里就地展开同一条 `color-mix`,
+   语义与数值都不变(规范的 brand 焦点环 `--ember-focus-ring` 是给可点控件的,
+   全局兜底仍走中性色)。 */
 :focus {
   outline: none;
 }
 :focus-visible {
-  outline: 2px solid var(--color-focus-ring);
+  outline: 2px solid color-mix(in srgb, var(--color-text-primary) 45%, transparent);
   outline-offset: 2px;
 }
 
@@ -56,11 +59,11 @@ a {
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--color-text3);
-  border-radius: var(--radius-full);
+  background: var(--color-text-tertiary);
+  border-radius: var(--radius-pill);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-text2);
+  background: var(--color-text-secondary);
 }
 ::-webkit-scrollbar-track {
   background: transparent;

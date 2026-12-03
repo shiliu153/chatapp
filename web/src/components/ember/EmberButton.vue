@@ -51,7 +51,7 @@ const disableAttrs = computed<Record<string, unknown>>(() =>
 )
 
 function onClick(event: MouseEvent): void {
-  // 禁用 / 加载中一律不派发业务事件(与 AppButton 同口径)
+  // 禁用 / 加载中一律不派发业务事件(与已退役的存量按钮组件同口径)
   if (props.disabled || props.loading) return
   emit('click', event)
 }

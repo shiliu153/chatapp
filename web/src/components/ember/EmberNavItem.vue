@@ -16,7 +16,7 @@ import EmberBadge from './EmberBadge.vue'
  * 1. `iconActive`:spec §3.2 只列了 `icon` 一个图标 prop,但 Regular / Fill 是**两份组件**
  *    (§3.1),一个 prop 装不下。所以这里用可选的第二个 prop 承载 Fill 变体;不给时 active
  *    沿用 `icon`(单变体图标仍可用)。
- * 2. 名为 `icon` 的插槽:底部「我」行要放 `AppAvatar`(spec §4:头像 28 + 昵称),
+ * 2. 名为 `icon` 的插槽:底部「我」行要放 `EmberAvatar`(spec §4:头像 28 + 昵称),
  *    不是为了再造一个头像组件。
  */
 

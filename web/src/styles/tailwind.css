@@ -13,7 +13,7 @@
    运行时可切换的 CSS 变量;若去掉 `inline`,Tailwind 会先 `:root { --color-…: … }`
    再引用,而我们的值本身就是同名变量,会变成自引用(必然失效)。
 
-   为什么**不引 preflight**:存量页面(心跳期)自己写了重置与排版(base.css),
+   为什么**不引 preflight**:存量页面自己写了重置与排版(base.css),
    Tailwind 的 preflight 会重排一遍按钮/表单/标题的默认样式,属于"悄悄换了页面外观",
    而 E-3 明确不重排页面。等 E-5 逐页迁移完,再决定是否把 preflight 收进来。
 

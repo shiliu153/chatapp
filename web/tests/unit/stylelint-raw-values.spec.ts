@@ -99,7 +99,7 @@ describe('裸值门禁(Web):token 派生写法不得误报', () => {
           '  margin: 0 auto;',
           '  gap: calc(var(--space-4) / 2);',
           '  border-radius: 50%;',
-          '  font-size: var(--text-body);',
+          '  font-size: var(--font-size-body);',
           '  font-family: inherit;',
           '  color: color-mix(in srgb, var(--color-text-primary) 45%, transparent);',
           '  background: var(--color-surface-card);',
