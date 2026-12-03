@@ -5,7 +5,7 @@ import { h, markRaw, type Component } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
 import EmberNavItem from '@/components/ember/EmberNavItem.vue'
-import AppAvatar from '@/components/AppAvatar.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import IconUser from '@/components/icons/IconUser.vue'
@@ -42,7 +42,7 @@ async function mountNavItem(props: NavItemProps = {}, slotIcon?: Component) {
 
   const w = mount(EmberNavItem, {
     props: { to: 'discovery', icon: Heart, iconActive: HeartFill, label: '遇见', ...props },
-    // 插槽以 VNode 形式给:`#icon` 用来放 `AppAvatar`(底部「我」行)
+    // 插槽以 VNode 形式给:`#icon` 用来放 `EmberAvatar`(底部「我」行)
     slots: slotIcon ? { icon: () => h(slotIcon) } : {},
     global: { plugins: [router] },
   })
@@ -163,8 +163,8 @@ describe('EmberNavItem:icon-only(spec §4)', () => {
 
 describe('EmberNavItem:图标插槽(底部「我」行的头像,spec §4)', () => {
   it('给了 #icon 插槽就用它,不再渲染图标组件', async () => {
-    const w = await mountNavItem({ to: 'mine', label: '我的资料', icon: Heart }, AppAvatar)
-    expect(w.findComponent(AppAvatar).exists()).toBe(true)
+    const w = await mountNavItem({ to: 'mine', label: '我的资料', icon: Heart }, EmberAvatar)
+    expect(w.findComponent(EmberAvatar).exists()).toBe(true)
     expect(w.findComponent(IconHeart).exists()).toBe(false)
     expect(w.text()).toContain('我的资料')
   })

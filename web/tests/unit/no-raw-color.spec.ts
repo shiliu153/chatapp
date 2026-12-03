@@ -11,8 +11,8 @@ import { describe, expect, it } from 'vitest'
  *
  * 扫描范围:`src/**` 的 .vue / .css / .ts,排除**色值文件**
  * (`src/styles/tokens.generated.css`,唯一一份色值来源)—— 那里的裸值不是违规,
- * 而是全部色值的出处,其余文件(含 E-3 新增的 `ember-compat.css`)只能引用变量。
- * 这条规矩在 E-3 之后更硬:手写的 `tokens.css` 已删除,白名单只剩生成物。
+ * 而是全部色值的出处,其余文件只能引用变量(`ember-components.css` / `base.css` / 页面都算)。
+ * W-5.6c 删掉兼容层 `ember-compat.css` 之后,白名单仍然只剩生成物这一份。
  *
  * 白名单:纯黑 / 纯白 / 全透明三色(`#fff` / `#ffffff` / `#000` / `#000000` /
  * `rgb(0 0 0)` 等)。它们在两种主题下语义相同,且没有对应语义 token

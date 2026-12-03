@@ -3,7 +3,7 @@
  * 动态详情(W-5.3 page spec §2 / §3.3 / §5):列表与详情是**同级路由**,
  * 详情在内容区换路由、侧栏仍高亮「回声」。
  *
- * Ember 口径:`AppCard` 换成 `.ember-card`(同一个 `surface.card` + `radius.lg` + `elev.1`
+ * Ember 口径:卡片容器用 `.ember-card`(同一个 `surface.card` + `radius.lg` + `elev.1`
  * + 内边距 20);错误态换 `EmberEmpty` + `square_error` 插画。**404 仍是纯文案、不给重试**
  * ——「动态不存在或不可见」时重试没有意义(沿用原 `fatal` 语义)。
  */

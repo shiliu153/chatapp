@@ -132,7 +132,7 @@ describe('StatsPage', () => {
     expect(requested).toEqual(['week'])
   })
 
-  it('加载中显示骨架(既有 AppSkeleton)', async () => {
+  it('加载中显示骨架(.ember-skeleton)', async () => {
     server.use(
       mswHttp.get('/api/v1/stats/me', async () => {
         await delay(30)

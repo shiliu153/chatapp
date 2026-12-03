@@ -2,8 +2,9 @@ import { computed, ref, type ComputedRef, type Ref } from 'vue'
 
 /**
  * 自适应布局的行为参数(拖拽数学需要数字,故 JS 也要一份)。
- * ⚠️ 与 src/styles/ember-compat.css 的 --sidebar-* / --chatlist-* / --bubble-max-ratio
- * 必须一致,由 tests/unit/layout-consistency.spec.ts 兜底。
+ * ⚠️ 与 src/styles/ember-components.css 的 --ember-sidebar-* / --ember-chatlist-* /
+ * --ember-bubble-max-ratio 必须一致,由 tests/unit/layout-consistency.spec.ts 兜底。
+ * (W-5.6c 删兼容层之前这对镜像住在 `ember-compat.css`,之后搬进了组件层。)
  */
 export const layout = {
   sidebar: {

@@ -9,16 +9,16 @@
 
 <style scoped>
 .page {
-  padding: var(--space-section-gap);
+  padding: var(--space-24);
 }
 .page__title {
-  margin: 0 0 var(--space-xs);
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-display);
+  font-weight: var(--font-weight-bold); /* Ember 顶层字重只到 700 */
 }
 .page__hint {
   margin: 0;
-  font-size: var(--text-caption);
-  color: var(--color-text2);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
 }
 </style>

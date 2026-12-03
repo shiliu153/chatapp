@@ -5,7 +5,7 @@ import { computed } from 'vue'
  * 未读角标(W-5.0 page spec §3.3 / §4 / §8.3「角标 default」):
  * `brand.default` 底 + `brand.on` 字 11/w700 + `radius.pill` + 最小 18×18。
  *
- * 取值与 `AppBadge`(「心跳」期)的差别只在语义档位:字号走 `micro` 档且**不跟随缩放**
+ * 取值与已退役的存量徽标组件差别只在语义档位:字号走 `micro` 档且**不跟随缩放**
  * (§4.2 / §8.4「`micro` 档不跟随」—— 数字一缩放就会撑破胶囊),深色下同样成立。
  *
  * 三个变体:

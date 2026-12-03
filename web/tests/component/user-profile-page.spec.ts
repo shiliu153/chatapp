@@ -102,7 +102,7 @@ describe('UserProfilePage', () => {
     await flushPromises()
 
     expect(w.text()).toContain('用户不存在')
-    expect(w.find('.app-error button').exists()).toBe(false) // 不给重试
+    expect(w.find('.ember-empty button').exists()).toBe(false) // 不给重试
   })
 
   it('举报提交后展示受理提示', async () => {

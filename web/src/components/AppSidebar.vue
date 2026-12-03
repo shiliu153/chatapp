@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRoute } from 'vue-router'
-import AppAvatar from './AppAvatar.vue'
+import EmberAvatar from './ember/EmberAvatar.vue'
 import EmberNavItem from './ember/EmberNavItem.vue'
 import IconChatCircle from './icons/IconChatCircle.vue'
 import IconChatCircleFill from './icons/IconChatCircleFill.vue'
@@ -18,12 +18,18 @@ import { useProfileStore } from '@/stores/profile'
 /**
  * 侧栏(W-5.0 page spec §1 / §3.2 / §4):**每页都在里面渲染的壳**。
  *
+ * **文件名保留 `AppSidebar.vue` 的原因**(W-5.6c 拍板,page spec §3.3 第 2 条 / §8 第 4 条):
+ * 内容早已是 Ember 口径(EmberNavItem / EmberAvatar / Phosphor 图标 / brand 药丸行),
+ * 名字里那个 `App` 是旧设计体系(`AppXxx` 那批)的前缀,不是兼容层的标记。改名会牵连 `layouts/DesktopShell.vue`
+ * 的 import、`src/layout.ts` 的几何契约与 `tests/component/app-sidebar.spec.ts` 的挂载路径,
+ * 收益只是命名整齐,所以就地保留、在此注明。它是**壳层**,不是被退役的那批存量组件。
+ *
  * 本单只换「皮」,不动「骨」:
  * - 一级入口名称对齐规范 §9.1(发现→遇见、消息→对话、广场→回声、我的→我),
  *   **路由 `name` 一行不改**(`discovery` / `chats` / `square` / `mine`),`currentSection`
  *   的二级页归属逻辑原样保留 —— 它是 e2e 与既有测试的定位依据;
  * - 图标 emoji → Phosphor(`components/icons/`),未选中 Regular、选中 Fill;
- * - 选中态:心跳期的淡底 + 品牌色字 → 12% 朱砂药丸行(规范 §8.3 只给了底栏胶囊,Web 侧栏按
+ * - 选中态:昔日的淡底 + 品牌色字 → 12% 朱砂药丸行(规范 §8.3 只给了底栏胶囊,Web 侧栏按
  *   最接近的语义复用同一组 token,见 page spec §3.3);
  * - **props / emit API 一行不改**(`width` / `iconOnly` / `unreadTotal` /
  *   `resize-start` / `resize-reset`),几何与拖拽数学仍由 `src/layout.ts` +
@@ -133,7 +139,7 @@ function onHandleDown(event: PointerEvent): void {
         :icon-only="props.iconOnly"
       />
       <!--
-        底部「我」:头像(现成的 AppAvatar,28)+ 昵称。
+        底部「我」:头像(EmberAvatar,28)+ 昵称。
         选中态交给上面导航行的「我」—— 两行指向同一路由,同时高亮会在一屏出现两处同义的
         选中态(spec §3.5「一处高音」),所以这行只保留 hover / focus;合并两行属 IA 改动,
         留给 root 会话拍板(page spec §4 的口径见 PR 正文「遗留」)。
@@ -145,7 +151,7 @@ function onHandleDown(event: PointerEvent): void {
         :icon-only="props.iconOnly"
       >
         <template #icon>
-          <AppAvatar :src="myAvatar" :name="myName" :size="28" />
+          <EmberAvatar :src="myAvatar" :name="myName" :size="28" />
         </template>
       </EmberNavItem>
     </div>

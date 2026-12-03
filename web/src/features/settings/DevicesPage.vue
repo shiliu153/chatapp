@@ -2,7 +2,6 @@
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
-import AppSkeleton from '@/components/AppSkeleton.vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
 import EmberBadge from '@/components/ember/EmberBadge.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
@@ -114,8 +113,8 @@ async function onLogout(row: DeviceRow) {
       </EmberEmpty>
 
       <div v-else-if="store.loading && store.devices.length === 0" class="devices__skeleton">
-        <AppSkeleton height="72px" radius="var(--radius-lg)" />
-        <AppSkeleton height="72px" radius="var(--radius-lg)" />
+        <div class="devices__skeleton-row ember-skeleton" aria-hidden="true" />
+        <div class="devices__skeleton-row ember-skeleton" aria-hidden="true" />
       </div>
 
       <template v-else>
@@ -190,6 +189,12 @@ async function onLogout(row: DeviceRow) {
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
+}
+/* 骨架行:形状按设置行(72 高 + 卡片圆角),呼吸由 `.ember-skeleton` 提供(W-5.6c) */
+.devices__skeleton-row {
+  height: 72px;
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-sunken);
 }
 /* 行自带左右内边距,卡只负责圆角与层级 */
 .devices__list {

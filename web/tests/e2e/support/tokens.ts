@@ -8,8 +8,8 @@ import { expect, type Page } from '@playwright/test'
  * 为什么需要它:CSS 变量写错名字**不会报错**,只会静默失效 —— 页面上那块颜色变成
  * 透明/继承色,而所有单元测试与类型检查照样绿。这条断言从生成物里读出
  * `surface.page` 的值,再和浏览器算出来的 `body` 背景色比一次,把
- * 「design/tokens → tokens.generated.css → ember-compat.css → base.css」这条链路
- * 真正跑通一遍。
+ * 「design/tokens → tokens.generated.css → base.css」这条链路真正跑通一遍
+ * (中间的过渡期兼容层 `ember-compat.css` 已在 W-5.6c 删除)。
  *
  * 取 `body` 而不是某个业务元素:页面视觉会在 E-5 逐页重排,但「body 底 = 页面底」
  * 是这套 token 里唯一不会变的一条。
