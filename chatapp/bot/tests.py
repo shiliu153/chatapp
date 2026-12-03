@@ -1,11 +1,11 @@
-"""bot 应用的模型层测试:默认值、幂等约束,以及「MySQL 不建条件索引」这条真实行为。
+"""bot 应用的模型层与数据文件测试:默认值、幂等约束、人设 linter 与 bot_seed 幂等。
 
 设计要点:
-    1. 这里只钉**模型层**能证明的东西(默认值、``unique`` 约束、可读表示);
-       「一个用户只有一个 active binding」在 MySQL 上**没有库约束兜底**,
+    1. 这里只钉**可机械判定**的东西(默认值、``unique`` 约束、可读表示、lint 规则、
+       种子命令的幂等),「聊得好不好」不在这里;
+    2. 「一个用户只有一个 active binding」在 MySQL 上**没有库约束兜底**,
        本文件用一个显式用例把这条事实固定下来,避免后来者以为库会拦;
-    2. 所有用例都在测试库里造最小数据(一个原型、一个 bot 账号、一个绑定),
-       不碰 Qdrant 与模型调用 —— 那是 T9/T6 的事。
+    3. 种子用例用 ``self.settings(MEDIA_ROOT=临时目录)`` 兜住头像复制,不往仓库里写文件。
 
 文件信息:
     文件名称          bot/tests.py
@@ -16,14 +16,19 @@
     适用平台          Linux x86_64 服务端
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
-    2026-12-03        shiliu153          感情 bot P0:模型层用例
+    2026-12-03        shiliu153          感情 bot P0:模型层与数据文件用例
 """
 
+import tempfile
+from pathlib import Path
+
+from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from accounts.models import User
 
+from . import personas as persona_data
 from .models import BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession, BotTurn
 
 
@@ -129,3 +134,77 @@ class BotModelConfigTests(TestCase):
         text = str(config)
         self.assertIn("cn:hy4flash-free", text)
         self.assertNotIn("cipher-text-should-not-leak", text)
+
+
+class PersonaLintTests(TestCase):
+    """人设 linter:出厂数据必须零问题,坏数据必须被逐条点名。"""
+
+    def test_shipped_personas_pass_lint(self):
+        """仓里这 16 份原型与数据文件整体合格。"""
+        self.assertEqual(persona_data.lint_all(), [])
+
+    def test_missing_field_is_reported(self):
+        """少一个必填字段就报出来,不静默通过。"""
+        data = persona_data.load_personas()[0]
+        broken = {key: value for key, value in data.items() if key != "boundaries"}
+        problems = persona_data.validate_persona(broken)
+        self.assertTrue(any("boundaries" in item for item in problems))
+
+    def test_too_few_examples_is_reported(self):
+        """示例对话少于 2 组直接判坏数据。"""
+        data = dict(persona_data.load_personas()[0])
+        data["mes_example"] = [["用户：在吗", "小满：在"]]
+        problems = persona_data.validate_persona(data)
+        self.assertTrue(any("mes_example" in item for item in problems))
+
+    def test_meta_terms_are_reported(self):
+        """人设文本里出现自曝身份的词要拦下来。"""
+        data = dict(persona_data.load_personas()[0])
+        data["first_mes"] = ["我是一个语言模型"]
+        problems = persona_data.validate_persona(data)
+        self.assertTrue(any("自曝身份" in item for item in problems))
+
+    def test_missing_avatar_file_is_reported(self):
+        """头像文件不在 assets 下时当场报错(否则绑定那一刻拼出 404 地址)。"""
+        data = dict(persona_data.load_personas()[0])
+        data["avatar_pool"] = ["no-such-avatar.webp"]
+        problems = persona_data.validate_persona(data)
+        self.assertTrue(any("头像文件不存在" in item for item in problems))
+
+    def test_city_neighbors_are_closed(self):
+        """城市表的邻居必须都在表内(抽城市靠这条)。"""
+        cities = persona_data.load_cities()
+        for name, info in cities.items():
+            for neighbor in info["neighbors"]:
+                self.assertIn(neighbor, cities, f"{name} 的邻居 {neighbor} 不在表里")
+
+
+class BotSeedCommandTests(TestCase):
+    """bot_seed 幂等:同内容不升版本,内容变了才升版本并停用旧版本。"""
+
+    def test_runs_twice_with_same_result(self):
+        """连跑两遍:原型 16 个、版本都是 1、第二遍没有新增。"""
+        with tempfile.TemporaryDirectory() as media_root, \
+                self.settings(MEDIA_ROOT=media_root):
+            call_command("bot_seed", verbosity=0)
+            first = BotPersona.objects.count()
+            call_command("bot_seed", verbosity=0)
+            self.assertEqual(first, 16)
+            self.assertEqual(BotPersona.objects.count(), 16)
+            self.assertEqual(BotPersona.objects.filter(version=1).count(), 16)
+            self.assertEqual(BotPersona.objects.filter(is_active=True).count(), 16)
+            # 头像被复制到 MEDIA_ROOT/bot/avatars/
+            copied = Path(media_root) / "bot" / "avatars"
+            self.assertTrue(copied.is_dir())
+            self.assertEqual(len(list(copied.glob("*.webp"))), 32)
+
+    def test_content_change_creates_new_version(self):
+        """库里内容与 JSON 不一致时升版本,并把旧版本置为不在用。"""
+        with tempfile.TemporaryDirectory() as media_root, \
+                self.settings(MEDIA_ROOT=media_root):
+            call_command("bot_seed", "--slug", "xiaoman", verbosity=0)
+            BotPersona.objects.filter(slug="xiaoman").update(tagline="旧的一句话")
+            call_command("bot_seed", "--slug", "xiaoman", verbosity=0)
+            rows = BotPersona.objects.filter(slug="xiaoman").order_by("version")
+            self.assertEqual([row.version for row in rows], [1, 2])
+            self.assertEqual([row.is_active for row in rows], [False, True])
