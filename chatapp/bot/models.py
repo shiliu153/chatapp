@@ -1,0 +1,496 @@
+"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件与模型配置。
+
+设计要点:
+    1. **bot 就是普通 ``User``**:``BotInstance`` 与 ``User`` 一对一(``related_name="bot_profile"``)
+       是「这是 bot」的唯一标记 —— 不加 ``User.is_bot`` 列,避免两个事实源;会话列表、资料卡、
+       未读、拉黑、举报全部以 ``u{id}`` 为单位,复用现成能力;
+    2. **原型与实例分离**:``BotPersona`` 是 16 个原型模板(版本化,同一 slug 只有一个在用版本),
+       ``BotInstance`` 才是「某个用户看到的那个人」—— 名字、城市、职业、头像在绑定那一刻实例化,
+       所以每个用户看到的 bot 账号、资料都不同;
+    3. **记忆不在 MySQL**:长期记忆点与画像点存 Qdrant,本文件只留轮次、会话、用量、审计与配置;
+    4. **条件唯一约束在 MySQL 上不生效**:Django 的 ``supports_partial_indexes`` 对 MySQL 为
+       False,``condition=`` 的唯一约束不会真的建成索引。声明保留(换库自动生效),但
+       「一个用户同时只有一个 active binding」「在用实例的昵称唯一」这两条**必须由
+       ``bot/services.py`` 在写入前校验**,不能指望库约束;
+    5. **``BotTurn.status`` 只有四个终态**(``sent`` / ``skipped`` / ``failed`` / ``superseded``)
+       算「已处理」,``deferred`` 不是终态 —— 模型恢复后还要继续(见设计稿 §5.2、§5.8)。
+
+注意事项:
+    ``user_msg_id`` / ``bot_msg_id`` 来自 imserver 的 ``BIGINT UNSIGNED AUTO_INCREMENT``,
+    当前量级远小于 2^63,因此用 ``BigIntegerField`` 而不是 ``PositiveBigIntegerField``
+    (后者在 MySQL 上会多一层无意义的无符号检查)。
+
+关联文档:
+    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md
+    - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md
+
+文件信息:
+    文件名称          bot/models.py
+    项目名称          chat_app / chatapp
+    公司名称          个人项目（shiliu153）
+    版本信息          查看 app/pubspec.yaml 内 version 字段 版本说明
+    开发环境          Python 3.11 + Django 5.2 LTS
+    适用平台          Linux x86_64 服务端
+    仓库地址          https://github.com/shiliu153/chatapp
+    修改记录
+    2026-12-03        shiliu153          感情 bot P0:十张表
+"""
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Q
+
+
+class BotPersona(models.Model):
+    """原型模板(16 个之一),不是具体账号。
+
+    Attributes:
+        slug: 原型代号(``xiaoman`` / ``阿梨`` 的拼音等),同一 slug 可以有多个版本。
+        version: 版本号;改人设就加一条新版本,会话开始时锁定版本,避免聊到一半性格漂移。
+        is_active: 只有一条在用版本;同一 slug 只允许一个 ``True``(MySQL 上由服务层保证)。
+        speech_style / emotion_ladder / anti_ai_rules: 语体、情绪阶梯与反 AI 味硬规则,
+            最终会拼进 system prompt。
+    """
+
+    class Gender(models.TextChoices):
+        """原型性别:自动匹配按 ``Preference.target_gender`` 过滤用。"""
+
+        FEMALE = "female", "女"
+        MALE = "male", "男"
+
+    slug = models.SlugField("原型代号", max_length=32)
+    version = models.PositiveIntegerField("版本", default=1)
+    gender = models.CharField("性别", max_length=8, choices=Gender.choices)
+    age = models.PositiveSmallIntegerField("基准年龄")
+    occupations = models.JSONField("职业池", default=list)
+    avatar_pool = models.JSONField("头像池", default=list)
+    tagline = models.CharField("一句话简介", max_length=80, blank=True)
+    personality = models.JSONField("性格标签", default=list)
+    speech_style = models.JSONField("语体", default=dict)
+    scenario = models.TextField("认识场景", blank=True)
+    first_mes = models.JSONField("开场白池", default=list)
+    mes_example = models.JSONField("示例对话", default=list)
+    emotion_ladder = models.JSONField("情绪阶梯", default=dict)
+    boundaries = models.JSONField("边界", default=list)
+    anti_ai_rules = models.JSONField("反 AI 味规则", default=list)
+    source = models.CharField("来源", max_length=32, default="self")
+    license = models.CharField("协议", max_length=32, default="self")
+    author = models.CharField("作者", max_length=64, blank=True)
+    is_active = models.BooleanField("是否在用", default=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bot_personas_created",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["gender", "slug", "-version"]
+        constraints = [
+            models.UniqueConstraint(fields=["slug", "version"], name="uniq_bot_persona_slug_version"),
+            # 同一 slug 只允许一个在用版本;MySQL 不建条件索引(见模块 docstring 第 4 条),
+            # 因此 bot_seed 激活新版本时必须先把旧版本的 is_active 置 0。
+            models.UniqueConstraint(
+                fields=["slug"], condition=Q(is_active=True), name="uniq_active_bot_persona",
+            ),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``原型代号 v版本(性别)``。
+
+        备注信息:
+            版本号必须出现在这里:后台列表里同一 slug 会有多行,不写版本无法区分。
+        """
+        return f"{self.slug} v{self.version}({self.gender})"
+
+
+class BotInstance(models.Model):
+    """每个用户一个的 bot 实例:真 ``User`` + IM 账号 + 实例化后的资料。
+
+    Attributes:
+        user: 一对一指向 bot 自己的账号(不是绑定它的用户);``related_name="bot_profile"``
+            是「这是 bot」的唯一标记,``discovery`` 靠它把 bot 排除出滑卡池。
+        retired_at: 退休时间;非空的实例不再被分配,昵称可以复用。
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bot_profile",
+    )
+    persona = models.ForeignKey(BotPersona, on_delete=models.PROTECT, related_name="instances")
+    display_name = models.CharField("昵称", max_length=32)
+    city = models.CharField("城市", max_length=32, blank=True)
+    occupation = models.CharField("职业", max_length=32, blank=True)
+    avatar_url = models.CharField("头像地址", max_length=200, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    retired_at = models.DateTimeField("退休时间", null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            # 统计用:某个原型还活着几个实例
+            models.Index(fields=["persona", "retired_at"], name="bot_inst_persona_retired_idx"),
+            # 抽样名字时的查重口径(retired_at IS NULL 才参与)
+            models.Index(fields=["retired_at", "display_name"], name="bot_inst_live_name_idx"),
+        ]
+        constraints = [
+            # 在用实例的昵称唯一;MySQL 不建条件索引,真正的查重由抽样代码在写入前做。
+            models.UniqueConstraint(
+                fields=["display_name"], condition=Q(retired_at__isnull=True),
+                name="uniq_live_bot_display_name",
+            ),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``昵称(账号 id)``。
+
+        备注信息:
+            账号 id 是 ``u{id}`` 里的那个 id,便于和 IM 侧日志对照。
+        """
+        return f"{self.display_name}({self.user_id})"
+
+
+class BotBinding(models.Model):
+    """用户与 bot 实例的关系行(不用 ``Match``:配对语义不该被 bot 污染)。
+
+    Attributes:
+        status: ``active`` 才能收发;``paused`` 保留记忆但不再触发;``closed`` 结束。
+        risk_level: 危机分级,``watch`` / ``high`` 由危机分支抬升,运营必看。
+        mood: 0–10 的情绪值,跨轮连续,避免每轮重置成「温柔客服」。
+    """
+
+    class Status(models.TextChoices):
+        """绑定状态。"""
+
+        ACTIVE = "active", "进行中"
+        PAUSED = "paused", "暂停"
+        CLOSED = "closed", "已结束"
+
+    class RiskLevel(models.TextChoices):
+        """危机分级(由 ``BotCrisisEvent`` 抬升,只给运营看,不进 prompt)。"""
+
+        NONE = "none", "无"
+        WATCH = "watch", "关注"
+        HIGH = "high", "高风险"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bot_bindings",
+    )
+    instance = models.ForeignKey(BotInstance, on_delete=models.CASCADE, related_name="bindings")
+    status = models.CharField("状态", max_length=8, choices=Status.choices, default=Status.ACTIVE)
+    memory_opt_out = models.BooleanField("关闭记忆", default=False)
+    proactive_opt_out = models.BooleanField("关闭主动消息", default=False)
+    risk_level = models.CharField(
+        "危机分级", max_length=8, choices=RiskLevel.choices, default=RiskLevel.NONE,
+    )
+    mood = models.PositiveSmallIntegerField("情绪值", default=5)
+    last_user_msg_at = models.DateTimeField("最近用户消息", null=True, blank=True)
+    last_bot_msg_at = models.DateTimeField("最近 bot 消息", null=True, blank=True)
+    last_proactive_at = models.DateTimeField("最近主动消息", null=True, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["user", "status"], name="bot_binding_user_status_idx"),
+            # 主动消息扫描:按最后一条用户消息时间找 6 小时没回的
+            models.Index(fields=["status", "last_user_msg_at"], name="bot_binding_proactive_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "instance"], name="uniq_bot_binding_user_instance"),
+            # 一个用户同时只能有一个 active binding;MySQL 不建条件索引,由 services 层校验。
+            models.UniqueConstraint(
+                fields=["user"], condition=Q(status="active"), name="uniq_active_binding_per_user",
+            ),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``binding#主键(用户 id → 实例 id,状态)``。
+
+        备注信息:
+            两端都写 id:绑定排障时经常要在用户侧与 bot 侧之间来回查。
+        """
+        return f"binding#{self.pk}({self.user_id}→{self.instance_id},{self.status})"
+
+
+class BotSession(models.Model):
+    """一段连续对话。间隔超过 ``BOT_SESSION_GAP_MIN`` 或轮次过多就开新会话。
+
+    Attributes:
+        seq: 该 binding 内的会话序号,从 1 递增;``unique(binding, seq)`` 保证不重号。
+        summary: 会话关闭时生成的 120–200 字摘要(主题 / 情绪走向 / 已给建议 / 未解决的事)。
+    """
+
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="sessions")
+    seq = models.PositiveIntegerField("会话序号")
+    started_at = models.DateTimeField("开始时间", auto_now_add=True)
+    ended_at = models.DateTimeField("结束时间", null=True, blank=True)
+    turn_count = models.PositiveIntegerField("轮次", default=0)
+    summary = models.TextField("摘要", blank=True)
+
+    class Meta:
+        ordering = ["-seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["binding", "seq"], name="uniq_bot_session_binding_seq"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``session#主键(binding=绑定 id,第 seq 段)``。
+
+        备注信息:
+            摘要可能很长,不放进可读表示。
+        """
+        return f"session#{self.pk}(binding={self.binding_id},第 {self.seq} 段)"
+
+
+class BotTurn(models.Model):
+    """一轮问答。上下文、审计、幂等与成本都靠它。
+
+    Attributes:
+        status: 状态机见模块 docstring 第 5 条;``deferred`` 不是终态。
+        skip_reason: ``status=skipped`` 的原因(``crisis`` / ``non_text`` / ``unbound`` 等)。
+        user_msg_id: 首条用户消息的 imserver id;唯一约束是「同一首条消息只能对应一轮」的基础。
+    """
+
+    class Status(models.TextChoices):
+        """轮次状态。"""
+
+        PENDING = "pending", "已聚合"
+        GENERATING = "generating", "生成中"
+        SENT = "sent", "已发出"
+        DEFERRED = "deferred", "等待恢复"
+        FAILED = "failed", "失败"
+        SKIPPED = "skipped", "按规则不回"
+        SUPERSEDED = "superseded", "被合并取代"
+
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="turns")
+    session = models.ForeignKey(BotSession, on_delete=models.CASCADE, related_name="turns")
+    user_msg_id = models.BigIntegerField("首条消息 id", unique=True)
+    user_text = models.TextField("用户输入")
+    bot_msg_id = models.BigIntegerField("回复消息 id", null=True, blank=True)
+    bot_text = models.TextField("回复内容", blank=True)
+    status = models.CharField("状态", max_length=12, choices=Status.choices, default=Status.PENDING)
+    skip_reason = models.CharField("跳过原因", max_length=32, blank=True)
+    model = models.CharField("模型", max_length=64, blank=True)
+    prompt_tokens = models.PositiveIntegerField("输入 token", default=0)
+    completion_tokens = models.PositiveIntegerField("输出 token", default=0)
+    latency_ms = models.PositiveIntegerField("耗时(毫秒)", null=True, blank=True)
+    error = models.TextField("错误信息", blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            # 拼 prompt 时取最近 N 轮
+            models.Index(fields=["binding", "-created_at"], name="bot_turn_binding_recent_idx"),
+            # 清理卡在 generating 的轮次
+            models.Index(fields=["status", "created_at"], name="bot_turn_status_created_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``turn#主键(binding=绑定 id,状态)``。
+
+        备注信息:
+            用户原文与回复可能含隐私内容,不放进可读表示。
+        """
+        return f"turn#{self.pk}(binding={self.binding_id},{self.status})"
+
+
+class BotFeedback(models.Model):
+    """用户对某一轮的点踩/点赞,质量信号;P3 再谈按它调参。"""
+
+    class Rating(models.TextChoices):
+        """评价取值。"""
+
+        UP = "up", "有用"
+        DOWN = "down", "没用"
+
+    turn = models.ForeignKey(BotTurn, on_delete=models.CASCADE, related_name="feedback")
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="feedback")
+    rating = models.CharField("评价", max_length=8, choices=Rating.choices)
+    reason = models.CharField("原因", max_length=200, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            # 同一轮只记一次评价:重复提交按覆盖处理,避免刷票把统计做歪
+            models.UniqueConstraint(fields=["turn", "binding"], name="uniq_bot_feedback_turn"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``feedback#主键(turn=轮次 id,评价)``。
+
+        备注信息:
+            原因字段可能含用户输入的隐私内容,不放进可读表示。
+        """
+        return f"feedback#{self.pk}(turn={self.turn_id},{self.rating})"
+
+
+class BotUsageDaily(models.Model):
+    """按天按实例聚合的用量与成本,供看板与异常发现(v2 不设额度,只记账)。"""
+
+    date = models.DateField("日期")
+    instance = models.ForeignKey(BotInstance, on_delete=models.CASCADE, related_name="usage_daily")
+    turns = models.PositiveIntegerField("轮次", default=0)
+    prompt_tokens = models.PositiveIntegerField("输入 token", default=0)
+    completion_tokens = models.PositiveIntegerField("输出 token", default=0)
+    failures = models.PositiveIntegerField("失败数", default=0)
+    cost_micros = models.BigIntegerField("成本(微单位)", default=0)
+
+    class Meta:
+        ordering = ["-date", "instance_id"]
+        constraints = [
+            models.UniqueConstraint(fields=["date", "instance"], name="uniq_bot_usage_date_instance"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``usage#日期(实例 id,轮次)``。
+
+        备注信息:
+            成本单位是「微」,与 ``BOT_PRICE_*_PER_1K`` 的换算口径一致(见 ``bot/llm.py``)。
+        """
+        return f"usage#{self.date}({self.instance_id},{self.turns} 轮)"
+
+
+class BotCrisisEvent(models.Model):
+    """危机词命中记录。运营必看,永不进 prompt。
+
+    Attributes:
+        matched_terms: 命中的词表条目(JSON 数组),只给运营看,回复里不回显。
+        action: 采取的动作(``template`` / ``escalate`` 等),与 ``risk_level`` 抬升配合。
+    """
+
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="crisis_events")
+    turn = models.ForeignKey(
+        BotTurn, null=True, blank=True, on_delete=models.SET_NULL, related_name="crisis_events",
+    )
+    matched_terms = models.JSONField("命中词", default=list)
+    action = models.CharField("处理动作", max_length=32, blank=True)
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bot_crisis_handled",
+    )
+    handled_at = models.DateTimeField("处理时间", null=True, blank=True)
+    created_at = models.DateTimeField("发生时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["handled_at", "created_at"], name="bot_crisis_unhandled_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``crisis#主键(binding=绑定 id)``。
+
+        备注信息:
+            命中词与用户原文都属于敏感内容,不放进可读表示。
+        """
+        return f"crisis#{self.pk}(binding={self.binding_id})"
+
+
+class BotProbeEvent(models.Model):
+    """防破甲命中记录(身份试探、索要设定、注入等),运营抽检用。
+
+    Attributes:
+        action: ``deny``(固定模板挡回)/ ``refuse``(拒绝框架)/ ``degrade``(回复变短变冷)。
+    """
+
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="probe_events")
+    turn = models.ForeignKey(
+        BotTurn, null=True, blank=True, on_delete=models.SET_NULL, related_name="probe_events",
+    )
+    matched_terms = models.JSONField("命中词", default=list)
+    action = models.CharField("处理动作", max_length=32, blank=True)
+    created_at = models.DateTimeField("发生时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["binding", "-created_at"], name="bot_probe_binding_recent_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``probe#主键(binding=绑定 id,动作)``。
+
+        备注信息:
+            命中词属于敏感内容,不放进可读表示。
+        """
+        return f"probe#{self.pk}(binding={self.binding_id},{self.action})"
+
+
+class BotModelConfig(models.Model):
+    """模型配置:只在后台改,用户侧没有任何入口。
+
+    Attributes:
+        chat_api_key_cipher: 密文(Fernet,密钥来自 ``BOT_SECRET_KEY``);**永不回显明文**,
+            日志与后台表单都只显示掩码。
+        is_default: 只允许一条默认;MySQL 不建条件索引,由 ``bot_set_model`` 与运维页保证。
+    """
+
+    provider = models.CharField("供应商", max_length=32, default="openai_compatible")
+    chat_base_url = models.CharField("对话 base_url", max_length=200)
+    chat_api_key_cipher = models.TextField("对话密钥(密文)", blank=True)
+    chat_model = models.CharField("对话模型", max_length=64)
+    embedding_base_url = models.CharField("embedding base_url", max_length=200, blank=True)
+    embedding_api_key_cipher = models.TextField("embedding 密钥(密文)", blank=True)
+    embedding_model = models.CharField("embedding 模型", max_length=64, blank=True)
+    embedding_dim = models.PositiveSmallIntegerField("embedding 维度", null=True, blank=True)
+    temperature = models.FloatField("温度", default=0.85)
+    max_output_tokens = models.PositiveIntegerField("单轮输出上限", default=800)
+    enabled = models.BooleanField("启用", default=True)
+    is_default = models.BooleanField("默认配置", default=False)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bot_model_configs_updated",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-is_default", "-updated_at"]
+        constraints = [
+            # 只允许一条默认配置;MySQL 不建条件索引,写入前由运维页校验。
+            models.UniqueConstraint(
+                fields=["is_default"], condition=Q(is_default=True), name="uniq_default_bot_model",
+            ),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``模型 id(base_url,启用状态)``。
+
+        备注信息:
+            密钥是密文,绝不进可读表示;排障时只需要看模型与地址。
+        """
+        return f"{self.chat_model}({self.chat_base_url},{'启用' if self.enabled else '停用'})"

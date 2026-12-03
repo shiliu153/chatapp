@@ -187,6 +187,79 @@ def push_skipped(reason: str) -> None:
     """
     PUSH_SKIPPED.labels(reason=reason).inc()
 
+# --- 感情 bot(P0):只回答「今天有没有人在聊、断在哪一步、花了多少」 ---
+# 与业务指标同一条纪律:标签基数必须固定,不拼用户 id / binding id / 消息 id。
+BOT_TURNS = Counter(
+    "bot_turns_total",
+    "bot 轮次结果(按终态)",
+    ["status"],
+    registry=REGISTRY,
+)
+
+BOT_EVENTS = Counter(
+    "bot_events_total",
+    "bot 内部事件处理结果(接受 / 忽略 / 重复)",
+    ["result"],
+    registry=REGISTRY,
+)
+
+BOT_LLM_SECONDS = Histogram(
+    "bot_llm_seconds",
+    "bot 模型调用耗时(秒)",
+    ["model"],
+    # 免费代理偶发十几秒,桶要盖到 60 秒;超过 60 秒已经进超时分支(deferred)。
+    buckets=(0.5, 1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 60.0),
+    registry=REGISTRY,
+)
+
+BOT_TOKENS = Counter(
+    "bot_tokens_total",
+    "bot 的 token 用量(按输入 / 输出)",
+    ["kind"],
+    registry=REGISTRY,
+)
+
+BOT_MEMORY = Counter(
+    "bot_memory_total",
+    "bot 记忆操作次数(抽取 / 合并 / 裁剪 / 召回)",
+    ["op"],
+    registry=REGISTRY,
+)
+
+BOT_PROBE = Counter(
+    "bot_probe_total",
+    "模型健康探针结果(在线状态的事实来源)",
+    ["result"],
+    registry=REGISTRY,
+)
+
+BOT_DEFERRED = Counter(
+    "bot_deferred_total",
+    "模型不可用导致的延迟与恢复(延迟 / 恢复 / 过期)",
+    ["result"],
+    registry=REGISTRY,
+)
+
+BOT_JAILBREAK = Counter(
+    "bot_jailbreak_total",
+    "防破甲命中次数(按处理动作)",
+    ["action"],
+    registry=REGISTRY,
+)
+
+BOT_CRISIS = Counter(
+    "bot_crisis_total",
+    "危机词命中次数(给运营的信号,不是故障告警)",
+    registry=REGISTRY,
+)
+
+BOT_COST_MICROS = Counter(
+    "bot_cost_micros_total",
+    "bot 成本(微单位,按实例)",
+    ["bot"],
+    registry=REGISTRY,
+)
+
 # --- 队列指标:积压是「削峰是否生效」的直接读数 ---
 CELERY_QUEUE_DEPTH = Gauge(
     "celery_queue_depth",
@@ -197,7 +270,7 @@ CELERY_QUEUE_DEPTH = Gauge(
     multiprocess_mode="max",
 )
 
-QUEUES = ("critical", "default", "notify", "bulk")
+QUEUES = ("critical", "default", "notify", "bulk", "bot")
 
 
 def im_call(endpoint: str, ok: bool) -> None:
