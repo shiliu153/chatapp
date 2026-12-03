@@ -3,6 +3,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import MyPostsPage from '@/features/square/MyPostsPage.vue'
 import { freshPinia } from '../support/pinia'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 import type { Post } from '@/api/types'
 
@@ -28,7 +29,7 @@ const page = (results: unknown[], overrides = {}) => ({
 
 function mountPage() {
   return mount(MyPostsPage, {
-    global: { plugins: [freshPinia()], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: { plugins: [freshPinia(), primevuePlugin], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
   })
 }
 
@@ -53,7 +54,7 @@ describe('MyPostsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('还没发过动态')
   })
 
@@ -72,14 +73,14 @@ describe('MyPostsPage', () => {
     )
     const w = mountPage()
     await flushPromises()
-    expect(w.find('.app-error').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
 
-    await w.find('.app-error button').trigger('click')
+    await w.find('.ember-empty .ember-button').trigger('click')
     await flushPromises()
     expect(w.findAll('.post-card')).toHaveLength(1)
   })
 
-  it('删除要先二次确认:点取消不发请求', async () => {
+  it('删除先弹确认层:点取消不发请求(W-5.6b 起走 PostCard 的 Dialog)', async () => {
     let deletes = 0
     server.use(
       mswHttp.get('/api/v1/posts/mine', () => HttpResponse.json(page([post(1)]))),
@@ -88,15 +89,18 @@ describe('MyPostsPage', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const w = mountPage()
     await flushPromises()
 
     await w.find('.post-card__delete').trigger('click')
     await flushPromises()
+    expect(w.find('.post-card__dialog').exists()).toBe(true)
 
-    expect(confirmSpy).toHaveBeenCalledOnce()
+    await w.find('.post-card__dialog-cancel').trigger('click')
+    await flushPromises()
+
     expect(deletes).toBe(0)
+    expect(w.find('.post-card__dialog').exists()).toBe(false)
     expect(w.findAll('.post-card')).toHaveLength(1)
   })
 
@@ -105,12 +109,13 @@ describe('MyPostsPage', () => {
       mswHttp.get('/api/v1/posts/mine', () => HttpResponse.json(page([post(1), post(2)]))),
       mswHttp.delete('/api/v1/posts/1', () => new HttpResponse(null, { status: 204 })),
     )
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const w = mountPage()
     await flushPromises()
     expect(w.findAll('.post-card')).toHaveLength(2)
 
     await w.findAll('.post-card__delete')[0].trigger('click')
+    await flushPromises()
+    await w.findAll('.post-card__dialog-confirm')[0].trigger('click')
     await flushPromises()
 
     expect(w.findAll('.post-card')).toHaveLength(1)
@@ -127,11 +132,12 @@ describe('MyPostsPage', () => {
         ),
       ),
     )
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const w = mountPage()
     await flushPromises()
 
     await w.find('.post-card__delete').trigger('click')
+    await flushPromises()
+    await w.find('.post-card__dialog-confirm').trigger('click')
     await flushPromises()
 
     expect(w.find('.my-posts__notice').text()).toContain('只能删除自己的动态')
@@ -153,7 +159,7 @@ describe('MyPostsPage', () => {
     await w.find('.post-card__report').trigger('click')
     await flushPromises()
     // 弹窗里选一个理由并提交
-    await w.find('.report-dialog__reason').trigger('click')
+    await w.find('input[value="harassment"]').setValue(true)
     await w.find('.report-dialog__submit').trigger('click')
     await flushPromises()
 

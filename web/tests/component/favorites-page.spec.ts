@@ -3,6 +3,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { describe, expect, it } from 'vitest'
 import FavoritesPage from '@/features/square/FavoritesPage.vue'
 import { freshPinia } from '../support/pinia'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 import type { Post } from '@/api/types'
 
@@ -34,7 +35,7 @@ const RouterLinkStub = {
 
 function mountPage() {
   return mount(FavoritesPage, {
-    global: { plugins: [freshPinia()], stubs: { RouterLink: RouterLinkStub } },
+    global: { plugins: [freshPinia(), primevuePlugin], stubs: { RouterLink: RouterLinkStub } },
   })
 }
 
@@ -61,7 +62,7 @@ describe('FavoritesPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('还没有收藏')
     expect(w.findAll('.post-card')).toHaveLength(0)
   })
@@ -81,9 +82,9 @@ describe('FavoritesPage', () => {
     )
     const w = mountPage()
     await flushPromises()
-    expect(w.find('.app-error').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
 
-    await w.find('.app-error button').trigger('click')
+    await w.find('.ember-empty .ember-button').trigger('click')
     await flushPromises()
     expect(w.findAll('.post-card')).toHaveLength(1)
   })

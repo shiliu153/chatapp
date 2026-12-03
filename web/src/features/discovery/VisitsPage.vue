@@ -1,20 +1,42 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import AppAvatar from '@/components/AppAvatar.vue'
-import AppButton from '@/components/AppButton.vue'
-import AppEmpty from '@/components/AppEmpty.vue'
-import AppErrorView from '@/components/AppErrorView.vue'
-import AppSkeleton from '@/components/AppSkeleton.vue'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useVisitsStore } from '@/stores/visits'
 import type { ProfileVisit } from '@/api/types'
 import MatchMoment from './MatchMoment.vue'
 
+/**
+ * 谁看过我(W-5.6b page spec §3.2):**二级页 shell** + 卡片网格。
+ *
+ * 卡面复用 W-5.2a 的口径:`EmberAvatar` 96 + `.ember-card`,底部主按钮「打招呼」;空态 / 错误态 = `EmberEmpty`。
+ *
+ * **业务逻辑零改动**:store(`visits` / `discovery`)、游标分页、配对后的 `dismissMatched`
+ * 与跳聊天次序一行未改。
+ */
 const store = useVisitsStore()
 const discovery = useDiscoveryStore()
 const router = useRouter()
+const scrolled = usePageScrolled()
 const hasMore = computed(() => store.items.length < store.count)
+
+/**
+ * 空态 / 错误态插画:发现域没有单独的「谁看过我」导出物(新增场景要另立设计任务),
+ * 按「最接近的语义」复用发现页那对。
+ */
+const EMPTY_ART = {
+  light: '/illustrations/discovery_empty_light.png',
+  dark: '/illustrations/discovery_empty_dark.png',
+}
+const FAILED_ART = {
+  light: '/illustrations/discovery_load_failed_light.png',
+  dark: '/illustrations/discovery_load_failed_dark.png',
+}
 
 onMounted(() => {
   reload()
@@ -69,60 +91,72 @@ function formatVisitedAt(iso: string): string {
 
 <template>
   <section class="visits">
-    <header class="visits__header">
-      <RouterLink class="visits__back" :to="{ name: 'discovery' }">← 返回</RouterLink>
-      <h1 class="visits__title">谁看过我</h1>
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <RouterLink class="ember-page-header__back" :to="{ name: 'discovery' }" aria-label="返回">
+        <IconCaretLeft :size="22" />
+      </RouterLink>
+      <h1 class="ember-page-header__title">谁看过我</h1>
+      <div class="ember-page-header__right" />
     </header>
 
-    <p v-if="store.error && store.items.length > 0" class="visits__error">{{ store.error }}</p>
+    <div class="visits__body">
+      <p v-if="store.error && store.items.length > 0" class="visits__error">{{ store.error }}</p>
 
-    <div v-if="store.loading && store.items.length === 0" class="visits__skeleton">
-      <AppSkeleton v-for="i in 3" :key="i" height="64px" />
-    </div>
-    <AppErrorView
-      v-else-if="store.error && store.items.length === 0"
-      :message="store.error"
-      @retry="reload"
-    />
-    <AppEmpty
-      v-else-if="!store.loading && store.items.length === 0"
-      emoji="👀"
-      title="还没有人看过你"
-      description="完善资料、多发动态,被看到的机会更多"
-    />
+      <div
+        v-if="store.loading && store.items.length === 0"
+        class="visits__grid"
+        aria-hidden="true"
+      >
+        <div v-for="i in 3" :key="i" class="visits__skeleton ember-skeleton" />
+      </div>
+      <EmberEmpty
+        v-else-if="store.error && store.items.length === 0"
+        :illustration="FAILED_ART"
+        :title="store.error"
+      >
+        <EmberButton class="visits__retry" variant="primary" @click="reload">重试</EmberButton>
+      </EmberEmpty>
+      <EmberEmpty
+        v-else-if="!store.loading && store.items.length === 0"
+        :illustration="EMPTY_ART"
+        title="还没有人看过你"
+        description="完善资料、多发动态,被看到的机会更多"
+      />
 
-    <ul v-else class="visits__list">
-      <li v-for="item in store.items" :key="item.user_id" class="visits__row">
-        <RouterLink
-          class="visits__person"
-          :to="{ name: 'user-profile', params: { id: item.user_id } }"
-        >
-          <AppAvatar :src="item.photos[0]?.url" :name="item.nickname" :size="44" />
+      <ul v-else class="visits__grid">
+        <li v-for="item in store.items" :key="item.user_id" class="visits__row ember-card">
+          <RouterLink
+            class="visits__person"
+            :to="{ name: 'user-profile', params: { id: item.user_id } }"
+          >
+            <EmberAvatar :src="item.photos[0]?.url" :name="item.nickname" :size="96" />
+          </RouterLink>
           <span class="visits__meta">
             <span class="visits__name">{{ item.nickname || `用户${item.user_id}` }}</span>
             <span class="visits__sub">{{ subtitle(item) }}</span>
           </span>
-        </RouterLink>
-        <AppButton
-          class="visits__accept"
-          variant="ghost"
-          :loading="store.busyUserId === item.user_id"
-          @click="onAccept(item)"
-        >
-          喜欢
-        </AppButton>
-      </li>
-    </ul>
+          <EmberButton
+            class="visits__accept"
+            variant="primary"
+            block
+            :loading="store.busyUserId === item.user_id"
+            @click="onAccept(item)"
+          >
+            打招呼
+          </EmberButton>
+        </li>
+      </ul>
 
-    <AppButton
-      v-if="hasMore"
-      class="visits__more"
-      variant="ghost"
-      block
-      @click="loadMore"
-    >
-      加载更多
-    </AppButton>
+      <EmberButton
+        v-if="hasMore"
+        class="visits__more"
+        variant="text"
+        block
+        @click="loadMore"
+      >
+        加载更多
+      </EmberButton>
+    </div>
 
     <MatchMoment
       v-if="store.matched"
@@ -134,86 +168,69 @@ function formatVisitedAt(iso: string): string {
 </template>
 
 <style scoped>
-.visits {
+/* 二级页内容区:水平内边距 20(spec §9.4) */
+.visits__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-lg);
-  max-width: var(--form-card-max);
+  gap: var(--space-16);
+  width: clamp(520px, 56%, 760px);
+  max-width: 100%;
   margin: 0 auto;
-  padding: var(--space-xl) var(--space-section-gap);
-}
-.visits__header {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-.visits__back {
-  align-self: flex-start;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
-  text-decoration: none;
-}
-.visits__title {
-  margin: 0;
-  font-size: var(--text-display);
-  font-weight: var(--weight-extrabold);
+  padding: var(--space-20);
 }
 .visits__error {
   margin: 0;
-  color: var(--color-danger);
-  font-size: var(--text-caption);
+  color: var(--color-status-danger);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
-.visits__skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-}
-.visits__list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
+.visits__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-16);
   margin: 0;
   padding: 0;
   list-style: none;
 }
+.visits__skeleton {
+  height: 232px;
+}
 .visits__row {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: var(--space-md);
-  padding: var(--space-md);
-  border-radius: var(--radius-card);
-  background: var(--color-bg-card);
+  gap: var(--space-8);
+  text-align: center;
 }
 .visits__person {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--space-md);
-  min-width: 0;
   color: inherit;
   text-decoration: none;
 }
 .visits__meta {
   display: flex;
-  flex-direction: column;
-  /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 列表项「昵称/时间」两行的 2px 行间隙:space 档位从 4 起;到期:E-5 迁移「谁看过我」页时清掉 */
-  gap: 2px;
   min-width: 0;
+  flex-direction: column;
+  gap: var(--space-4);
 }
 .visits__name {
   overflow: hidden;
-  color: var(--color-text1);
-  font-size: var(--text-subtitle);
-  font-weight: var(--weight-semibold);
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .visits__sub {
   overflow: hidden;
-  color: var(--color-text2);
-  font-size: var(--text-caption);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.visits__accept {
+  margin-top: auto;
 }
 .visits__more {
   align-self: center;

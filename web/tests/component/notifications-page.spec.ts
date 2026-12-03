@@ -59,7 +59,7 @@ describe('NotificationsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('还没有通知')
   })
 
@@ -80,7 +80,7 @@ describe('NotificationsPage', () => {
     expect(w.text()).toContain('小明 赞了你的动态')
     expect(w.text()).toContain('小红 评论了你的动态')
     expect(w.findAll('.notifications__row')).toHaveLength(2)
-    expect(w.findAll('.notifications__dot')).toHaveLength(1)
+    expect(w.findAll('.notifications__row--unread')).toHaveLength(1)
   })
 
   it('点一条 → 标已读并跳到动态详情', async () => {
@@ -105,7 +105,7 @@ describe('NotificationsPage', () => {
 
     expect(body).toEqual({ ids: [2] })
     expect(push).toHaveBeenCalledWith({ name: 'post-detail', params: { id: '9' } })
-    expect(w.findAll('.notifications__dot')).toHaveLength(0)
+    expect(w.findAll('.notifications__row--unread')).toHaveLength(0)
   })
 
   it('user 目标 → 跳到与对方聊天;none 目标 → 只标已读', async () => {
@@ -162,7 +162,7 @@ describe('NotificationsPage', () => {
     await flushPromises()
 
     expect(body).toEqual({ all: true })
-    expect(w.findAll('.notifications__dot')).toHaveLength(0)
+    expect(w.findAll('.notifications__row--unread')).toHaveLength(0)
     expect(w.find('.notifications__mark-all').exists()).toBe(false)
   })
 
@@ -182,8 +182,8 @@ describe('NotificationsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-error').exists()).toBe(true)
-    await w.find('.app-error button').trigger('click')
+    expect(w.find('.ember-empty').exists()).toBe(true)
+    await w.find('.ember-empty .ember-button').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('通知2')
   })

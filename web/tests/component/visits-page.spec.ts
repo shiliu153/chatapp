@@ -42,7 +42,7 @@ describe('VisitsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-empty').exists()).toBe(true)
+    expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('还没有人看过你')
   })
 
@@ -82,8 +82,8 @@ describe('VisitsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.app-error').exists()).toBe(true)
-    await w.find('.app-error button').trigger('click')
+    expect(w.find('.ember-empty').exists()).toBe(true)
+    await w.find('.ember-empty .ember-button').trigger('click')
     await flushPromises()
     expect(w.text()).toContain('用户1')
   })

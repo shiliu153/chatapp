@@ -1722,3 +1722,100 @@ button.ember-chip:not(:disabled):active {
     transform: none;
   }
 }
+
+/* ============================================================
+   EmberToast(W-5.6b page spec §3.2;spec §8.2 / §8.3「Toast」)
+   ------------------------------------------------------------
+   取值逐字照规范:`overlay.scrim` 底 + `overlay.on` 字 13 + `radius.md` + 底栏上方 12 +
+   2s 自动消失(spec §8.3「Toast」行);进出走 `spring.effects`(纯透明度 / 位移,
+   120ms linear)。**不堆叠**:由 `useToast` 的单个 `text` 决定「新的顶替旧的」,
+   同一时刻页面上只有一个 `.ember-toast`。
+
+   **底字必须是 `overlay.on` 而不是写死白字**(W-5.6a 的结论):`overlay.scrim`
+   两种模式都是近黑,所以配对色在两种模式下都是白;写死白字会绕过对比度门禁,
+   而且与 App 侧的取值分叉。这条由 `tests/component/ember-toast.spec.ts` 读本文件钉住。
+
+   为什么「底栏上方 12」在 Web 上写成 `size-nav-height + space-12`:Web 桌面端没有
+   底栏,但窄屏与 App 侧同一套心智 —— 取「底部导航高度 + 12」作为等效下限,
+   与 App 的 Toast 落在同一相对位置(76px),也不用再引一条 Web 专属常量。
+   ============================================================ */
+.ember-toast {
+  position: fixed;
+  bottom: calc(var(--size-nav-height) + var(--space-12));
+  left: 50%;
+  z-index: 150; /* 高于浮层菜单(130/140)与弹层(80–90),低于被顶遮罩(160) */
+  max-width: calc(100% - var(--space-32));
+  margin: 0;
+  padding: var(--space-8) var(--space-16);
+  border-radius: var(--radius-md);
+  background-color: var(--color-overlay-scrim);
+  color: var(--color-overlay-on);
+  font-family: var(--font-family-body);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+  text-align: center;
+  pointer-events: none; /* 提示不挡点击:它只是结果反馈 */
+  transform: translateX(-50%);
+}
+/* 进出:淡入 + 上移 8(位移量取 space-8,不写字面量;reduced-motion 下同一组时长
+   已经就是 120ms linear,所以这里不需要再补一条降级) */
+.ember-toast-enter-active,
+.ember-toast-leave-active {
+  transition:
+    opacity var(--ember-duration-effects) var(--ember-ease-effects),
+    transform var(--ember-duration-effects) var(--ember-ease-effects);
+}
+.ember-toast-enter-from,
+.ember-toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, var(--space-8));
+}
+
+/* ============================================================
+   EmberKickedOverlay(W-5.6b page spec §3.2;spec §3.3 / §9.3)
+   ------------------------------------------------------------
+   被顶下线 = **阻断性**遮罩:全屏 `overlay.scrim` + 居中 `.ember-card`(标题 17/w600 +
+   说明 13 `text.secondary` + 主按钮「重新登录」+ 文字按钮「知道了」)。
+   **不提供关闭 X**:会话此时已被清空,关掉遮罩只会看到登录页,给一个 X 等于让人
+   多点一次(spec §9.3「必须先重新登录」)。两个按钮因此都止于「承认并回到登录页」。
+
+   层级 160 压在全部浮层之上(Toast 150 / 菜单 130–140 / 图片查看器 120 / 弹层 80–90):
+   被顶下线后继续操作任何浮层都没有意义。
+   ============================================================ */
+.ember-kicked-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-20);
+  background-color: var(--color-overlay-scrim);
+}
+.ember-kicked-overlay__panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  width: var(--ember-form-card-max);
+  max-width: 100%;
+  text-align: center;
+}
+.ember-kicked-overlay__title {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-subtitle); /* 17(spec §3.3) */
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--font-line-height-subtitle);
+}
+.ember-kicked-overlay__desc {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-kicked-overlay__actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-top: var(--space-4);
+}

@@ -231,7 +231,7 @@ describe('ChatsPage 会话菜单', () => {
     await w.find('[data-testid="menu-pin"]').trigger('click')
     await flushPromises()
 
-    expect(w.find('.app-toast').text()).toContain('该会话已不存在')
+    expect(w.find('.ember-toast').text()).toContain('该会话已不存在')
     expect(vi.mocked(store.loadConversations).mock.calls.length).toBe(loadsBefore + 1)
   })
 
@@ -247,7 +247,7 @@ describe('ChatsPage 会话菜单', () => {
     await w.find('[data-testid="menu-pin"]').trigger('click')
     await flushPromises()
 
-    expect(w.find('.app-toast').text()).toContain('内部错误')
+    expect(w.find('.ember-toast').text()).toContain('内部错误')
     expect(store.conversations[0].pinned).toBe(false)
   })
 
@@ -263,6 +263,6 @@ describe('ChatsPage 会话菜单', () => {
     await w.find('[data-testid="menu-mute"]').trigger('click')
     await flushPromises()
 
-    expect(w.find('.app-toast').text()).toContain('操作太频繁')
+    expect(w.find('.ember-toast').text()).toContain('操作太频繁')
   })
 })

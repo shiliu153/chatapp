@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import UserProfilePage from '@/features/profile/UserProfilePage.vue'
+import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
 /** 播放走全局单例,这里只验「点了会把 voice.url 送进播放器」 */
@@ -41,7 +42,7 @@ const profile = {
 function mountPage(id = '8') {
   return mount(UserProfilePage, {
     props: { id },
-    global: { plugins: [createPinia()], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+    global: { plugins: [createPinia(), primevuePlugin], stubs: { RouterLink: { template: '<a><slot /></a>' } } },
   })
 }
 
@@ -118,7 +119,7 @@ describe('UserProfilePage', () => {
 
     await w.find('.user-profile__report').trigger('click')
     await flushPromises()
-    await w.findAll('.report-dialog__reason')[0].trigger('click')
+    await w.find('input[value="harassment"]').setValue(true)
     await w.find('.report-dialog__submit').trigger('click')
     await flushPromises()
 
