@@ -23,6 +23,7 @@
 """
 
 import logging
+import time
 from datetime import timedelta
 
 from celery import shared_task
@@ -33,8 +34,8 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import llm, selection, services
-from .models import BotBinding, BotModelConfig, BotSession, BotTurn
+from . import llm, prompt, safety, selection, services
+from .models import (BotBinding, BotCrisisEvent, BotModelConfig, BotSession, BotTurn)
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,15 @@ def probe_llm(config_id: int | None = None) -> str:
     if config is None:
         logger.info("模型健康探针跳过:还没有 BotModelConfig")
         return "no-config"
+    was_available = services.llm_available(config)
     ok = llm.probe(config)
     metrics.BOT_PROBE.labels(result="ok" if ok else "fail").inc()
     available = services.record_probe(config.pk, ok)
     services.refresh_online()
+    if available and not was_available:
+        # 0 → 1:模型刚恢复,把积压的 deferred 轮次按 binding 合并补发(设计稿 §5.8)
+        for bot_uid in services.bot_uids():
+            resume_deferred.apply_async(args=[bot_uid])
     if not ok:
         logger.warning("模型探针失败 config=%s model=%s", config.pk, config.chat_model)
     return "ok" if available else "down"
@@ -153,6 +159,71 @@ def close_binding(binding_id: int) -> str:
 
 
 MAX_TURNS_PER_SESSION = 40   # 一段会话最多多少轮,超了开新的(避免上下文无限长)
+# 打字延迟:首条前 min(4s, 25ms × 字数 + 300ms),后续气泡间隔 400–1000ms(设计稿 §5.6)
+FIRST_BUBBLE_BASE = 0.3
+FIRST_BUBBLE_PER_CHAR = 0.025
+FIRST_BUBBLE_CAP = 4.0
+BUBBLE_GAP_STEPS = (0.4, 0.6, 0.8, 1.0)
+SEND_ATTEMPTS = 3            # 发送失败在任务内重试 3 次(指数退避),仍失败记 failed
+# 非文本消息的兜底提示(每 binding 6 小时一条,限频在 services.should_send_hint)
+NON_TEXT_HINT = "我这边暂时看不了图片和语音,你打字跟我说说?"
+# 恢复补发时的延迟措辞(设计稿 §5.8):说得越久没回,越要交代一句
+LATE_NOTES = ((30, ""), (6 * 60, "刚在忙,现在才看到。"), (24 * 60, "刚看到,不好意思。"))
+
+
+def _sleep(seconds: float) -> None:
+    """睡一会儿(打字延迟与退避都走它)。
+
+    参数说明:
+        seconds: 秒数;负数按 0 处理。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_sleep(_typing_delay(text))``(见 ``_send_bubbles``)
+
+    备注信息:
+        单独包一层是为了让用例把 ``bot.tasks._sleep`` 换掉 —— 否则每条用例都要真等几秒,
+        而「等几秒」本身不是被测对象。
+    """
+    time.sleep(max(0.0, float(seconds)))
+
+
+def _typing_delay(text: str) -> float:
+    """按字数算首条气泡前的「正在打字」时长。
+
+    参数说明:
+        text: 气泡正文。
+
+    返回参数:
+        秒数,上限 ``FIRST_BUBBLE_CAP``。
+
+    使用示例:
+        ``_sleep(_typing_delay(bubble))``
+
+    备注信息:
+        25ms/字近似「手打」的节奏;封顶 4 秒是因为再久就像卡住了。
+    """
+    return min(FIRST_BUBBLE_CAP, FIRST_BUBBLE_BASE + FIRST_BUBBLE_PER_CHAR * len(text))
+
+
+def _bubble_gap(index: int) -> float:
+    """第 ``index`` 条气泡之后的间隔。
+
+    参数说明:
+        index: 气泡序号(从 0 开始)。
+
+    返回参数:
+        秒数。
+
+    使用示例:
+        ``_sleep(_bubble_gap(0))``(见 ``_send_bubbles``)
+
+    备注信息:
+        固定档位而不是随机数:同一段回复在用例里可复现,排障时也解释得清。
+    """
+    return BUBBLE_GAP_STEPS[index % len(BUBBLE_GAP_STEPS)]
 
 
 def _open_session(binding) -> BotSession:
@@ -184,25 +255,306 @@ def _open_session(binding) -> BotSession:
     return BotSession.objects.create(binding=binding, seq=last.seq + 1)
 
 
+def _late_note(minutes: int) -> str:
+    """按延迟时长取一句开场交代(恢复补发用)。
+
+    参数说明:
+        minutes: 这条轮次等了多久(分钟)。
+
+    返回参数:
+        要拼在第一条气泡前的短句;不需要交代时返回空串。
+
+    使用示例:
+        ``prefix = _late_note(180)``(见 ``resume_deferred``)
+
+    备注信息:
+        超过 ``BOT_DEFER_MAX_HOURS`` 的轮次根本不会走到这里(直接过期),所以只有三档。
+    """
+    for limit, note in LATE_NOTES:
+        if minutes < limit:
+            return note
+    return ""
+
+
+def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str]:
+    """按打字节奏把气泡一条条发出去,失败在任务内重试。
+
+    参数说明:
+        binding: ``BotBinding`` 实例(取两端账号 id)。
+        bubbles: 要发的气泡列表(已过滤、已截断)。
+
+    返回参数:
+        ``(是否全部发出, 失败原因)``;原因是 ``unbound``(已解除绑定)/ ``im``(IM 侧故障)
+        或空串(成功)。
+
+    使用示例:
+        ``ok, reason = _send_bubbles(binding, parsed)``(见 ``_respond``)
+
+    备注信息:
+        失败分两类:重试后仍失败时**回读库**看绑定是否已结束 —— 结束了就是「用户解绑/拉黑」
+        (不重试、置 ``unbound``),没结束就是 IM 侧故障。之所以回读库而不是解析 imserver 的
+        40302:im 侧的 helper 对外只回 ``True`` / ``False``(对外永不抛异常那条纪律)。
+    """
+    bot_user_id = binding.instance.user_id
+    for index, bubble in enumerate(bubbles):
+        _sleep(_typing_delay(bubble) if index == 0 else _bubble_gap(index - 1))
+        for attempt in range(1, SEND_ATTEMPTS + 1):
+            if im_tasks.send_text_to_user_now(bot_user_id, binding.user_id, bubble):
+                break
+            logger.warning("bot 回复发送失败 binding=%s attempt=%s", binding.pk, attempt)
+            if attempt < SEND_ATTEMPTS:
+                _sleep(2.0 ** (attempt - 1))
+        else:
+            fresh = BotBinding.objects.filter(pk=binding.pk).select_related("instance").first()
+            if fresh is None or fresh.status != BotBinding.Status.ACTIVE:
+                return False, "unbound"
+            return False, "im"
+    return True, ""
+
+
+def _finish(turn: BotTurn, status: str, **fields) -> None:
+    """给轮次落终态(顺带刷 ``updated_at``)。
+
+    参数说明:
+        turn: 要更新的 ``BotTurn``。
+        status: 目标状态(``BotTurn.Status`` 里的值)。
+        **fields: 其余要一起写的字段(``bot_text`` / ``skip_reason`` / ``error`` 等)。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_finish(turn, BotTurn.Status.SENT, bot_text="嗯,我在")``
+
+    备注信息:
+        只在内存对象上改再 ``save(update_fields=...)``:轮次行是最热的审计记录,
+        不做「读-改-写整行」,免得把并发的 token 记账覆盖掉。
+    """
+    turn.status = status
+    for name, value in fields.items():
+        setattr(turn, name, value)
+    update_fields = ["status", "updated_at", *fields.keys()]
+    turn.save(update_fields=update_fields)
+
+
+def _schedule_memory(turn: BotTurn) -> None:
+    """回复发出后把「记忆抽取」排进队列(P1 接 Qdrant 后真正落库)。
+
+    参数说明:
+        turn: 刚发出去的 ``BotTurn``。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_schedule_memory(turn)``(见 ``_respond``)
+
+    备注信息:
+        记忆存在 Qdrant(设计稿 §0.2),P0 还没有那一层,所以这里只做开关判断 + debug 日志。
+        调用点先摆好,是为了让 P1 只改本函数、不动轮次主流程;``memory_opt_out`` 与
+        ``BOT_MEMORY_ENABLED`` 任一关着就一次抽取都不排。
+    """
+    if turn.binding.memory_opt_out or not bool(getattr(settings, "BOT_MEMORY_ENABLED", True)):
+        return
+    logger.debug("记忆抽取待接入(P1):turn=%s", turn.pk)
+
+
+def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
+    """一轮的核心:危机 → 健康 → 生成 → 过滤 → 分条发送 → 记账。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 已落库的 ``BotTurn``(``status=pending``)。
+        prefix: 要拼在第一条气泡前的交代(恢复补发时用「刚在忙」这类措辞);正常轮次传空。
+
+    返回参数:
+        ``sent`` / ``skipped`` / ``deferred`` / ``failed``(与轮次终态同名,便于日志与指标对齐)。
+
+    使用示例:
+        ``_respond(binding, turn)``(见 ``handle_turn`` 与 ``resume_deferred``)
+
+    备注信息:
+        **危机判定在模型健康检查之前**:模型挂了也要先把安全回复发出去 —— 固定文案不需要模型。
+        模型不可用时进 ``deferred`` 而不是 ``failed``:它不是这一轮的问题,恢复后要补。
+    """
+    hit = safety.detect_crisis(turn.user_text)
+    if hit is not None:
+        metrics.BOT_CRISIS.inc()
+        bubbles = safety.crisis_bubbles(hit["level"])
+        _record_crisis(binding, turn, hit)
+        ok, reason = _send_bubbles(binding, bubbles)
+        _finish(turn, BotTurn.Status.SKIPPED, bot_text="\n".join(bubbles),
+                skip_reason="crisis", error="" if ok else reason)
+        services.observe_turn("skipped")
+        return "skipped"
+
+    config = services.default_config()
+    if not services.llm_available(config):
+        _finish(turn, BotTurn.Status.DEFERRED, error="model unavailable")
+        metrics.BOT_DEFERRED.labels(result="deferred").inc()
+        services.observe_turn("deferred")
+        return "deferred"
+
+    if not str(turn.bot_text or "").strip():
+        started = time.monotonic()
+        _finish(turn, BotTurn.Status.GENERATING)
+        messages, stats = prompt.build_messages(binding, turn.user_text)
+        try:
+            result = llm.chat_complete(config, messages)
+        except llm.LlmUnavailable as exc:
+            logger.warning("模型不可用,binding=%s 进 deferred:%s", binding.pk, exc)
+            _finish(turn, BotTurn.Status.DEFERRED, error=str(exc)[:200])
+            metrics.BOT_DEFERRED.labels(result="deferred").inc()
+            services.observe_turn("deferred")
+            return "deferred"
+        except crypto_error() as exc:      # 密钥解不开:配置问题,不是抖动,不重试
+            logger.error("模型密钥不可用,binding=%s", binding.pk)
+            _finish(turn, BotTurn.Status.FAILED, error=str(exc)[:200])
+            services.observe_turn("failed")
+            return "failed"
+        latency_ms = int((time.monotonic() - started) * 1000)
+        turn.model = result.model
+        turn.prompt_tokens = result.prompt_tokens
+        turn.completion_tokens = result.completion_tokens
+        turn.latency_ms = latency_ms
+        raw = result.text
+        logger.info("模型返回 binding=%s tokens=%s/%s latency=%sms stats=%s",
+                    binding.pk, result.prompt_tokens, result.completion_tokens,
+                    latency_ms, stats)
+    else:
+        # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
+        raw = turn.bot_text
+        turn.bot_text = ""
+
+    bubbles, mood, meta_hit = _parse_bubbles(raw)
+    if meta_hit or not bubbles:
+        bubbles = [safety.SAFE_FALLBACK]
+    if prefix:
+        # 延迟措辞拼进第一条:先说「刚在忙」,再回内容 —— 单独多发一条会像机器人报时
+        bubbles = [prefix, *bubbles[:2]]
+
+    ok, reason = _send_bubbles(binding, bubbles)
+    joined = "\n".join(bubbles)
+    if not ok:
+        _finish(turn, BotTurn.Status.FAILED, bot_text=joined, error=reason,
+                skip_reason="unbound" if reason == "unbound" else "")
+        services.observe_turn("failed")
+        if reason == "unbound":
+            # 用户已经解绑 / 拉黑:结束这段关系,后续事件不再生成
+            binding.status = BotBinding.Status.CLOSED
+            binding.save(update_fields=["status", "updated_at"])
+        return "failed"
+
+    _finish(turn, BotTurn.Status.SENT, bot_text=joined, error="")
+    if mood is not None:
+        services.store_mood(binding, mood)
+    binding.last_bot_msg_at = timezone.now()
+    binding.save(update_fields=["last_bot_msg_at", "updated_at"])
+    services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
+    services.observe_turn("sent")
+    _schedule_memory(turn)
+    return "sent"
+
+
+def crypto_error():
+    """返回「密钥解不开」那个异常类(局部导入,避免模块级拉起 cryptography)。
+
+    返回参数:
+        异常类 ``BotSecretError``。
+
+    使用示例:
+        ``except crypto_error() as exc:``(见 ``_respond``)
+
+    备注信息:
+        包一层的理由是依赖方向:``bot.crypto`` 只在真要用的时候再 import,
+        启动期不为它付出导入成本(与 ``services._redis_client`` 同一手法)。
+    """
+    from .crypto import BotSecretError
+
+    return BotSecretError
+
+
+def _parse_bubbles(raw: str) -> tuple[list[str], int | None, bool]:
+    """解析模型输出并逐条清洗,顺带报告有没有「自曝」命中。
+
+    参数说明:
+        raw: 模型返回的正文(约定是 ``{"bubbles": [...], "mood": 4}``)。
+
+    返回参数:
+        ``(气泡列表, mood, 是否命中自曝)``;气泡已去 PII、已按 ``BOT_MAX_OUTPUT_CHARS`` 截断。
+
+    使用示例:
+        ``bubbles, mood, meta_hit = _parse_bubbles(raw)``(见 ``_respond``)
+
+    备注信息:
+        命中自曝时**不在这里换文案**:调用方要先试一次重生成,这条口径只写在 ``_respond``
+        一处,免得两处各自决定「什么时候放弃」。
+    """
+    bubbles, mood = prompt.parse_reply(raw)
+    limit = int(getattr(settings, "BOT_MAX_OUTPUT_CHARS", 300))
+    cleaned: list[str] = []
+    meta_hit = False
+    for item in bubbles:
+        text, problems = safety.filter_output(item)
+        if "meta" in problems:
+            meta_hit = True
+        text = text[:limit].strip()
+        if text:
+            cleaned.append(text)
+    return cleaned, mood, meta_hit
+
+
+def _record_crisis(binding, turn: BotTurn, hit: dict) -> None:
+    """写一条危机事件并抬升绑定的风险等级。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 触发这一轮的 ``BotTurn``。
+        hit: ``safety.detect_crisis`` 的返回值。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_record_crisis(binding, turn, hit)``(见 ``_respond``)
+
+    备注信息:
+        命中词只进 ``BotCrisisEvent``(运营必看),不进 prompt、不回显给用户。
+        风险等级只升不降:``high`` 不会被后续的 ``watch`` 覆盖 —— 降级要人来判断。
+    """
+    BotCrisisEvent.objects.create(
+        binding=binding, turn=turn, matched_terms=hit.get("terms") or [],
+        action=f"template:{hit.get('level', '')}",
+    )
+    target = safety.RISK_OF_LEVEL.get(hit.get("level", ""), BotBinding.RiskLevel.WATCH)
+    rank = {BotBinding.RiskLevel.NONE: 0, BotBinding.RiskLevel.WATCH: 1,
+            BotBinding.RiskLevel.HIGH: 2}
+    if rank.get(target, 0) > rank.get(binding.risk_level, 0):
+        binding.risk_level = target
+        binding.save(update_fields=["risk_level", "updated_at"])
+
+
 @shared_task
 def handle_turn(binding_id: int) -> str:
-    """一轮的总编排:释放去抖 → 抢锁 → 聚合连发消息 → 落一条轮次。
+    """一轮的总编排:释放去抖 → 抢锁 → 聚合连发 → 落轮次 → 交给 ``_respond``。
 
     参数说明:
         binding_id: ``BotBinding`` 主键。
 
     返回参数:
         ``busy``(有并发轮次)/ ``empty``(没有待处理消息)/ ``duplicate``(首条消息已处理过)
-        / ``queued``(已聚合,等待生成)。
+        / ``non_text``(只有图片语音)/ ``disabled``(全局开关关着)或 ``_respond`` 的结果。
 
     使用示例:
         ``handle_turn.apply_async(args=[binding.pk], countdown=1.2)``
         (见 ``bot/internal.py`` 的 ``handle_new_message``)
 
     备注信息:
-        生成与发送在 ``generate_turn`` 里接(下一条改动);本函数只保证「同一 binding 串行」
-        与「连发合并成一轮」。锁在 ``finally`` 里释放,崩溃时靠 90 秒 TTL 自愈。
+        锁在 ``finally`` 里释放,崩溃时靠 90 秒 TTL 自愈;收尾会重新抢一次 tick ——
+        这一轮跑的时候又来了消息,不能把它们卡在列表里。
     """
+    if not services.globally_enabled():
+        return "disabled"
     binding = (BotBinding.objects.select_related("instance", "instance__persona")
                .filter(pk=binding_id, status=BotBinding.Status.ACTIVE).first())
     if binding is None:
@@ -236,11 +588,73 @@ def handle_turn(binding_id: int) -> str:
             return "duplicate"
         binding.last_user_msg_at = timezone.now()
         binding.save(update_fields=["last_user_msg_at", "updated_at"])
+
+        if all(str(item.get("kind") or "text") == "non_text" for item in items):
+            # 只有图片 / 语音:按规则不回,但给一次限频的兜底提示
+            _finish(turn, BotTurn.Status.SKIPPED, skip_reason="non_text")
+            services.observe_turn("skipped")
+            if services.should_send_hint(binding.pk):
+                _send_bubbles(binding, [NON_TEXT_HINT])
+            return "non_text"
+
         metrics.BOT_TURNS.labels(status="pending").inc()
-        return "queued"
+        return _respond(binding, turn)
     finally:
         services.release_lock(binding_id, token)
         # 这期间又来了消息:重新排一轮,别让它们卡在列表里
         if services.claim_tick(binding_id):
             delay = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
             handle_turn.apply_async(args=[binding_id], countdown=delay)
+
+
+@shared_task
+def resume_deferred(bot_user_id: int) -> str:
+    """模型恢复后,把该 bot 名下积压的 deferred 轮次合并补发(设计稿 §5.8)。
+
+    参数说明:
+        bot_user_id: bot 的账号 id(``BotInstance.user_id``),不是 binding id。
+
+    返回参数:
+        ``resumed``(补了几轮)/ ``none``(没有可补的)/ ``expired``(全部超过补发窗口)。
+
+    使用示例:
+        ``resume_deferred.delay(bot_user_id)``(见 ``probe_llm`` 的恢复分支)
+
+    备注信息:
+        **按 binding 合并而不是逐条补发**:只取最近一条 deferred,更早的标 ``superseded``,
+        文本并进最近那条一起回 —— 否则恢复瞬间会喷出十几条互相矛盾的消息。
+        距离首条超过 ``BOT_DEFER_MAX_HOURS`` 的直接标 ``expired`` 不补,用户再发新消息按新轮次处理。
+    """
+    resumed = 0
+    expired = 0
+    max_hours = int(getattr(settings, "BOT_DEFER_MAX_HOURS", 24))
+    bindings = (BotBinding.objects.select_related("instance", "instance__persona")
+                .filter(instance__user_id=bot_user_id, status=BotBinding.Status.ACTIVE))
+    for binding in bindings:
+        turns = list(BotTurn.objects.filter(binding=binding, status=BotTurn.Status.DEFERRED)
+                     .order_by("-created_at", "-id"))
+        if not turns:
+            continue
+        newest, older = turns[0], turns[1:]
+        waited = timezone.now() - newest.created_at
+        if waited > timedelta(hours=max_hours):
+            for turn in turns:
+                _finish(turn, BotTurn.Status.SKIPPED, skip_reason="expired")
+                metrics.BOT_DEFERRED.labels(result="expired").inc()
+            expired += 1
+            continue
+        if older:
+            merged = "\n".join(item.user_text for item in list(reversed(older)) + [newest]
+                               if str(item.user_text or "").strip())
+            for turn in older:
+                _finish(turn, BotTurn.Status.SUPERSEDED)
+            newest.user_text = merged
+            newest.save(update_fields=["user_text", "updated_at"])
+        note = _late_note(int(waited.total_seconds() // 60))
+        outcome = _respond(binding, newest, prefix=note)
+        if outcome == "sent":
+            resumed += 1
+            metrics.BOT_DEFERRED.labels(result="resumed").inc()
+    if resumed:
+        return "resumed"
+    return "expired" if expired else "none"

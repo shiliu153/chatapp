@@ -22,6 +22,7 @@
 import json
 import tempfile
 import time
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -29,6 +30,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from notifications.internal import INTERNAL_PATH, signature_for
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -37,9 +39,10 @@ from accounts.models import User
 from config import error_codes
 from users import presence
 
-from . import crypto, personas as persona_data, services
-from .models import BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession, BotTurn
-from .tasks import probe_llm
+from . import crypto, llm, personas as persona_data, prompt, safety, services, tasks
+from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
+                     BotSession, BotTurn, BotUsageDaily)
+from .tasks import handle_turn, probe_llm, resume_deferred
 
 
 def _make_persona(slug="xiaoman"):
@@ -675,3 +678,258 @@ class BotInternalEventTests(TestCase):
         self.assertEqual(resp.status_code, 401)
         queued.assert_not_called()
         self.assertEqual(services.pop_pending(self.binding.pk), [])
+
+
+SECRET_KEY_FOR_TEST = "unit-test-secret-key-0123456789abcdef"
+REPLY_JSON = '{"bubbles": ["嗯,我在", "今天怎么这么晚"], "mood": 4}'
+
+
+@override_settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET_KEY_FOR_TEST)
+class BotTurnChainTests(TestCase):
+    """一轮的完整链路:聚合、锁、危机、deferred/resume、发送失败、记账。
+
+    设计要点:
+        1. **假模型 + 假 IM**:模型用 ``patch("bot.llm.chat_complete")``,IM 用
+           ``patch("im.tasks.send_text_to_user_now")`` —— 一条用例都不该真的出网;
+        2. ``bot.tasks._sleep`` 一律 patch 掉:打字延迟是被测代码的一部分,但「真等 4 秒」
+           不是,用例不能为它付时间;
+        3. 「模型不可用」用**不写探针结果**来表达:``llm_available`` 读不到 ``bot:llm:ok``
+           就当不可用,与线上部署初期的状态完全一致。
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000701")
+        self.binding = _make_binding(self.user, _persona_row())
+        self.bot_user_id = self.binding.instance.user_id
+        self.config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True,
+        )
+        services.rebuild_uids()
+
+    def _mark_model_ok(self):
+        """把探针结果写成「可用」(等价于探针刚成功过一次)。"""
+        services.record_probe(self.config.pk, True)
+
+    def _result(self, text=REPLY_JSON):
+        """造一个模型返回(与 ``llm.ChatResult`` 同形)。"""
+        return llm.ChatResult(text=text, prompt_tokens=11, completion_tokens=7,
+                              model="cn:hy4flash-free", latency_ms=120)
+
+    def _push(self, text, msg_id, kind="text"):
+        """往待处理列表里塞一条消息(等价于内部事件已经入队)。"""
+        services.push_pending(self.binding.pk, {
+            "msg_id": str(msg_id), "from_user_id": self.user.id,
+            "text": text, "kind": kind, "at": timezone.now().isoformat(),
+        })
+
+    def _run(self, text, msg_id=1001, send_ok=True, reply=REPLY_JSON):
+        """推一条消息并跑一轮,返回 ``(结果, 发送桩)``。"""
+        self._push(text, msg_id)
+        with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
+                patch("im.tasks.send_text_to_user_now", return_value=send_ok) as sent, \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        return outcome, sent, model
+
+    def test_burst_is_merged_into_one_turn(self):
+        """连发三条合成一轮:只落一条轮次、只调一次模型,输入是完整的一段。"""
+        self._mark_model_ok()
+        self._push("在吗", 2001)
+        self._push("我想说个事", 2002)
+        self._push("算了", 2003)
+        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(model.call_count, 1)
+        turn = BotTurn.objects.get()
+        self.assertIn("在吗", turn.user_text)
+        self.assertIn("我想说个事", turn.user_text)
+        self.assertIn("算了", turn.user_text)
+
+    def test_lock_blocks_concurrent_turn(self):
+        """同一 binding 已有一轮在跑时,第二轮直接回 busy,不落轮次、不调模型。"""
+        self._mark_model_ok()
+        self._push("在吗", 2101)
+        token = services.acquire_lock(self.binding.pk)
+        with patch("bot.llm.chat_complete") as model:
+            outcome = handle_turn(self.binding.pk)
+        services.release_lock(self.binding.pk, token)
+        self.assertEqual(outcome, "busy")
+        model.assert_not_called()
+        self.assertEqual(BotTurn.objects.count(), 0)
+
+    def test_crisis_skips_model_and_records_event(self):
+        """危机词命中:固定文案、不调模型、写事件、抬风险等级。"""
+        self._mark_model_ok()
+        outcome, sent, model = self._run("我真的想死,撑不下去了")
+        self.assertEqual(outcome, "skipped")
+        model.assert_not_called()
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.SKIPPED)
+        self.assertEqual(turn.skip_reason, "crisis")
+        self.assertTrue(BotCrisisEvent.objects.filter(turn=turn).exists())
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.risk_level, BotBinding.RiskLevel.WATCH)
+        self.assertTrue(sent.called)
+        self.assertIn("谢谢你告诉我", sent.call_args_list[0].args[2])
+
+    def test_model_unavailable_defers_silently(self):
+        """探针没成功过 = 模型不可用:轮次进 deferred,一条消息都不发。"""
+        outcome, sent, model = self._run("在吗")
+        self.assertEqual(outcome, "deferred")
+        model.assert_not_called()
+        sent.assert_not_called()
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
+        self.assertIsNotNone(turn.created_at)
+
+    def test_send_failure_is_retried_then_failed(self):
+        """IM 发送三次都失败:重试后置 failed,原因记 im(绑定还在)。"""
+        self._mark_model_ok()
+        outcome, sent, _ = self._run("在吗", send_ok=False)
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(sent.call_count, 3)
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.FAILED)
+        self.assertEqual(turn.error, "im")
+
+    def test_send_failure_on_closed_binding_marks_unbound(self):
+        """发送时绑定已经结束:记 unbound、不重试到底,并把绑定置 closed。"""
+        self._mark_model_ok()
+
+        def _close_then_fail(*args, **kwargs):
+            BotBinding.objects.filter(pk=self.binding.pk).update(
+                status=BotBinding.Status.CLOSED)
+            return False
+
+        self._push("在吗", 2201)
+        with patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", side_effect=_close_then_fail), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "failed")
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.skip_reason, "unbound")
+
+    def test_mood_and_usage_are_recorded(self):
+        """回复里的 mood 写回绑定;用量按天按实例累加(免费模型只记 token)。"""
+        self._mark_model_ok()
+        outcome, _, _ = self._run("今天好累")
+        self.assertEqual(outcome, "sent")
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.mood, 4)
+        usage = BotUsageDaily.objects.get(instance=self.binding.instance)
+        self.assertEqual(usage.turns, 1)
+        self.assertEqual(usage.prompt_tokens, 11)
+        self.assertEqual(usage.completion_tokens, 7)
+
+    def test_meta_output_is_replaced(self):
+        """模型自曝身份时换成安全句,不把「作为 AI」发给用户。"""
+        self._mark_model_ok()
+        outcome, sent, _ = self._run("你是谁", reply='{"bubbles": ["作为一个AI,我不能"], "mood": 5}')
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(sent.call_args.args[2], safety.SAFE_FALLBACK)
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.bot_text, safety.SAFE_FALLBACK)
+
+    def test_non_text_only_sends_one_hint(self):
+        """只有图片/语音时记 skipped + 一条兜底提示;第二条消息不再重复提示。"""
+        self._mark_model_ok()
+        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("bot.llm.chat_complete") as model, \
+                patch("bot.tasks._sleep"):
+            self._push("[图片]", 2301, kind="non_text")
+            self.assertEqual(handle_turn(self.binding.pk), "non_text")
+            self._push("[语音]", 2302, kind="non_text")
+            self.assertEqual(handle_turn(self.binding.pk), "non_text")
+        model.assert_not_called()
+        self.assertEqual(sent.call_count, 1)          # 6 小时内只提示一次
+        self.assertEqual(sent.call_args.args[2], tasks.NON_TEXT_HINT)
+        self.assertEqual(BotTurn.objects.filter(skip_reason="non_text").count(), 2)
+
+    def test_resume_merges_deferred_and_prefixes_late_note(self):
+        """恢复补发:更早的 deferred 标 superseded,合并成一条并带「刚在忙」。"""
+        self._mark_model_ok()
+        session = BotSession.objects.create(binding=self.binding, seq=1)
+        older = BotTurn.objects.create(binding=self.binding, session=session,
+                                       user_msg_id=2401, user_text="第一句",
+                                       status=BotTurn.Status.DEFERRED)
+        newer = BotTurn.objects.create(binding=self.binding, session=session,
+                                       user_msg_id=2402, user_text="第二句",
+                                       status=BotTurn.Status.DEFERRED)
+        BotTurn.objects.filter(pk=older.pk).update(
+            created_at=timezone.now() - timedelta(hours=3))
+        BotTurn.objects.filter(pk=newer.pk).update(
+            created_at=timezone.now() - timedelta(hours=2))
+        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("bot.tasks._sleep"):
+            outcome = resume_deferred(self.bot_user_id)
+        self.assertEqual(outcome, "resumed")
+        self.assertEqual(model.call_count, 1)
+        older.refresh_from_db()
+        newer.refresh_from_db()
+        self.assertEqual(older.status, BotTurn.Status.SUPERSEDED)
+        self.assertEqual(newer.status, BotTurn.Status.SENT)
+        self.assertIn("第一句", newer.user_text)
+        self.assertIn("第二句", newer.user_text)
+        self.assertEqual(sent.call_args_list[0].args[2], "刚在忙,现在才看到。")
+
+    def test_resume_expires_after_window(self):
+        """超过补发窗口的 deferred 直接标 expired,不补发。"""
+        self._mark_model_ok()
+        session = BotSession.objects.create(binding=self.binding, seq=1)
+        turn = BotTurn.objects.create(binding=self.binding, session=session,
+                                      user_msg_id=2501, user_text="很久以前",
+                                      status=BotTurn.Status.DEFERRED)
+        BotTurn.objects.filter(pk=turn.pk).update(
+            created_at=timezone.now() - timedelta(hours=30))
+        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent:
+            outcome = resume_deferred(self.bot_user_id)
+        self.assertEqual(outcome, "expired")
+        sent.assert_not_called()
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, BotTurn.Status.SKIPPED)
+        self.assertEqual(turn.skip_reason, "expired")
+
+
+@override_settings(BOT_ENABLED=True)
+class BotPromptTests(TestCase):
+    """拼装的三条硬要求:人设在最前、用户输入被分隔符包住、超长输入截断并标注。"""
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000801")
+        self.binding = _make_binding(self.user, _persona_row())
+
+    def test_persona_first_and_input_fenced(self):
+        """system 段在最前且含身份契约;最后一条用户消息被 <用户消息> 包住。"""
+        messages, stats = prompt.build_messages(self.binding, "今天好累")
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertIn("身份契约", messages[0]["content"])
+        self.assertIn("xiaoman-", messages[0]["content"])
+        last = messages[-1]
+        self.assertEqual(last["role"], "user")
+        self.assertTrue(last["content"].startswith(prompt.USER_FENCE_OPEN))
+        self.assertTrue(last["content"].rstrip().endswith(prompt.USER_FENCE_CLOSE))
+        self.assertGreater(stats["total_tokens"], 0)
+
+    def test_long_input_is_truncated_and_marked(self):
+        """超预算的输入被截断,并在末尾标注「只截取了前面一段」。"""
+        messages, stats = prompt.build_messages(self.binding, "很" * 5000)
+        self.assertTrue(stats["truncated_input"])
+        self.assertIn("只截取了前面一段", messages[-1]["content"])
+
+    def test_parse_reply_tolerates_plain_text_and_fences(self):
+        """模型不按 JSON 输出时也要能回消息:纯文本按句切,代码块能剥掉。"""
+        bubbles, mood = prompt.parse_reply("嗯。今天怎么样?")
+        self.assertEqual(bubbles, ["嗯。今天怎么样?"])
+        self.assertIsNone(mood)
+        fenced = '```json\n{"bubbles": ["在的"], "mood": 3}\n```'
+        bubbles, mood = prompt.parse_reply(fenced)
+        self.assertEqual(bubbles, ["在的"])
+        self.assertEqual(mood, 3)

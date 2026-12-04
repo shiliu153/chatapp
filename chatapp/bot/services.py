@@ -663,3 +663,188 @@ def release_lock(binding_id: int, token: str) -> None:
             cache.delete(lock_key(binding_id))
     except Exception:  # noqa: BLE001
         logger.warning("释放轮次锁失败 binding=%s", binding_id, exc_info=True)
+
+
+# --- 情绪阶梯与兜底提示的频率限制(设计稿 §5.6 / §7.3)---
+MOOD_TTL = 7 * 24 * 3600        # 情绪值跨会话保留一周:它不是易失状态,而是「这段关系的气压」
+HINT_TTL = 6 * 3600             # 非文本兜底提示:同一 binding 6 小时内只发一次
+
+
+def mood_key(binding_id: int) -> str:
+    """情绪值的键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:mood:7`` 的键名。
+
+    使用示例:
+        ``cache.get(mood_key(binding.id))``(见本模块 ``load_mood``)
+
+    备注信息:
+        Redis 是快路径、库是事实来源:两个都写,读时优先 Redis,Redis 挂了回退库值,
+        不至于把情绪打回 5 分(那会让 bot 突然变成「温柔客服」)。
+    """
+    return f"bot:mood:{binding_id}"
+
+
+def hint_key(binding_id: int) -> str:
+    """非文本兜底提示的限频键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:hint:7`` 的键名。
+
+    使用示例:
+        ``if should_send_hint(binding.id): ...``(见 ``bot/tasks.py`` 的 ``handle_turn``)
+
+    备注信息:
+        用户连发十张图时只该得到一句「我看不了图片」,而不是十句 —— 限频在这里,不在文案里。
+    """
+    return f"bot:hint:{binding_id}"
+
+
+def should_send_hint(binding_id: int) -> bool:
+    """判断这次能不能发非文本兜底提示(SETNX 语义)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        True 表示这个窗口内还没发过,可以发。
+
+    使用示例:
+        ``if should_send_hint(binding.pk): send(...)``
+
+    备注信息:
+        Redis 不可用时返回 True:宁可多发一句,也不要让用户发了图片之后一点回音都没有。
+    """
+    try:
+        return bool(cache.add(hint_key(binding_id), 1, HINT_TTL))
+    except Exception:  # noqa: BLE001
+        logger.warning("兜底提示限频失败 binding=%s", binding_id, exc_info=True)
+        return True
+
+
+def load_mood(binding) -> int:
+    """取当前情绪值(Redis 优先,回退库值)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+
+    返回参数:
+        0–10 的整数;读不到时用库里那个值。
+
+    使用示例:
+        ``mood = load_mood(binding)``(见 ``bot/prompt.py`` 的 ``persona_block``)
+
+    备注信息:
+        prompt 里直接读 ``binding.mood``;本函数给「需要先刷新」的地方用(例如写回前的对比)。
+    """
+    try:
+        cached = cache.get(mood_key(binding.pk))
+    except Exception:  # noqa: BLE001
+        cached = None
+    if cached is None:
+        return int(binding.mood or 5)
+    try:
+        return max(0, min(10, int(cached)))
+    except (TypeError, ValueError):
+        return int(binding.mood or 5)
+
+
+def store_mood(binding, mood: int) -> None:
+    """写回情绪值(Redis + 库),越界值夹到 0–10。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        mood: 模型给的 0–10 情绪值。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``store_mood(binding, parsed_mood)``(见 ``bot/tasks.py`` 的 ``_respond``)
+
+    备注信息:
+        库里的那份是给人的(运维抽审能看出这段对话的情绪走向),Redis 那份是给下一轮 prompt 的;
+        两者不一致时以 Redis 为准,它更新。
+    """
+    value = max(0, min(10, int(mood)))
+    try:
+        cache.set(mood_key(binding.pk), value, MOOD_TTL)
+    except Exception:  # noqa: BLE001
+        logger.warning("写入情绪值失败 binding=%s", binding.pk, exc_info=True)
+    binding.mood = value
+    binding.save(update_fields=["mood", "updated_at"])
+
+
+def timezone_localdate():
+    """取本地时区的今天(记账的「天」按用户所在时区算)。
+
+    返回参数:
+        ``datetime.date``。
+
+    使用示例:
+        ``today = timezone_localdate()``(见本模块 ``record_usage``)
+
+    备注信息:
+        独立成函数而不是散落调用 ``timezone.localdate``:换时区口径只改一处。
+    """
+    from django.utils import timezone
+
+    return timezone.localdate()
+
+
+def record_usage(instance, prompt_tokens: int, completion_tokens: int,
+                 failures: int = 0) -> None:
+    """按天按实例累加用量与成本(v2 不设额度,只记账)。
+
+    参数说明:
+        instance: ``BotInstance`` 实例。
+        prompt_tokens: 本轮输入 token。
+        completion_tokens: 本轮输出 token。
+        failures: 本轮算不算一次失败(0 / 1)。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``record_usage(binding.instance, result.prompt_tokens, result.completion_tokens)``
+
+    备注信息:
+        成本按 ``BOT_PRICE_*_PER_1K``(单位:分)换算成**元的百万分之一**(``cost_micros``),
+        两个价格默认 0 —— 免费模型不记成本,只记 token;要看钱时运营再填单价。
+        ``get_or_create`` + ``F()`` 自增:并发两轮同时写同一天不会互相覆盖。
+    """
+    from django.db.models import F
+
+    from .models import BotUsageDaily
+
+    today = timezone_localdate()
+    price_in = float(getattr(settings, "BOT_PRICE_INPUT_PER_1K", 0) or 0)
+    price_out = float(getattr(settings, "BOT_PRICE_OUTPUT_PER_1K", 0) or 0)
+    # 分/千 token → 元的百万分之一:tokens/1000 * price(分) / 100(分→元) * 1e6
+    cost_micros = int((prompt_tokens / 1000.0 * price_in
+                       + completion_tokens / 1000.0 * price_out) * 10_000)
+    try:
+        row = BotUsageDaily.objects.filter(date=today, instance=instance).first()
+        if row is None:
+            row = BotUsageDaily.objects.create(
+                date=today, instance=instance, turns=1,
+                prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                failures=failures, cost_micros=cost_micros,
+            )
+            return
+        BotUsageDaily.objects.filter(pk=row.pk).update(
+            turns=F("turns") + 1,
+            prompt_tokens=F("prompt_tokens") + prompt_tokens,
+            completion_tokens=F("completion_tokens") + completion_tokens,
+            failures=F("failures") + failures,
+            cost_micros=F("cost_micros") + cost_micros,
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("记账失败 instance=%s", getattr(instance, "pk", None), exc_info=True)
