@@ -19,14 +19,17 @@
     2026-12-03        shiliu153          感情 bot P0:模型层与数据文件用例
 """
 
+import json
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from notifications.internal import INTERNAL_PATH, signature_for
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -533,3 +536,142 @@ class BotBindTests(APITestCase):
             self.assertEqual(gone.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/bots/status").status_code, 403)
         self.assertIsNotNone(BotInstance.objects.get().retired_at)
+
+
+INTERNAL_SECRET = "bot-internal-secret-32-bytes-minimum"
+
+
+@override_settings(IM_SELF_INTERNAL_SECRET=INTERNAL_SECRET, BOT_ENABLED=True)
+class BotInternalEventTests(TestCase):
+    """内部事件分支:命中 bot 收件人只入队一轮;非 bot 仍走推送;验签失败仍 401。
+
+    设计要点:
+        1. 这里只钉``通知入口``的四件事(认收件人 / 去重 / 入列表 / 去抖排一轮),
+           生成与发送在 ``BotTurnChainTests`` —— 分成两半是因为它们的失败面完全不同;
+        2. 「非 bot 不受影响」必须真走一次推送路径:bot 分支在入口中间插了一段,
+           把推送侧的 200 字预览或入队弄坏,只有这条用例会红;
+        3. 验签发生在 bot 分支**之前**,所以坏签名一个消息都不该入列表。
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000601")
+        self.other = User.objects.create_user(phone="13900000602")
+        self.binding = _make_binding(self.user, _persona_row())
+        self.bot_user_id = self.binding.instance.user_id
+        services.rebuild_uids()
+
+    def _body(self, to_user_id=None, from_user_id=None, preview="在吗", msg_id="msg-1"):
+        """构造一条 imserver 事件体。
+
+        参数说明:
+            to_user_id: 收件账号 id;默认 bot 账号(走 bot 分支)。
+            from_user_id: 发件账号 id;默认就是这个真实用户。
+            preview: 预览文本;非文本消息在 imserver 侧已被替换成占位符。
+            msg_id: 消息 id,同时是幂等键。
+
+        返回参数:
+            JSON 字符串(紧凑分隔符,签名按原始 body 计算)。
+
+        使用示例:
+            ``body = self._body(preview="[图片]")``(本类各用例)
+        """
+        data = {
+            "to_user_id": self.bot_user_id if to_user_id is None else to_user_id,
+            "from_user_id": self.user.id if from_user_id is None else from_user_id,
+            "from_nickname": "用户",
+            "preview": preview,
+            "msg_id": msg_id,
+        }
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+    def _post(self, body, signature=None):
+        """按内部签名口径发一次事件。
+
+        参数说明:
+            body: 请求体字符串。
+            signature: 直接指定签名(默认按真实密钥算)。
+
+        返回参数:
+            Django 测试客户端响应。
+
+        使用示例:
+            ``resp = self._post(self._body())``(本类各用例)
+        """
+        ts = str(int(time.time()))
+        sig = signature if signature is not None else signature_for(ts, INTERNAL_PATH, body,
+                                                                   INTERNAL_SECRET)
+        return self.client.post(INTERNAL_PATH, data=body, content_type="application/json",
+                                HTTP_X_IM_TIMESTAMP=ts, HTTP_X_IM_SIGNATURE=sig)
+
+    def test_bot_event_is_enqueued_once(self):
+        """命中 bot 收件人:202 + accepted,只排一轮,消息进了待处理列表。"""
+        with patch("bot.internal.handle_turn.apply_async") as queued:
+            resp = self._post(self._body())
+        self.assertEqual(resp.status_code, 202)
+        self.assertEqual(resp.json()["bot"], "accepted")
+        self.assertEqual(queued.call_count, 1)
+        items = services.pop_pending(self.binding.pk)
+        self.assertEqual([item["text"] for item in items], ["在吗"])
+
+    def test_duplicate_event_is_ignored(self):
+        """同一 msg_id 重投:第二次回 duplicate,不重复入列表、不重复排轮次。"""
+        body = self._body(msg_id="msg-dup")
+        with patch("bot.internal.handle_turn.apply_async") as queued:
+            first = self._post(body)
+            second = self._post(body)
+        self.assertEqual(first.json()["bot"], "accepted")
+        self.assertEqual(second.json()["bot"], "duplicate")
+        self.assertEqual(queued.call_count, 1)
+        self.assertEqual(len(services.pop_pending(self.binding.pk)), 1)
+
+    def test_non_text_marker_is_tagged(self):
+        """整条预览就是一个占位符时标记成 non_text(交给轮次决定兜底提示)。"""
+        with patch("bot.internal.handle_turn.apply_async"):
+            self._post(self._body(preview="[图片]"))
+        items = services.pop_pending(self.binding.pk)
+        self.assertEqual(items[0]["kind"], "non_text")
+
+    def test_text_mentioning_image_still_counts_as_text(self):
+        """正文里提到 [图片] 不算非文本 —— 否则一句正常的话会被当成图片。"""
+        with patch("bot.internal.handle_turn.apply_async"):
+            self._post(self._body(preview="他发了一张[图片]给我看"))
+        items = services.pop_pending(self.binding.pk)
+        self.assertEqual(items[0]["kind"], "text")
+
+    def test_bot_preview_keeps_full_input(self):
+        """bot 收件人拿到完整输入(放宽到 BOT_MAX_INPUT_CHARS),不被截到 200 字。"""
+        long_text = "我很" + "难受" * 250          # 500 字,超过推送路径的 200 字上限
+        with patch("bot.internal.handle_turn.apply_async"):
+            self._post(self._body(preview=long_text))
+        items = services.pop_pending(self.binding.pk)
+        self.assertEqual(len(items[0]["text"]), len(long_text))
+
+    def test_non_bot_recipient_still_pushes_with_200_chars(self):
+        """非 bot 收件人照旧走推送路径,预览仍截到 200 字,且不碰 bot 的列表。"""
+        long_text = "我很" + "难受" * 250
+        body = self._body(to_user_id=self.user.id, from_user_id=self.other.id, preview=long_text)
+        with patch("notifications.services.enqueue_message_push") as pushed:
+            resp = self._post(body)
+        self.assertEqual(resp.status_code, 202)
+        self.assertNotIn("bot", resp.json())
+        self.assertEqual(len(pushed.call_args.kwargs["preview"]), 200)
+        self.assertEqual(services.pop_pending(self.binding.pk), [])
+
+    def test_closed_binding_is_ignored(self):
+        """绑定已结束时事件记为 ignored:不进列表、不排轮次。"""
+        self.binding.status = BotBinding.Status.CLOSED
+        self.binding.save(update_fields=["status"])
+        with patch("bot.internal.handle_turn.apply_async") as queued:
+            resp = self._post(self._body())
+        self.assertEqual(resp.json()["bot"], "ignored")
+        queued.assert_not_called()
+        self.assertEqual(services.pop_pending(self.binding.pk), [])
+
+    def test_bad_signature_is_rejected(self):
+        """坏签名在 bot 分支之前就被挡下:401,一个消息都不入列表。"""
+        with patch("bot.internal.handle_turn.apply_async") as queued:
+            resp = self._post(self._body(), signature="deadbeef")
+        self.assertEqual(resp.status_code, 401)
+        queued.assert_not_called()
+        self.assertEqual(services.pop_pending(self.binding.pk), [])

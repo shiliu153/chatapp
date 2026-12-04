@@ -32,7 +32,9 @@
     2026-12-03        shiliu153          感情 bot P0:模型健康与在线集合
 """
 
+import json
 import logging
+import uuid
 
 from django.conf import settings
 from django.core.cache import cache
@@ -387,3 +389,277 @@ def observe_turn(status: str) -> None:
         标签基数固定(状态枚举),不拼 binding id。
     """
     metrics.BOT_TURNS.labels(status=status).inc()
+
+
+# --- 待处理消息与轮次互斥(设计稿 §5.3 / §7.3)---
+# 这几样必须用原生 Redis 列表/原子操作:Django 的 cache 抽象没有 RPUSH/LPOP,
+# 也不保证 SETNX 语义。DB 序号与 cache 一致(``settings.REDIS_URL``),所以同一个 Redis 实例。
+PENDING_TTL = 3600          # 待处理消息最多留 1 小时
+DEDUPE_TTL = 24 * 3600      # 事件幂等窗口
+TICK_TTL = 10               # 去抖:同一 binding 只排一次轮次
+LOCK_TTL = 90               # 轮次串行锁(模型超时 30s + 发送重试余量)
+MAX_PENDING_PER_TURN = 20   # 一轮最多合并多少条连发消息
+
+
+def pending_key(binding_id: int) -> str:
+    """待处理消息列表的键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:pending:7`` 的键名。
+
+    使用示例:
+        ``push_pending(binding.id, payload)``(本模块)
+
+    备注信息:
+        按 binding 分列表而不是按用户:一个用户对多个 bot 是并行的,锁与合并都要按 binding 分。
+    """
+    return f"bot:pending:{binding_id}"
+
+
+def dedupe_key(msg_id) -> str:
+    """事件幂等键。
+
+    参数说明:
+        msg_id: imserver 的消息 id。
+
+    返回参数:
+        形如 ``bot:dedupe:12345`` 的键名。
+
+    使用示例:
+        ``mark_seen(msg_id)``(本模块)
+
+    备注信息:
+        imserver 重投或人工重放同一个 ``msg_id`` 时,这里会挡住第二次。
+    """
+    return f"bot:dedupe:{msg_id}"
+
+
+def tick_key(binding_id: int) -> str:
+    """去抖键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:tick:7`` 的键名。
+
+    使用示例:
+        ``claim_tick(binding.id)``(见 ``bot/internal.py``)
+
+    备注信息:
+        只有抢到 tick 的请求才排任务,连发的三条消息因此合成一轮。
+    """
+    return f"bot:tick:{binding_id}"
+
+
+def lock_key(binding_id: int) -> str:
+    """轮次串行锁的键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:lock:7`` 的键名。
+
+    使用示例:
+        ``token = acquire_lock(binding.id)``(见 ``handle_turn``)
+
+    备注信息:
+        值是随机 token,释放时比对 —— 防止「锁过期后被别人拿到,自己却把别人的锁删了」。
+    """
+    return f"bot:lock:{binding_id}"
+
+
+def _redis_client():
+    """建一个原生 Redis 客户端(失败返回 ``None``)。"""
+    import redis  # 局部导入:只有列表操作需要它,模块级导入会拖慢冷启动
+
+    try:
+        return redis.Redis.from_url(settings.REDIS_URL, socket_timeout=2, decode_responses=True)
+    except Exception:  # noqa: BLE001
+        logger.warning("连接 Redis 失败(bot 列表操作)", exc_info=True)
+        return None
+
+
+def push_pending(binding_id: int, payload: dict) -> int:
+    """把一条用户消息追加到待处理列表。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+        payload: 要入队的消息字典(``msg_id`` / ``text`` / ``kind`` / ``at``)。
+
+    返回参数:
+        入队后列表长度;Redis 不可用时返回 0。
+
+    使用示例:
+        ``push_pending(binding.id, {"msg_id": 1, "text": "在吗", "kind": "text"})``
+
+    备注信息:
+        列表带 TTL:worker 挂了也不会留下永久积压,用户再发一条就会重新建列表。
+    """
+    client = _redis_client()
+    if client is None:
+        return 0
+    try:
+        length = client.rpush(pending_key(binding_id), json.dumps(payload, ensure_ascii=False))
+        client.expire(pending_key(binding_id), PENDING_TTL)
+        return int(length)
+    except Exception:  # noqa: BLE001
+        logger.warning("入队待处理消息失败 binding=%s", binding_id, exc_info=True)
+        return 0
+    finally:
+        client.close()
+
+
+def pop_pending(binding_id: int, limit: int = MAX_PENDING_PER_TURN) -> list[dict]:
+    """取走该 binding 的待处理消息(最多 ``limit`` 条)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+        limit: 一次最多取多少条。
+
+    返回参数:
+        消息字典列表(按入队顺序);Redis 不可用或列表为空时返回空列表。
+
+    使用示例:
+        ``items = pop_pending(binding.id)``(见 ``handle_turn``)
+
+    备注信息:
+        用 ``LPOP key count`` 一次取走,天然按 FIFO;超过 ``limit`` 的留在列表里,
+        本轮结束后由下一次 tick 继续处理。
+    """
+    client = _redis_client()
+    if client is None:
+        return []
+    try:
+        raw = client.lpop(pending_key(binding_id), limit)
+    except Exception:  # noqa: BLE001
+        logger.warning("取出待处理消息失败 binding=%s", binding_id, exc_info=True)
+        return []
+    finally:
+        client.close()
+    if not raw:
+        return []
+    items = raw if isinstance(raw, list) else [raw]
+    result = []
+    for item in items:
+        try:
+            result.append(json.loads(item))
+        except ValueError:
+            logger.warning("待处理消息不是合法 JSON,binding=%s", binding_id)
+    return result
+
+
+def mark_seen(msg_id) -> bool:
+    """标记事件已处理(SETNX 语义)。
+
+    参数说明:
+        msg_id: imserver 的消息 id。
+
+    返回参数:
+        True 表示第一次见到(可以继续处理);False 表示重复事件。
+
+    使用示例:
+        ``if not mark_seen(msg_id): return "duplicate"``(见 ``bot/internal.py``)
+
+    备注信息:
+        Redis 不可用时返回 True:宁可多处理一次,也不要因为缓存抖动把所有消息都丢掉。
+    """
+    try:
+        return bool(cache.add(dedupe_key(msg_id), 1, DEDUPE_TTL))
+    except Exception:  # noqa: BLE001
+        logger.warning("事件去重失败 msg_id=%s", msg_id, exc_info=True)
+        return True
+
+
+def claim_tick(binding_id: int) -> bool:
+    """抢去抖标记。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        True 表示抢到(应该排一轮);False 表示已经有人在等。
+
+    使用示例:
+        ``if claim_tick(binding.id): handle_turn.delay(binding.id, countdown=...)``
+
+    备注信息:
+        键 10 秒过期:即使任务没排上(worker 挂了),10 秒后新的消息还能再触发。
+    """
+    try:
+        return bool(cache.add(tick_key(binding_id), 1, TICK_TTL))
+    except Exception:  # noqa: BLE001
+        logger.warning("抢去抖标记失败 binding=%s", binding_id, exc_info=True)
+        return False
+
+
+def release_tick(binding_id: int) -> None:
+    """释放去抖标记(轮次开始时调用)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``release_tick(binding.id)``(见 ``handle_turn``)
+
+    备注信息:
+        轮次结束前还会再抢一次(如果这期间又来了消息),见 ``handle_turn`` 的收尾。
+    """
+    try:
+        cache.delete(tick_key(binding_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("释放去抖标记失败 binding=%s", binding_id, exc_info=True)
+
+
+def acquire_lock(binding_id: int) -> str:
+    """抢轮次串行锁。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        抢到返回 token 字符串;没抢到(有并发轮次)返回空串。
+
+    使用示例:
+        ``token = acquire_lock(binding.id); if not token: return "busy"``
+
+    备注信息:
+        TTL 90 秒自愈:进程崩溃也不会把某个 binding 永久锁死。
+    """
+    token = uuid.uuid4().hex
+    try:
+        if cache.add(lock_key(binding_id), token, LOCK_TTL):
+            return token
+    except Exception:  # noqa: BLE001
+        logger.warning("抢轮次锁失败 binding=%s", binding_id, exc_info=True)
+    return ""
+
+
+def release_lock(binding_id: int, token: str) -> None:
+    """释放轮次锁(只删自己那把)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+        token: ``acquire_lock`` 返回的 token。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``release_lock(binding.id, token)``(见 ``handle_turn`` 的 finally)
+
+    备注信息:
+        比对 token 再删:锁过期后可能已被别的轮次拿到,直接 delete 会误删别人的锁。
+    """
+    try:
+        if str(cache.get(lock_key(binding_id)) or "") == token:
+            cache.delete(lock_key(binding_id))
+    except Exception:  # noqa: BLE001
+        logger.warning("释放轮次锁失败 binding=%s", binding_id, exc_info=True)
