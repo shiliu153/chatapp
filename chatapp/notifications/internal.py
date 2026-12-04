@@ -6,6 +6,9 @@
     Django 只做三件事:验签 → 入队 → 立刻 202。**这里不做任何第三方调用**,
     真正发推送在 Celery 任务里(``notifications.tasks.send_message_push``)。
 
+    收件人是 bot 时走另一条分支(``bot/internal.py``):同样只验签 + 入队 + 202,
+    但入的是 bot 的待处理列表,并按去抖排一轮生成任务,不发推送。
+
 签名口径与 ``im/self_client.py``(Django → imserver 方向)完全一致,两边共用
 ``IM_SELF_INTERNAL_SECRET``::
 
@@ -39,6 +42,9 @@ logger = logging.getLogger(__name__)
 INTERNAL_PATH = "/internal/push/new-message"
 MAX_NICKNAME = 64
 MAX_PREVIEW = 200
+# 解析时的上限:bot 收件人需要完整输入(最长 ``BOT_MAX_INPUT_CHARS``),
+# 推送路径在入队前再截回 ``MAX_PREVIEW``(见 ``new_message``)。
+PARSE_PREVIEW_LIMIT = max(MAX_PREVIEW, int(getattr(settings, "BOT_MAX_INPUT_CHARS", 2000)))
 
 
 def _error(status: int, message: str) -> JsonResponse:
@@ -158,7 +164,7 @@ def _parse(body: str) -> tuple[dict | None, str]:
         "to_user_id": to_user_id,
         "from_user_id": from_user_id,
         "from_nickname": str(data.get("from_nickname", ""))[:MAX_NICKNAME],
-        "preview": str(data.get("preview", ""))[:MAX_PREVIEW],
+        "preview": str(data.get("preview", ""))[:PARSE_PREVIEW_LIMIT],
         "dedupe_key": str(dedupe_key)[:64],
     }, ""
 
@@ -189,5 +195,15 @@ def new_message(request):
     payload, reason = _parse(request.body.decode("utf-8", errors="replace"))
     if payload is None:
         return _error(400, reason)
+    # bot 收件人走另一条分支:入待处理列表 + 去抖排轮次,不发推送
+    # (局部导入:只有 bot 事件才需要它,避免启动期就把 bot 拉起来)
+    from bot import internal as bot_internal
+
+    if bot_internal.is_bot_recipient(payload["to_user_id"]):
+        result = bot_internal.handle_new_message(payload)
+        logger.info("bot 事件 to=%s result=%s", payload["to_user_id"], result)
+        return JsonResponse({"ok": True, "bot": result}, status=202)
+    # 推送路径仍然只取 200 字:解析时放宽是为了 bot 分支能拿到完整输入
+    payload["preview"] = payload["preview"][:MAX_PREVIEW]
     services.enqueue_message_push(**payload)
     return JsonResponse({"ok": True}, status=202)

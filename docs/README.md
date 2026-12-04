@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **97** 份 / **14** 个目录(不含本文件)。
+共 **100** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -36,13 +36,14 @@ owner: scripts/docs_index.py
 | [architecture.md](architecture.md) | 架构与技术要点 |
 | [milestones.md](milestones.md) | 里程碑时间线 |
 
-### `docs/api/`(16 份)
+### `docs/api/`(17 份)
 
 | 文档 | 标题 |
 |---|---|
 | [README.md](api/README.md) | 接口文档(API Reference) |
 | [app.md](api/app.md) | 应用配置 |
 | [auth.md](api/auth.md) | 账号与鉴权 |
+| [bot.md](api/bot.md) | 感情 bot |
 | [conventions.md](api/conventions.md) | 公共说明 |
 | [discovery.md](api/discovery.md) | 发现与配对 |
 | [errors.md](api/errors.md) | 错误码 |
@@ -167,13 +168,14 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(1 份)
+### `docs/superpowers/plans/`(2 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
+| [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 
-### `docs/superpowers/specs/`(18 份)
+### `docs/superpowers/specs/`(19 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -195,6 +197,7 @@ owner: scripts/docs_index.py
 | [2026-11-30-w5-4-chat-page-spec.md](superpowers/specs/2026-11-30-w5-4-chat-page-spec.md) | W-5.4 页面规格：Web「对话」—— 会话列表、聊天页、气泡与搜索 |
 | [2026-11-30-w5-5-profile-settings-page-spec.md](superpowers/specs/2026-11-30-w5-5-profile-settings-page-spec.md) | W-5.5 页面规格：Web「我」—— 我的资料、资料编辑、照片/标签/语音与设置 |
 | [2026-11-30-w5-6-final-cleanup-page-spec.md](superpowers/specs/2026-11-30-w5-6-final-cleanup-page-spec.md) | W-5.6 页面规格：Web 收尾 —— 二级与公共页、Toast 补口、删掉兼容层 |
+| [2026-12-03-emotion-bot-design.md](superpowers/specs/2026-12-03-emotion-bot-design.md) | 感情 bot:接入外部大模型 —— 架构、对话 loop 与记忆系统设计 |
 
 ## 2. 归档
 

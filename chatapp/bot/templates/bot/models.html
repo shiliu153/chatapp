@@ -1,0 +1,85 @@
+{% extends "ops/base.html" %}
+{% block page_title %}模型配置{% endblock %}
+{% block content %}
+{% if messages %}
+  {% for message in messages %}
+    <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
+  {% endfor %}
+{% endif %}
+
+<p class="ops-hint">
+  bot 总开关:<strong>{% if bot_enabled %}开{% else %}关{% endif %}</strong>
+  (由 <code>BOT_ENABLED</code> 与 Redis <code>bot:enabled</code> 取与决定)；
+  加密密钥:<strong>{% if has_secret_key %}已配置{% else %}未配置(无法写入新 key){% endif %}</strong>。
+  用户侧没有任何模型入口 —— 这里改完即生效，不用发版。
+</p>
+
+<table class="ops-table">
+  <thead>
+    <tr>
+      <th>#</th><th>模型</th><th>base_url</th><th>密钥</th>
+      <th>健康</th><th>默认</th><th>状态</th><th>更新</th><th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.config.pk }}</td>
+      <td>{{ row.config.chat_model }}</td>
+      <td><code>{{ row.config.chat_base_url }}</code></td>
+      <td>{{ row.key_mask }}</td>
+      <td>
+        {% if row.breaker %}熔断中
+        {% elif row.available %}可用
+        {% else %}不可用{% endif %}
+      </td>
+      <td>{% if row.config.is_default %}是{% else %}—{% endif %}</td>
+      <td>{% if row.config.enabled %}启用{% else %}停用{% endif %}</td>
+      <td>{{ row.config.updated_at|date:"m-d H:i" }}</td>
+      <td class="ops-actions">
+        <form method="post" action="{% url 'ops:bot_model_test' row.config.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">测试连接</button>
+        </form>
+        <form method="post" action="{% url 'ops:bot_model_toggle' row.config.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">
+            {% if row.config.enabled %}停用{% else %}启用{% endif %}</button>
+        </form>
+        {% if not row.config.is_default %}
+        <form method="post" action="{% url 'ops:bot_model_default' row.config.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">设为默认</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="9">还没有模型配置。用下面的表单加一条，或在服务器上跑
+      <code>manage.py bot_set_model</code>。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h3>新增 / 更新配置</h3>
+<form method="post" action="{% url 'ops:bot_model_save' %}" class="ops-filters">
+  {% csrf_token %}
+  <label style="flex:1 1 260px">base_url
+    <input type="text" name="base_url" placeholder="https://wb.shiliu153.me/v1" required>
+  </label>
+  <label style="flex:0 0 200px">模型 id
+    <input type="text" name="model" placeholder="cn:hy4flash-free" required>
+  </label>
+  <label style="flex:0 0 220px">API key（留空表示不改）
+    <input type="password" name="api_key" autocomplete="new-password" placeholder="sk-...">
+  </label>
+  <label style="flex:0 0 120px">温度
+    <input type="text" name="temperature" placeholder="0.85">
+  </label>
+  <label style="flex:0 0 140px">输出上限
+    <input type="text" name="max_output_tokens" placeholder="800">
+  </label>
+  <button type="submit">保存</button>
+</form>
+<p class="ops-hint">
+  密钥只以 Fernet 密文入库，页面只显示指纹；换了 <code>BOT_SECRET_KEY</code> 之后旧密文解不开，
+  需要重新填一次 key。
+</p>
+{% endblock %}

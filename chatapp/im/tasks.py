@@ -804,3 +804,108 @@ def transcode_profile_voice(self, voice_id: int) -> None:
     row.save(update_fields=["file", "duration_ms", "bytes",
                             "transcode_status", "transcode_error"])
     transcode_queue.discard(staged)
+
+
+# --- 同步 helper:bot 的绑定与回复需要当场知道成败 ---
+# 为什么不是任务:``bot`` 的绑定要在同一个请求里决定「成功返回 201 / 失败回滚 + 503」,
+# 回复要在同一个轮次里决定 ``BotTurn.status`` 与是否重试 —— 这两处都需要**同步拿到结果**。
+# 但「IM 副作用唯一入口是 im/tasks.py」这条纪律不能破,所以入口仍是本文件,
+# 只是下面这几个函数是普通函数(不 ``.delay``),``bot/`` 只许调它们,不许直接 import ``im_client``。
+
+def _display_name_of(user) -> str:
+    """取账号的展示名(没有资料时回退空串)。"""
+    return str(getattr(getattr(user, "profile", None), "nickname", "") or "")
+
+
+def ensure_account_now(user_id: int) -> bool:
+    """同步确保该账号在自建 IM 里存在(绑定 bot 时用)。
+
+    参数说明:
+        user_id: 账号 id。
+
+    返回参数:
+        True 表示 IM 侧账号就绪;账号不存在或调用失败返回 False(不抛异常)。
+
+    使用示例:
+        ``ok = im.tasks.ensure_account_now(bot_user_id)``(见 ``bot/views.py`` 的 ``bind``)
+
+    备注信息:
+        内部走 ``im_client.ensure_account``(对外永不抛异常);绑定流程据此决定是否回滚,
+        所以这里**不能**把失败吞成 None 之外的东西 —— 调用方只看 True/False。
+    """
+    user = _user(user_id)
+    if user is None:
+        return False
+    return im_client.ensure_account(user.im_user_id, _display_name_of(user))
+
+
+def pair_add_now(user_a_id: int, user_b_id: int) -> bool:
+    """同步建立两人的聊天权限。
+
+    参数说明:
+        user_a_id: 一方账号 id。
+        user_b_id: 另一方账号 id。
+
+    返回参数:
+        True 表示 ``im_pair`` 已建立;任一方不存在或调用失败返回 False。
+
+    使用示例:
+        ``im.tasks.pair_add_now(me.id, bot_user_id)``(见 ``bot/views.py`` 的 ``bind``)
+
+    备注信息:
+        与 ``pair_add`` 任务同语义,区别只是同步执行:绑定要在请求内知道成败,
+        失败必须回滚,不能「先返回 201 再说 IM 配对失败」。
+    """
+    a, b = _user(user_a_id), _user(user_b_id)
+    if a is None or b is None:
+        return False
+    return im_client.pair_add(a.im_user_id, b.im_user_id)
+
+
+def pair_remove_now(user_a_id: int, user_b_id: int) -> bool:
+    """同步移除两人的聊天权限(解除 bot 绑定时用)。
+
+    参数说明:
+        user_a_id: 一方账号 id。
+        user_b_id: 另一方账号 id。
+
+    返回参数:
+        True 表示已移除;任一方不存在或调用失败返回 False。
+
+    使用示例:
+        ``im.tasks.pair_remove_now(me.id, bot_user_id)``(见 ``bot/views.py`` 的 ``unbind``)
+
+    备注信息:
+        解绑是**幂等**的:配对本来就不存在时 imserver 返回成功,这里同样返回 True。
+    """
+    a, b = _user(user_a_id), _user(user_b_id)
+    if a is None or b is None:
+        return False
+    return im_client.pair_remove(a.im_user_id, b.im_user_id)
+
+
+def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool:
+    """同步给指定账号发一条文本(bot 回复与开场白用)。
+
+    参数说明:
+        from_user_id: 发送方账号 id(bot 的账号)。
+        to_user_id: 接收方账号 id(真实用户)。
+        text: 文本正文;空串直接返回 False(不发空消息)。
+
+    返回参数:
+        True 表示 imserver 已接收;False 表示失败(任一方不存在、被解除配对、网络问题)。
+
+    使用示例:
+        ``ok = im.tasks.send_text_to_user_now(bot.id, user.id, "我在")``
+        (见 ``bot/tasks.py`` 的 ``open_binding``)
+
+    备注信息:
+        回复要**同步拿到成败**才能决定 ``BotTurn.status`` 与是否重试,所以这里不是任务。
+        失败不抛异常:调用方按 False 走「40302 = 已解除/拉黑,不重试;其它 = 重试」的分支。
+    """
+    if not str(text or "").strip():
+        return False
+    sender, receiver = _user(from_user_id), _user(to_user_id)
+    if sender is None or receiver is None:
+        return False
+    return im_client.send_text(sender.im_user_id, receiver.im_user_id, str(text))

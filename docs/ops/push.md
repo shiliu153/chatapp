@@ -95,6 +95,27 @@ signature = hex(hmac_sha256(secret, signing))
 **imserver 侧行为**:`PushNotifier` 只做入队,独立线程发 HTTP;队列满丢事件并记
 `im_push_total{result="dropped"}`;`kind=2`(灰条/系统通知)与 `from=0` 不推。
 
+### 3.1 收件人是 bot 时(感情 bot 分支,2026-12-04 起)
+
+bot 账号**永远不建 WS 会话**(运维不得给它签发 `user_sig`),所以用户发给 bot 的每条消息
+都会命中「对端不在线」、天然走到这个入口。入口在验签 + 解析之后分叉(见
+`notifications/internal.py` 的 `new_message` 与 `bot/internal.py`):
+
+| 环节 | 非 bot 收件人(原路径) | bot 收件人(新分支) |
+|---|---|---|
+| 预览长度 | 解析时放宽到 `max(200, BOT_MAX_INPUT_CHARS)`,入队前**截回 200** | 保留完整输入(≤ `BOT_MAX_INPUT_CHARS`,默认 2000) |
+| 幂等 | Celery 任务里按 `msg_id` 去重 | Redis `bot:dedupe:{msg_id}`(24h)去重,重复事件回 `duplicate` |
+| 去向 | `notifications.tasks.send_message_push` | Redis 列表 `bot:pending:{binding_id}`;抢到 `bot:tick:{binding_id}` 的那条再排 `bot.tasks.handle_turn`(去抖 `BOT_DEBOUNCE_MS`) |
+| 响应体 | `{"ok": true}` | `{"ok": true, "bot": "accepted" \| "duplicate" \| "ignored"}` |
+| 第三方调用 | 无(推送在 Celery) | 无(模型在 Celery 的 `bot` 队列) |
+
+> 202 只代表「入队了」,**不代表会回消息**:模型不可用时轮次进 `deferred`,bot 在会话列表里
+> 显示离线,恢复后合并补发(见设计稿 §5.8)。`ignored` 表示收件人虽是 bot 但没有进行中的绑定,
+> 或全局 kill switch 关着。
+>
+> 非文本消息(imserver 已把预览替换成 `[图片]` / `[语音]` 等占位符)同样入队,由轮次按
+> 「记一条 `skipped` + 频率受限的兜底提示」处理 —— 入口不做这个判断,因为它要按 binding 限频。
+
 ## 4. 怎么端到端验证(不需要极光 key)
 
 `log` 通道会把推送内容打进 Django 日志,这就是「链路通不通」的证据。

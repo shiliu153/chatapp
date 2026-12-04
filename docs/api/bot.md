@@ -1,0 +1,288 @@
+---
+状态: 生效中
+复核: 每次接口变更时
+---
+
+# 感情 bot
+
+> 本分册记录「感情 bot」的用户侧接口。**一个用户同时只有一个进行中的 bot**,所以路径里不带 id。
+>
+> **消息不走这里**:聊天必须走 IM WS(与真人会话同一条链路),否则同一段对话会有两套落库路径,历史 / 未读 / 引用全会打架。因此**没有** `POST /bots/{id}/messages`,这条要一直保持。
+
+---
+
+## 1. 发现页推荐
+
+### 1.1 获取推荐卡片
+
+> `GET` `/api/v1/bots/recommended` · 需要鉴权
+
+**接口描述**
+
+未绑定时返回「今天推荐的那个人」的预览;已绑定时直接返回当前实例(不换人)。
+
+- 推荐按 `Preference.target_gender` 与年龄区间过滤原型;没有可用原型时返回 `403` + `40303`;
+- 预览里的名字 / 城市 / 职业 / 年龄 / 头像由 `hash(用户 id + 日期 + 原型代号)` 抽样,
+  **同一天内稳定**,所以「点开卡片看到谁,进去就是谁」;
+- 「换一个」把已经看过的原型代号用逗号拼进 `skip`,换的是推荐,不建绑定;
+- `online` 表示模型当前可用(可用即在会话列表里显示在线),与心跳无关。
+
+**请求参数**(Query)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|---|---|---|---|
+| skip | 否 | String | 已看过的原型代号,逗号分隔,最多 32 个 |
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| bound | Boolean | 是否已绑定 |
+| preview | Object | 未绑定时返回:推荐卡片(见下) |
+| preview.persona_slug | String | 原型代号,绑定时原样带回 |
+| preview.name | String | 实例化出来的名字 |
+| preview.gender | String | `female` / `male` |
+| preview.age | Integer | 实例年龄(原型基准 ±1) |
+| preview.city | String | 实例城市(用户城市的邻居,刻意不含用户所在城市) |
+| preview.occupation | String | 实例职业 |
+| preview.avatar_url | String | 头像地址;可能为空,客户端用默认头像 |
+| preview.tagline | String | 一句话简介 |
+| preview.online | Boolean | 模型可用即 true |
+| instance | Object | 已绑定时返回:当前实例(见下) |
+| instance.user_id | Integer | bot 的账号 id(同时是 IM 会话对端) |
+| instance.name | String | 昵称 |
+| instance.city | String | 城市 |
+| instance.occupation | String | 职业 |
+| instance.avatar_url | String | 头像地址 |
+| instance.session_id | Integer | 当前会话 id;没有会话时为 `null` |
+
+**请求示例**
+
+```
+GET /api/v1/bots/recommended?skip=xiaoman
+```
+
+**响应示例**
+
+```json
+{"bound": false,
+ "preview": {"persona_slug": "xiaoman", "name": "林夏", "gender": "female",
+             "age": 25, "city": "绍兴", "occupation": "绘本作者",
+             "avatar_url": "https://chat.shiliu153.cn/media/bot/avatars/xiaoman-1.webp",
+             "tagline": "一个愿意听你说话的树洞", "online": true}}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40303 | 一个可用原型都没有(`bot_seed` 还没跑) |
+
+---
+
+## 2. 绑定
+
+### 2.1 绑定一个 bot
+
+> `POST` `/api/v1/bots/bind` · 需要鉴权
+
+**接口描述**
+
+创建 bot 账号、资料、实例与绑定,并同步建立 IM 账号与聊天权限;提交后排开场白。
+
+- **幂等**:已有进行中的绑定时返回 `200` 与同一个实例,不会换人;
+- 整笔在一个事务里:库写入、IM 账号创建、IM 配对任一失败都回滚并返回 `503`,客户端可重试;
+- bot 账号永远不登录(拿到 WS 会话会让「离线事件」触发链路失效)。
+
+**请求参数**(Body,`application/json`)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|---|---|---|---|
+| persona_slug | 是 | String | 来自 `preview.persona_slug` |
+| preview_date | 否 | String | 预览那天的日期(`YYYY-MM-DD`);不传按今天,用于跨零点仍绑定同一个人 |
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| bound | Boolean | 固定 `true` |
+| user_id | Integer | bot 的账号 id |
+| name | String | 昵称 |
+| city | String | 城市 |
+| occupation | String | 职业 |
+| avatar_url | String | 头像地址 |
+| session_id | Integer | 第一段会话 id |
+
+**请求示例**
+
+```json
+{"persona_slug": "xiaoman"}
+```
+
+**响应示例**
+
+```json
+{"bound": true, "user_id": 37, "name": "林夏", "city": "绍兴",
+ "occupation": "绘本作者",
+ "avatar_url": "https://chat.shiliu153.cn/media/bot/avatars/xiaoman-1.webp",
+ "session_id": 9}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40303 | 原型不存在 / bot 当前已下线 |
+| 503 | 503 | IM 服务不可用(整笔已回滚,可重试) |
+
+### 2.2 结束当前会话
+
+> `DELETE` `/api/v1/bots/bind` · 需要鉴权
+
+**接口描述**
+
+把绑定置为已结束,并异步解除 IM 配对。之后的用户消息不再触发任何轮次。
+
+- `purge=1`:同时清空长期记忆(记忆存在 Qdrant,当前版本没有记忆时按「已清空」处理);
+- `retire=1`:同时退休这个实例,它的名字随后可被其他人复用。
+
+**请求参数**(Query)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|---|---|---|---|
+| purge | 否 | Boolean | 是否同时清空记忆 |
+| retire | 否 | Boolean | 是否同时退休实例 |
+
+**响应参数**
+
+无(204 无内容)。
+
+**请求示例**
+
+```
+DELETE /api/v1/bots/bind?retire=1
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40304 | 当前没有进行中的绑定 |
+
+---
+
+## 3. 开关与状态
+
+### 3.1 修改记忆 / 主动消息开关
+
+> `PATCH` `/api/v1/bots/binding` · 需要鉴权
+
+**接口描述**
+
+只允许改两个开关,两个字段都可以单独提交。
+
+- 关掉记忆:不再抽取、不再检索,已有记忆保留(可随时清空);
+- 关掉主动消息:不再发「6 小时没回」的问候。
+
+**请求参数**(Body,`application/json`)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|---|---|---|---|
+| memory_enabled | 否 | Boolean | 是否允许长期记忆 |
+| proactive_enabled | 否 | Boolean | 是否允许主动消息 |
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| memory_enabled | Boolean | 当前是否允许长期记忆 |
+| proactive_enabled | Boolean | 当前是否允许主动消息 |
+
+**请求示例**
+
+```json
+{"memory_enabled": false}
+```
+
+**响应示例**
+
+```json
+{"memory_enabled": false, "proactive_enabled": true}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40304 | 当前没有进行中的绑定 |
+
+### 3.2 查询状态
+
+> `GET` `/api/v1/bots/status` · 需要鉴权
+
+**接口描述**
+
+返回绑定态、在线状态与是否正在生成回复。
+
+- `online` 读的是「模型可用」集合:模型挂了 bot 就显示离线,恢复后自动变回在线;
+- `reply_pending` 表示有一条轮次还在生成中(客户端可据此显示「正在输入」)。
+
+**请求参数**
+
+无。
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| bound | Boolean | 固定 `true` |
+| online | Boolean | 模型可用即在线 |
+| reply_pending | Boolean | 是否正在生成回复 |
+| session_id | Integer | 当前会话 id;没有会话时为 `null` |
+
+**请求示例**
+
+```
+GET /api/v1/bots/status
+```
+
+**响应示例**
+
+```json
+{"bound": true, "online": true, "reply_pending": false, "session_id": 9}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40304 | 当前没有进行中的绑定 |
+
+---
+
+## 4. 行为口径(读接口前先看这一节)
+
+这几条决定了「接口之外会看到什么」,不理解它们会在联调时误判成 bug。
+
+- **聊天没有 HTTP 接口**:用户发消息走 IM WS,bot 的回复也是 IM 消息(1–3 条气泡,
+  带打字延迟)。所以这里**没有** `POST /api/v1/bots/{id}/messages` —— 加了就会让同一段
+  对话有两套落库路径,历史 / 未读 / 引用全部打架。
+- **在线 = 模型可用**:`online` 跟随模型健康探针(60 秒一次),与心跳无关。模型挂掉时
+  bot 显示离线,此时用户发的消息会在模型恢复后**合并补发**(24 小时内),不是逐条补。
+- **危机与试探优先于人设**:命中自伤 / 伤人词表时不调模型,直接发固定文案;用户试探
+  「你是不是 AI」类问题时按固定模板挡回。这两条路径下的回复内容与模型无关。
+- **未上线的接口不在本文档里**:记忆管理(`/bots/memories`)与质量反馈(`/bots/feedback`)
+  分别随 P1、P3 上线,届时同一份分册追加,不预留空章节。
+
+---
+
+## 5. 业务码汇总
+
+| HTTP | 业务码 | 名称 | 场景 |
+|---|---|---|---|
+| 403 | 40303 | `BOT_DISABLED` | bot 不存在、已下线,或一个可用原型都没有 |
+| 403 | 40304 | `BOT_NOT_BOUND` | 还没有建立会话,却访问状态 / 开关 / 记忆 |
+| 404 | 40404 | `BOT_MEMORY_NOT_FOUND` | 记忆不存在或不属于当前用户(记忆接口随 P1 上线,当前版本不会返回) |
+
+模型不可用**不占业务码**:它表现为 `online=false`(bot 显示离线)与轮次进入 `deferred`,
+不是 HTTP 错误。
