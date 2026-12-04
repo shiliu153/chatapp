@@ -192,3 +192,12 @@
 - **端会话行缺失时按历史列兜底,不要一律拒绝**:`User.session_version` 停用后,`accounts.device_session.current_version()` 在该端没有行时退回读它 —— 造数脚本、压测账号(`perf_tokens`)以及升级前从没在该端登录过的账号都属于这种情况,直接拒绝会把这些账号的令牌全判成 `40101`。`user_sig` 里用 `ensure_version()` 补建行(不递增),保证签发的 `sv` 一定是 imserver 见过的值。
 - **迁移里必须带桥接数据迁移**:`0006_devicesession` 除了建表还要给存量账号按 `User.session_version` 补 `app` + `web` 两行(同值)。漏了这一步,线上老令牌(无 `ct`、`sv` 等于 `User.session_version`)在升级瞬间集体 `401 + 40101`。两行取同一个值是有意的:升级前网页端签的 refresh 同样没有 `ct`。
 - **「下线」是打标记,不是删行(2026-11-09,issue #182)**:`DELETE /devices/{ct}` 只 `version + 1` 而不标记时,`GET /devices` 照旧返回那一行 —— 用户眼里「点了没生效」(批次 M 的模拟器验收就是这么发现的),于是 `DeviceSession` 加了 `logged_out_at`。但**别把「从列表消失」实现成删行**:行一删,该端版本号回到默认值,被下线设备手里的旧令牌反而又对得上,等于把下线做成了安全漏洞。正确姿势是版本继续单调递增 + 列表只查 `logged_out_at IS NULL` + 该端登录时清空标记(`device_session.login/logout` 是仅有的两个写入口)。
+
+## 感情 bot:轮次锁与 `deferred`(2026-12-04,P0)
+
+- **锁的粒度是 binding,不是用户,释放时必须比对 token**:`bot:lock:{binding_id}`(TTL 90 秒)保证「同一段对话一问一答」。按用户加锁会让「一个用户同时和两个 bot 聊」互相堵死;释放时不比对 token 更阴:锁过期后可能已被下一轮拿到,直接 `DEL` 等于把别人的锁删了,于是两轮并发生成、用户收到两份回复。`bot/services.py` 的 `acquire_lock` / `release_lock` 是唯一入口,别在别处再拼一次键名。
+- **`deferred` 不是终态,别把它当「已处理」**:`BotTurn.status` 只有 `sent` / `skipped` / `failed` / `superseded` 算终态。模型不可用时整轮落 `deferred`、一条消息都不发,bot 在 presence 里显示离线;探针从 0 翻回 1 时 `probe_llm` 会排 `resume_deferred`。**恢复时按 binding 合并**:只取最近一条 deferred,更早的标 `superseded` 并把文本并进最近那条 —— 逐条补发会让用户在一秒内收到七八条互相矛盾的旧回复。判断「要不要补」用轮次的 `created_at`,不用 `binding.last_bot_msg_at`(那个字段在 deferred 期间压根没动)。
+- **危机 / 破甲分支是 `skipped` 但不是「没回」**:两条分支都不调模型、发固定模板,状态写 `skipped`(`skip_reason=crisis` / `probe`),`bot_text` 仍然是发出的那段文案。所以 `skipped` 的语义是「按规则不回模型」,**不是**「用户什么也没收到」;统计「回了多少条」要数 `sent + skipped`。危机事件写在 `BotCrisisEvent`、试探写在 `BotProbeEvent`,命中词只给运营看,永不回显。
+- **回复的 `bot_msg_id` 目前回填不了,发送幂等靠锁而不是它**:`im/tasks.send_text_to_user_now` 只回 `True` / `False`(imserver 的 `/internal/send` 不返回消息 id),所以 `BotTurn.bot_msg_id` 一直是空。**别因此以为发送不幂等**:同一 binding 靠锁串行、同一 `user_msg_id` 有唯一约束、`deferred` 之外的状态不会再跑第二次。真要回填得改 imserver 的内部接口(那条属于 `imserver` 栈,另开单)。
+- **失败分类靠回读库,不靠解析 40302**:im 侧的 helper 对外永不抛异常、也不透出状态码,所以发送三次都失败时回读一次 `BotBinding`:已结束(`closed`)→ 记 `skip_reason=unbound`、把绑定关掉、不再生成;还活着 → 记 `im`(IM 侧故障)。想靠「捕获 40302」实现这条,得先违反「`im/` 对外永不抛异常」。
+
