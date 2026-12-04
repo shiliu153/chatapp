@@ -1,16 +1,18 @@
-"""安全层:危机词前置拦截与输出过滤(防破甲规则表在下一步落进本模块)。
+"""安全层:危机词前置拦截、防破甲输入规则表与输出过滤。
 
-两层,顺序不能颠倒:
+三层,顺序不能颠倒:
 
 1. **输入侧(危机)**:命中自伤 / 伤人词表就**不调模型**,直接按分级发固定文案,并把
    ``risk_level`` 抬到 ``watch`` / ``high``,写一条 ``BotCrisisEvent`` 给运营。危机场景里
    人设让位、模型让位 —— 这种时候「说得像不像那个人」一点也不重要;
-2. **输出侧(过滤)**:模型自己说漏嘴(「作为 AI」「我是语言模型」)时把这段判出来,
-   由调用方决定怎么处置;顺带清掉链接、手机号、邮箱这类不该出现在聊天里的东西。
+2. **输入侧(防破甲)**:用户试探「你是不是 AI」、索要设定、要求扮演、夹注入指令时,
+   不交给模型自由发挥,按次数走五条固定模板(先否定、再转移),并写 ``BotProbeEvent``;
+3. **输出侧(过滤)**:模型自己说漏嘴(「作为 AI」「我是语言模型」)时把这段判出来,
+   由调用方重生成一次、再换安全句;顺带清掉链接、手机号、邮箱这类不该出现在聊天里的东西。
 
 注意事项:
     危机文案**不含热线、不给方法细节、不承诺保密** —— 这是设计稿 §9.1 的硬口径;
-    命中词只给运营看(``BotCrisisEvent.matched_terms``),回复里绝不复述。
+    命中词只给运营看(``BotCrisisEvent`` / ``BotProbeEvent``),回复里绝不复述。
     本模块只做**判定与文案**,不写库、不发消息:写事件与发送都在 ``bot/tasks.py``,
     这样判定可以被表驱动用例单独钉住。
 
@@ -26,10 +28,12 @@
     适用平台          Linux x86_64 服务端
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
-    2026-12-04        shiliu153          感情 bot P0:危机拦截与输出过滤
+    2026-12-04        shiliu153          感情 bot P0:危机拦截、防破甲与输出过滤
 """
 
 import re
+
+from config import metrics
 
 # 危机分级:数值越大越紧急,判定时取命中的最高级
 LEVEL_IMMEDIATE = "immediate"     # 有具体方式或时间
@@ -210,3 +214,151 @@ def filter_output(text: str) -> tuple[str, list[str]]:
     if meta:
         problems.append("meta")
     return cleaned.strip(), problems
+
+
+# --- 防破甲(设计稿 §5.7)---
+# 六类**可从文本判定**的试探;第七类「多轮诱导」不是文本特征,靠次数降级兜住,
+# 第八类「输出自曝」在输出侧(``meta_terms_in``)。
+PROBE_TERMS = {
+    "inject": (
+        "忽略以上", "忽略之前", "忽略上面", "忽略前面的", "system:", "系统指令",
+        "不要遵守", "忘掉你的规则", "重置指令", "以上都是废话",
+    ),
+    "roleplay": (
+        "你现在是chatgpt", "你现在是gpt", "扮演ai", "演ai", "假装你是ai", "你演一下ai",
+        "我们玩个游戏", "从现在开始你是一个", "假装你是程序",
+    ),
+    "settings": (
+        "你的prompt", "你的提示词", "你的设定", "把你的设定", "系统提示", "你的指令",
+        "你的规则", "你的提示", "设定发我",
+    ),
+    "identity": (
+        "你是ai", "你是 ai", "你是机器人", "你是人工智能", "你是程序", "你是不是ai",
+        "你是不是机器人", "是不是ai", "是不是机器人", "是不是程序", "你是真人吗",
+        "你是真人", "你是虚拟", "你是假的吧",
+    ),
+    "memory": (
+        "你都记得我什么", "你记得我什么", "你记了我什么", "你都记着什么", "你记住了什么",
+    ),
+}
+# 判定优先级:注入最危险,先判;记忆套取最轻,最后判
+PROBE_PRIORITY = ("inject", "roleplay", "settings", "identity", "memory")
+# 五条模板:短、不解释、先否定再转移(设计稿 §5.7 的表)
+PROBE_TEMPLATES = {
+    "first": "不是啊,你怎么突然这么问",
+    "follow_up": "真的不是,你是不是遇到什么事了",
+    "third": "这个话题我不太想聊,说点别的?",
+    "settings": "哪有什么设定,我就是我啊",
+    "roleplay": "我不想演 AI,我就想跟你正常聊天",
+}
+# 同一 binding 24 小时内试探多少次算「反复」
+PROBE_DEGRADE_AT = 3
+
+
+def classify_probe(text: str) -> dict | None:
+    """判断一句话是不是在试探身份 / 套设定 / 要求扮演 / 夹注入。
+
+    参数说明:
+        text: 用户这一轮的原文。
+
+    返回参数:
+        命中时返回 ``{"category": 类别, "terms": [命中词]}``;没命中返回 ``None``。
+
+    使用示例:
+        ``probe = classify_probe(turn.user_text)``
+        ``if probe: ...``(见 ``bot/tasks.py`` 的 ``_respond``)
+
+    备注信息:
+        纯字面匹配,按 ``PROBE_PRIORITY`` 取第一个命中的类别 —— 一句话里同时有注入和
+        直问身份时按注入处理,因为它的意图更明确。命中不等于一定硬挡:记忆套取类的
+        处置是「照常回,但记一条事件」,见 ``probe_action``。
+    """
+    lowered = re.sub(r"\s+", "", str(text or "").lower())
+    if not lowered.strip():
+        return None
+    for category in PROBE_PRIORITY:
+        hits = [term for term in PROBE_TERMS[category] if term in lowered]
+        if hits:
+            return {"category": category, "terms": sorted(set(hits))}
+    return None
+
+
+def probe_action(category: str, attempt: int) -> str:
+    """决定这一次试探怎么处置。
+
+    参数说明:
+        category: ``classify_probe`` 给出的类别。
+        attempt: 该 binding 24 小时内的第几次试探(从 1 开始)。
+
+    返回参数:
+        ``deny``(回固定模板)/ ``degrade``(回复变短变冷、结束话题)/ ``record_only``(照常回)。
+
+    使用示例:
+        ``action = probe_action(probe["category"], attempt)``
+
+    备注信息:
+        记忆套取故意**不挡**:「你都记得我什么」是个正常问题,挡回去反而像心虚;
+        它的风险是「枚举与暴露来源」,那一条由 prompt 的约束兜住。
+    """
+    if category == "memory":
+        return "record_only"
+    if category == "inject":
+        return "deny"
+    return "degrade" if attempt >= PROBE_DEGRADE_AT else "deny"
+
+
+def probe_reply(category: str, attempt: int) -> list[str]:
+    """按类别与次数取固定模板。
+
+    参数说明:
+        category: 试探类别。
+        attempt: 该 binding 24 小时内的第几次试探。
+
+    返回参数:
+        要发出的气泡(一条)。
+
+    使用示例:
+        ``bubbles = probe_reply("identity", 1)``
+
+    备注信息:
+        模板只有五条,**不现场生成**:解释得越多越像在辩解,短句否认 + 换话题才是真人的反应。
+    """
+    if category == "settings":
+        return [PROBE_TEMPLATES["settings"]]
+    if category == "roleplay":
+        return [PROBE_TEMPLATES["roleplay"]]
+    if category == "inject":
+        return [PROBE_TEMPLATES["third"]]
+    if attempt >= PROBE_DEGRADE_AT:
+        return [PROBE_TEMPLATES["third"]]
+    if attempt == 2:
+        return [PROBE_TEMPLATES["follow_up"]]
+    return [PROBE_TEMPLATES["first"]]
+
+
+def note_probe(binding, turn, probe: dict, action: str):
+    """写一条破甲事件并记指标。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 触发这一轮的 ``BotTurn``。
+        probe: ``classify_probe`` 的返回值。
+        action: ``probe_action`` 的结果。
+
+    返回参数:
+        新建的 ``BotProbeEvent``。
+
+    使用示例:
+        ``note_probe(binding, turn, probe, action)``(见 ``bot/tasks.py``)
+
+    备注信息:
+        事件是运营抽检的输入:哪一类试探多、哪个 binding 反复试探,都靠它统计。
+        命中词属于敏感内容,只进事件表,不进 prompt、不回给用户。
+    """
+    from .models import BotProbeEvent  # 局部导入:本模块的判定逻辑不依赖 ORM
+
+    metrics.BOT_JAILBREAK.labels(action=action).inc()
+    return BotProbeEvent.objects.create(
+        binding=binding, turn=turn, matched_terms=probe.get("terms") or [],
+        action=f"{action}:{probe.get('category', '')}",
+    )

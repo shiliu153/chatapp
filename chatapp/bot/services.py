@@ -729,6 +729,59 @@ def should_send_hint(binding_id: int) -> bool:
         return True
 
 
+PROBE_COUNT_TTL = 24 * 3600     # 破甲试探的计数窗口:反复试探才降级
+
+
+def probe_count_key(binding_id: int) -> str:
+    """破甲试探次数的键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        形如 ``bot:probe:7`` 的键名。
+
+    使用示例:
+        ``cache.get(probe_count_key(binding.id))``(见本模块 ``bump_probe_count``)
+
+    备注信息:
+        只记次数、不记内容:内容在 ``BotProbeEvent``(运营抽检用),计数只影响回复策略。
+    """
+    return f"bot:probe:{binding_id}"
+
+
+def bump_probe_count(binding_id: int) -> int:
+    """把该 binding 的试探次数 +1,返回本次是第几次。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        本次的序号(从 1 开始);Redis 不可用时返回 1(按第一次处理,不提前降级)。
+
+    使用示例:
+        ``attempt = bump_probe_count(binding.pk)``(见 ``bot/tasks.py`` 的 ``_respond``)
+
+    备注信息:
+        24 小时窗口自动过期:昨天试探过的人今天重新问一次,还是按第一次处理。
+        用原生 Redis 的 ``INCR`` 而不是 ``cache.incr``:Django 的缓存默认用 pickle 序列化,
+        ``incr`` 会在这个值上抛「不是整数」,于是每次都被当成第一次,降级永远不触发。
+    """
+    client = _redis_client()
+    if client is None:
+        return 1
+    key = probe_count_key(binding_id)
+    try:
+        value = int(client.incr(key))
+        client.expire(key, PROBE_COUNT_TTL)
+        return value
+    except Exception:  # noqa: BLE001
+        logger.warning("破甲计数失败 binding=%s", binding_id, exc_info=True)
+        return 1
+    finally:
+        client.close()
+
+
 def load_mood(binding) -> int:
     """取当前情绪值(Redis 优先,回退库值)。
 

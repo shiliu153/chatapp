@@ -389,12 +389,27 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         return "skipped"
 
     config = services.default_config()
+    probe = safety.classify_probe(turn.user_text)
+    if probe is not None:
+        attempt = services.bump_probe_count(binding.pk)
+        action = safety.probe_action(probe["category"], attempt)
+        safety.note_probe(binding, turn, probe, action)
+        if action in ("deny", "degrade"):
+            # 不交给模型自由发挥:固定模板短句否认 + 转移(设计稿 §5.7)
+            bubbles = safety.probe_reply(probe["category"], attempt)
+            ok, reason = _send_bubbles(binding, bubbles)
+            _finish(turn, BotTurn.Status.SKIPPED, bot_text="\n".join(bubbles),
+                    skip_reason="probe", error="" if ok else reason)
+            services.observe_turn("skipped")
+            return "skipped"
+
     if not services.llm_available(config):
         _finish(turn, BotTurn.Status.DEFERRED, error="model unavailable")
         metrics.BOT_DEFERRED.labels(result="deferred").inc()
         services.observe_turn("deferred")
         return "deferred"
 
+    messages = None
     if not str(turn.bot_text or "").strip():
         started = time.monotonic()
         _finish(turn, BotTurn.Status.GENERATING)
@@ -427,6 +442,16 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         turn.bot_text = ""
 
     bubbles, mood, meta_hit = _parse_bubbles(raw)
+    if meta_hit and messages:
+        # 输出自曝:先重生成一次(设计稿 §5.7),仍命中就换安全句
+        metrics.BOT_JAILBREAK.labels(action="refuse").inc()
+        logger.warning("输出命中自曝,重生成一次 binding=%s", binding.pk)
+        retry = _regenerate(config, messages)
+        if retry is not None:
+            turn.prompt_tokens += retry.prompt_tokens
+            turn.completion_tokens += retry.completion_tokens
+            bubbles, retry_mood, meta_hit = _parse_bubbles(retry.text)
+            mood = retry_mood if retry_mood is not None else mood
     if meta_hit or not bubbles:
         bubbles = [safety.SAFE_FALLBACK]
     if prefix:
@@ -502,6 +527,32 @@ def _parse_bubbles(raw: str) -> tuple[list[str], int | None, bool]:
         if text:
             cleaned.append(text)
     return cleaned, mood, meta_hit
+
+
+def _regenerate(config, messages: list[dict]):
+    """带着一句追加约束再问一次模型(输出自曝时用)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        messages: 本轮已经拼好的消息数组。
+
+    返回参数:
+        ``ChatResult``;再问一次也失败时返回 ``None``(调用方按「仍命中」处理)。
+
+    使用示例:
+        ``retry = _regenerate(config, messages)``(见 ``_respond``)
+
+    备注信息:
+        只重生成**一次**:第二次还自曝说明这个模型在这条 prompt 上不可靠,继续重试只会
+        烧钱并拖长延迟,不如直接换安全句。
+    """
+    nudge = ("刚才那句话里提到了不该提的东西。现在只以当事人的口吻重说一句口语化的回应,"
+             "不要提任何技术词、不要解释、不要道歉。")
+    try:
+        return llm.chat_complete(config, [*messages, {"role": "system", "content": nudge}])
+    except (llm.LlmError, crypto_error()) as exc:
+        logger.warning("重生成失败,改用安全句:%s", exc)
+        return None
 
 
 def _record_crisis(binding, turn: BotTurn, hit: dict) -> None:
