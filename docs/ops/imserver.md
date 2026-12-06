@@ -757,6 +757,9 @@ IM_MEDIA_SIGN_TTL=3600
 超限**静默丢弃**(`read` 幂等,下一次打开会话还会再发;回错误帧只会让客户端白重试)。
 实测:连发 40 帧约 29 个成功、其余静默丢。
 
+> 这条限流只约束 **WS 上行帧**(防客户端刷)。服务端替自己标已读走的是内部接口
+> `POST /internal/read`,**不限流**(调用方是受信服务,bot 每轮只发一次),见 §22。
+
 ### 15.5 验证
 
 ```bash
@@ -1643,3 +1646,111 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 | 整个接口 404 + 40401 | 新路径没加进 `http_api.cpp` 的硬白名单;或 `http_url` 拼错(少了 `im/api`) |
 | 整页 500 且日志有 `Table 'chatapp_im.im_message_hidden' doesn't exist` | 迁移 `008` 没跑:先看启动日志有没有 `migrated` 8;若是 `IM_SKIP_MIGRATE=1` 或旧镜像,手工 `docker compose run --rm imserver --migrate`(见 §21.9) |
 | 搜到了已删除的消息 | 该消息只在**对端**隐藏了(单方删除);确认请求用的 token 是你自己的 |
+
+## 22. 内部接口 `POST /internal/typing` 与 `POST /internal/read`(2026-12-06,T12)
+
+### 22.1 为什么要有这两个接口
+
+「正在输入」与「已读」原本各有**一条 WS 上行帧**(`typing` / `read`,见 §15 与批次 L-1),
+发帧的人是客户端。**bot 的回复是服务端发起的**(Django 经 `POST /internal/send` 发),
+它没有客户端连接,也就发不出这两条上行帧 —— 结果是:bot 回复前毫无动静、
+用户发给 bot 的消息永远停在「未读」。
+
+这两个内部接口就是给**服务端进程**用的同一件事:Django 替 bot 这个账号
+打一个「正在输入」、把它的 `read_seq` 推到最新。**不改任何 WS 帧格式**,
+所以 App / Web 与 `tests/fixtures/ws/*.json` 都不用动。
+
+### 22.2 鉴权与来源(与其它 `/internal/*` 完全一致)
+
+- **不新增任何鉴权**:`src/net/http_api.cpp` 的 `route()` 已经在 `/internal/*` 上
+  「先判来源网段(`IM_INTERNAL_ALLOW`)、再验 HMAC(`IM_INTERNAL_SECRET`)」,
+  新路径只是加进 `internal_route()` 的同一处分发;来源不合法 `403 + 40301`,
+  签名错 `401 + 40101`。
+- 调用方是受信服务(Django),所以**都不限流**(WS 侧的 2/s 是防客户端刷,见 §15.4)。
+- 两者都**不校验 `im_pair`**:`typing` 不产生消息,`read` 是替自己标已读,
+  都不是「发给某人」。
+
+### 22.3 `POST /internal/typing` —— 替某人「正在输入」
+
+请求(HMAC 头同其它 `/internal/*`):
+
+```json
+{"from": 7, "to": 9}
+```
+
+- `from` = 正在打字的人(发帧者视角的**对端**),`to` = 收帧人;与 `/internal/send` 的
+  `from` / `to` 同口径,都是**数字 uid**(不是 `u7` 这种串)。
+- 响应:`200 {"ok": true}`。
+- 语义 = WS 上行 `typing` 分支的**同一行**:`registry_.send_to(to, typing_frame(peer_id(from)))`。
+  对端在线时收到的帧是
+  `{"v":1,"type":"typing","data":{"peer":"u7"}}`
+  —— 与真人打字**逐字节一致**,所以客户端不需要任何改动。
+- **对端离线仍返回 `200 {"ok": true}`**:`send_to` 返回 false 不是错误。typing 是
+  **可丢信号**(不落库、不进未读、没有 `id`、不 ack),丢了只表现为「对方晚一点看到正在输入」。
+- 目标不合法(`from` / `to` 为 0、两者相等)→ `422 + 42201`。
+- 与 WS 分支唯一的差异:WS 侧打字前会校验 `im_pair`(未配对静默丢弃),内部接口
+  **不查配对** —— 调用方是受信服务,bot 与用户本来就有 `im_pair`。
+
+### 22.4 `POST /internal/read` —— 替某人标已读
+
+请求:
+
+```json
+{"uid": 9, "peer": 7, "seq": 42}
+```
+
+- `uid` = 替谁标已读,`peer` = 会话对端,`seq` = 读到的会话内序号(`0` = 读到该会话最新,
+  与 WS 上行 `read` 帧同口径)。
+- 响应:`200 {"ok": true, "read_seq": <新值>}`;会话不存在时 `read_seq` 为 `null`:
+  `{"ok": true, "read_seq": null}`。
+- 落库走 `MessageService::mark_read(uid, peer, seq)`:SQL 是 `read_seq=GREATEST(read_seq,?)`,
+  `unread` 一律清零,**单调不回退**。
+- **落库后回读实库**,`read_seq` 与推给对端的帧都用**库里的真实值**(`read_seq_for`)。
+  这是这条链路最容易写错的地方:直接回显请求里的 `seq`,在乱序 / 重复调用时会把对端
+  已经亮起的「已读」推回去(假已读)。验收用例专门钉了这条(库里是 2 时传 1,回的必须是 2)。
+- 对端在线时推一帧下行 `read`(§15.2 的同一份 `read_frame`):
+  `{"v":1,"type":"read","data":{"peer":"u9","seq":42}}` —— `peer` 是**标已读的人**(即 `uid`)。
+  离线不排队,对端靠 `GET /im/api/conversations` 的 `peer_read_seq` 补拉(§15.3)。
+- 会话不存在(`im_conversation` 行都没有:未配对 / 从没聊过)→ `{"ok": true, "read_seq": null}`
+  且**不广播**,与 WS 分支「只回 ack 不广播」同一语义。
+- `uid` / `peer` 为 0 或相等、字段缺失或类型错 → `422 + 42201`。
+- **不给 `uid` 本人其它端推 `self_read`**:内部接口没有「发起连接」可排除,而
+  `self_read` 的意义是「我在**这一端**读到哪」;bot 账号没有其它在线设备,
+  真需要时由调用方自己补(见「遗留」)。
+
+### 22.5 与 WS 上行帧的对应关系(一句话版)
+
+| 内部接口 | 等价的 WS 上行帧 | 差异 |
+|---|---|---|
+| `POST /internal/typing` | `{"type":"typing","data":{"to":"u9"}}` | 不查 `im_pair`;不限流;对端离线仍 200 |
+| `POST /internal/read` | `{"type":"read","data":{"peer":"u7","seq":42}}` | 不限流;不推 `self_read`;额外回 `read_seq` |
+
+### 22.6 错误码
+
+| 情况 | 响应 |
+|---|---|
+| 来源网段不在 `IM_INTERNAL_ALLOW` | `403` + `40301` |
+| HMAC 缺失 / 时间戳超窗 / 签名错 | `401` + `40101` |
+| body 非 JSON、字段缺失、类型错、`from`/`to`/`uid`/`peer` 为 0 或相等 | `422` + `42201` |
+| 路径拼错 | `404` + `40401` |
+
+### 22.7 验证
+
+```bash
+# HTTP 集成:tests/integration/test_internal_read_typing.py
+#   typing 只发对端(逐字段比对帧)/ 对端离线仍 200 / 42201 / 401
+#   read 回读实库(GREATEST:库里 2 时传 1 回 2)/ 对端收到 read 帧 /
+#   peer_read_seq 与 unread 交叉验证落库 / 无会话回 null 且不广播
+docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh
+```
+
+### 22.8 排查
+
+| 现象 | 先查 |
+|---|---|
+| 调接口 200,对端界面没有「正在输入」 | 对端是否 WS 在线(`send_to` 对离线静默成功);`from` 传的是不是 `u7` 这种串(必须是数字 uid) |
+| 调 `read` 后对端还是「未读」 | 对端是否在线(离线只能靠 `peer_read_seq` 补拉);请求的 `uid` 是不是该会话的主人 |
+| `read_seq` 比请求的 `seq` 大 | 正常:`GREATEST` 语义,库里的值更靠后 |
+| `read_seq` 一直是 `null` | 双方还没有 `im_conversation` 行(从未聊过 / 未配对):先发一条消息 |
+| 整个接口 404 + 40401 | 新路径没进 `http_api.cpp` 的 `internal_route` 分发;或部署的还是旧镜像 |
+| 401 + 40101 | `IM_INTERNAL_SECRET` 两边不一致,或本机时钟偏差超过 60 秒 |

@@ -33,6 +33,9 @@ python3 /src/tests/integration/test_flags.py
 python3 /src/tests/integration/test_delete.py
 # 聊天文字敏感词(Q):命中 42201 且不落库不推送 / 不占 seq / 贴纸不受影响 / 内部发的不拦 / 指标
 python3 /src/tests/integration/test_sensitive.py
+# 内部接口 typing / read(T12):让服务端(如 bot)也能驱动「正在输入」与「已读」
+# (typing 只发对端 / 对端离线仍 200 / read 回读实库 GREATEST / 无会话不广播 / 42201 / 401)
+python3 /src/tests/integration/test_internal_read_typing.py
 export IM_BASE_WS="ws://127.0.0.1:19100/im/ws"
 export IM_BASE_HTTP="http://127.0.0.1:19101/im/api"
 python3 /repo/tools/im_e2e.py
