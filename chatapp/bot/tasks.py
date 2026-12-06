@@ -21,6 +21,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型健康探针
     2026-12-06        shiliu153          感情 bot P1:记忆抽取、会话摘要与空闲会话
+    2026-12-06        shiliu153          感情 bot P3:主动消息(扫描 / 生成 / 发送)
 """
 
 import logging
@@ -456,7 +457,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         context = memory.retrieve(binding, turn.user_text)
         messages, stats = prompt.build_messages(
             binding, turn.user_text, card=context.card, memories=context.memories,
-            summaries=_recent_summaries(turn))
+            summaries=_recent_summaries(binding))
         # 「正在输入」在调模型之前亮起:bot 账号永远没有 WS 连接,发不出上行 typing 帧,
         # 只能由这里替它走 imserver 的内部接口(设计稿 §5.6)。可丢信号 —— 返回 False
         # 不改轮次状态、不重试;危机与防破甲分支不生成回复,所以不走这段、自然不发 typing。
@@ -820,23 +821,24 @@ SUMMARY_SYSTEM_PROMPT = """你在给一段聊天写摘要,给「下次接着聊�
 不写评价、不写建议、不重复原话。"""
 
 
-def _recent_summaries(turn: BotTurn) -> list[str]:
+def _recent_summaries(binding) -> list[str]:
     """取当前会话与上一条会话的摘要(最新在前)。
 
     参数说明:
-        turn: 正在生成回复的 ``BotTurn``。
+        binding: ``BotBinding`` 实例。
 
     返回参数:
         摘要文本列表(最多两条);没有摘要时为空列表。
 
     使用示例:
-        ``summaries = _recent_summaries(turn)``(见 ``_respond``)
+        ``summaries = _recent_summaries(binding)``(见 ``_respond`` 与 ``_generate_proactive``)
 
     备注信息:
         按 ``seq`` 倒序只取两条:设计稿 §6.4 的预算是「当前 + 上一条」,
-        更早的摘要价值低于它占掉的 token。
+        更早的摘要价值低于它占掉的 token。参数是 binding 而不是 turn:主动消息没有轮次,
+        两个入口(回复与主动开口)必须拿到同一份摘要。
     """
-    rows = (BotSession.objects.filter(binding=turn.binding).exclude(summary="")
+    rows = (BotSession.objects.filter(binding=binding).exclude(summary="")
             .order_by("-seq")[:2])
     return [str(row.summary).strip() for row in rows if str(row.summary).strip()]
 
@@ -1209,3 +1211,346 @@ def close_idle_sessions() -> int:
     if closed:
         logger.info("关闭空闲会话 %s 段", closed)
     return closed
+
+
+# --- 主动消息(设计稿 §5.9)---
+# 扫描模式一次最多排多少条:候选是「沉默超过门槛的绑定」,正常只有几十条;
+# 给上限是为了某次配置写错(门槛设成 0 分钟)时不会一口气排爆队列。
+PROACTIVE_BATCH = 200
+# 跳过原因(任务返回值、日志与 bot_proactive_checkin 的清单共用这一份口径)
+PROACTIVE_REASONS = {
+    "not-active": "绑定不是 active",
+    "never-talked": "对方还没发过消息",
+    "too-recent": "距最后一条用户消息不足门槛",
+    "already-proactive": "这期间已经主动发过、对方还没回",
+    "opted-out": "用户关掉了主动消息",
+    "daily-cap": "今天已经发到上限",
+    "quiet": "静默时段",
+    "model-down": "模型不可用",
+}
+# 只有这几种跳过值得打指标(与 issue 约定的标签域一致);其余原因只记日志
+PROACTIVE_SKIP_LABELS = {
+    "quiet": "skipped_quiet",
+    "daily-cap": "skipped_cap",
+    "already-proactive": "skipped_replied",
+}
+
+
+def proactive_candidates(now=None, limit: int = PROACTIVE_BATCH) -> list[BotBinding]:
+    """按索引取出「沉默够久、且没关开关」的候选绑定。
+
+    参数说明:
+        now: 当前时间(带时区);``None`` 取 ``timezone.now()``。
+        limit: 一次最多取多少条。
+
+    返回参数:
+        候选 ``BotBinding`` 列表(已 ``select_related`` 实例与原型),按最后用户消息时间升序。
+
+    使用示例:
+        ``for binding in proactive_candidates(): ...``(见 ``proactive_checkin``)
+
+    备注信息:
+        三个条件全部压在 ``bot_binding_proactive_scan_idx(status, proactive_opt_out,
+        last_user_msg_at)`` 上:两个等值列在前、范围列在后,``order_by`` 也顺着索引,
+        既不会全表扫、也不会额外排序。
+        ``last_proactive_at`` 与当天上限**刻意不放进 SQL**:前者要比两列的大小、后者在 Redis,
+        逐条判即可 —— 候选量是「沉默超过 6 小时的绑定」,不是全库。
+    """
+    current = now or timezone.now()
+    cutoff = current - timedelta(hours=int(getattr(settings, "BOT_PROACTIVE_AFTER_HOURS", 6)))
+    return list(
+        BotBinding.objects.select_related("instance", "instance__persona")
+        .filter(status=BotBinding.Status.ACTIVE, proactive_opt_out=False,
+                last_user_msg_at__isnull=False, last_user_msg_at__lte=cutoff)
+        .order_by("last_user_msg_at")[:max(1, int(limit))]
+    )
+
+
+def evaluate_proactive(binding, *, config=None, now=None) -> tuple[str, str]:
+    """判一条绑定此刻能不能发主动消息(纯判定,不发消息、不写库)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        config: 默认模型配置;``None`` 时现取一条(判模型是否可用要用它)。
+        now: 当前时间(带时区);``None`` 取 ``timezone.now()``。
+
+    返回参数:
+        ``(原因键, 说明)``:原因键为空串表示**可以发**;否则是 ``PROACTIVE_REASONS`` 的键,
+        说明是给人看的一句话(带小时数 / 剩余额度 / 静默结束时刻)。
+
+    使用示例:
+        ``reason, detail = evaluate_proactive(binding, config=config)``
+        (见 ``proactive_checkin`` 与 ``bot_proactive_checkin`` 命令)
+
+    备注信息:
+        判定顺序从便宜到贵:先看库里那几列,再看 Redis 计数,最后看静默时段与模型健康 ——
+        前两条能挡掉绝大多数候选,不必为它们读 Redis 或问模型状态。
+        放在独立函数里是为了让「任务怎么判」和「排查命令怎么判」**只有一份实现**:
+        两边各写一版,迟早出现「dry-run 说能发、线上不发」。
+    """
+    current = now or timezone.now()
+    if binding.status != BotBinding.Status.ACTIVE:
+        return "not-active", f"绑定状态是 {binding.status}"
+    if binding.last_user_msg_at is None:
+        return "never-talked", "还没有用户消息"
+    after_hours = int(getattr(settings, "BOT_PROACTIVE_AFTER_HOURS", 6))
+    gap_minutes = int((current - binding.last_user_msg_at).total_seconds() // 60)
+    if gap_minutes < after_hours * 60:
+        return "too-recent", (f"距最后一条用户消息 {gap_minutes} 分钟,"
+                              f"不足 {after_hours} 小时")
+    if (binding.last_proactive_at is not None
+            and binding.last_proactive_at >= binding.last_user_msg_at):
+        # 发完没回就不再发:等对方下一次开口,计时重新开始
+        return "already-proactive", f"上次主动消息在 {binding.last_proactive_at:%m-%d %H:%M}"
+    if binding.proactive_opt_out:
+        return "opted-out", "用户关掉了主动消息"
+    cap = int(getattr(settings, "BOT_PROACTIVE_MAX_PER_DAY", 2))
+    sent_today = services.proactive_count_today(binding.pk)
+    if sent_today >= cap:
+        return "daily-cap", f"今天已发 {sent_today} 条(上限 {cap})"
+    if services.in_quiet_hours(current):
+        resume = services.quiet_resume_at(current)
+        stamp = f",{resume:%H:%M} 之后可发" if resume is not None else ""
+        return "quiet", f"静默时段{stamp}"
+    if config is None:
+        config = services.default_config()
+    if not services.llm_available(config):
+        return "model-down", "模型不可用(主动消息不补发,直接跳过)"
+    return "", "可以发"
+
+
+def _proactive_retry(config, messages: list[dict]):
+    """带一句针对性约束再问一次(输出不合格时用)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        messages: 已经拼好的主动消息消息数组。
+
+    返回参数:
+        ``ChatResult``;再问一次也失败时返回 ``None``。
+
+    使用示例:
+        ``retry = _proactive_retry(config, messages)``(见 ``_generate_proactive``)
+
+    备注信息:
+        只重生成**一次**、只针对两种不合格:说了「在吗」这类空话,或自曝了身份。
+        不批量重试的理由与正常轮次相同:第二次还不行说明这个 prompt 上模型不可靠,
+        继续烧钱不如这次不发 —— 主动消息本来就不是非发不可。
+    """
+    nudge = ("刚才那句不合格:要么是「在吗」这种空话,要么提到了不该提的东西。"
+             "换一句有具体内容的,只说一句,不要解释。")
+    try:
+        return llm.chat_complete(config, [*messages, {"role": "system", "content": nudge}])
+    except (llm.LlmError, crypto_error()) as exc:
+        logger.warning("主动消息重生成失败:%s", exc)
+        return None
+
+
+def _generate_proactive(binding, config, *, now=None) -> dict:
+    """让模型写一条主动消息(复用轮次的拼装、解析与输出过滤)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        config: 可用的 ``BotModelConfig``。
+        now: 当前时间(带时区);``None`` 取 ``timezone.now()``。
+
+    返回参数:
+        ``{"text", "prompt_tokens", "completion_tokens", "model", "error"}``;
+        ``text`` 为空串表示这一轮放弃(模型不可用 / 输出为空 / 命中模板句或自曝)。
+
+    使用示例:
+        ``usage = _generate_proactive(binding, config)``(见 ``proactive_checkin``)
+
+    备注信息:
+        **不是** ``_respond`` 的另一个分支:``_respond`` 的一切都围绕「回应用户这句话」,
+        而主动消息没有用户输入。这里复用的是它的零件 —— ``memory.retrieve`` 取上下文、
+        ``prompt.build_proactive_messages`` 拼 prompt、``_parse_bubbles`` 解析并过滤输出 ——
+        发送也仍然走 ``_send_bubbles``,不另开一条通道。
+        记忆关掉时**完全不检索**(§5.9 沿用 ``memory_enabled`` 的开关语义),
+        只带人设 + 摘要照常发 —— 用户关了记忆却突然被提一句旧事,是最糟的体验。
+        主动消息**不需要**「正在输入」:只有一条气泡,亮一下又不出声比不亮更怪。
+    """
+    current = now or timezone.now()
+    # retrieve 内部也判开关,这里先判一层:关掉记忆的用户连一次函数调用都不该付。
+    card, memories = None, []
+    if memory.memory_enabled(binding):
+        context = memory.retrieve(binding, "", now=current)
+        card, memories = context.card, context.memories
+    messages, stats = prompt.build_proactive_messages(
+        binding, card=card, memories=memories,
+        summaries=_recent_summaries(binding), now=current)
+    usage = {"text": "", "prompt_tokens": 0, "completion_tokens": 0, "model": "", "error": ""}
+    started = time.monotonic()
+    try:
+        result = llm.chat_complete(config, messages)
+    except llm.LlmUnavailable as exc:
+        logger.info("主动消息跳过:模型不可用 binding=%s(%s)", binding.pk, exc)
+        usage["error"] = str(exc)[:200]
+        return usage
+    except crypto_error() as exc:
+        logger.error("主动消息跳过:模型密钥不可用 binding=%s", binding.pk)
+        usage["error"] = str(exc)[:200]
+        return usage
+    usage["prompt_tokens"] += result.prompt_tokens
+    usage["completion_tokens"] += result.completion_tokens
+    usage["model"] = result.model
+    bubbles, _mood, meta_hit = _parse_bubbles(result.text)
+    joined = " ".join(bubbles)
+    if meta_hit or not bubbles or safety.proactive_template_in(joined):
+        retry = _proactive_retry(config, messages)
+        if retry is not None:
+            usage["prompt_tokens"] += retry.prompt_tokens
+            usage["completion_tokens"] += retry.completion_tokens
+            bubbles, _mood, meta_hit = _parse_bubbles(retry.text)
+            joined = " ".join(bubbles)
+    if meta_hit or not bubbles or safety.proactive_template_in(joined):
+        # 重生成一次仍不合格:这次不发 —— 宁可这次沉默,也不要发一句「在吗」
+        reason = "meta" if meta_hit else ("template" if joined else "empty")
+        logger.info("主动消息放弃:输出不合格(%s) binding=%s", reason, binding.pk)
+        usage["error"] = reason
+        return usage
+    usage["text"] = bubbles[0]
+    logger.info("主动消息生成完成 binding=%s latency=%sms stats=%s",
+                binding.pk, int((time.monotonic() - started) * 1000), stats)
+    return usage
+
+
+def _send_proactive(binding, text: str, usage: dict) -> str:
+    """把一条主动消息发出去,并落一轮 ``BotTurn``(``user_msg_id`` 为空)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        text: 要发的那一条气泡。
+        usage: ``_generate_proactive`` 的返回值(带 token 与模型名)。
+
+    返回参数:
+        ``sent`` / ``failed``。
+
+    使用示例:
+        ``outcome = _send_proactive(binding, usage["text"], usage)``
+
+    备注信息:
+        为什么要落轮次:``prompt.history_messages`` 只读 ``status=sent`` 的轮次,
+        不记的话,用户回一句「谢谢」时 bot 完全不知道自己刚才主动说过什么。
+        ``user_msg_id`` 留空是主动消息的唯一标记(详见 ``bot/models.py`` 模块 docstring 第 6 条),
+        统计「用户轮次」时按 ``user_msg_id__isnull=False`` 摘出去。
+        发送失败**不重试**(沿用 ``_send_bubbles`` 的 3 次任务内重试就够了):下一次扫描
+        自然还会再来一次,而且这一步不写 ``last_proactive_at``,对方真没收到还有机会。
+    """
+    session = _open_session(binding)
+    with transaction.atomic():
+        turn = BotTurn.objects.create(
+            binding=binding, session=session, user_msg_id=None, user_text="",
+            status=BotTurn.Status.GENERATING, model=usage.get("model", ""),
+            prompt_tokens=int(usage.get("prompt_tokens") or 0),
+            completion_tokens=int(usage.get("completion_tokens") or 0),
+        )
+        session.turn_count = session.turn_count + 1
+        session.save(update_fields=["turn_count"])
+
+    ok, reason = _send_bubbles(binding, [text])
+    if not ok:
+        _finish(turn, BotTurn.Status.FAILED, bot_text=text, error=reason,
+                skip_reason="unbound" if reason == "unbound" else "")
+        services.observe_turn("failed")
+        if reason == "unbound":
+            # 用户已经解绑 / 拉黑:这段关系到此为止,别让下一次扫描再撞上来
+            binding.status = BotBinding.Status.CLOSED
+            binding.save(update_fields=["status", "updated_at"])
+        return "failed"
+    _finish(turn, BotTurn.Status.SENT, bot_text=text, error="")
+    services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
+    services.observe_turn("sent")
+    return "sent"
+
+
+@shared_task
+def proactive_checkin(binding_id: int | None = None) -> str:
+    """主动消息:对方沉默够久时,由 bot 先开口说一句(设计稿 §5.9)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键;为空时是**扫描模式**(beat / 命令的入口),
+            取候选并逐条排队,自己不生成任何内容。
+
+    返回参数:
+        单条模式:``sent`` / ``failed`` / ``skipped:<原因>``(原因见 ``PROACTIVE_REASONS``,
+        另有 ``busy`` 与 ``generate``);
+        扫描模式:``queued:<条数>`` / ``quiet``(整轮静默)/ ``disabled``(总开关关着)。
+
+    使用示例:
+        ``proactive_checkin.apply_async()``(见 ``CELERY_BEAT_SCHEDULE`` 与
+        ``bot_proactive_checkin`` 命令);单条排查用
+        ``proactive_checkin.apply_async(args=[binding_id])``
+
+    备注信息:
+        **模型不可用时直接跳过,不落 ``deferred``**:``deferred`` 的语义是「等模型恢复再补发」,
+        而主动消息没有补发的意义 —— 三小时前想说的那句关心,现在补发只会更奇怪。
+        静默时段同理:这次跳过,下次扫描自然接上(beat 每 30 分钟一次),
+        不为「顺延」额外排定时器,否则就要维护第二套待发状态。
+        单条模式先抢轮次锁再判定:抢不到说明用户正在聊,这时候插一句主动消息最不合适。
+    """
+    if not services.globally_enabled():
+        return "disabled"
+    if binding_id is None:
+        return _scan_proactive()
+    binding = (BotBinding.objects.select_related("instance", "instance__persona")
+               .filter(pk=binding_id).first())
+    if binding is None:
+        return "skipped:missing"
+    now = timezone.now()
+    token = services.acquire_lock(binding.pk)
+    if not token:
+        return "skipped:busy"
+    try:
+        config = services.default_config()
+        reason, detail = evaluate_proactive(binding, config=config, now=now)
+        if reason:
+            label = PROACTIVE_SKIP_LABELS.get(reason)
+            if label:
+                metrics.BOT_PROACTIVE.labels(result=label).inc()
+            logger.info("主动消息跳过 binding=%s 原因=%s(%s)", binding.pk, reason, detail)
+            return f"skipped:{reason}"
+        usage = _generate_proactive(binding, config, now=now)
+        if not str(usage.get("text") or "").strip():
+            metrics.BOT_PROACTIVE.labels(result="failed").inc()
+            return "skipped:generate"
+        outcome = _send_proactive(binding, usage["text"], usage)
+        if outcome != "sent":
+            metrics.BOT_PROACTIVE.labels(result="failed").inc()
+            return outcome
+        binding.last_proactive_at = now
+        binding.last_bot_msg_at = now
+        binding.save(update_fields=["last_proactive_at", "last_bot_msg_at", "updated_at"])
+        sent_today = services.bump_proactive_count(binding.pk)
+        metrics.BOT_PROACTIVE.labels(result="sent").inc()
+        logger.info("主动消息已发出 binding=%s 今天第 %s 条:%.40s",
+                    binding.pk, sent_today, usage["text"])
+        return "sent"
+    finally:
+        services.release_lock(binding.pk, token)
+
+
+def _scan_proactive() -> str:
+    """扫描模式:取候选并逐条排队(静默时段整轮返回,不排任务)。
+
+    返回参数:
+        ``queued:<条数>`` / ``quiet``。
+
+    使用示例:
+        ``_scan_proactive()``(见 ``proactive_checkin`` 的无参分支)
+
+    备注信息:
+        静默时段在这里**整轮短路**:逐条进来再被 ``evaluate_proactive`` 拦下也能得到同样结果,
+        但那样每晚会对同一批人各打一次「跳过」指标(30 分钟一次,一夜 16 次),
+        把指标变成噪音。整轮跳过一次,日志里留一行就够排查。
+    """
+    now = timezone.now()
+    if services.in_quiet_hours(now):
+        logger.info("主动消息整轮跳过:静默时段,%s 之后继续", services.quiet_resume_at(now))
+        return "quiet"
+    candidates = proactive_candidates(now)
+    for binding in candidates:
+        proactive_checkin.apply_async(args=[binding.pk])
+    if candidates:
+        logger.info("主动消息扫描:排入 %s 条候选", len(candidates))
+    return f"queued:{len(candidates)}"

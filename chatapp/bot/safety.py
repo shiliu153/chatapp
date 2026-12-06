@@ -30,6 +30,7 @@
     修改记录
     2026-12-04        shiliu153          感情 bot P0:危机拦截、防破甲与输出过滤
     2026-12-06        shiliu153          感情 bot P1:记忆入库前的敏感信息打码
+    2026-12-06        shiliu153          感情 bot P3:主动消息的模板句黑名单
 """
 
 import re
@@ -258,6 +259,36 @@ def filter_output(text: str) -> tuple[str, list[str]]:
     if meta:
         problems.append("meta")
     return cleaned.strip(), problems
+
+
+# --- 主动消息的模板句黑名单(设计稿 §5.9)---
+# 主动消息的价值全在「有具体内容」:一句「在吗」等于本地推送,还不如不发。
+# 词表是数据,运营可以直接改这里;命中只报问题,重生成或放弃由调用方决定。
+PROACTIVE_BANNED = (
+    "在吗", "在么", "在嘛", "睡了吗", "睡了没", "在干嘛", "在干什么", "在做什么",
+    "干嘛呢", "忙吗", "忙不忙", "有空吗",
+)
+
+
+def proactive_template_in(text: str) -> list[str]:
+    """列出一条主动消息里命中的模板句。
+
+    参数说明:
+        text: 模型写好的主动消息正文。
+
+    返回参数:
+        命中的模板句列表(去重、按词表顺序);没命中返回空列表。
+
+    使用示例:
+        ``if proactive_template_in(bubble): 重生成一次``
+        (见 ``bot/tasks.py`` 的 ``_generate_proactive``)
+
+    备注信息:
+        只判这一层,不判「说得够不够具体」—— 后者判不准,写进代码只会逼模型说套话。
+        词表按「整句寒暄」收录,不收录「忙」这类单字:单字会把「今天忙完早点睡」误杀。
+    """
+    lowered = str(text or "").lower()
+    return [term for term in PROACTIVE_BANNED if term in lowered]
 
 
 # --- 防破甲(设计稿 §5.7)---

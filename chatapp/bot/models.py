@@ -13,7 +13,13 @@
        「一个用户同时只有一个 active binding」「在用实例的昵称唯一」这两条**必须由
        ``bot/services.py`` 在写入前校验**,不能指望库约束;
     5. **``BotTurn.status`` 只有四个终态**(``sent`` / ``skipped`` / ``failed`` / ``superseded``)
-       算「已处理」,``deferred`` 不是终态 —— 模型恢复后还要继续(见设计稿 §5.2、§5.8)。
+       算「已处理」,``deferred`` 不是终态 —— 模型恢复后还要继续(见设计稿 §5.2、§5.8);
+    6. **``user_msg_id`` 为空 = 主动消息**:P3 的 ``proactive_checkin`` 由 bot 先开口,
+       没有对应的用户消息,就用空 ``user_msg_id`` 记一轮(MySQL 的唯一索引允许多个 NULL,
+       「同一首条消息只对应一轮」的约束不受影响)。空 ``user_msg_id`` 是**唯一**的判定依据,
+       统计「用户轮次」时用 ``user_msg_id__isnull=False`` 把它摘出去;记这一轮的目的是让
+       ``prompt.history_messages`` 带上 bot 自己说过的话,否则用户回一句「谢谢」时
+       bot 会完全不知道自己刚才说了什么。
 
 注意事项:
     ``user_msg_id`` / ``bot_msg_id`` 来自 imserver 的 ``BIGINT UNSIGNED AUTO_INCREMENT``,
@@ -34,6 +40,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:十张表
+    2026-12-06        shiliu153          感情 bot P3:主动消息的扫描索引与空 user_msg_id 约定
 """
 
 from django.conf import settings
@@ -199,8 +206,10 @@ class BotBinding(models.Model):
         ordering = ["-created_at", "-id"]
         indexes = [
             models.Index(fields=["user", "status"], name="bot_binding_user_status_idx"),
-            # 主动消息扫描:按最后一条用户消息时间找 6 小时没回的
-            models.Index(fields=["status", "last_user_msg_at"], name="bot_binding_proactive_idx"),
+            # 主动消息扫描(设计稿 §5.9):等值两列(status / proactive_opt_out)在前、
+            # 范围列(last_user_msg_at)在后,三个条件都由索引承担,候选不走全表扫。
+            models.Index(fields=["status", "proactive_opt_out", "last_user_msg_at"],
+                         name="bot_binding_proactive_scan_idx"),
         ]
         constraints = [
             models.UniqueConstraint(fields=["user", "instance"], name="uniq_bot_binding_user_instance"),
@@ -262,6 +271,7 @@ class BotTurn(models.Model):
         status: 状态机见模块 docstring 第 5 条;``deferred`` 不是终态。
         skip_reason: ``status=skipped`` 的原因(``crisis`` / ``non_text`` / ``unbound`` 等)。
         user_msg_id: 首条用户消息的 imserver id;唯一约束是「同一首条消息只能对应一轮」的基础。
+            为空的轮次是**主动消息**(``proactive_checkin`` 发起,用户没发消息),见模块 docstring 第 6 条。
     """
 
     class Status(models.TextChoices):
@@ -277,7 +287,7 @@ class BotTurn(models.Model):
 
     binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="turns")
     session = models.ForeignKey(BotSession, on_delete=models.CASCADE, related_name="turns")
-    user_msg_id = models.BigIntegerField("首条消息 id", unique=True)
+    user_msg_id = models.BigIntegerField("首条消息 id", unique=True, null=True, blank=True)
     user_text = models.TextField("用户输入")
     bot_msg_id = models.BigIntegerField("回复消息 id", null=True, blank=True)
     bot_text = models.TextField("回复内容", blank=True)

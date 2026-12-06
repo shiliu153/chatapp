@@ -30,6 +30,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型健康与在线集合
+    2026-12-06        shiliu153          感情 bot P3:主动消息的当天计数与静默时段
 """
 
 import json
@@ -901,3 +902,197 @@ def record_usage(instance, prompt_tokens: int, completion_tokens: int,
         )
     except Exception:  # noqa: BLE001
         logger.warning("记账失败 instance=%s", getattr(instance, "pk", None), exc_info=True)
+
+
+# --- 主动消息:每天上限的计数与静默时段(设计稿 §5.9)---
+# 计数放 Redis 而不是新建 MySQL 表:它只服务「今天还能不能发」这一个判断,
+# 属于易失状态,丢了最多是多发一条,不值得占一张表与一次迁移。
+PROACTIVE_COUNT_TTL = 26 * 3600     # 26 小时:跨过零点后仍能读到「今天已经发过几条」
+
+
+def proactive_count_key(binding_id: int, day=None) -> str:
+    """主动消息当天计数的键。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+        day: 记账用的日期;``None`` 取本地时区的今天。
+
+    返回参数:
+        形如 ``bot:proactive:7:20261206`` 的键名。
+
+    使用示例:
+        ``key = proactive_count_key(binding.pk)``(见本模块 ``proactive_count_today``)
+
+    备注信息:
+        按本地时区分天:同一个 binding 的「今天」与用户看到的日期必须一致,
+        所以日期一段取 ``timezone_localdate()`` 而不是 UTC。
+        这个键走**原生 Redis 客户端**(不经 ``cache``):``cache`` 会给键名加
+        ``chatapp:<版本>:`` 前缀,而这里要求键名与设计稿写的一致,
+        运维用 ``redis-cli --scan --pattern 'bot:proactive:*'`` 就能直接看到。
+    """
+    moment = day or timezone_localdate()
+    return f"bot:proactive:{binding_id}:{moment.strftime('%Y%m%d')}"
+
+
+def proactive_count_today(binding_id: int) -> int:
+    """读该 binding 今天已经发了几条主动消息(只读)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        条数;没发过或 Redis 不可用时返回 0。
+
+    使用示例:
+        ``sent = proactive_count_today(binding.pk)``(见 ``bot_proactive_checkin --dry-run``)
+
+    备注信息:
+        读失败返回 0 而不是「已满」:计数只是限频,读不到时宁可多发一条,
+        也不要让排查命令把所有人显示成「已达上限」。
+        必须与 ``bump_proactive_count`` 用同一条通道(原生客户端):``cache`` 会加前缀与版本号,
+        两条路各写各的键,计数就永远读到 0 —— 上限形同虚设。
+    """
+    client = _redis_client()
+    if client is None:
+        return 0
+    try:
+        return int(client.get(proactive_count_key(binding_id)) or 0)
+    except (Exception, ValueError):  # noqa: BLE001  Redis 抖动不影响判断
+        logger.warning("读取主动消息计数失败 binding=%s", binding_id, exc_info=True)
+        return 0
+    finally:
+        client.close()
+
+
+def bump_proactive_count(binding_id: int) -> int:
+    """把该 binding 今天的主动消息计数 +1,返回本次是第几条。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        本次的序号(从 1 开始);Redis 不可用时返回 1。
+
+    使用示例:
+        ``bump_proactive_count(binding.pk)``(见 ``bot/tasks.py`` 的 ``_send_proactive``)
+
+    备注信息:
+        只有**发出去之后**才加一:发送失败不该占掉当天的额度(下一轮扫描还能再试)。
+        用原生 Redis 的 ``INCR`` 而不是 ``cache.incr``:Django 缓存默认用 pickle 序列化,
+        ``incr`` 会在这个值上抛「不是整数」,于是每次都从 1 开始,上限永远拦不住。
+        每次 ``INCR`` 都重设 TTL:当天最后一条发出后仍然留 26 小时,便于次日排障。
+    """
+    client = _redis_client()
+    if client is None:
+        return 1
+    key = proactive_count_key(binding_id)
+    try:
+        value = int(client.incr(key))
+        client.expire(key, PROACTIVE_COUNT_TTL)
+        return value
+    except Exception:  # noqa: BLE001
+        logger.warning("主动消息计数失败 binding=%s", binding_id, exc_info=True)
+        return 1
+    finally:
+        client.close()
+
+
+def quiet_hours_window():
+    """解析 ``BOT_QUIET_HOURS``(默认 ``00:00-08:00``)成一对时刻。
+
+    返回参数:
+        ``(开始, 结束)`` 两个 ``datetime.time``;格式非法、留空或起止相同时返回 ``None``。
+
+    使用示例:
+        ``window = quiet_hours_window()``(见本模块 ``in_quiet_hours``)
+
+    备注信息:
+        允许跨零点(如 ``23:00-07:00``):解析不假设开始早于结束,
+        判断交给 ``in_quiet_hours``。格式不对时按「没有静默时段」处理并记一条警告 ——
+        配置写错不该让主动消息整条链路停摆。
+    """
+    from datetime import datetime
+
+    raw = str(getattr(settings, "BOT_QUIET_HOURS", "00:00-08:00") or "").strip()
+    if not raw:
+        return None
+    parts = [item.strip() for item in raw.split("-")]
+    if len(parts) != 2:
+        logger.warning("BOT_QUIET_HOURS 格式不对(%s),按没有静默时段处理", raw)
+        return None
+    try:
+        start = datetime.strptime(parts[0], "%H:%M").time()
+        end = datetime.strptime(parts[1], "%H:%M").time()
+    except ValueError:
+        logger.warning("BOT_QUIET_HOURS 格式不对(%s),按没有静默时段处理", raw)
+        return None
+    if start == end:
+        return None
+    return start, end
+
+
+def in_quiet_hours(now=None) -> bool:
+    """判断某个时刻是否落在静默时段内。
+
+    参数说明:
+        now: 要判断的时刻(带时区);``None`` 取 ``timezone.localtime()``。
+
+    返回参数:
+        True 表示此刻不该发主动消息。
+
+    使用示例:
+        ``if in_quiet_hours(): return "quiet"``(见 ``bot/tasks.py`` 的 ``evaluate_proactive``)
+
+    备注信息:
+        小时判定一律走 ``timezone.localtime()``,不用 UTC:静默时段是给人定的,
+        用户看到的「凌晨三点」必须是本地时间。
+    """
+    window = quiet_hours_window()
+    if window is None:
+        return False
+    start, end = window
+    from django.utils import timezone
+
+    current = (timezone.localtime(now) if now is not None else timezone.localtime()).time()
+    if start < end:
+        return start <= current < end
+    # 跨零点:23:00-07:00 命中「>= 23:00」或「< 07:00」
+    return current >= start or current < end
+
+
+def quiet_resume_at(now=None):
+    """算出「静默结束、可以发了」的那个时刻。
+
+    参数说明:
+        now: 要判断的时刻(带时区);``None`` 取 ``timezone.localtime()``。
+
+    返回参数:
+        静默结束的带时区 ``datetime``;此刻不在静默时段时返回 ``None``。
+
+    使用示例:
+        ``resume = quiet_resume_at()``(见 ``bot_proactive_checkin --dry-run`` 的打印)
+
+    备注信息:
+        **只用于打印与日志**:任务本身不按这个时刻排延迟,而是让下一次扫描自然接上 ——
+        beat 每 30 分钟扫一次,顺延的语义由「这次跳过、下次再来」实现,
+        不额外维护一批定时器(那会让「顺延」变成第二套状态)。
+        跨零点窗口的深夜那一半,顺延到的是**次日**结束时刻,与「不跨天补发」不冲突:
+        前者说的是这一条什么时候能发,后者说的是不补发积压。
+    """
+    window = quiet_hours_window()
+    if window is None:
+        return None
+    start, end = window
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    current = timezone.localtime(now) if now is not None else timezone.localtime()
+    if not in_quiet_hours(now):
+        return None
+    resume = current.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
+    if start > end and current.time() >= start:
+        # 跨零点窗口的深夜那一半:结束时刻在明天
+        resume += timedelta(days=1)
+    return resume
+
