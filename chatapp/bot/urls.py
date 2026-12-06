@@ -16,6 +16,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:用户侧路由
+    2026-12-06        shiliu153          感情 bot P1:记忆路由(路径不带 bot id)
 """
 
 from django.urls import path
@@ -29,4 +30,7 @@ urlpatterns = [
     path("bind", views.bind, name="bind"),
     path("binding", views.binding, name="binding"),
     path("status", views.status, name="status"),
+    # 记忆:路径里不带 bot id(一个用户同时只有一个 active bot,见设计稿 §8.1)
+    path("memories", views.memories, name="memories"),
+    path("memories/<str:memory_id>", views.memory_detail, name="memory_detail"),
 ]

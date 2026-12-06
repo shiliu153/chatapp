@@ -29,6 +29,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:用户侧接口
+    2026-12-06        shiliu153          感情 bot P1:记忆三接口(列表 / 删一条 / 清空)
 """
 
 import logging
@@ -46,11 +47,12 @@ from config import error_codes
 from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
-from . import selection, services
+from . import memory, selection, services
 from .models import BotBinding, BotInstance, BotPersona, BotSession, BotTurn
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
                           BotBindingPatchSerializer, BotBindingStateSerializer,
-                          BotRecommendedSerializer, BotStatusSerializer)
+                          BotMemoryListSerializer, BotRecommendedSerializer,
+                          BotStatusSerializer)
 from .tasks import close_binding, open_binding
 
 logger = logging.getLogger(__name__)
@@ -294,8 +296,9 @@ def _unbind(request) -> Response:
         ``return _unbind(request)``(见 ``bind`` 的 DELETE 分支)
 
     备注信息:
-        ``purge=1`` 现在只是**占位**:记忆存在 Qdrant(P1 才有),没有记忆可清时
-        按「已清空」返回,不报错。``retire=1`` 会把实例标成退休,名字随后可被复用。
+        ``purge=1`` 会真的清掉 Qdrant 里的记忆(设计稿 §8.1);记忆本来就为空、或 Qdrant
+        暂时不可用时不报错(解绑是用户的主诉求,不能被记忆清理拖住)。
+        ``retire=1`` 会把实例标成退休,名字随后可被复用。
     """
     binding = _active_binding(request.user)
     if binding is None:
@@ -314,8 +317,13 @@ def _unbind(request) -> Response:
         transaction.on_commit(lambda: _after_unbind(binding_id))
 
     if purge:
-        # P1 接 Qdrant 之后在这里删记忆;当前没有记忆表,按「已清空」处理
-        logger.info("解绑并清空记忆(当前无记忆存储)binding=%s", binding_id)
+        # 解绑是主诉求:清记忆失败只记日志(用户之后还能在记忆页重新清一次)
+        try:
+            removed = memory.clear(binding)
+        except memory.MemoryUnavailable as exc:
+            logger.warning("解绑清记忆失败 binding=%s:%s", binding_id, exc)
+            removed = 0
+        logger.info("解绑并清空记忆 binding=%s removed=%s", binding_id, removed)
     return Response(status=204)
 
 
@@ -392,3 +400,128 @@ def status(request):
         "reply_pending": pending,
         "session_id": session.pk if session else None,
     })
+
+
+# --- 记忆(设计稿 §8.1:路径里不带 bot id,一个用户同时只有一个 active bot)---
+
+MEMORY_PAGE_SIZE = 20
+MEMORY_MAX_PAGE_SIZE = 100
+
+
+def _memory_store_error():
+    """记忆存储不可用时统一的 503 响应。
+
+    返回参数:
+        DRF 响应对象(503 + 中文说明)。
+
+    使用示例:
+        ``return _memory_store_error()``(见 ``memories`` / ``memory_detail``)
+
+    备注信息:
+        **不占业务码**:503 表达的是「现在读不到」,不是「你请求错了」,客户端重试即可。
+        Qdrant 是自建内网存储(默认 ``127.0.0.1:6333``),这里按「自建数据库」而非
+        第三方服务对待 —— 记忆只存在 Qdrant(设计稿 §0.2 明令不进 MySQL),
+        要「读得到、删得掉」就只能在这一层同步访问它;调用带 2 秒超时,读不到就快速降级,
+        绝不把聊天链路拖下水。
+    """
+    return _error(503, "记忆服务暂时不可用,请稍后再试")
+
+
+@extend_schema(methods=["GET"], operation_id="bots_memories_list", parameters=[
+    OpenApiParameter(name="limit", type=int, required=False,
+                     description="每页条数,默认 20,上限 100"),
+    OpenApiParameter(name="cursor", type=str, required=False,
+                     description="上一页返回的 next_cursor,原样回传;首页不传"),
+], responses={200: BotMemoryListSerializer})
+@extend_schema(methods=["DELETE"], operation_id="bots_memories_clear", responses={204: None},
+               description="清空当前会话的全部长期记忆(立即生效,不影响对话记录)")
+@api_view(["GET", "DELETE"])
+def memories(request):
+    """列出(GET)或清空(DELETE)当前会话的长期记忆。
+
+    参数说明:
+        request: DRF 请求对象。GET 支持 ``limit`` / ``cursor`` 查询参数。
+
+    返回参数:
+        GET:200 ``{"items": [...], "next_cursor": ...}``;
+        DELETE:204 已清空;
+        403 + 40304 当前没有绑定;503 记忆存储暂时不可用。
+
+    使用示例:
+        ``self.client.get("/api/v1/bots/memories")``
+        ``self.client.delete("/api/v1/bots/memories")``(见 ``bot/test_memory.py``)
+
+    备注信息:
+        删除**立即生效**(下一轮就读不到),但**不删 ``BotTurn``** —— 对话记录是另一条
+        保留策略(设计稿 §6.6)。响应里不出现内部打分、来源消息 id 与向量。
+    """
+    binding = _active_binding(request.user)
+    if binding is None:
+        return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
+    if request.method == "DELETE":
+        try:
+            removed = memory.clear(binding)
+        except memory.MemoryUnavailable:
+            return _memory_store_error()
+        logger.info("用户清空记忆 user=%s binding=%s removed=%s",
+                    request.user.pk, binding.pk, removed)
+        return Response(status=204)
+
+    try:
+        limit = int(request.query_params.get("limit") or MEMORY_PAGE_SIZE)
+    except (TypeError, ValueError):
+        limit = MEMORY_PAGE_SIZE
+    limit = max(1, min(MEMORY_MAX_PAGE_SIZE, limit))
+    try:
+        items, next_cursor = memory.list_memories(
+            binding, limit=limit, cursor=request.query_params.get("cursor"))
+    except memory.MemoryUnavailable:
+        return _memory_store_error()
+    return Response({
+        "items": [{
+            "id": item["id"],
+            "kind": item["kind"],
+            "content": item["content"],
+            "salience": item["salience"],
+            "pinned": item["pinned"],
+            "created_at": item["created_at"],
+        } for item in items],
+        "next_cursor": next_cursor,
+    })
+
+
+@extend_schema(operation_id="bots_memories_delete", parameters=[
+    OpenApiParameter(name="memory_id", type=str, location=OpenApiParameter.PATH,
+                     description="记忆 id(Qdrant 点 id,UUID 字符串)"),
+], responses={204: None})
+@api_view(["DELETE"])
+def memory_detail(request, memory_id: str):
+    """删掉一条长期记忆(DELETE /api/v1/bots/memories/{memory_id})。
+
+    参数说明:
+        request: DRF 请求对象。
+        memory_id: 记忆 id(字符串;Qdrant 点 id 是 UUID,设计稿里的 ``id: 7`` 只是示意)。
+
+    返回参数:
+        204:已删除;403 + 40304:当前没有绑定;404 + 40404:记忆不存在或不属于当前用户;
+        503:记忆存储暂时不可用。
+
+    使用示例:
+        ``self.client.delete(f"/api/v1/bots/memories/{memory_id}")``
+
+    备注信息:
+        「不存在」与「别人的记忆」返回同一个 404 —— 分开回会变成「这个 id 存在」的
+        信息泄漏。删除即时生效,下一轮拼 prompt 时就读不到了。
+    """
+    binding = _active_binding(request.user)
+    if binding is None:
+        return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
+    try:
+        removed = memory.delete_memory(binding, memory_id)
+    except memory.MemoryUnavailable:
+        return _memory_store_error()
+    if not removed:
+        return _error(404, "没有这条记忆", error_codes.BOT_MEMORY_NOT_FOUND)
+    logger.info("用户删除记忆 user=%s binding=%s memory=%s",
+                request.user.pk, binding.pk, memory_id)
+    return Response(status=204)

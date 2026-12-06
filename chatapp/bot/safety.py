@@ -29,6 +29,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-04        shiliu153          感情 bot P0:危机拦截、防破甲与输出过滤
+    2026-12-06        shiliu153          感情 bot P1:记忆入库前的敏感信息打码
 """
 
 import re
@@ -92,6 +93,12 @@ SAFE_FALLBACK = "刚走神了,你刚说到哪儿了?"
 _LINK_RE = re.compile(r"https?://\S+|www\.\S+")
 _PHONE_RE = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
+# 身份证:18 位(末位可为 X)或旧的 15 位纯数字
+_ID_CARD_RE = re.compile(r"(?<!\d)(?:\d{17}[\dXx]|\d{15})(?!\d)")
+# 详细住址:门牌级(「和平路 12 号」「望江小区 3 栋 801 室」),只留「有住址」这类元信息
+_ADDRESS_RE = re.compile(
+    r"[\u4e00-\u9fa5]{2,12}(?:路|街|巷|弄|大道|小区|花园|公寓)"
+    r"(?:[0-9０-９]{1,4}(?:号|栋|幢|单元|楼|室|层)?)+")
 
 
 def detect_crisis(text: str) -> dict | None:
@@ -188,6 +195,43 @@ def scrub_pii(text: str) -> tuple[str, list[str]]:
         if pattern.search(cleaned):
             hits.append(name)
             cleaned = pattern.sub("", cleaned)
+    return cleaned.strip(), hits
+
+
+# 记忆入库前的打码规则:顺序即优先级(身份证先于手机号,避免 18 位里被切出 11 位)
+_MASK_RULES = (
+    ("id_card", _ID_CARD_RE, "[身份证]"),
+    ("phone", _PHONE_RE, "[手机号]"),
+    ("email", _EMAIL_RE, "[邮箱]"),
+    ("link", _LINK_RE, "[链接]"),
+    ("address", _ADDRESS_RE, "[住址]"),
+)
+
+
+def mask_sensitive(text: str) -> tuple[str, list[str]]:
+    """把记忆正文里的手机号、身份证、邮箱、链接、详细住址换成占位符。
+
+    参数说明:
+        text: 待入库的记忆正文(抽取模型的原始输出)。
+
+    返回参数:
+        ``(打码后的文本, 命中的类别列表)``。
+
+    使用示例:
+        ``masked, hits = mask_sensitive("她手机号 13800001111,住和平路 12 号")``
+
+    备注信息:
+        与 ``scrub_pii`` 的区别是**语义**:聊天输出里这些内容直接删掉(用户看得见),
+        记忆里则换成「[手机号]」这类占位 —— 设计稿 §6.3 要的是「只留『有手机号』
+        这类元信息」,整句删掉会让记忆变成一句没头没尾的话。
+        地址是**正则近似**:宁可多打一次(少记一个门牌号),也不要漏一个真实住址。
+    """
+    hits: list[str] = []
+    cleaned = str(text or "")
+    for name, pattern, placeholder in _MASK_RULES:
+        if pattern.search(cleaned):
+            hits.append(name)
+            cleaned = pattern.sub(placeholder, cleaned)
     return cleaned.strip(), hits
 
 

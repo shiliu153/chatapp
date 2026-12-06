@@ -1,0 +1,842 @@
+"""记忆层的用例:字符打分、去重合并、裁剪、删除、降级,以及抽取 / 摘要 / 记忆接口。
+
+设计要点:
+    1. **一律用内存假实现**(``memory.InMemoryStore``):CI 没有 Qdrant,任何用例都不许出网;
+       「Qdrant 不可用」那条用会抛 ``MemoryUnavailable`` 的桩来钉;
+    2. **时间必须注入**:衰减与 TTL 都跟「现在几点」有关,用例传 ``now`` 而不是等系统时钟;
+    3. 验收口径逐条对应 issue:打分排序、``lexical < 0.05`` 回退、过期不参与、
+       精确 + 模糊去重、裁剪保留 pinned、删除后下一轮读不到、清空后为空、
+       ``memory_enabled=false`` 零写入零检索、摘要失败不影响回复、Qdrant 挂了照发。
+
+文件信息:
+    文件名称          bot/test_memory.py
+    项目名称          chat_app / chatapp
+    公司名称          个人项目（shiliu153）
+    版本信息          查看 app/pubspec.yaml 内 version 字段 版本说明
+    开发环境          Python 3.11 + Django 5.2 LTS
+    适用平台          Linux x86_64 服务端
+    仓库地址          https://github.com/shiliu153/chatapp
+    修改记录
+    2026-12-06        shiliu153          感情 bot P1:记忆层与接口用例
+"""
+
+import json
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.core.cache import cache
+from django.core.management import CommandError, call_command
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from accounts.models import User
+
+from . import crypto, llm, memory, services, tasks
+from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
+                     BotProbeEvent, BotSession, BotTurn)
+
+SECRET = "unit-test-secret-key-0123456789abcdef"
+REPLY_JSON = '{"bubbles": ["嗯,我在"], "mood": 4}'
+
+
+class FailingStore(memory.MemoryStore):
+    """每次都抛 ``MemoryUnavailable`` 的桩:用来钉「Qdrant 挂了聊天照常」。"""
+
+    def ensure(self) -> bool:
+        """直接失败。"""
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def scroll(self, binding_id, *, kind=memory.KIND_MEMORY, now=None, pinned=None,
+               limit=None, expired_ok=False):
+        """直接失败。
+
+        参数说明:
+            binding_id: 绑定主键(未使用)。
+            kind: 点类型(未使用)。
+            now: 当前时间(未使用)。
+            pinned: 置顶过滤(未使用)。
+            limit: 条数上限(未使用)。
+            expired_ok: 是否连过期点一起返回(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+
+        备注信息:
+            签名与 ``MemoryStore`` 逐字对齐:降级用例要能替换任何一处调用。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def upsert(self, point_id, payload):
+        """直接失败。
+
+        参数说明:
+            point_id: 点 id(未使用)。
+            payload: 要写入的 payload(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+
+        备注信息:
+            写路径的降级(DELETE / 抽取)都走它。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def delete(self, binding_id, point_id=None):
+        """直接失败。
+
+        参数说明:
+            binding_id: 绑定主键(未使用)。
+            point_id: 要删的点 id(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+
+        备注信息:
+            清空与单条删除共用这一个桩。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+
+def _persona():
+    """取或造一个最小可用的原型(同一用例里多条绑定共用一个原型)。"""
+    persona, _ = BotPersona.objects.get_or_create(
+        slug="xiaoman", version=1,
+        defaults={"gender": BotPersona.Gender.FEMALE, "age": 25,
+                  "occupations": ["插画师"], "avatar_pool": ["xiaoman-1.webp"],
+                  "tagline": "一个愿意听你说话的树洞"},
+    )
+    return persona
+
+
+def _binding(user, tag="a"):
+    """给某个用户建一条绑定(每个 bot 账号的手机号唯一)。"""
+    instance = BotInstance.objects.create(
+        user=User.objects.create_user(phone=f"bot-mem-{user.pk:04d}-{tag}"),
+        persona=_persona(), display_name=f"林夏-{user.pk}-{tag}", city="绍兴",
+        occupation="插画师",
+    )
+    return BotBinding.objects.create(user=user, instance=instance)
+
+
+class MemoryStoreTestCase(TestCase):
+    """所有记忆用例的基类:注入内存存储,并保证用完还原。"""
+
+    def setUp(self):
+        """换上内存存储(用例之间不共享)。"""
+        cache.clear()
+        self.store = memory.InMemoryStore()
+        memory.set_store(self.store)
+        self.addCleanup(memory.set_store, None)
+        self.now = timezone.now()
+
+    def seeded(self, binding, content, *, kind="fact", salience=3, pinned=False,
+               tags=None, days_ago=0, expires_days=None):
+        """直接往内存库里塞一条记忆(绕过抽取,专测读写路径)。
+
+        参数说明:
+            binding: ``BotBinding``。
+            content: 正文。
+            kind: 记忆种类。
+            salience: 显著度。
+            pinned: 是否置顶。
+            tags: 标签。
+            days_ago: 创建于几天前。
+            expires_days: 几天后过期;``None`` 表示一年后。
+
+        返回参数:
+            点 id。
+        """
+        created = self.now - timedelta(days=days_ago)
+        expires = created + timedelta(days=expires_days if expires_days is not None else 365)
+        point_id = memory._new_point_id()
+        self.store.upsert(point_id, {
+            "binding_id": binding.pk, "kind": kind, "content": content,
+            "content_hash": memory.content_hash(content), "tags": tags or [],
+            "salience": salience, "pinned": pinned, "use_count": 1,
+            "created_at": memory._iso(created), "last_used_at": memory._iso(created),
+            "expires_at": memory._iso(expires),
+        })
+        return point_id
+
+
+class MemoryScoringTests(MemoryStoreTestCase):
+    """打分与排序:相关的高于不相关的、没线索时回退、过期的不参与。"""
+
+    def setUp(self):
+        """建一个用户与一条绑定。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001001")
+        self.binding = _binding(self.user)
+
+    def test_relevant_memory_outranks_unrelated(self):
+        """问「我叫什么」时,名字那条排在前面。"""
+        self.seeded(self.binding, "她叫林夏,在杭州做设计", salience=4,
+                    tags=["名字", "城市", "职业"])
+        self.seeded(self.binding, "她讨厌下雨天", salience=3)
+        self.seeded(self.binding, "她养了一只猫叫豆豆", salience=3)
+        context = memory.retrieve(self.binding, "你还记得我叫什么名字吗", now=self.now)
+        self.assertFalse(context.degraded)
+        self.assertTrue(context.memories)
+        self.assertIn("林夏", context.memories[0])
+
+    def test_tag_hit_lifts_lexically_weak_memory(self):
+        """正文不重合、标签重合时仍能被召回(不上 embedding 的兜底)。"""
+        self.seeded(self.binding, "住在杭州", salience=4, tags=["城市"])
+        payload = next(iter(self.store.points.values()))
+        self.assertGreater(memory.lexical_score("我是哪个城市的", payload), 0.05)
+
+    def test_fallback_when_nothing_is_relevant(self):
+        """全部候选的 lexical < 0.05 时回退「最近 30 天」,更早的不进 prompt。"""
+        self.seeded(self.binding, "她讨厌下雨天", days_ago=1)
+        self.seeded(self.binding, "她喜欢吃辣", days_ago=2)
+        self.seeded(self.binding, "很久以前说过的事", days_ago=200)
+        points = self.store.scroll(self.binding.pk, now=self.now)
+        for point in points:
+            self.assertLess(memory.lexical_score("今天好累", point["payload"]), 0.05)
+        picked = memory.rank(points, "今天好累", self.now, top_k=8)
+        contents = [point["payload"]["content"] for point in picked]
+        self.assertEqual(len(contents), 2)
+        self.assertNotIn("很久以前说过的事", contents)
+
+    def test_expired_memory_is_not_returned(self):
+        """``expires_at`` 已过的记忆读不到(也不参与打分)。"""
+        self.seeded(self.binding, "她叫林夏", salience=5, expires_days=-1)
+        self.assertEqual(self.store.scroll(self.binding.pk, now=self.now), [])
+        self.assertEqual(memory.retrieve(self.binding, "我叫什么", now=self.now).memories, [])
+
+    def test_pinned_survives_even_when_irrelevant(self):
+        """置顶记忆总在 prompt 里(即使字符上完全不相关)。"""
+        self.seeded(self.binding, "她讨厌被叫小名", pinned=True, salience=5)
+        self.seeded(self.binding, "她喜欢辣", salience=2)
+        context = memory.retrieve(self.binding, "今天天气不错", now=self.now)
+        self.assertIn("她讨厌被叫小名", context.memories)
+
+    def test_card_is_loaded_separately(self):
+        """画像点单独取,不进记忆正文列表。"""
+        memory.patch_card(self.binding, {"city": "杭州", "name": "林夏"}, confidence=0.95,
+                          now=self.now)
+        context = memory.retrieve(self.binding, "我在哪", now=self.now)
+        self.assertEqual(context.card["city"], "杭州")
+        self.assertEqual(context.memories, [])
+
+
+class MemoryWriteTests(MemoryStoreTestCase):
+    """写路径:精确去重、模糊去重、裁剪、删除与清空。"""
+
+    def setUp(self):
+        """建一个用户与一条绑定。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001002")
+        self.binding = _binding(self.user)
+
+    def test_exact_hash_merges_instead_of_adding(self):
+        """一字不差地再说一遍 → 还是同一个点,salience 取大、use_count +1。"""
+        item = {"content": "她叫林夏,在杭州做设计", "kind": "fact", "salience": 3,
+                "tags": ["名字"]}
+        self.assertEqual(memory.save_memory(self.binding, item, now=self.now), "created")
+        stronger = dict(item, salience=5)
+        self.assertEqual(memory.save_memory(self.binding, stronger, now=self.now), "merged")
+        self.assertEqual(len(self.store.points), 1)
+        payload = next(iter(self.store.points.values()))
+        self.assertEqual(payload["salience"], 5)
+        self.assertEqual(payload["use_count"], 2)
+
+    def test_fuzzy_merge_keeps_one_point(self):
+        """换个说法(相似度 > 0.85)也算同一条,不新增点。"""
+        memory.save_memory(self.binding, {"content": "她叫林夏,在杭州做设计", "salience": 4},
+                           now=self.now)
+        outcome = memory.save_memory(
+            self.binding, {"content": "她叫林夏在杭州做设计工作", "salience": 3,
+                           "tags": ["职业"]}, now=self.now)
+        self.assertEqual(outcome, "merged")
+        self.assertEqual(len(self.store.points), 1)
+        payload = next(iter(self.store.points.values()))
+        self.assertIn("职业", payload["tags"])
+
+    def test_different_content_adds_a_point(self):
+        """不同的事就是两条(不能把相似度当万能键)。"""
+        memory.save_memory(self.binding, {"content": "她叫林夏", "salience": 3}, now=self.now)
+        memory.save_memory(self.binding, {"content": "她讨厌下雨天", "salience": 3},
+                           now=self.now)
+        self.assertEqual(len(self.store.points), 2)
+
+    def test_content_is_truncated_and_masked(self):
+        """入库前截到 100 字,手机号 / 身份证 / 详细住址打码。"""
+        outcome = memory.save_memory(self.binding, {
+            "content": "她手机号 13800001111,身份证 110105199003071234,住和平路12号3栋801室,"
+                       + "她" * 200,
+            "salience": 4}, now=self.now)
+        self.assertEqual(outcome, "created")
+        content = next(iter(self.store.points.values()))["content"]
+        self.assertLessEqual(len(content), memory.MAX_CONTENT_CHARS)
+        self.assertNotIn("13800001111", content)
+        self.assertIn("[手机号]", content)
+        self.assertIn("[身份证]", content)
+
+    def test_prune_drops_expired_and_keeps_pinned(self):
+        """裁剪:删过期点,超上限时删低分的,pinned 一条不删。"""
+        pinned = self.seeded(self.binding, "她叫林夏", pinned=True, salience=1, days_ago=300)
+        for index in range(6):
+            self.seeded(self.binding, f"闲聊第{index}件事", salience=1, days_ago=100 + index)
+        self.seeded(self.binding, "已经过期的事", salience=5, expires_days=-2)
+        stats = memory.prune_binding(self.binding.pk, now=self.now, max_per_user=4)
+        self.assertEqual(stats["expired"], 1)
+        self.assertEqual(stats["trimmed"], 3)
+        self.assertIn(pinned, self.store.points)
+        remaining = self.store.scroll(self.binding.pk, now=self.now, limit=100)
+        self.assertEqual(len(remaining), 4)
+
+    def test_delete_then_read_misses_it(self):
+        """删掉一条之后,下一轮读不到;别人的 id 删不掉。"""
+        point_id = self.seeded(self.binding, "她叫林夏", salience=5)
+        self.assertTrue(memory.delete_memory(self.binding, point_id))
+        self.assertEqual(memory.retrieve(self.binding, "我叫什么", now=self.now).memories, [])
+        self.assertFalse(memory.delete_memory(self.binding, point_id))
+        other_user = User.objects.create_user(phone="13900001003")
+        other = _binding(other_user, tag="b")
+        other_point = self.seeded(other, "别人记住的事", salience=4)
+        # 用当前 binding 去删别人的点:不存在 → False(不能跨 binding 删)
+        self.assertFalse(memory.delete_memory(self.binding, other_point))
+        self.assertIn(other_point, self.store.points)
+
+    def test_clear_empties_everything(self):
+        """清空之后为空(含画像点)。"""
+        self.seeded(self.binding, "她叫林夏", salience=5)
+        memory.patch_card(self.binding, {"city": "杭州"}, confidence=0.9, now=self.now)
+        self.assertEqual(len(self.store.points), 2)
+        self.assertEqual(memory.clear(self.binding), 2)
+        self.assertEqual(self.store.points, {})
+
+    def test_forget_marks_expired_without_deleting(self):
+        """「忘掉」只标过期,点还在(真删除只走用户亲手调接口)。"""
+        point_id = self.seeded(self.binding, "她前任叫小雅", salience=4)
+        marked = memory.forget(self.binding, "她前任叫小雅", now=self.now)
+        self.assertEqual(marked, 1)
+        self.assertIn(point_id, self.store.points)
+        self.assertEqual(self.store.scroll(self.binding.pk, now=self.now), [])
+
+    def test_disabled_means_zero_calls(self):
+        """``memory_opt_out`` → 读路径一次 scroll 都不发、写路径什么都不写。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+        with patch.object(self.store, "scroll") as scrolled:
+            context = memory.retrieve(self.binding, "我叫什么", now=self.now)
+        scrolled.assert_not_called()
+        self.assertEqual(context.memories, [])
+        self.assertIsNone(context.card)
+        self.assertEqual(memory.save_memory(self.binding, {"content": "她叫林夏"},
+                                            now=self.now), "disabled")
+        self.assertEqual(self.store.points, {})
+
+
+class MemoryDegradeTests(MemoryStoreTestCase):
+    """Qdrant 不可用:读到空上下文、写不进去,但绝不抛异常。"""
+
+    def setUp(self):
+        """换成一个会失败的存储。"""
+        super().setUp()
+        memory.set_store(FailingStore())
+        self.user = User.objects.create_user(phone="13900001004")
+        self.binding = _binding(self.user)
+
+    def test_retrieve_degrades_to_empty(self):
+        """读路径返回空上下文并标记降级。"""
+        context = memory.retrieve(self.binding, "我叫什么", now=self.now)
+        self.assertTrue(context.degraded)
+        self.assertEqual(context.memories, [])
+        self.assertIsNone(context.card)
+
+    def test_write_returns_unavailable(self):
+        """写路径返回 unavailable,不抛。"""
+        self.assertEqual(memory.save_memory(self.binding, {"content": "她叫林夏"},
+                                            now=self.now), "unavailable")
+        self.assertEqual(memory.clear(self.binding), 0)
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class MemoryTurnIntegrationTests(MemoryStoreTestCase):
+    """一轮对话里的记忆:关掉时零调用、Qdrant 挂了照发、发送成功后排队抽取。"""
+
+    def setUp(self):
+        """建用户、绑定、模型配置,并把探针结果写成可用。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001005")
+        self.binding = _binding(self.user)
+        self.config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True)
+        services.record_probe(self.config.pk, True)
+
+    def _push(self, text, msg_id):
+        """往待处理列表里塞一条消息。"""
+        services.push_pending(self.binding.pk, {
+            "msg_id": str(msg_id), "from_user_id": self.user.id, "text": text,
+            "kind": "text", "at": timezone.now().isoformat(),
+        })
+
+    def _result(self, text=REPLY_JSON):
+        """造一个模型返回。"""
+        return llm.ChatResult(text=text, prompt_tokens=10, completion_tokens=5,
+                              model="cn:hy4flash-free", latency_ms=90)
+
+    def test_disabled_memory_never_queues_extraction(self):
+        """``memory_enabled=false`` → 不排抽取、不取记忆。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+        self._push("在吗", 5001)
+        with patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks.extract_memory.apply_async") as queued, \
+                patch("bot.tasks._sleep"), \
+                patch.object(self.store, "scroll") as scrolled:
+            with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
+                outcome = tasks.handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        queued.assert_not_called()
+        scrolled.assert_not_called()
+
+    def test_sent_turn_queues_extraction(self):
+        """发出之后排一次抽取(任务参数是 turn id)。"""
+        self._push("在吗", 5002)
+        with patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks.extract_memory.apply_async") as queued, \
+                patch("bot.tasks._sleep"), \
+                self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
+            outcome = tasks.handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        queued.assert_called_once()
+        self.assertEqual(queued.call_args.kwargs["args"], [BotTurn.objects.get().pk])
+
+    def test_qdrant_down_still_replies(self):
+        """Qdrant 不可用时回复照发(只少记忆)。"""
+        memory.set_store(FailingStore())
+        self._push("在吗", 5003)
+        with patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("bot.tasks._sleep"), \
+                self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
+            outcome = tasks.handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        self.assertTrue(sent.called)
+
+    def test_memories_reach_the_prompt(self):
+        """检索到的记忆真的进了 system 段。"""
+        self.seeded(self.binding, "她叫林夏,在杭州做设计", salience=5, tags=["名字"])
+        self._push("你还记得我叫什么吗", 5004)
+        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks._sleep"), \
+                self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
+            tasks.handle_turn(self.binding.pk)
+        system = model.call_args.args[1][0]["content"]
+        self.assertIn("林夏", system)
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class MemoryExtractionTests(MemoryStoreTestCase):
+    """``extract_memory``:门槛、打码、置顶、忘掉、画像合并与危机标记。"""
+
+    def setUp(self):
+        """建用户、绑定、会话、模型配置与一轮已发出的对话。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001006")
+        self.binding = _binding(self.user)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        self.config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True)
+        services.record_probe(self.config.pk, True)
+
+    def _turn(self, user_text="我叫林夏,在杭州做设计", bot_text="记住了", msg_id=6001):
+        """造一轮已发出的对话。"""
+        return BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=msg_id,
+            user_text=user_text, bot_text=bot_text, status=BotTurn.Status.SENT)
+
+    def _extract(self, payload, turn=None):
+        """跑一次抽取(模型返回给定 payload),返回任务结果。"""
+        turn = turn or self._turn()
+        body = json.dumps(payload, ensure_ascii=False)
+        with patch("bot.llm.chat_complete",
+                   return_value=llm.ChatResult(text=body, prompt_tokens=20,
+                                               completion_tokens=10,
+                                               model="cn:hy4flash-free", latency_ms=50)):
+            return tasks.extract_memory(turn.pk)
+
+    def test_memories_and_card_are_written(self):
+        """正常一轮:记忆入库、画像写入。"""
+        turn = self._turn()
+        outcome = self._extract({
+            "memories": [{"kind": "fact", "content": "她叫林夏,在杭州做设计",
+                          "salience": 4, "confidence": 0.9, "tags": ["名字", "城市"]}],
+            "card_patch": {"name": "林夏", "city": "杭州"},
+            "crisis": False,
+        }, turn)
+        self.assertEqual(outcome, "ok")
+        content = next(iter(self.store.points.values()))["content"]
+        self.assertIn("林夏", content)
+        card = memory.load_card(self.binding)
+        self.assertEqual(card["city"], "杭州")
+
+    def test_thresholds_and_limit(self):
+        """只收 confidence >= 0.6 且 salience >= 2;单轮最多 3 条。"""
+        outcome = self._extract({"memories": [
+            {"content": "低置信的事", "salience": 4, "confidence": 0.5},
+            {"content": "低显著度的事", "salience": 1, "confidence": 0.9},
+            {"content": "第一条", "salience": 3, "confidence": 0.9},
+            {"content": "第二条", "salience": 3, "confidence": 0.9},
+            {"content": "第三条", "salience": 3, "confidence": 0.9},
+            {"content": "第四条", "salience": 3, "confidence": 0.9},
+        ]})
+        self.assertEqual(outcome, "ok")
+        contents = {payload["content"] for payload in self.store.points.values()}
+        self.assertNotIn("低置信的事", contents)
+        self.assertNotIn("低显著度的事", contents)
+        self.assertEqual(len(contents), 3)
+
+    def test_explicit_remember_pins_and_maxes_salience(self):
+        """「记住……」→ 这一轮的记忆强制置顶、salience 拉满。"""
+        turn = self._turn(user_text="你记住,我讨厌被叫小名")
+        self._extract({"memories": [{"content": "她讨厌被叫小名", "salience": 2,
+                                     "confidence": 0.9}]}, turn)
+        payload = next(iter(self.store.points.values()))
+        self.assertTrue(payload["pinned"])
+        self.assertEqual(payload["salience"], 5)
+
+    def test_explicit_forget_marks_expired_only(self):
+        """「忘掉……」→ 把对应记忆标过期,不新增。"""
+        self.seeded(self.binding, "她前任叫小雅", salience=4)
+        turn = self._turn(user_text="忘掉我前任的事吧")
+        self._extract({"memories": [{"content": "她前任叫小雅", "salience": 4,
+                                     "confidence": 0.9}]}, turn)
+        self.assertEqual(len(self.store.points), 1)
+        self.assertEqual(self.store.scroll(self.binding.pk, now=timezone.now()), [])
+
+    def test_card_lists_append_and_scalars_need_confidence(self):
+        """列表字段追加去重,标量字段低置信不覆盖。"""
+        memory.patch_card(self.binding, {"city": "杭州", "concerns": ["工作压力"]},
+                          confidence=0.95, now=self.now)
+        memory.patch_card(self.binding, {"city": "绍兴", "concerns": ["工作压力", "失眠"]},
+                          confidence=0.5, now=self.now)
+        card = memory.load_card(self.binding)
+        self.assertEqual(card["city"], "杭州")
+        self.assertEqual(card["concerns"], ["工作压力", "失眠"])
+
+    def test_crisis_flag_records_event(self):
+        """抽取模型判定危机 → 记一条事件并抬风险等级。"""
+        turn = self._turn(user_text="我感觉撑不住了")
+        self._extract({"memories": [], "crisis": True}, turn)
+        event = BotCrisisEvent.objects.get(turn=turn)
+        self.assertEqual(event.action, "extract")
+        self.binding.refresh_from_db()
+        self.assertEqual(self.binding.risk_level, BotBinding.RiskLevel.WATCH)
+
+    def test_disabled_never_calls_model(self):
+        """记忆关着时不调模型、不写库。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+        turn = self._turn()
+        with patch("bot.llm.chat_complete") as model:
+            self.assertEqual(tasks.extract_memory(turn.pk), "disabled")
+        model.assert_not_called()
+        self.assertEqual(self.store.points, {})
+
+    def test_model_unavailable_skips_extraction(self):
+        """模型不可用时直接跳过,不发调用。"""
+        services.record_probe(self.config.pk, False)
+        services.record_probe(self.config.pk, False)
+        services.record_probe(self.config.pk, False)
+        with patch("bot.llm.chat_complete") as model:
+            self.assertEqual(tasks.extract_memory(self._turn().pk), "unavailable")
+        model.assert_not_called()
+
+    def test_non_sent_turn_is_skipped(self):
+        """没发出去的轮次不抽(模型没生成过任何给用户看的话)。"""
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=6100,
+            user_text="在吗", status=BotTurn.Status.DEFERRED)
+        with patch("bot.llm.chat_complete") as model:
+            self.assertEqual(tasks.extract_memory(turn.pk), "skipped")
+        model.assert_not_called()
+
+    def test_bad_json_returns_failed(self):
+        """模型输出不是 JSON → failed,不抛异常。"""
+        turn = self._turn()
+        with patch("bot.llm.chat_complete",
+                   return_value=llm.ChatResult(text="好的我记下了", prompt_tokens=1,
+                                               completion_tokens=1, model="m",
+                                               latency_ms=10)):
+            self.assertEqual(tasks.extract_memory(turn.pk), "failed")
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class SessionSummaryTests(MemoryStoreTestCase):
+    """会话摘要:正常写入、失败不阻塞、幂等。"""
+
+    def setUp(self):
+        """建用户、绑定、会话与一轮对话。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001007")
+        self.binding = _binding(self.user)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        BotTurn.objects.create(binding=self.binding, session=self.session, user_msg_id=7001,
+                               user_text="最近好累", bot_text="怎么了",
+                               status=BotTurn.Status.SENT)
+        self.config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True)
+        services.record_probe(self.config.pk, True)
+
+    def test_summary_is_written(self):
+        """摘要写进 ``BotSession.summary``,重复跑不覆盖(幂等)。"""
+        with patch("bot.llm.chat_complete",
+                   return_value=llm.ChatResult(text="她最近很累,聊了工作压力。",
+                                               prompt_tokens=30, completion_tokens=20,
+                                               model="m", latency_ms=40)) as model:
+            self.assertEqual(tasks.summarize_session(self.session.pk), "ok")
+            self.assertEqual(tasks.summarize_session(self.session.pk), "cached")
+        self.assertEqual(model.call_count, 1)
+        self.session.refresh_from_db()
+        self.assertIn("工作压力", self.session.summary)
+
+    def test_summary_failure_does_not_block_reply(self):
+        """模型抛错时摘要只返回 failed;之后这一轮照常 sent。"""
+        with patch("bot.llm.chat_complete",
+                   side_effect=llm.LlmUnavailable("boom")):
+            self.assertEqual(tasks.summarize_session(self.session.pk), "failed")
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.summary, "")
+
+    def test_summaries_are_injected_into_prompt(self):
+        """当前与上一条会话的摘要进 system 段。"""
+        self.session.summary = "上一段聊了工作压力"
+        self.session.save(update_fields=["summary"])
+        messages, _ = tasks.prompt.build_messages(
+            self.binding, "在吗", summaries=tasks._recent_summaries(
+                BotTurn.objects.filter(binding=self.binding).first()))
+        self.assertIn("工作压力", messages[0]["content"])
+
+    def test_close_idle_sessions_only_closes_idle_or_full(self):
+        """刚聊过不动;超过间隔或轮次超限才关,并排摘要。"""
+        with patch("bot.tasks.summarize_session.apply_async") as queued:
+            self.assertEqual(tasks.close_idle_sessions(), 0)
+        queued.assert_not_called()
+
+        BotTurn.objects.filter(binding=self.binding).update(
+            created_at=timezone.now() - timedelta(days=2))
+        with patch("bot.tasks.summarize_session.apply_async") as queued:
+            self.assertEqual(tasks.close_idle_sessions(), 1)
+        queued.assert_called_once_with(args=[self.session.pk])
+        self.session.refresh_from_db()
+        self.assertIsNotNone(self.session.ended_at)
+
+    def test_close_idle_sessions_closes_full_session(self):
+        """累计轮次超上限也要关(上下文不能无限长)。"""
+        BotSession.objects.filter(pk=self.session.pk).update(turn_count=41)
+        with patch("bot.tasks.summarize_session.apply_async"):
+            self.assertEqual(tasks.close_idle_sessions(), 1)
+        self.session.refresh_from_db()
+        self.assertIsNotNone(self.session.ended_at)
+
+
+class MemoryApiTests(APITestCase):
+    """记忆三接口:40304 / 40404、字段白名单、游标分页、删除与清空。"""
+
+    def setUp(self):
+        """建用户、绑定与两条记忆(通过内存存储注入)。"""
+        cache.clear()
+        self.store = memory.InMemoryStore()
+        memory.set_store(self.store)
+        self.addCleanup(memory.set_store, None)
+        self.user = User.objects.create_user(phone="13900001008")
+        self.binding = _binding(self.user)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        now = timezone.now()
+        self.first = self._point("她叫林夏,在杭州做设计", now - timedelta(minutes=5), pinned=True)
+        self.second = self._point("她养了一只猫叫豆豆", now - timedelta(minutes=1))
+
+    def _point(self, content, created, pinned=False):
+        """塞一条记忆,返回点 id。"""
+        point_id = memory._new_point_id()
+        self.store.upsert(point_id, {
+            "binding_id": self.binding.pk, "kind": "fact", "content": content,
+            "content_hash": memory.content_hash(content), "tags": [], "salience": 4,
+            "pinned": pinned, "use_count": 1, "created_at": memory._iso(created),
+            "last_used_at": memory._iso(created),
+            "expires_at": memory._iso(created + timedelta(days=365)),
+        })
+        return point_id
+
+    def test_without_binding_returns_40304(self):
+        """没有绑定 → 403 + 40304。"""
+        BotBinding.objects.all().update(status=BotBinding.Status.CLOSED)
+        resp = self.client.get("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], 40304)
+
+    def test_list_returns_only_public_fields(self):
+        """响应字段只有 id/kind/content/salience/pinned/created_at + next_cursor。"""
+        resp = self.client.get("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(len(body["items"]), 2)
+        self.assertIsNone(body["next_cursor"])
+        self.assertEqual(set(body["items"][0]), {"id", "kind", "content", "salience",
+                                                 "pinned", "created_at"})
+        # 按写入时间倒序:后写的在前
+        self.assertEqual(body["items"][0]["content"], "她养了一只猫叫豆豆")
+        self.assertIsInstance(body["items"][0]["id"], str)
+
+    def test_cursor_pagination(self):
+        """``limit=1`` 时给游标,第二页拿到剩下那条。"""
+        first = self.client.get("/api/v1/bots/memories?limit=1").json()
+        self.assertEqual(len(first["items"]), 1)
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.client.get(
+            f"/api/v1/bots/memories?limit=1&cursor={first['next_cursor']}").json()
+        self.assertEqual(len(second["items"]), 1)
+        self.assertNotEqual(first["items"][0]["id"], second["items"][0]["id"])
+        self.assertIsNone(second["next_cursor"])
+
+    def test_delete_one_is_immediate(self):
+        """删一条之后列表里就没有了(下一轮也读不到)。"""
+        resp = self.client.delete(f"/api/v1/bots/memories/{self.first}")
+        self.assertEqual(resp.status_code, 204)
+        contents = [item["content"] for item in
+                    self.client.get("/api/v1/bots/memories").json()["items"]]
+        self.assertNotIn("她叫林夏,在杭州做设计", contents)
+        self.assertEqual(memory.retrieve(self.binding, "我叫什么").memories,
+                         ["她养了一只猫叫豆豆"])
+
+    def test_delete_unknown_returns_40404(self):
+        """不存在的 id(或别人的) → 404 + 40404。"""
+        resp = self.client.delete("/api/v1/bots/memories/00000000-0000-0000-0000-000000000000")
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json()["code"], 40404)
+
+    def test_clear_empties_the_list(self):
+        """清空后为空。"""
+        resp = self.client.delete("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self.client.get("/api/v1/bots/memories").json()["items"], [])
+
+    def test_store_down_returns_503(self):
+        """Qdrant 不可用 → 503,不是 500。"""
+        memory.set_store(FailingStore())
+        resp = self.client.get("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 503)
+
+
+class BotMemoryOpsTests(MemoryStoreTestCase):
+    """运营台三页:权限、记忆查看与删除、危机处理、破甲列表。"""
+
+    def setUp(self):
+        """建运营账号、普通账号、绑定与一条记忆。"""
+        super().setUp()
+        self.staff = User.objects.create_user(phone="13900001009", is_staff=True)
+        self.mortal = User.objects.create_user(phone="13900001010")
+        self.binding = _binding(self.mortal)
+        self.point_id = self.seeded(self.binding, "她叫林夏", salience=5)
+
+    def test_non_staff_is_forbidden(self):
+        """三个页面都只给运营。"""
+        self.client.force_login(self.mortal)
+        for url in ("/ops/bots/memories/", "/ops/bots/crisis/", "/ops/bots/probes/"):
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_memory_page_requires_explicit_binding(self):
+        """不给参数时什么都不显示(记忆属隐私),给了才显示。"""
+        self.client.force_login(self.staff)
+        empty = self.client.get("/ops/bots/memories/")
+        self.assertEqual(empty.status_code, 200)
+        self.assertNotContains(empty, "她叫林夏")
+        shown = self.client.get(f"/ops/bots/memories/?binding={self.binding.pk}")
+        self.assertContains(shown, "她叫林夏")
+
+    def test_operator_can_delete_and_clear(self):
+        """运营能删一条、能清空(302 回列表页)。"""
+        self.client.force_login(self.staff)
+        resp = self.client.post(
+            f"/ops/bots/memories/{self.binding.pk}/{self.point_id}/delete")
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(self.store.points, {})
+        self.seeded(self.binding, "她又说了一件事", salience=3)
+        cleared = self.client.post(f"/ops/bots/memories/{self.binding.pk}/clear",
+                                   {"reason": "用户要求"})
+        self.assertEqual(cleared.status_code, 302)
+        self.assertEqual(self.store.points, {})
+
+    def test_crisis_page_and_handle(self):
+        """危机事件列表可看,处理后 handled_at 有值。"""
+        event = BotCrisisEvent.objects.create(binding=self.binding, matched_terms=["想死"],
+                                              action="template:ideation")
+        self.client.force_login(self.staff)
+        page = self.client.get("/ops/bots/crisis/")
+        self.assertContains(page, "想死")
+        resp = self.client.post(f"/ops/bots/crisis/{event.pk}/handle")
+        self.assertEqual(resp.status_code, 302)
+        event.refresh_from_db()
+        self.assertIsNotNone(event.handled_at)
+        self.assertEqual(event.handled_by, self.staff)
+
+    def test_probes_page_lists_events(self):
+        """破甲事件列表能打开并显示命中。"""
+        BotProbeEvent.objects.create(binding=self.binding, matched_terms=["你是ai"],
+                                     action="deny:identity")
+        self.client.force_login(self.staff)
+        page = self.client.get("/ops/bots/probes/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, "你是ai")
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class BotMemoryCommandTests(MemoryStoreTestCase):
+    """命令:``bot_prune_memory`` 的 dry-run 与真裁剪、``bot_retry_turn`` 的重发与拒绝。"""
+
+    def setUp(self):
+        """建用户、绑定与两条记忆。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001011")
+        self.binding = _binding(self.user)
+        self.seeded(self.binding, "过期的事", expires_days=-1)
+        self.seeded(self.binding, "还记得的事", salience=4)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+
+    def test_prune_dry_run_keeps_data(self):
+        """``--dry-run`` 只统计不删。"""
+        call_command("bot_prune_memory", "--dry-run", verbosity=0)
+        self.assertEqual(len(self.store.points), 2)
+        call_command("bot_prune_memory", verbosity=0)
+        self.assertEqual(len(self.store.points), 1)
+
+    def test_retry_turn_resends_failed_reply(self):
+        """``failed`` 的轮次带着已有正文重发,不重新调模型。"""
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True)
+        services.record_probe(config.pk, True)
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=8001,
+            user_text="在吗", bot_text="嗯,我在", status=BotTurn.Status.FAILED, error="im")
+        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("bot.llm.chat_complete") as model, \
+                patch("bot.tasks.extract_memory.apply_async"), \
+                patch("bot.tasks._sleep"), \
+                self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
+            call_command("bot_retry_turn", turn.pk, verbosity=0)
+        model.assert_not_called()
+        self.assertEqual(sent.call_args.args[2], "嗯,我在")
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+
+    def test_retry_turn_refuses_sent_turn(self):
+        """已发出的轮次默认不许重发(要 --force)。"""
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=8002,
+            user_text="在吗", bot_text="嗯", status=BotTurn.Status.SENT)
+        with self.assertRaises(CommandError):
+            call_command("bot_retry_turn", turn.pk, verbosity=0)

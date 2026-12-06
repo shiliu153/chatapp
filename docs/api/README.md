@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **63** paths / **77** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **65** paths / **80** operations。
 
-下表 **77** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **80** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -115,6 +115,9 @@
 | DELETE | `/api/v1/bots/bind` | 结束当前会话(`?purge=1` 清记忆 / `?retire=1` 退休实例) | [bot](bot.md) |
 | PATCH | `/api/v1/bots/binding` | 改长期记忆 / 主动消息开关 | [bot](bot.md) |
 | GET | `/api/v1/bots/status` | 绑定态、是否在线、是否正在生成 | [bot](bot.md) |
+| GET | `/api/v1/bots/memories` | 长期记忆列表(游标分页) | [bot](bot.md) |
+| DELETE | `/api/v1/bots/memories/{memory_id}` | 删一条记忆(即时生效) | [bot](bot.md) |
+| DELETE | `/api/v1/bots/memories` | 清空长期记忆 | [bot](bot.md) |
 | GET | `/api/v1/health` | 存活探针 | [health](health.md) |
 | GET | `/api/v1/readyz` | 就绪探针(DB/Redis) | [health](health.md) |
 
