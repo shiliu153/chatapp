@@ -607,7 +607,7 @@ score   = 0.55·lexical
 | ~~`BotMemory`~~ | — | **v2 删除**:记忆点改存 Qdrant(§0.2) |
 | ~~`BotUserCard`~~ | — | **v2 删除**:画像改存 Qdrant 的 `kind=card` 点 |
 | `BotModelConfig` | `provider`、`chat_base_url`、`chat_api_key_cipher`、`chat_model`、`embedding_*`(可选)、`temperature`、`max_output_tokens`、`enabled`、`is_default`、`updated_by` | 仅后台可改(§8.7) |
-| `BotFeedback` | `turn`、`binding`、`rating`(up/down)、`reason` | 质量信号;P3 再谈自动调参 |
+| `BotFeedback` | `turn`、`user`、`binding`、`rating`(up/down)、`reason` | 质量信号;`unique(turn, user)` 是幂等键(重复提交覆盖,不堆行);P3 再谈自动调参 |
 | `BotUsageDaily` | `date`、`instance`、`turns`、`prompt_tokens`、`completion_tokens`、`failures`、`cost_micros` | `unique(date, instance)`;成本看板与异常发现 |
 | `BotCrisisEvent` | `binding`、`turn`、`matched_terms`、`action`、`handled_by`、`handled_at` | 运营必看;不进 prompt |
 | `BotProbeEvent` | `binding`、`turn`、`matched_terms`、`action` | 防破甲命中记录(§5.7),运营抽检用 |
@@ -653,7 +653,7 @@ score   = 0.55·lexical
 | GET | `/api/v1/bots/memories` | 当前 binding 的记忆列表(游标分页) | 200 |
 | DELETE | `/api/v1/bots/memories/{memory_id}` | 删一条 | 204 |
 | DELETE | `/api/v1/bots/memories` | 清空 | 204 |
-| POST | `/api/v1/bots/feedback` | 对某一轮点赞/点踩 | 201 |
+| POST | `/api/v1/bots/feedback` | 对某一轮点赞/点踩;同一用户重复提交是**更新**(幂等),新建与更新都回 200 | 200 |
 
 **自动匹配 + 实例化**(`/bots/recommended` → `/bots/bind`):
 
