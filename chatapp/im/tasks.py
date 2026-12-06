@@ -885,8 +885,40 @@ def pair_remove_now(user_a_id: int, user_b_id: int) -> bool:
     return im_client.pair_remove(a.im_user_id, b.im_user_id)
 
 
+def send_text_to_user_now_with_id(from_user_id: int, to_user_id: int,
+                                  text: str) -> tuple[bool, int | None]:
+    """同步给指定账号发一条文本,并把 imserver 的消息 id 一起带回来。
+
+    参数说明:
+        from_user_id: 发送方账号 id(bot 的账号)。
+        to_user_id: 接收方账号 id(真实用户)。
+        text: 文本正文;空串直接返回 ``(False, None)``(不发空消息)。
+
+    返回参数:
+        ``(是否发出, 消息 id)``。第一项 True 表示 imserver 已接收;False 表示失败
+        (任一方不存在、被解除配对、网络问题)。第二项为 ``None`` 表示**发出去了但没有 id**
+        (imserver 的响应里没带 ``msg_id``),不是失败。
+
+    使用示例:
+        ``ok, msg_id = im.tasks.send_text_to_user_now_with_id(bot.id, user.id, "我在")``
+        (见 ``bot/tasks.py`` 的 ``_send_bubbles``)
+
+    备注信息:
+        回复要**同步拿到成败**才能决定 ``BotTurn.status`` 与是否重试,所以这里不是任务。
+        失败不抛异常:调用方按 False 走「40302 = 已解除/拉黑,不重试;其它 = 重试」的分支。
+        id 只来自**这一次**发送的响应:不许为了补 ``BotTurn.bot_msg_id`` 再发一次 ——
+        那会让用户收到两条一模一样的消息,而且第二条的 id 与 ``bot_text`` 也对不上。
+    """
+    if not str(text or "").strip():
+        return False, None
+    sender, receiver = _user(from_user_id), _user(to_user_id)
+    if sender is None or receiver is None:
+        return False, None
+    return im_client.send_text_with_id(sender.im_user_id, receiver.im_user_id, str(text))
+
+
 def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool:
-    """同步给指定账号发一条文本(bot 回复与开场白用)。
+    """同步给指定账号发一条文本,只要成败(bot 开场白等不落轮次的场景用)。
 
     参数说明:
         from_user_id: 发送方账号 id(bot 的账号)。
@@ -901,15 +933,10 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
         (见 ``bot/tasks.py`` 的 ``open_binding``)
 
     备注信息:
-        回复要**同步拿到成败**才能决定 ``BotTurn.status`` 与是否重试,所以这里不是任务。
-        失败不抛异常:调用方按 False 走「40302 = 已解除/拉黑,不重试;其它 = 重试」的分支。
+        ``send_text_to_user_now_with_id`` 的薄包装(丢掉 id),两者是**同一次**发送,
+        不是两条通道。要回填 ``BotTurn.bot_msg_id`` 的调用方用带 id 的那条。
     """
-    if not str(text or "").strip():
-        return False
-    sender, receiver = _user(from_user_id), _user(to_user_id)
-    if sender is None or receiver is None:
-        return False
-    return im_client.send_text(sender.im_user_id, receiver.im_user_id, str(text))
+    return send_text_to_user_now_with_id(from_user_id, to_user_id, text)[0]
 
 
 def typing_now(from_user_id: int, to_user_id: int) -> bool:

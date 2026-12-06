@@ -174,6 +174,45 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
     )
 
 
+def send_text_with_id(from_identifier: str, to_identifier: str,
+                      text: str) -> tuple[bool, int | None]:
+    """发送文本消息,并把 imserver 落库后的消息 id 一起带回来。
+
+    参数说明:
+        from_identifier: 发送方 IM 账号。
+        to_identifier: 接收方 IM 账号。
+        text: 文本内容。
+
+    返回参数:
+        ``(是否发出, 消息 id)``;``(True, None)`` 表示**发出去了但响应里没有可用 id**。
+
+    使用示例:
+        ``ok, msg_id = self_client.send_text_with_id("u9", "u7", "我在")``
+        (见 ``im/tasks.py`` 的 ``send_text_to_user_now_with_id``)
+
+    备注信息:
+        ``/internal/send`` 的 2xx 响应是 ``{"ok": true, "msg_id": "<十进制字符串>", "seq": n}``
+        (imserver 侧 ``msg_id`` 是 ``BIGINT UNSIGNED``,一律序列化成字符串),这里转成 ``int``
+        交给调用方 —— ``BotTurn.bot_msg_id`` 是 ``BigIntegerField``。
+        **缺 id 不是失败**:``ok`` 为真但 ``msg_id`` 缺失或不是数字时返回 ``(True, None)``。
+        消息确实已经发出去了,拿不到 id 只影响回填;把它当失败会让调用方重发一次,
+        用户就会收到两条一模一样的消息。
+        与 ``send_text`` 是同一次请求、同一份 HMAC 与 ``im_calls_total`` 口径,不是第二条通道。
+    """
+    body = _post_json(
+        "/internal/send",
+        {"from": _uid(from_identifier), "to": _uid(to_identifier),
+         "kind": "text", "text": text},
+    )
+    if body is None:
+        return False, None
+    try:
+        return True, int(str(body.get("msg_id") or ""))
+    except ValueError:
+        logger.warning("自建 IM 发送成功但响应缺 msg_id: %s", body)
+        return True, None
+
+
 def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
     """发送文本消息(手测/联调用)。
 
@@ -184,12 +223,17 @@ def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
 
     返回参数:
         发送成功返回 ``True``;失败返回 ``False``。
+
+    使用示例:
+        ``self.assertTrue(self_client.send_text("u9", "u7", "hi"))``
+
+    备注信息:
+        只要成败的那条路径:``send_text_with_id`` 的「丢掉 id」版本,请求、报文与失败口径
+        完全一致(2xx 即成功)。需要消息 id 时用 ``send_text_with_id``,别在这个签名上加
+        第二个返回值 —— ``im/client.py``、``im/management/commands/im_send.py`` 与既有用例
+        都按 ``bool`` 用它。
     """
-    return _post(
-        "/internal/send",
-        {"from": _uid(from_identifier), "to": _uid(to_identifier),
-         "kind": "text", "text": text},
-    )
+    return send_text_with_id(from_identifier, to_identifier, text)[0]
 
 
 def send_typing(from_identifier: str, to_identifier: str) -> bool:

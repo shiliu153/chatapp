@@ -3,6 +3,8 @@
 覆盖场景:
     - 客户端门面(``im/client.py``):每个业务函数只转调 ``self_client``,
       配对灰条双向发、系统通知用 ``system_notice`` 身份;
+    - 发文本带 id(``send_text_with_id`` / ``send_text_to_user_now_with_id``):
+      解析 imserver 的 ``msg_id``、缺 id 仍算成功、老签名 ``send_text -> bool`` 不变;
     - 动态评论通知:任务侧收件人、自己评自己不发送、评论已删则静默;
     - 管理命令:``im_send``(文本与灰条互斥)、``im_setup_system_account``、
       ``im_sync_nicknames``(含失败计数)、``im_sync_pairs``(回填配对);
@@ -72,6 +74,7 @@ from .tasks import (ban_lifted, ban_notice, blacklist_add, blacklist_remove,
                     report_handled as report_handled_task, sync_profile,
                     transcode_chat_voice, unmatch_blacklist)
 from .tasks import mark_read_now, typing_now
+from .tasks import send_text_to_user_now, send_text_to_user_now_with_id
 from .tasks import send_match_notice as send_match_notice_task
 
 User = get_user_model()
@@ -394,7 +397,7 @@ class ImTaskTests(TestCase):
 
 
 class ImBotSignalClientTests(SimpleTestCase):
-    """bot 的 typing / 已读:``self_client`` 的报文口径与 ``read_seq`` 解析。"""
+    """bot 的 typing / 已读 / 发文本带 id:``self_client`` 的报文口径与响应解析。"""
 
     def test_send_typing_posts_numeric_uids(self):
         """typing 报文是数字 uid(不是 ``u7``),路径仍是同一份 HMAC 内部通道。"""
@@ -426,9 +429,46 @@ class ImBotSignalClientTests(SimpleTestCase):
         with patch.object(self_client.requests, "post", side_effect=OSError("boom")):
             self.assertIsNone(self_client.mark_read("u9", "u7"))
 
+    def test_send_text_with_id_parses_imserver_msg_id(self):
+        """``/internal/send`` 的 ``msg_id`` 是十进制字符串,这里转成 ``int`` 交给调用方。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True, "msg_id": "9001", "seq": 7}
+            self.assertEqual(self_client.send_text_with_id("u9", "u7", "我在"), (True, 9001))
+        self.assertEqual(post.call_args.args[0], settings.IM_SELF_URL + "/internal/send")
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]),
+                         {"from": 9, "to": 7, "kind": "text", "text": "我在"})
+
+    def test_send_text_with_id_without_msg_id_is_still_success(self):
+        """回了 ``ok`` 但没带 ``msg_id``:算发出去了(``(True, None)``),不能当失败重发。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True}
+            self.assertEqual(self_client.send_text_with_id("u9", "u7", "我在"), (True, None))
+
+    def test_send_text_with_id_unparsable_msg_id_is_still_success(self):
+        """``msg_id`` 不是数字同样只丢 id、不算失败(宁可空着也不猜)。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True, "msg_id": "not-a-number"}
+            self.assertEqual(self_client.send_text_with_id("u9", "u7", "我在"), (True, None))
+
+    def test_send_text_with_id_failure_returns_false(self):
+        """网络失败:``(False, None)``,对外仍不抛异常。"""
+        with patch.object(self_client.requests, "post", side_effect=OSError("boom")):
+            self.assertEqual(self_client.send_text_with_id("u9", "u7", "我在"), (False, None))
+
+    def test_send_text_keeps_bool_signature(self):
+        """``send_text`` 仍是 ``bool``:同一次请求,只是丢掉 id(既有调用方不许改)。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True, "msg_id": "9001", "seq": 7}
+            self.assertIs(self_client.send_text("u9", "u7", "我在"), True)
+        self.assertEqual(post.call_count, 1)          # 只发一次,不为了拿 id 再发
+
 
 class ImBotSignalHelperTests(TestCase):
-    """``im/tasks.py`` 的 typing / 已读同步 helper:自己查库取 uid,缺人静默返回假值。"""
+    """``im/tasks.py`` 的 typing / 已读 / 发文本同步 helper:自己查库取 uid,缺人静默返回假值。"""
 
     def setUp(self):
         self.a = User.objects.create_user(phone="13800138101")
@@ -463,6 +503,33 @@ class ImBotSignalHelperTests(TestCase):
         with patch("im.self_client.mark_read") as mark:
             self.assertIsNone(mark_read_now(99999999, self.b.id))
         mark.assert_not_called()
+
+    def test_send_text_now_with_id_passes_im_user_ids(self):
+        """两方都在时透传 ``u{id}`` 账号,并把 id 原样交给调用方。"""
+        with patch("im.client.send_text_with_id", return_value=(True, 4321)) as send:
+            self.assertEqual(send_text_to_user_now_with_id(self.a.id, self.b.id, "我在"),
+                             (True, 4321))
+        send.assert_called_once_with(self.a.im_user_id, self.b.im_user_id, "我在")
+
+    def test_send_text_now_with_id_missing_user_is_false(self):
+        """任一方不存在:``(False, None)`` 且一次都不出网。"""
+        with patch("im.client.send_text_with_id") as send:
+            self.assertEqual(send_text_to_user_now_with_id(99999999, self.b.id, "我在"),
+                             (False, None))
+        send.assert_not_called()
+
+    def test_send_text_now_with_id_empty_text_is_false(self):
+        """空正文不发(与既有 helper 同口径),同样不出网。"""
+        with patch("im.client.send_text_with_id") as send:
+            self.assertEqual(send_text_to_user_now_with_id(self.a.id, self.b.id, "  "),
+                             (False, None))
+        send.assert_not_called()
+
+    def test_send_text_to_user_now_is_a_bool_wrapper(self):
+        """老 helper 保留 ``bool`` 语义:同一次发送,只把 id 丢掉。"""
+        with patch("im.client.send_text_with_id", return_value=(True, 4321)) as send:
+            self.assertIs(send_text_to_user_now(self.a.id, self.b.id, "我在"), True)
+        send.assert_called_once_with(self.a.im_user_id, self.b.im_user_id, "我在")
 
 
 class ImSideEffectTaskTests(TestCase):
