@@ -9,7 +9,9 @@
  * - 气泡走共用的 `.ember-bubble`(自己 `brand.default` + `brand.on`、对方 `surface.card`);
  * - 输入栏:`EmberTextarea`(自动增高 1→4 行)+ 表情 / 语音 / 图片三个图标入口 + 发送主按钮;
  * - 引用条 `surface.sunken` + 左侧 2px `brand.default` 竖线;解除配对提示取 `status.warning`;
- * - 批量选择条 `surface.card` +「已选 N 条」+ 删除(危险)/ 取消(文字)。
+ * - 批量选择条 `surface.card` +「已选 N 条」+ 删除(危险)/ 取消(文字);
+ * - bot 回复下方一对评价钮(issue 616;`BotFeedbackBar`):**只在 bot 会话里、且这一条拿得到
+ *   `turn_id`** 时渲染 —— 真人会话一个像素都不变,拿不到 id 就不显示入口(绝不猜)。
  *
  * **没有动**的是:`stores/chat`、IM 客户端与 WS 帧、草稿(localStorage 防抖)、引用快照、
  * 批量删除的 50 条上限、语音录制状态机、已读回执(`read_seq` / `peer_read_seq`)的判定口径。
@@ -29,6 +31,8 @@ import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { parseApiError } from '@/api/error'
 import ChatMoreMenu from './ChatMoreMenu.vue'
+import BotFeedbackBar from './BotFeedbackBar.vue'
+import BotFeedbackReasonDialog from './BotFeedbackReasonDialog.vue'
 import DeleteMessagesDialog from './DeleteMessagesDialog.vue'
 import EmojiPanel from './EmojiPanel.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -42,6 +46,7 @@ import { canSelectMessage } from './select'
 import { formatTime, shouldShowTime } from './time'
 import { ChatMessageKind } from '@/im/types'
 import type { ChatMessage } from '@/im/types'
+import type { BotTurnItem } from '@/api/types'
 import { canRecordVoice } from '@/im/self/voice'
 import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
@@ -97,6 +102,14 @@ const unmatching = ref(false)
 const unmatchError = ref('')
 /** 消息区是否已向上滚过:顶栏「滚动后才补下边线」(§3.4) */
 const headScrolled = ref(false)
+
+// --- bot 回复的质量反馈(issue 616:点赞 / 点踩) ---
+/** 点踩的原因弹层:存的是「哪一条消息」,关闭即置 null */
+const feedbackTarget = ref<string | null>(null)
+/** 评价提交在飞(按钮 aria-disabled + 弹层按钮 loading) */
+const feedbackBusy = ref(false)
+/** 弹层内的错误文案(失败不关框,用户能重试或取消) */
+const feedbackError = ref('')
 
 // --- 多选删除(批次 T) ---
 /** 多选模式开关:顶栏换成「已选 N 条」+「取消」,点气泡本体 = 切换勾选 */
@@ -426,6 +439,100 @@ async function onEndBot(purge: boolean): Promise<void> {
   await router.push({ name: 'chats' })
 }
 
+/**
+ * 这一条消息能不能评价、对应哪一轮(issue 616)。
+ *
+ * 四道闸,任何一道不过就**不渲染入口**:
+ * 1. 对面得是当前绑定的那位 bot(`botPeer`)—— 真人会话一个像素都不变;
+ * 2. 得是 bot 发来的(自己的消息没有可评价的轮次)、且不是撤回 / 发送中 / 发送失败;
+ * 3. 系统灰条(配对 / 封禁通知)不参与评价;
+ * 4. **映射里得有这一轮**(`turnFor`):拿不到 `turn_id` 就不显示 —— 绝不猜 id。
+ */
+function feedbackFor(message: ChatMessage): BotTurnItem | null {
+  if (!botPeer.value) return null
+  if (message.isSelf || message.isPending || message.isFailed || message.isRevoked) return null
+  if (
+    message.kind === ChatMessageKind.matchNotice ||
+    message.kind === ChatMessageKind.banNotice
+  ) {
+    return null
+  }
+  return bot.turnFor(message.msgId)
+}
+
+/**
+ * 收窄成组件认的两种评价。
+ *
+ * 生成类型里 `rating` 是 `string | null`(契约只说「up / down」,没有做成枚举),所以这里
+ * 显式收窄:不认识的取值一律按「没评过」渲染 —— 宁可显示未选中,也不让一个脏值把两个钮
+ * 同时点亮。
+ */
+function feedbackRating(message: ChatMessage): 'up' | 'down' | null {
+  const rating = feedbackFor(message)?.rating
+  return rating === 'up' || rating === 'down' ? rating : null
+}
+
+/** 点 👍:直接提交(不弹框 —— 点踩才需要一句原因) */
+function onFeedbackUp(message: ChatMessage): void {
+  void submitFeedback(message.msgId, 'up')
+}
+
+/** 点 👎:先开原因弹层(原因可选,不写也能提交) */
+function onFeedbackDown(message: ChatMessage): void {
+  feedbackError.value = ''
+  feedbackTarget.value = message.msgId
+}
+
+/** 评价钮的唯一入口:点赞直接发,点踩先问一句原因 */
+function onFeedback(message: ChatMessage, rating: 'up' | 'down'): void {
+  if (rating === 'up') onFeedbackUp(message)
+  else onFeedbackDown(message)
+}
+
+/**
+ * 提交评价:成功就把映射里的 `rating` 换成响应值(选中态随之变化),失败按状态码翻成一句话。
+ *
+ * 文案口径(issue 616):`422` → 「这条还不能评价」(例如还没回复完 / 状态不对);
+ * `404` → 「找不到这一轮」(不存在或不属于我,后端不区分);网络错误 → 原样给
+ * `ApiError` 的文案(「网络连接失败,请检查网络后重试」)+ 弹层不关,用户可重试。
+ * **一条失败路径都不许静默。**
+ */
+async function submitFeedback(
+  msgId: string,
+  rating: 'up' | 'down',
+  reason = '',
+): Promise<void> {
+  if (feedbackBusy.value) return
+  feedbackBusy.value = true
+  feedbackError.value = ''
+  try {
+    await bot.rateTurn(msgId, rating, reason)
+    feedbackTarget.value = null
+  } catch (e) {
+    const error = parseApiError(e)
+    const text = feedbackFailureText(error)
+    feedbackError.value = text
+    toast.show(text)
+  } finally {
+    feedbackBusy.value = false
+  }
+}
+
+/** 失败文案:业务码优先(42201 / 40404),没有业务码时按 HTTP 状态兜底,再不行用后端给的 message */
+function feedbackFailureText(error: ReturnType<typeof parseApiError>): string {
+  if (error.code === 42201 || error.status === 422) return '这条还不能评价'
+  if (error.code === 40404 || error.status === 404) return '找不到这一轮'
+  if (error.code === 40304 || error.status === 403) return '这段会话已经结束了'
+  return error.message
+}
+
+/** 原因弹层点「提交」:带原因再发一次(空原因 = 只发 rating,不硬塞空串) */
+async function onFeedbackReason(reason: string): Promise<void> {
+  const msgId = feedbackTarget.value
+  if (!msgId) return
+  await submitFeedback(msgId, 'down', reason)
+}
+
 async function onUnmatch(): Promise<void> {  if (unmatching.value) return
   unmatching.value = true
   unmatchError.value = ''
@@ -537,6 +644,21 @@ watch(
   () => {
     if (!focusing) void scrollToBottom()
   },
+)
+
+/**
+ * 对面是 bot 才去拉「轮次 → 可评价」的映射(issue 616)。
+ *
+ * 放在 `botPeer` 上而不是 `onMounted`:`ensureCard()` 是异步的,挂载那一刻还不知道对面
+ * 是不是 bot(深链进来时更是如此)。`loadTurns` 自己静默失败,这里不需要 catch 之外的任何
+ * 兜底 —— 拉不到就是整片没有评价入口,聊天页照常可用。
+ */
+watch(
+  botPeer,
+  (isBot) => {
+    if (isBot) void bot.loadTurns()
+  },
+  { immediate: true },
 )
 
 /**
@@ -684,6 +806,18 @@ async function onPickImage(event: Event) {
           @jump-quote="jumpToQuote"
           @select="toggleSelect(row.message)"
         />
+        <!-- bot 回复的质量反馈(issue 616):只在 bot 会话、且这一条拿得到 turn_id 时才出现 -->
+        <div
+          v-if="feedbackFor(row.message)"
+          class="chat__feedback"
+          :data-feedback-for="row.message.msgId"
+        >
+          <BotFeedbackBar
+            :rating="feedbackRating(row.message)"
+            :busy="feedbackBusy"
+            @rate="onFeedback(row.message, $event)"
+          />
+        </div>
       </template>
     </div>
 
@@ -851,6 +985,16 @@ async function onPickImage(event: Event) {
       @confirm="onEndBot"
     />
 
+    <!-- 点踩原因(issue 616):可选、≤200 字;失败留在框里可重试 -->
+    <BotFeedbackReasonDialog
+      :open="feedbackTarget !== null"
+      :busy="feedbackBusy"
+      :error="feedbackError"
+      :bot-name="peerName || 'Ta'"
+      @close="feedbackTarget = null"
+      @confirm="onFeedbackReason"
+    />
+
     <UnmatchDialog
       :open="unmatchOpen"
       :busy="unmatching"
@@ -992,6 +1136,13 @@ async function onPickImage(event: Event) {
   color: var(--color-text-tertiary);
   font-size: var(--font-size-caption);
   line-height: var(--font-line-height-caption);
+}
+/* bot 回复的评价钮(issue 616):贴在这一条气泡的左下方,缩进 = 头像 32 + 间距 8,
+   与气泡正文左边缘对齐;上下负外边距吃掉容器 gap 的一半,免得每轮多出一整格行距 */
+.chat__feedback {
+  align-self: flex-start;
+  margin-block: calc(var(--space-8) * -1);
+  padding-inline-start: calc(var(--space-32) + var(--space-8));
 }
 /* 引用条:surface.sunken 底 + 左侧 2px brand 竖线 + 「引用 X」+ 摘要单行 */
 .chat__quote-bar {
