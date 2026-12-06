@@ -105,6 +105,11 @@ void main() {
             candidateJson(userId: 10, nickname: '小刚', photos: const []),
           ]),
       'GET /discovery/daily': (options) => ok(dailyJson(candidates: const [])),
+      // 发现页顶部的感情 bot 入口卡(P2 页面规范 §3):铺「未绑定 + 在线」这一态。
+      // 头像给空串 → 走 `EmberAvatar` 的首字 + 柔色底,零网络(同文件头约束 3)。
+      'GET /bots/recommended': (options) => ok(botRecommendedJson(
+            preview: botPreviewJson(name: '林夏', tagline: '一个愿意听你说话的树洞'),
+          )),
       // 隐藏 Tab 也会 build(IndexedStack),铺一条空流避免 404 噪声
       'GET /posts': (options) => ok(cursorPageJson(const [])),
     });
@@ -178,6 +183,10 @@ Future<void> _pumpGolden(
               size: _viewport,
               devicePixelRatio: 2,
               textScaler: TextScaler.noScaling,
+              // 关掉动效后再截帧:**循环动画停在中间相位会让像素每次都不一样**
+              // (如发现页 bot 卡片的在线点呼吸)。这本来就是 CI 上 AVD 的系统设置
+              // (`disable-animations: true`),这里显式钉死,免得同一份代码两次跑出两张图。
+              disableAnimations: true,
             ),
             child: MaterialApp(
               // 与 app.dart 的 MaterialApp.router 同一套主题与本地化,只少了路由与 debug 角标
