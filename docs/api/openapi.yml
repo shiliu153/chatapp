@@ -554,6 +554,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/BotBindingState'
           description: ''
+  /api/v1/bots/feedback:
+    post:
+      operationId: bots_feedback_create
+      description: 对某一轮 bot 回复点赞 / 点踩;同一用户重复提交是更新(幂等)
+      tags:
+      - bots
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BotFeedbackPostRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BotFeedbackPostRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BotFeedbackPostRequest'
+        required: true
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotFeedbackResponse'
+          description: ''
   /api/v1/bots/memories:
     get:
       operationId: bots_memories_list
@@ -3453,6 +3480,46 @@ components:
       required:
       - memory_enabled
       - proactive_enabled
+    BotFeedbackPostRequest:
+      type: object
+      description: |-
+        ``POST /api/v1/bots/feedback`` 的请求体。
+
+        注意事项:
+            ``rating`` 只接受 ``up`` / ``down``,其它取值回 ``422`` + ``42201``(不是 DRF 的 400)。
+            ``turn_id`` 是「某一轮」的主键,来自 IM 消息的扩展字段,客户端不要自己猜。
+      properties:
+        turn_id:
+          type: integer
+          description: 轮次 id(IM 消息扩展字段里的那一轮)
+        rating:
+          allOf:
+          - $ref: '#/components/schemas/RatingEnum'
+          description: |-
+            up = 有用 / down = 没用
+
+            * `up` - up
+            * `down` - down
+        reason:
+          type: string
+          description: 可选,≤200 字;通常只在点踩时才写
+          maxLength: 200
+      required:
+      - rating
+      - turn_id
+    BotFeedbackResponse:
+      type: object
+      description: '``POST /api/v1/bots/feedback`` 的响应(新建与更新同一个形状)。'
+      properties:
+        ok:
+          type: boolean
+          description: 固定 true;客户端不需要判断是不是第一次提交
+        rating:
+          type: string
+          description: 落库后的评价:up / down
+      required:
+      - ok
+      - rating
     BotInstance:
       type: object
       description: 已绑定的那个实例(不含 bot 标识)。
@@ -4947,6 +5014,14 @@ components:
         social:
           type: boolean
           title: 动态互动
+    RatingEnum:
+      enum:
+      - up
+      - down
+      type: string
+      description: |-
+        * `up` - up
+        * `down` - down
     ReadyStatus:
       type: object
       properties:

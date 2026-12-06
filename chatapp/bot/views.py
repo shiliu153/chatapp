@@ -1,4 +1,4 @@
-"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关(读 / 写)与状态。
+"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关(读 / 写)、状态、记忆与质量反馈。
 
 **一个用户同时只有一个 active bot**,所以路径里不带 id(``/bots/bind`` 而不是
 ``/bots/{id}/bind``)。消息不走这里 —— 必须走 IM WS,否则同一段对话会有两套落库路径。
@@ -31,6 +31,7 @@
     2026-12-03        shiliu153          感情 bot P0:用户侧接口
     2026-12-06        shiliu153          感情 bot P1:记忆三接口(列表 / 删一条 / 清空)
     2026-12-06        shiliu153          新增只读 GET /bots/binding(与 PATCH 同路径)
+    2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback(幂等按 (turn, user))
 """
 
 import logging
@@ -49,10 +50,11 @@ from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
 from . import memory, selection, services
-from .models import BotBinding, BotInstance, BotPersona, BotSession, BotTurn
+from .models import BotBinding, BotFeedback, BotInstance, BotPersona, BotSession, BotTurn
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
                           BotBindingPatchSerializer, BotBindingReadSerializer,
-                          BotBindingStateSerializer, BotMemoryListSerializer,
+                          BotBindingStateSerializer, BotFeedbackPostSerializer,
+                          BotFeedbackResponseSerializer, BotMemoryListSerializer,
                           BotRecommendedSerializer, BotStatusSerializer)
 from .tasks import close_binding, open_binding
 
@@ -557,3 +559,71 @@ def memory_detail(request, memory_id: str):
     logger.info("用户删除记忆 user=%s binding=%s memory=%s",
                 request.user.pk, binding.pk, memory_id)
     return Response(status=204)
+
+
+# --- 质量反馈(设计稿 §8.1 的最后一个用户侧接口)---
+
+FEEDBACK_RATINGS = tuple(BotFeedback.Rating.values)
+# 只有这两种状态算「用户已经收到回复 / 已经处理完」,可以对它评价;
+# pending / generating 还没回,deferred / failed / superseded 用户根本没收到回复。
+FEEDBACK_TURN_STATUSES = (BotTurn.Status.SENT, BotTurn.Status.SKIPPED)
+
+
+@extend_schema(request=BotFeedbackPostSerializer,
+               responses={200: BotFeedbackResponseSerializer},
+               description="对某一轮 bot 回复点赞 / 点踩;同一用户重复提交是更新(幂等)")
+@api_view(["POST"])
+def feedback(request):
+    """对某一轮 bot 回复点赞 / 点踩(POST /api/v1/bots/feedback)。
+
+    参数说明:
+        request: DRF 请求对象。body 见 ``BotFeedbackPostSerializer``
+            (``turn_id`` 必填、``rating`` 是 ``up`` / ``down``、``reason`` 可选 ≤200 字)。
+
+    返回参数:
+        200:``{"ok": true, "rating": "up"}``(新建与更新都是 200);
+        403 + 40304:当前没有进行中的绑定(与 ``GET /bots/memories`` 同口径);
+        404 + 40404:``turn_id`` 不存在,**或不属于当前用户的绑定**(两者不区分);
+        422 + 42201:``rating`` 不是 ``up`` / ``down``,或那一轮不是 ``sent`` / ``skipped``
+            (``pending`` / ``generating`` / ``deferred`` / ``failed`` / ``superseded``)。
+
+    使用示例:
+        ``self.client.post("/api/v1/bots/feedback",
+        {"turn_id": 7, "rating": "up"}, format="json")``(见 ``bot/tests.py``)
+
+    备注信息:
+        1. **幂等键是 ``(turn, user)``**:``update_or_create`` 覆盖,不堆重复行 ——
+           刷票改不了统计口径,也省得客户端为「是不是第一次」写分支;
+        2. **只写 ``BotFeedback``**:不调模型、不排任务、不改 bot 行为。P3 的情绪阶梯调优
+           是**之后按数据做**,不是实时反馈;
+        3. 404 不区分「不存在」与「是别人的」:分开回就变成「这个 id 存在」的信息泄漏;
+        4. 轮次状态用**白名单**(``sent`` / ``skipped``)而不是黑名单:以后加状态时
+           默认是「不能评价」,不会因为漏配黑名单把没回过的轮次也放进来。
+    """
+    binding = _active_binding(request.user)
+    if binding is None:
+        return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
+
+    # rating 先查:序列化器里的 ChoiceField 只为导出 enum,取值不合法要回 422 而不是 400
+    rating = str(request.data.get("rating") or "").strip()
+    if rating not in FEEDBACK_RATINGS:
+        return _error(422, "rating 只能是 up 或 down", error_codes.INVALID_PARAM)
+    serializer = BotFeedbackPostSerializer(data=request.data)
+    if not serializer.is_valid():
+        return _error(422, "请求参数不合法:turn_id 必填且必须是整数", error_codes.INVALID_PARAM)
+    turn_id = serializer.validated_data["turn_id"]
+    reason = str(serializer.validated_data.get("reason") or "").strip()
+
+    turn = BotTurn.objects.filter(pk=turn_id, binding=binding).first()
+    if turn is None:
+        return _error(404, "没有这一轮对话", error_codes.BOT_MEMORY_NOT_FOUND)
+    if turn.status not in FEEDBACK_TURN_STATUSES:
+        return _error(422, "这一轮还没有可评价的回复", error_codes.INVALID_PARAM)
+
+    BotFeedback.objects.update_or_create(
+        turn=turn, user=request.user,
+        defaults={"binding": binding, "rating": rating, "reason": reason},
+    )
+    logger.info("用户反馈 user=%s binding=%s turn=%s rating=%s",
+                request.user.pk, binding.pk, turn.pk, rating)
+    return Response({"ok": True, "rating": rating})

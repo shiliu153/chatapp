@@ -21,6 +21,7 @@
     2026-12-06        shiliu153          感情 bot P3:主动消息用例(opt-out、门槛、上限、静默)
     2026-12-06        shiliu153          成本看板与 bot_usage_report 用例
     2026-12-06        shiliu153          对话原文保留期打码用例
+    2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback 用例(幂等/404/422/零模型调用)
 """
 
 import json
@@ -46,8 +47,8 @@ from config import error_codes, metrics
 from users import presence
 
 from . import crypto, llm, memory, personas as persona_data, prompt, safety, services, tasks
-from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
-                     BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
+from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
+                     BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
 from .tasks import handle_turn, probe_llm, resume_deferred
 
 
@@ -610,6 +611,154 @@ class BotBindingReadTests(APITestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(set(resp.json()), {"memory_enabled", "proactive_enabled"})
         self.assertFalse(resp.json()["memory_enabled"])
+
+
+class BotFeedbackTests(APITestCase):
+    """``POST /api/v1/bots/feedback``:点赞点踩、幂等覆盖、404 不区分、422 白名单、零模型调用。
+
+    设计要点:
+        1. **幂等键是 ``(turn, user)``**:重复提交必须**改那一行**而不是加一行 ——
+           用例同时钉「行数不变」与「``rating`` 被覆盖」,只钉一个都能被漏改混过去;
+        2. **404 不区分**:别人的 ``turn_id`` 与不存在的 ``turn_id`` 返回同一个状态码与
+           同一个业务码,连 ``message`` 都一样 —— 分开回就变成「这个 id 存在」的信息泄漏;
+        3. **422 用白名单**:``sent`` / ``skipped`` 能评价,``pending`` / ``generating`` /
+           ``deferred`` / ``failed`` / ``superseded`` 一律 422(用户还没收到回复);
+        4. **零模型调用**:接口只写 ``BotFeedback``,patch ``bot.llm.chat_complete``
+           断言 0 次 —— 调优是按数据之后做,不是实时反馈。
+    """
+
+    def setUp(self):
+        """建用户、绑定、一段会话与一轮已发出的回复,并带上鉴权头。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000561")
+        self.persona = _make_persona()
+        self.binding = _make_binding(self.user, self.persona)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        self.turn = self._turn(BotTurn.Status.SENT, 910001)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+
+    def _turn(self, status, user_msg_id, binding=None, session=None):
+        """造一轮对话,返回 ``BotTurn``。
+
+        参数说明:
+            status: 轮次状态(``BotTurn.Status`` 的取值)。
+            user_msg_id: 首条用户消息 id(列上有唯一约束,同一用例内不要重复)。
+            binding: 归属的绑定;不传用当前用户的绑定。
+            session: 归属的会话;不传用当前用户的第一段会话。
+
+        返回参数:
+            新建的 ``BotTurn``。
+
+        备注信息:
+            ``bot_text`` 给一句「回复」,让「这一轮有没有回复」在数据上也看得出来。
+        """
+        return BotTurn.objects.create(
+            binding=binding or self.binding, session=session or self.session,
+            user_msg_id=user_msg_id, user_text="在吗", bot_text="嗯,我在", status=status,
+        )
+
+    def _post(self, **body):
+        """发一次反馈请求(``POST /api/v1/bots/feedback``)。
+
+        参数说明:
+            **body: 请求体字段(``turn_id`` / ``rating`` / ``reason``)。
+
+        返回参数:
+            DRF 响应对象。
+        """
+        return self.client.post("/api/v1/bots/feedback", body, format="json")
+
+    def test_up_and_down_are_stored(self):
+        """点赞与点踩各落一行,``turn`` / ``user`` / ``binding`` / ``rating`` / ``reason`` 都对。"""
+        up = self._post(turn_id=self.turn.pk, rating="up")
+        self.assertEqual(up.status_code, 200)
+        self.assertEqual(up.json(), {"ok": True, "rating": "up"})
+        row = BotFeedback.objects.get()
+        self.assertEqual((row.turn_id, row.user_id, row.binding_id),
+                         (self.turn.pk, self.user.pk, self.binding.pk))
+        self.assertEqual((row.rating, row.reason), ("up", ""))
+
+        other = self._turn(BotTurn.Status.SENT, 910002)
+        down = self._post(turn_id=other.pk, rating="down", reason="答非所问")
+        self.assertEqual(down.status_code, 200)
+        self.assertEqual(down.json(), {"ok": True, "rating": "down"})
+        self.assertEqual(BotFeedback.objects.count(), 2)
+        self.assertEqual(BotFeedback.objects.get(turn=other).reason, "答非所问")
+
+    def test_repeat_submission_updates_instead_of_adding(self):
+        """同一轮重复提交:行数不变,``rating`` 与 ``reason`` 被覆盖(幂等按 ``(turn, user)``)。"""
+        self.assertEqual(self._post(turn_id=self.turn.pk, rating="up").status_code, 200)
+        again = self._post(turn_id=self.turn.pk, rating="down", reason="再想想")
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(again.json(), {"ok": True, "rating": "down"})
+        self.assertEqual(BotFeedback.objects.count(), 1)
+        row = BotFeedback.objects.get()
+        self.assertEqual((row.rating, row.reason), ("down", "再想想"))
+
+    def test_foreign_and_missing_turn_share_one_404(self):
+        """别人的 ``turn_id`` 与不存在的 ``turn_id``:同一个 404 + 40404,连文案都一样。"""
+        stranger = User.objects.create_user(phone="13900000562")
+        # 复用同一个原型行:``unique(slug, version)`` 不允许同一个用例里建两条 xiaoman v1
+        stranger_binding = _make_binding(stranger, self.persona, tag="b")
+        stranger_session = BotSession.objects.create(binding=stranger_binding, seq=1)
+        foreign = self._turn(BotTurn.Status.SENT, 910003, binding=stranger_binding,
+                             session=stranger_session)
+
+        theirs = self._post(turn_id=foreign.pk, rating="up")
+        missing = self._post(turn_id=99999999, rating="up")
+        for resp in (theirs, missing):
+            self.assertEqual(resp.status_code, 404)
+            self.assertEqual(resp.json()["code"], error_codes.BOT_MEMORY_NOT_FOUND)
+        self.assertEqual(theirs.json()["message"], missing.json()["message"])
+        self.assertEqual(BotFeedback.objects.count(), 0)
+
+    def test_without_binding_returns_40304(self):
+        """没有进行中的绑定 → 403 + 40304(与 ``GET /bots/memories`` 同口径)。"""
+        BotBinding.objects.filter(pk=self.binding.pk).update(status=BotBinding.Status.CLOSED)
+        resp = self._post(turn_id=self.turn.pk, rating="up")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_NOT_BOUND)
+
+    def test_undelivered_turns_return_422(self):
+        """``pending`` / ``generating`` / ``deferred`` / ``failed`` / ``superseded`` 一律 422。"""
+        bad = (BotTurn.Status.PENDING, BotTurn.Status.GENERATING, BotTurn.Status.DEFERRED,
+               BotTurn.Status.FAILED, BotTurn.Status.SUPERSEDED)
+        for index, status in enumerate(bad):
+            turn = self._turn(status, 920000 + index)
+            resp = self._post(turn_id=turn.pk, rating="up")
+            self.assertEqual(resp.status_code, 422, status)
+            self.assertEqual(resp.json()["code"], error_codes.INVALID_PARAM, status)
+        self.assertEqual(BotFeedback.objects.count(), 0)
+
+    def test_skipped_turn_is_allowed(self):
+        """``skipped`` 是终态,用户已经收到「这轮不回」的处理结果,可以评价。"""
+        turn = self._turn(BotTurn.Status.SKIPPED, 930001)
+        resp = self._post(turn_id=turn.pk, rating="down", reason="没回我")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(BotFeedback.objects.get(turn=turn).rating, "down")
+
+    def test_invalid_rating_returns_422(self):
+        """``rating`` 不是 ``up`` / ``down`` → 422 + 42201(不是 DRF 的 400)。"""
+        for rating in ("meh", "", "UP"):
+            resp = self._post(turn_id=self.turn.pk, rating=rating)
+            self.assertEqual(resp.status_code, 422, rating)
+            self.assertEqual(resp.json()["code"], error_codes.INVALID_PARAM, rating)
+        self.assertEqual(BotFeedback.objects.count(), 0)
+
+    def test_missing_turn_id_returns_422(self):
+        """body 里没有 ``turn_id`` → 422 + 42201(请求形状不合法,不是 500)。"""
+        resp = self._post(rating="up")
+        self.assertEqual(resp.status_code, 422)
+        self.assertEqual(resp.json()["code"], error_codes.INVALID_PARAM)
+
+    def test_never_calls_the_model(self):
+        """接口只写库:patch ``bot.llm.chat_complete`` 断言 0 次调用,也不新增轮次。"""
+        with patch("bot.llm.chat_complete") as chat:
+            resp = self._post(turn_id=self.turn.pk, rating="up")
+        self.assertEqual(resp.status_code, 200)
+        chat.assert_not_called()
+        self.assertEqual(BotTurn.objects.filter(binding=self.binding).count(), 1)
 
 
 INTERNAL_SECRET = "bot-internal-secret-32-bytes-minimum"
