@@ -34,6 +34,10 @@ import IconPencilSimple from '@/components/icons/IconPencilSimple.vue'
 import IconSignOut from '@/components/icons/IconSignOut.vue'
 import IconSmiley from '@/components/icons/IconSmiley.vue'
 import IconSparkle from '@/components/icons/IconSparkle.vue'
+import IconThumbsDown from '@/components/icons/IconThumbsDown.vue'
+import IconThumbsDownFill from '@/components/icons/IconThumbsDownFill.vue'
+import IconThumbsUp from '@/components/icons/IconThumbsUp.vue'
+import IconThumbsUpFill from '@/components/icons/IconThumbsUpFill.vue'
 import IconUser from '@/components/icons/IconUser.vue'
 import IconUserFill from '@/components/icons/IconUserFill.vue'
 import IconWaves from '@/components/icons/IconWaves.vue'
@@ -81,6 +85,10 @@ const ICONS: { file: string; component: Component }[] = [
   { file: 'IconSignOut', component: IconSignOut },
   { file: 'IconSmiley', component: IconSmiley },
   { file: 'IconSparkle', component: IconSparkle },
+  { file: 'IconThumbsDown', component: IconThumbsDown },
+  { file: 'IconThumbsDownFill', component: IconThumbsDownFill },
+  { file: 'IconThumbsUp', component: IconThumbsUp },
+  { file: 'IconThumbsUpFill', component: IconThumbsUpFill },
   { file: 'IconUser', component: IconUser },
   { file: 'IconUserFill', component: IconUserFill },
   { file: 'IconWarning', component: IconWarning },

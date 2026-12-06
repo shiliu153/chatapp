@@ -366,3 +366,17 @@ export type BotBindingRead = components['schemas']['BotBindingRead']
 export type BotBindingState = components['schemas']['BotBindingState']
 export type BotMemory = components['schemas']['BotMemory']
 export type BotMemoryList = components['schemas']['BotMemoryList']
+/** 质量反馈的入参与响应(`POST /bots/feedback`,契约已在 `main` 上,直接引用生成类型) */
+export type BotFeedbackPost = components['schemas']['BotFeedbackPostRequest']
+export type BotFeedbackResult = components['schemas']['BotFeedbackResponse']
+
+/**
+ * 一条**可评价**的轮次与它的分页壳(`GET /api/v1/bots/turns`,契约见 bot.md §5.2)。
+ *
+ * 生成类型(issue 618 的契约已在 `main` 上,issue 616 收尾时把临时手写的那两份换成这里)。
+ * 语义提醒写在生成物的 JSDoc 里,这里不重抄;要留意的只有两条:
+ * `rating` 是**当前用户**给过的评价(没给过为 `null`,首屏选中态直接来自它,别自己再记一份),
+ * `bot_msg_id` 与 `ChatMessage.msgId` 是同一个 imserver 消息 id(那边字符串、这里数字)。
+ */
+export type BotTurnItem = components['schemas']['BotTurnItem']
+export type BotTurnList = components['schemas']['BotTurnList']

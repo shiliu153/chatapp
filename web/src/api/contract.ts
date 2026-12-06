@@ -92,3 +92,24 @@ export type UploadedVoiceUnknown = MustBeNever<
   UnknownFields<UploadedVoice, Schema<'ChatVoiceUploaded'>>
 >
 export type MyStatsUnknown = MustBeNever<UnknownFields<MyStats, Schema<'MyStats'>>>
+
+/**
+ * 轮次映射(issue 616,`GET /bots/turns`)。
+ *
+ * 为什么这里还要手写一份:`BotTurnItem` / `BotTurnList` 在 `types.ts` 里是**生成类型的别名**
+ * (issue 618 合并后换的),拿别名对别名断言恒真、等于没有检查。所以这里只写**前端真正读的
+ * 字段名**(`turn_id` / `bot_msg_id` / `rating` / `next_cursor`),后端给它们改名时红在这里,
+ * 而不是等到运行时读到 `undefined`。
+ *
+ * `status` 故意不进这份:前端不读它(可评价的过滤在后端做),多写一个字段只会让这份清单
+ * 慢慢变成「又一份手写契约」。
+ */
+type BotTurnItemUsed = { turn_id: number; bot_msg_id: number; rating: string | null }
+type BotTurnListUsed = { items: BotTurnItemUsed[]; next_cursor: string | null }
+
+export type BotTurnItemUnknown = MustBeNever<
+  UnknownFields<BotTurnItemUsed, Schema<'BotTurnItem'>>
+>
+export type BotTurnListUnknown = MustBeNever<
+  UnknownFields<BotTurnListUsed, Schema<'BotTurnList'>>
+>

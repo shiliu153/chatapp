@@ -3,15 +3,18 @@ import type {
   BotBindingRead,
   BotBindingState,
   BotBindResponse,
+  BotFeedbackPost,
+  BotFeedbackResult,
   BotMemoryList,
   BotRecommended,
+  BotTurnList,
 } from './types'
 
 /**
- * 感情 bot 的六个用户侧接口(P0 / P1 已交付,契约见 docs/api/bot.md)。
+ * 感情 bot 的用户侧接口(契约见 docs/api/bot.md)。
  *
  * **消息不走这里**:聊天必须走 IM WS,后端刻意没有 `POST /bots/{id}/messages`
- * (同一段对话两套落库路径会打架),所以本模块只有卡片、绑定与记忆三组。
+ * (同一段对话两套落库路径会打架),所以本模块只有卡片、绑定、记忆与质量反馈四组。
  *
  * 401 一律由 `http.ts` 的刷新通道处理,页面只看 `ApiError`。
  */
@@ -24,6 +27,14 @@ export const BOT_SKIP_MAX = 32
 
 /** 记忆列表每页条数(后端默认 20、上限 100;页面是「加载更多」而不是无限滚动)。 */
 export const BOT_MEMORY_PAGE_SIZE = 20
+
+/**
+ * 轮次列表每页条数(后端默认 50、上限 200)。
+ *
+ * 会话页只拉**一页**:能评价的是「最近几轮」,而一屏里同时可见的 bot 消息远少于 50 条;
+ * 更早的轮次不显示评价入口(拿不到 turn id 就不显示,绝不猜)。
+ */
+export const BOT_TURN_PAGE_SIZE = 50
 
 /**
  * 发现页卡片:未绑定返回推荐预览,已绑定直接返回当前实例(不换人)。
@@ -192,4 +203,57 @@ export async function deleteMemory(memoryId: string): Promise<void> {
  */
 export async function clearMemories(): Promise<void> {
   await http.delete('/bots/memories')
+}
+
+// ---------- 质量反馈(issue 616:点赞 / 点踩) ----------
+
+/**
+ * 一页可评价的轮次(`GET /bots/turns`,契约见 bot.md §5.2)。
+ *
+ * 参数说明:
+ *   limit: 每页条数(后端默认 50、上限 200)。
+ *   cursor: 上一页返回的 `next_cursor`,首页不传。
+ *
+ * 返回参数:
+ *   `{items, next_cursor}`;`items` 里每条是 `{turn_id, bot_msg_id, rating, status}`。
+ *
+ * 使用示例:
+ *   `const page = await fetchTurns()`(见 `stores/bot.ts::loadTurns`)
+ *
+ * 备注信息:
+ *   后端**只回可评价的轮次**(`bot_msg_id` 非空、状态是 `sent` / `skipped`),前端不需要
+ *   再过滤状态;`rating` 是当前用户给过的评价,没给过就是 `null`。没有绑定时后端回
+ *   403 + `40304` —— 调用方按「拿不到映射」处理(不渲染评价入口),不报错。
+ */
+export async function fetchTurns(
+  limit: number = BOT_TURN_PAGE_SIZE,
+  cursor: string | null = null,
+): Promise<BotTurnList> {
+  const params: Record<string, string | number> = { limit }
+  if (cursor) params.cursor = cursor
+  const { data } = await http.get<BotTurnList>('/bots/turns', { params })
+  return data
+}
+
+/**
+ * 对某一轮 bot 回复点赞 / 点踩(`POST /bots/feedback`)。
+ *
+ * 参数说明:
+ *   payload: `{turn_id, rating: 'up'|'down', reason?}`;`reason` 可选、≤200 字,通常只在点踩时写。
+ *
+ * 返回参数:
+ *   `{ok: true, rating}`;`rating` 是**落库后**的值,调用方拿它覆盖映射(后端是覆盖语义)。
+ *
+ * 使用示例:
+ *   `const {rating} = await postFeedback({turn_id: 12, rating: 'down', reason: '答非所问'})`
+ *
+ * 备注信息:
+ *   幂等键是「轮次 + 用户」:同一轮重复提交是**更新**,新建与更新都回 200,所以页面不需要
+ *   「是不是第一次」的分支。错误口径:`403` + `40304` 没有绑定;`404` + `40404` 轮次不存在
+ *   **或不属于我**(两者不区分);`422` + `42201` 这一轮还不能评价(`rating` 非法,或那一轮
+ *   还不是 `sent` / `skipped`)。三种都由调用方翻成用户能看懂的一句话,**不许静默**。
+ */
+export async function postFeedback(payload: BotFeedbackPost): Promise<BotFeedbackResult> {
+  const { data } = await http.post<BotFeedbackResult>('/bots/feedback', payload)
+  return data
 }

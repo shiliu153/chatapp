@@ -2,10 +2,10 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import * as botsApi from '@/api/bots'
 import { parseApiError } from '@/api/error'
-import type { BotMemory, BotRecommended } from '@/api/types'
+import type { BotMemory, BotRecommended, BotTurnItem } from '@/api/types'
 
 /**
- * 感情 bot 的 store:发现页卡片 + 绑定态 + 记忆列表(P2 / T14)。
+ * 感情 bot 的 store:发现页卡片 + 绑定态 + 记忆列表(P2 / T14)+ 质量反馈映射(issue 616)。
  *
  * 三条硬口径(issue 591 / page spec 2026-12-06 §3.3 / §4.2):
  *
@@ -14,6 +14,9 @@ import type { BotMemory, BotRecommended } from '@/api/types'
  * 2. **`skip` 到 32 个就停**(后端 `BIND_SKIP_MAX`),`skipBlocked` 供按钮禁用;
  * 3. **`40303` = 原型池为空 → 整行不渲染**(`cardHidden`),不是错误态 ——
  *    「没种原型」是运营没跑 `bot_seed`,弹一整块红色错误只会让用户以为坏了。
+ *
+ * 质量反馈(issue 616)多一条:轮次映射拉不到时**静默降级**(评价入口整片不出现),
+ * 因为评价是锦上添花,不能让聊天页为它报错。
  *
  * 页面只碰这个 store,不直接调 `http`(既有纪律);401 一律由 `api/http.ts` 的刷新通道处理。
  */
@@ -50,6 +53,18 @@ export const useBotStore = defineStore('bot', () => {
   /** 正在删除的那一条(行右侧换转圈、行不可点) */
   const busyMemoryId = ref<string | null>(null)
   const clearing = ref(false)
+
+  // ---------- 质量反馈(issue 616:点赞 / 点踩) ----------
+  /**
+   * `bot_msg_id → 轮次` 的映射。**映射里没有的 bot 消息就不渲染评价入口** ——
+   * 拿不到 `turn_id` 时宁可不给入口,也绝不猜 id(猜出来的 id 要么 404、要么评到别人那轮上)。
+   */
+  const turns = ref<Record<string, BotTurnItem>>({})
+  const turnsLoading = ref(false)
+  /** 已经拉到过一页(只有成功才置位):失败保持 `false`,下次进会话还能再试一次 */
+  const turnsLoaded = ref(false)
+  /** 正在提交评价的那条消息 id(按钮转圈 + 防重复点) */
+  const ratingMsgId = ref<string | null>(null)
 
   // ---------- 派生 ----------
   /** 已绑定 */
@@ -225,6 +240,9 @@ export const useBotStore = defineStore('bot', () => {
     memories.value = []
     nextCursor.value = null
     memoryEnabled.value = UNKNOWN_SWITCH
+    // 换了一段会话,上一段的轮次映射必须作废(否则新 bot 的消息 id 可能撞上旧映射)
+    turns.value = {}
+    turnsLoaded.value = false
   }
 
   /**
@@ -398,6 +416,97 @@ export const useBotStore = defineStore('bot', () => {
     }
   }
 
+  // ---------- 质量反馈(issue 616:点赞 / 点踩) ----------
+
+  /**
+   * 这条消息对应哪一轮(`null` = 拿不到 turn id → 不渲染评价入口)。
+   *
+   * 参数说明:
+   *   msgId: IM 消息 id(`ChatMessage.msgId`,字符串)。
+   *
+   * 返回参数:
+   *   映射里的 `{turn_id, bot_msg_id, rating, status}`;不在映射里就是 `null`。
+   *
+   * 使用示例:
+   *   `const turn = bot.turnFor(message.msgId)`(见 `ChatPage` 的 `feedbackFor`)
+   *
+   * 备注信息:
+   *   **只认映射,不做任何推断**:不按「第几条消息」「时间戳最接近」去猜 —— 评错轮次比
+   *   没有入口更糟(用户以为在评价 A,数据落到 B 上)。
+   */
+  function turnFor(msgId: string): BotTurnItem | null {
+    return turns.value[msgId] ?? null
+  }
+
+  /**
+   * 拉一页可评价的轮次,建 `bot_msg_id → 轮次` 的映射(进 bot 会话时调一次)。
+   *
+   * 参数说明:无。
+   *
+   * 返回参数:无。
+   *
+   * 使用示例:`void bot.loadTurns()`(见 `ChatPage` 的 `watch(botPeer)` )
+   *
+   * 备注信息:
+   *   **失败静默降级**:评价是锦上添花,拉不到就整片不渲染入口,绝不让聊天页弹错误或进
+   *   错误态。所以这里 `catch` 掉、不置 `turnsLoaded`(下次进会话还会再试一次),也不写
+   *   任何 `turnsError` —— 页面没有任何地方需要知道「为什么没有评价按钮」。
+   *   只拉一页:能评价的是最近几轮,更早的轮次拿不到 id 就不给入口。
+   */
+  async function loadTurns(): Promise<void> {
+    if (turnsLoaded.value || turnsLoading.value) return
+    turnsLoading.value = true
+    try {
+      const page = await botsApi.fetchTurns()
+      const next: Record<string, BotTurnItem> = {}
+      for (const item of page.items) next[String(item.bot_msg_id)] = item
+      turns.value = next
+      turnsLoaded.value = true
+    } catch {
+      // 静默降级(见备注):不抛、不提示,入口自然不出现
+    } finally {
+      turnsLoading.value = false
+    }
+  }
+
+  /**
+   * 对某一轮提交评价(点赞 / 点踩,可带一句原因)。
+   *
+   * 参数说明:
+   *   msgId: 这条 bot 消息的 IM 消息 id(映射的键)。
+   *   rating: `'up'` 有用 / `'down'` 没用。
+   *   reason: 可选原因(≤200 字),通常只在点踩时写。
+   *
+   * 返回参数:无(成功后把映射里那条的 `rating` 换成**响应回的值**)。
+   *
+   * 使用示例:`await bot.rateTurn('900124', 'down', '答非所问')`
+   *
+   * 备注信息:
+   *   1. 后端是**覆盖语义**(幂等键 `(turn, user)`),所以「再点一次」就是再发一次同样的
+   *      请求、只改 `rating`,不需要先查旧值;
+   *   2. 成功后用**响应里的 `rating`** 更新映射,而不是只改按钮的本地状态 —— 否则下次拉
+   *      一页时映射与界面会打架;
+   *   3. 失败**原样抛出**,由页面翻成用户看得懂的一句 Toast(422「这条还不能评价」/
+   *      404「找不到这一轮」/ 网络错误可重试)。**不许静默**。
+   */
+  async function rateTurn(msgId: string, rating: 'up' | 'down', reason = ''): Promise<void> {
+    const item = turns.value[msgId]
+    if (!item || ratingMsgId.value) return
+    ratingMsgId.value = msgId
+    try {
+      const text = reason.trim()
+      const result = await botsApi.postFeedback({
+        turn_id: item.turn_id,
+        rating,
+        ...(text ? { reason: text } : {}),
+      })
+      const stored = result.rating === 'down' ? 'down' : 'up'
+      turns.value = { ...turns.value, [msgId]: { ...item, rating: stored } }
+    } finally {
+      ratingMsgId.value = null
+    }
+  }
+
   return {
     // 卡片
     card,
@@ -437,5 +546,13 @@ export const useBotStore = defineStore('bot', () => {
     loadMoreMemories,
     removeMemory,
     clearAllMemories,
+    // 质量反馈
+    turns,
+    turnsLoading,
+    turnsLoaded,
+    ratingMsgId,
+    turnFor,
+    loadTurns,
+    rateTurn,
   }
 })

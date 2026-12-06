@@ -52,6 +52,9 @@ async function mountPage(
         { status: 403 },
       ),
     ),
+    // 对面是 bot 时还会拉一页「可评价的轮次」(#616);本文件默认给空,评价入口的用例在
+    // `bot-feedback.spec.ts` 里(那边预置真实映射)
+    mswHttp.get('/api/v1/bots/turns', () => HttpResponse.json({ items: [], next_cursor: null })),
   )
   const store = useChatStore()
   const discovery = useDiscoveryStore()
