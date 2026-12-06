@@ -754,13 +754,41 @@ SECRET_KEY_FOR_TEST = "unit-test-secret-key-0123456789abcdef"
 REPLY_JSON = '{"bubbles": ["嗯,我在", "今天怎么这么晚"], "mood": 4}'
 
 
+def _send_stub(ids, ok=True):
+    """造一个 ``im.tasks.send_text_to_user_now_with_id`` 的假实现。
+
+    参数说明:
+        ids: 依次返回的消息 id;用完后重复最后一个(只关心「最后一条是谁」时不必逐个写)。
+        ok: 成败;``False`` 时一律返回 ``(False, None)``(等价于 imserver 侧失败)。
+
+    返回参数:
+        可当 ``side_effect`` 用的函数:每次调用弹出一个 id 组成 ``(True, id)``。
+
+    使用示例:
+        ``patch("im.tasks.send_text_to_user_now_with_id", side_effect=_send_stub([11, 12]))``
+
+    备注信息:
+        id 用 ``None`` 表示「发出去了但响应里没带 ``msg_id``」,用来覆盖「缺 id 不是失败」那条口径。
+    """
+    pending = list(ids)
+
+    def _send(*args, **kwargs):
+        if not ok:
+            return False, None
+        if not pending:
+            return True, None
+        return True, (pending.pop(0) if len(pending) > 1 else pending[0])
+
+    return _send
+
+
 @override_settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET_KEY_FOR_TEST)
 class BotTurnChainTests(TestCase):
     """一轮的完整链路:聚合、锁、危机、deferred/resume、发送失败、记账。
 
     设计要点:
         1. **假模型 + 假 IM**:模型用 ``patch("bot.llm.chat_complete")``,IM 用
-           ``patch("im.tasks.send_text_to_user_now")`` —— 一条用例都不该真的出网;
+           ``patch("im.tasks.send_text_to_user_now_with_id")`` —— 一条用例都不该真的出网;
         2. ``bot.tasks._sleep`` 一律 patch 掉:打字延迟是被测代码的一部分,但「真等 4 秒」
            不是,用例不能为它付时间;
         3. 「模型不可用」用**不写探针结果**来表达:``llm_available`` 读不到 ``bot:llm:ok``
@@ -806,11 +834,28 @@ class BotTurnChainTests(TestCase):
             "text": text, "kind": kind, "at": timezone.now().isoformat(),
         })
 
-    def _run(self, text, msg_id=1001, send_ok=True, reply=REPLY_JSON):
-        """推一条消息并跑一轮,返回 ``(结果, 发送桩)``。"""
+    def _run(self, text, msg_id=1001, send_ok=True, reply=REPLY_JSON, sent_ids=None):
+        """推一条消息并跑一轮,返回 ``(结果, 发送桩, 模型桩)``。
+
+        参数说明:
+            text: 用户这句话。
+            msg_id: 塞进待处理列表的消息序号(每个用例不同,避免互相干扰)。
+            send_ok: 发送桩的成败;``False`` 时返回 ``(False, None)``,即 imserver 侧失败。
+            reply: 模型返回的原始文本。
+            sent_ids: 依次返回的消息 id;缺省每一条都回 ``9001``(模拟 imserver 正常回 id)。
+
+        返回参数:
+            ``(结果, 发送桩, 模型桩)``。
+
+        备注信息:
+            ``sent_ids`` 用完之后重复最后一个值:用例只关心「最后一条是谁」,
+            不必为每条气泡都写一遍 id。
+        """
         self._push(text, msg_id)
+        ids = list(sent_ids) if sent_ids else [9001]
         with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=send_ok) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id",
+                      side_effect=_send_stub(ids, send_ok)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         return outcome, sent, model
@@ -822,7 +867,7 @@ class BotTurnChainTests(TestCase):
         self._push("我想说个事", 2002)
         self._push("算了", 2003)
         with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         self.assertEqual(outcome, "sent")
@@ -868,7 +913,7 @@ class BotTurnChainTests(TestCase):
         self._push("在吗", 2601)
         with patch("bot.llm.chat_complete",
                    side_effect=lambda *a, **k: order.append("model") or self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         self.assertEqual(outcome, "sent")
@@ -896,7 +941,7 @@ class BotTurnChainTests(TestCase):
         self._push("在吗", 2608)
         with patch("bot.memory.retrieve", return_value=degraded), \
                 patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         self.assertEqual(outcome, "sent")
@@ -908,7 +953,7 @@ class BotTurnChainTests(TestCase):
         self._mark_model_ok()
         self._push("在吗", 2603)
         with patch("bot.llm.chat_complete", side_effect=llm.LlmUnavailable("boom")), \
-                patch("im.tasks.send_text_to_user_now") as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id") as sent, \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         self.assertEqual(outcome, "deferred")
@@ -942,8 +987,8 @@ class BotTurnChainTests(TestCase):
         self.typing.side_effect = lambda *a, **k: order.append("typing") or True
         self._push("在吗", 2606)
         with patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now",
-                      side_effect=lambda *a, **k: order.append("send") or True), \
+                patch("im.tasks.send_text_to_user_now_with_id",
+                      side_effect=lambda *a, **k: order.append("send") or (True, 9001)), \
                 patch("bot.tasks._typing_refresh_due", return_value=True), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -986,16 +1031,57 @@ class BotTurnChainTests(TestCase):
         def _close_then_fail(*args, **kwargs):
             BotBinding.objects.filter(pk=self.binding.pk).update(
                 status=BotBinding.Status.CLOSED)
-            return False
+            return False, None
 
         self._push("在吗", 2201)
         with patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", side_effect=_close_then_fail), \
+                patch("im.tasks.send_text_to_user_now_with_id", side_effect=_close_then_fail), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         self.assertEqual(outcome, "failed")
         turn = BotTurn.objects.get()
         self.assertEqual(turn.skip_reason, "unbound")
+
+    def test_bot_msg_id_is_the_last_bubble(self):
+        """多条气泡时回填**最后一条**的 id:用户看到的落点是最后那句,``bot_text`` 也是全文。"""
+        self._mark_model_ok()
+        outcome, sent, _ = self._run("在吗", sent_ids=[7001, 7002])
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(sent.call_count, 2)
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertEqual(turn.bot_msg_id, 7002)
+        self.assertIn("今天怎么这么晚", turn.bot_text)
+
+    def test_missing_msg_id_is_not_a_failure(self):
+        """imserver 回了 ok 但没带 ``msg_id``:轮次照旧 sent,``bot_msg_id`` 留空。"""
+        self._mark_model_ok()
+        outcome, sent, _ = self._run("在吗", sent_ids=[None])
+        self.assertEqual(outcome, "sent")
+        self.assertTrue(sent.called)              # 消息确实发出去了,不该重发
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertIsNone(turn.bot_msg_id)
+
+    def test_send_failure_leaves_bot_msg_id_empty(self):
+        """发送三次都失败:``bot_msg_id`` 必须留空(用户根本没收到那条)。"""
+        self._mark_model_ok()
+        outcome, _, _ = self._run("在吗", send_ok=False)
+        self.assertEqual(outcome, "failed")
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.FAILED)
+        self.assertIsNone(turn.bot_msg_id)
+
+    def test_crisis_turn_also_backfills_bot_msg_id(self):
+        """危机分支发的也是真实消息,同样回填(``skipped`` 不等于「用户什么也没收到」)。"""
+        self._mark_model_ok()
+        ids = [7100, 7101, 7102, 7103]
+        outcome, sent, _ = self._run("我真的想死,撑不下去了", msg_id=2609, sent_ids=ids)
+        self.assertEqual(outcome, "skipped")
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.skip_reason, "crisis")
+        # 固定文案有几条就发几条,回填的必须是**最后一条**的 id
+        self.assertEqual(turn.bot_msg_id, ids[sent.call_count - 1])
 
     def test_mood_and_usage_are_recorded(self):
         """回复里的 mood 写回绑定;用量按天按实例累加(免费模型只记 token)。"""
@@ -1021,7 +1107,7 @@ class BotTurnChainTests(TestCase):
     def test_non_text_only_sends_one_hint(self):
         """只有图片/语音时记 skipped + 一条兜底提示;第二条消息不再重复提示。"""
         self._mark_model_ok()
-        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+        with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.llm.chat_complete") as model, \
                 patch("bot.tasks._sleep"):
             self._push("[图片]", 2301, kind="non_text")
@@ -1048,7 +1134,7 @@ class BotTurnChainTests(TestCase):
         BotTurn.objects.filter(pk=newer.pk).update(
             created_at=timezone.now() - timedelta(hours=2))
         with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = resume_deferred(self.bot_user_id)
         self.assertEqual(outcome, "resumed")
@@ -1070,7 +1156,7 @@ class BotTurnChainTests(TestCase):
                                       status=BotTurn.Status.DEFERRED)
         BotTurn.objects.filter(pk=turn.pk).update(
             created_at=timezone.now() - timedelta(hours=30))
-        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent:
+        with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent:
             outcome = resume_deferred(self.bot_user_id)
         self.assertEqual(outcome, "expired")
         sent.assert_not_called()
@@ -1165,7 +1251,7 @@ class BotJailbreakTests(TestCase):
             "text": text, "kind": "text", "at": timezone.now().isoformat(),
         })
         with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("im.tasks.mark_read_now", return_value=True), \
                 patch("im.tasks.typing_now", return_value=True), \
                 patch("bot.tasks._sleep"):
@@ -1277,12 +1363,28 @@ class BotProactiveTests(TestCase):
         return llm.ChatResult(text=text, prompt_tokens=9, completion_tokens=5,
                               model="cn:hy4flash-free", latency_ms=80)
 
-    def _run(self, sent_ok=True, reply=PROACTIVE_JSON, side_effect=None, now=None):
-        """冻住时间跑一次单条绑定,返回 ``(结果, 发送桩, 模型桩)``。"""
+    def _run(self, sent_ok=True, reply=PROACTIVE_JSON, side_effect=None, now=None,
+             sent_ids=None):
+        """冻住时间跑一次单条绑定,返回 ``(结果, 发送桩, 模型桩)``。
+
+        参数说明:
+            sent_ok: 发送桩的成败(``False`` → ``(False, None)``,等价于 IM 侧故障)。
+            reply: 模型返回的原始文本。
+            side_effect: 覆盖模型桩的副作用(用来模拟模型抛异常);给了就不看 ``reply``。
+            now: 冻结的时间;缺省用 ``self.now``。
+            sent_ids: 依次返回的消息 id;缺省 ``9001``。
+
+        返回参数:
+            ``(结果, 发送桩, 模型桩)``。
+
+        备注信息:
+            发送桩统一走 ``_send_stub``:主动消息只有一条气泡,``sent_ids`` 一般不必给。
+        """
         kwargs = {"side_effect": side_effect} if side_effect else {"return_value": self._result(reply)}
         with _frozen(now or self.now), \
                 patch("bot.llm.chat_complete", **kwargs) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=sent_ok) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id",
+                      side_effect=_send_stub(sent_ids or [9001], sent_ok)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = tasks.proactive_checkin(self.binding.pk)
         return outcome, sent, model
@@ -1328,6 +1430,26 @@ class BotProactiveTests(TestCase):
         self.binding.refresh_from_db()
         self.assertIsNotNone(self.binding.last_proactive_at)
         self.assertEqual(services.proactive_count_today(self.binding.pk), 1)
+
+    def test_proactive_turn_backfills_bot_msg_id(self):
+        """主动消息同样回填 ``bot_msg_id``:它也是 ``BotTurn`` 的一轮,要和 imserver 对得上。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        outcome, _, _ = self._run(sent_ids=[8001])
+        self.assertEqual(outcome, "sent")
+        turn = BotTurn.objects.get(binding=self.binding)
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertEqual(turn.bot_msg_id, 8001)
+
+    def test_proactive_missing_msg_id_is_not_a_failure(self):
+        """主动消息发出去了但没拿到 id:轮次照旧 sent,``bot_msg_id`` 留空。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        outcome, _, _ = self._run(sent_ids=[None])
+        self.assertEqual(outcome, "sent")
+        turn = BotTurn.objects.get(binding=self.binding)
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertIsNone(turn.bot_msg_id)
 
     def test_no_second_message_until_user_replies(self):
         """发完没回就不再发:第二次扫描直接跳过,不再问模型。"""
@@ -1383,7 +1505,7 @@ class BotProactiveTests(TestCase):
         BotBinding.objects.filter(pk=self.binding.pk).update(memory_opt_out=True)
         with _frozen(self.now), patch("bot.memory.retrieve") as retrieve, \
                 patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = tasks.proactive_checkin(self.binding.pk)
         self.assertEqual(outcome, "sent")
@@ -1459,7 +1581,7 @@ class BotProactiveTests(TestCase):
         self._mark_model_ok()
         self._seen(hours=7)
         out = StringIO()
-        with _frozen(self.now), patch("im.tasks.send_text_to_user_now") as sent:
+        with _frozen(self.now), patch("im.tasks.send_text_to_user_now_with_id") as sent:
             call_command("bot_proactive_checkin", "--dry-run", stdout=out)
         printed = out.getvalue()
         self.assertIn("命中", printed)

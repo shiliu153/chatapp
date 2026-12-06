@@ -22,6 +22,7 @@
     2026-12-03        shiliu153          感情 bot P0:模型健康探针
     2026-12-06        shiliu153          感情 bot P1:记忆抽取、会话摘要与空闲会话
     2026-12-06        shiliu153          感情 bot P3:主动消息(扫描 / 生成 / 发送)
+    2026-12-06        shiliu153          回填 BotTurn.bot_msg_id(发送响应里取消息 id)
 """
 
 import logging
@@ -315,30 +316,60 @@ def _late_note(minutes: int) -> str:
     return ""
 
 
-def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str]:
-    """按打字节奏把气泡一条条发出去,失败在任务内重试。
+def _last_msg_id(msg_ids: list[int]) -> int | None:
+    """取一组气泡里**最后一条**的消息 id(轮次要回填的那个)。
+
+    参数说明:
+        msg_ids: ``_send_bubbles`` 收集到的 id,按发送顺序排列,可能为空。
+
+    返回参数:
+        最后一条气泡的 id;一条 id 都没有(没发出去,或 imserver 没回 id)时返回 ``None``。
+
+    使用示例:
+        ``_finish(turn, BotTurn.Status.SENT, bot_text=joined, bot_msg_id=_last_msg_id(msg_ids))``
+
+    备注信息:
+        **多条气泡时以最后一条为准**:用户眼里这段回复的落点是最后那句,``BotTurn.bot_text``
+        存的也是合并后的全文(``"\\n".join``),两者对齐才不会出现「文本是三条、id 指第一条」。
+        缺 id 时留空而不是猜一个:``bot_msg_id`` 只用来把轮次对回 imserver 里真实存在的消息,
+        猜错了比空着更糟。
+    """
+    return msg_ids[-1] if msg_ids else None
+
+
+def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str, list[int]]:
+    """按打字节奏把气泡一条条发出去,失败在任务内重试,顺带收集每条的消息 id。
 
     参数说明:
         binding: ``BotBinding`` 实例(取两端账号 id)。
         bubbles: 要发的气泡列表(已过滤、已截断)。
 
     返回参数:
-        ``(是否全部发出, 失败原因)``;原因是 ``unbound``(已解除绑定)/ ``im``(IM 侧故障)
-        或空串(成功)。
+        ``(是否全部发出, 失败原因, 消息 id 列表)``;原因是 ``unbound``(已解除绑定)/
+        ``im``(IM 侧故障)或空串(成功)。id 列表只含**真的拿到了 id** 的气泡,按发送顺序
+        排列(imserver 没回 ``msg_id`` 时那条就不进列表,但发送仍算成功)。
 
     使用示例:
-        ``ok, reason = _send_bubbles(binding, parsed)``(见 ``_respond``)
+        ``ok, reason, msg_ids = _send_bubbles(binding, parsed)``(见 ``_respond``)
 
     备注信息:
         失败分两类:重试后仍失败时**回读库**看绑定是否已结束 —— 结束了就是「用户解绑/拉黑」
         (不重试、置 ``unbound``),没结束就是 IM 侧故障。之所以回读库而不是解析 imserver 的
         40302:im 侧的 helper 对外只回 ``True`` / ``False``(对外永不抛异常那条纪律)。
+        id 只来自**发送那一次**的响应,绝不为了拿 id 补发一次(用户会收到两条一样的消息)。
+        失败时返回空列表:轮次落 ``failed``,``bot_msg_id`` 按验收口径留空 —— 用户看到的
+        「最后一句」根本没送到,记一个已经发出去的 id 只会误导排查。
     """
     bot_user_id = binding.instance.user_id
+    msg_ids: list[int] = []
     for index, bubble in enumerate(bubbles):
         _sleep(_typing_delay(bubble) if index == 0 else _bubble_gap(index - 1))
         for attempt in range(1, SEND_ATTEMPTS + 1):
-            if im_tasks.send_text_to_user_now(bot_user_id, binding.user_id, bubble):
+            ok, msg_id = im_tasks.send_text_to_user_now_with_id(
+                bot_user_id, binding.user_id, bubble)
+            if ok:
+                if msg_id is not None:
+                    msg_ids.append(msg_id)
                 break
             logger.warning("bot 回复发送失败 binding=%s attempt=%s", binding.pk, attempt)
             if attempt < SEND_ATTEMPTS:
@@ -346,9 +377,9 @@ def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str]:
         else:
             fresh = BotBinding.objects.filter(pk=binding.pk).select_related("instance").first()
             if fresh is None or fresh.status != BotBinding.Status.ACTIVE:
-                return False, "unbound"
-            return False, "im"
-    return True, ""
+                return False, "unbound", []
+            return False, "im", []
+    return True, "", msg_ids
 
 
 def _finish(turn: BotTurn, status: str, **fields) -> None:
@@ -415,15 +446,19 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
     备注信息:
         **危机判定在模型健康检查之前**:模型挂了也要先把安全回复发出去 —— 固定文案不需要模型。
         模型不可用时进 ``deferred`` 而不是 ``failed``:它不是这一轮的问题,恢复后要补。
+        三条发过气泡的分支(危机 / 破甲 / 正常回复)都会回填 ``bot_msg_id``:值是**最后一条**
+        气泡在 imserver 里的 id(理由见 ``_last_msg_id``),没拿到 id 就留空 —— 缺 id 不是失败,
+        轮次照旧按发没发出去落 ``sent`` / ``skipped``。
     """
     hit = safety.detect_crisis(turn.user_text)
     if hit is not None:
         metrics.BOT_CRISIS.inc()
         bubbles = safety.crisis_bubbles(hit["level"])
         _record_crisis(binding, turn, hit)
-        ok, reason = _send_bubbles(binding, bubbles)
+        ok, reason, msg_ids = _send_bubbles(binding, bubbles)
         _finish(turn, BotTurn.Status.SKIPPED, bot_text="\n".join(bubbles),
-                skip_reason="crisis", error="" if ok else reason)
+                skip_reason="crisis", error="" if ok else reason,
+                bot_msg_id=_last_msg_id(msg_ids))
         services.observe_turn("skipped")
         return "skipped"
 
@@ -436,9 +471,10 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         if action in ("deny", "degrade"):
             # 不交给模型自由发挥:固定模板短句否认 + 转移(设计稿 §5.7)
             bubbles = safety.probe_reply(probe["category"], attempt)
-            ok, reason = _send_bubbles(binding, bubbles)
+            ok, reason, msg_ids = _send_bubbles(binding, bubbles)
             _finish(turn, BotTurn.Status.SKIPPED, bot_text="\n".join(bubbles),
-                    skip_reason="probe", error="" if ok else reason)
+                    skip_reason="probe", error="" if ok else reason,
+                    bot_msg_id=_last_msg_id(msg_ids))
             services.observe_turn("skipped")
             return "skipped"
 
@@ -512,7 +548,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         # imserver 侧不落库,重复发无害(设计稿 §5.6)。
         im_tasks.typing_now(binding.instance.user_id, binding.user_id)
 
-    ok, reason = _send_bubbles(binding, bubbles)
+    ok, reason, msg_ids = _send_bubbles(binding, bubbles)
     joined = "\n".join(bubbles)
     if not ok:
         _finish(turn, BotTurn.Status.FAILED, bot_text=joined, error=reason,
@@ -524,7 +560,8 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
             binding.save(update_fields=["status", "updated_at"])
         return "failed"
 
-    _finish(turn, BotTurn.Status.SENT, bot_text=joined, error="")
+    _finish(turn, BotTurn.Status.SENT, bot_text=joined, error="",
+            bot_msg_id=_last_msg_id(msg_ids))
     if mood is not None:
         services.store_mood(binding, mood)
     binding.last_bot_msg_at = timezone.now()
@@ -1436,6 +1473,8 @@ def _send_proactive(binding, text: str, usage: dict) -> str:
         统计「用户轮次」时按 ``user_msg_id__isnull=False`` 摘出去。
         发送失败**不重试**(沿用 ``_send_bubbles`` 的 3 次任务内重试就够了):下一次扫描
         自然还会再来一次,而且这一步不写 ``last_proactive_at``,对方真没收到还有机会。
+        发出后同样回填 ``bot_msg_id``(取最后一条气泡的 id,见 ``_last_msg_id``):
+        主动消息也走 ``prompt.history_messages``,有 id 才能和 imserver 里的那条对上。
     """
     session = _open_session(binding)
     with transaction.atomic():
@@ -1448,7 +1487,7 @@ def _send_proactive(binding, text: str, usage: dict) -> str:
         session.turn_count = session.turn_count + 1
         session.save(update_fields=["turn_count"])
 
-    ok, reason = _send_bubbles(binding, [text])
+    ok, reason, msg_ids = _send_bubbles(binding, [text])
     if not ok:
         _finish(turn, BotTurn.Status.FAILED, bot_text=text, error=reason,
                 skip_reason="unbound" if reason == "unbound" else "")
@@ -1458,7 +1497,8 @@ def _send_proactive(binding, text: str, usage: dict) -> str:
             binding.status = BotBinding.Status.CLOSED
             binding.save(update_fields=["status", "updated_at"])
         return "failed"
-    _finish(turn, BotTurn.Status.SENT, bot_text=text, error="")
+    _finish(turn, BotTurn.Status.SENT, bot_text=text, error="",
+            bot_msg_id=_last_msg_id(msg_ids))
     services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
     services.observe_turn("sent")
     return "sent"

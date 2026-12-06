@@ -421,6 +421,30 @@ def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
     return self_client.send_text(from_identifier, to_identifier, text)
 
 
+def send_text_with_id(from_identifier: str, to_identifier: str,
+                      text: str) -> tuple[bool, int | None]:
+    """发一条普通文本消息,并把 imserver 的消息 id 一起带回来(bot 回复回填用)。
+
+    参数说明:
+        from_identifier: 发送方 IM 账号。
+        to_identifier: 接收方 IM 账号。
+        text: 文本内容。
+
+    返回参数:
+        ``(是否发出, 消息 id)``;``(True, None)`` 表示发出去了但没拿到 id。
+
+    使用示例:
+        ``ok, msg_id = send_text_with_id("u9", "u7", "我在")``
+        (见 ``im/tasks.py`` 的 ``send_text_to_user_now_with_id``)
+
+    备注信息:
+        语义层只做转调,id 来自**这一次**发送的响应 —— 调用方不许为了拿 id 再发一次。
+        ``BotTurn.bot_msg_id`` 要落的是 imserver 那条消息的主键,所以这条路径与
+        ``send_text`` 是同一份报文,只是多带一个返回值;失败仍只记日志、不抛异常。
+    """
+    return self_client.send_text_with_id(from_identifier, to_identifier, text)
+
+
 def set_profile_nick(identifier: str, nickname: str) -> bool:
     """把昵称同步到 IM 资料(会话列表 showName 的来源,名字降级兜底的根)。
 

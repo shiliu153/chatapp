@@ -387,7 +387,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         self.binding.save(update_fields=["memory_opt_out"])
         self._push("在吗", 5001)
         with patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks.extract_memory.apply_async") as queued, \
                 patch("bot.tasks._sleep"), \
                 patch.object(self.store, "scroll") as scrolled:
@@ -401,7 +401,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         """发出之后排一次抽取(任务参数是 turn id)。"""
         self._push("在吗", 5002)
         with patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks.extract_memory.apply_async") as queued, \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
@@ -415,7 +415,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         memory.set_store(FailingStore())
         self._push("在吗", 5003)
         with patch("bot.llm.chat_complete", return_value=self._result()), \
-                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
             outcome = tasks.handle_turn(self.binding.pk)
@@ -427,7 +427,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         self.seeded(self.binding, "她叫林夏,在杭州做设计", salience=5, tags=["名字"])
         self._push("你还记得我叫什么吗", 5004)
         with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
-                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
             tasks.handle_turn(self.binding.pk)
@@ -821,7 +821,7 @@ class BotMemoryCommandTests(MemoryStoreTestCase):
         turn = BotTurn.objects.create(
             binding=self.binding, session=self.session, user_msg_id=8001,
             user_text="在吗", bot_text="嗯,我在", status=BotTurn.Status.FAILED, error="im")
-        with patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+        with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.llm.chat_complete") as model, \
                 patch("bot.tasks.extract_memory.apply_async"), \
                 patch("bot.tasks._sleep"), \
