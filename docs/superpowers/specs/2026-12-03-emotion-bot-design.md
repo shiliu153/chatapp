@@ -738,6 +738,11 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | `bot_retry_turn <turn_id>` | 人工重发某轮回复(发送失败时用) |
 | `bot_set_model --base-url <url> --model <id> --api-key <key>` | 加密写入 `BotModelConfig`;key 不进 `.env`、不回显 |
 | `bot_usage_report [--days 30] [--instance <id>] [--csv <path>]` | 打印 / 导出按天用量与成本(只读,口径同 `/ops/bots/usage/`) |
+| `bot_probe_llm [<config_id>]` | 模型健康探针(beat 每 `BOT_PROBE_INTERVAL` 秒调同一个函数,不会出现两套口径) |
+| `bot_proactive_checkin [--dry-run] [--binding-id N]` | 主动消息:扫描候选 / 单条排查;`--dry-run` 只打印命中与跳过原因,一条都不发 |
+| `bot_prune_turns [--dry-run] [--days N]` | 对话原文超过 `BOT_TURN_RETENTION_DAYS` 时**打码**(行与统计字段保留,不删行) |
+| `bot_memory_audit [--binding <id>] [--days 7] [--limit 20] [--json <path>]` | 记忆效果抽检:画像 / 置顶 / 分布 / 六条红旗;只读,不写库 |
+| `bot_import_persona <path> [--slug] [--sidecar] [--dry-run] [--activate] [--lint-only]` | Character Card V2(JSON/PNG)→ `BotPersona` 新版本;先跑 linter,不过一行都不写库 |
 
 ### 8.5 配置项(`.env`,全部带默认值)
 
@@ -854,6 +859,9 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | `bot_jailbreak_total` | Counter | `action`(deny/refuse/degrade) |
 | `bot_crisis_total` | Counter | — |
 | `bot_cost_micros_total` | Counter | `bot` |
+| `bot_memory_recalled` | Histogram | 桶 0 / 2 / 5 / 8 —— 每轮召回的记忆条数(把「没召回」与「召回了没用上」分开) |
+| `bot_proactive_total` | Counter | `result`(sent/skipped_quiet/skipped_cap/skipped_replied/failed) |
+| `bot_turns_masked_total` | Counter | — 对话原文过期打码的轮次数 |
 
 队列深度复用 `CELERY_QUEUE_DEPTH`,`QUEUES` 加 `bot`。
 
