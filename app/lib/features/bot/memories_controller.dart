@@ -26,9 +26,8 @@ class BotMemoriesState {
 
   /// 「让 Ta 记住我」开关的当前值。
   ///
-  /// 说明:后端没有「只读开关」的接口(`GET /bots/memories` 不返回它),
-  /// 所以初值取「开」(绑定行默认 `memory_opt_out = False`),之后以
-  /// `PATCH /bots/binding` 的响应为准 —— 已在 PR 的「遗留」里记一条。
+  /// 初值来自 `GET /bots/binding` 的真值(#596);之后每次 `PATCH /bots/binding`
+  /// 仍以**响应**为准(写接口回的就是最新状态)。
   final bool memoryEnabled;
 
   /// 下一页游标;`null` = 没有更多了。
@@ -80,29 +79,33 @@ class BotMemoriesController extends AsyncNotifier<BotMemoriesState> {
   /// 每页条数(接口默认 20,上限 100)。
   static const pageSize = 20;
 
+  /// 首屏:记忆列表 + **开关真值**(`GET /bots/binding`,#596)。
+  ///
+  /// 开关不再「假定为开」:没有进行中的绑定时这两个接口都回 `40304`,这里不另起一套
+  /// 状态 —— 让异常照常上抛,页面落到既有的「记忆暂时读不到 + 重试」错误态,与
+  /// `GET /bots/memories` 的 40304 完全同一条路径。
   @override
   Future<BotMemoriesState> build() async {
-    final page = await ref
-        .read(botRepositoryProvider)
-        .fetchMemories(limit: pageSize);
+    final repository = ref.read(botRepositoryProvider);
+    final page = await repository.fetchMemories(limit: pageSize);
+    final binding = await repository.fetchBinding();
     return BotMemoriesState(
       items: page.items,
       nextCursor: page.nextCursor,
-      memoryEnabled: true,
+      memoryEnabled: binding.memoryEnabled,
     );
   }
 
   /// 重新拉第一页(错误态的「重试」)。
   Future<void> reload() async {
-    final memoryEnabled = state.value?.memoryEnabled ?? true;
     state = await AsyncValue.guard(() async {
-      final page = await ref
-          .read(botRepositoryProvider)
-          .fetchMemories(limit: pageSize);
+      final repository = ref.read(botRepositoryProvider);
+      final page = await repository.fetchMemories(limit: pageSize);
+      final binding = await repository.fetchBinding();
       return BotMemoriesState(
         items: page.items,
         nextCursor: page.nextCursor,
-        memoryEnabled: memoryEnabled,
+        memoryEnabled: binding.memoryEnabled,
       );
     });
   }

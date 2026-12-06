@@ -17,9 +17,13 @@ const _id2 = '0b1d2c3e-4f50-4a6b-8c7d-9e0f1a2b3c4d';
 
 void main() {
   /// 铺一页记忆;`memories` 为 null 时返回 503。
+  ///
+  /// `GET /bots/binding` 是开关真值的来源(#596)—— 首屏必须铺,否则页面会落到
+  /// 错误态;`memoryEnabled` 直接决定开关的初值。
   ScriptedAdapter adapterWith({
     Map<String, dynamic>? memories,
     Map<String, dynamic>? page2,
+    bool memoryEnabled = true,
   }) =>
       ScriptedAdapter({
         'GET /bots/memories': (options) {
@@ -28,6 +32,11 @@ void main() {
           if (memories == null) return jsonError(503, '记忆存储暂时不可用');
           return ok(memories);
         },
+        'GET /bots/binding': (options) => ok({
+              'memory_enabled': memoryEnabled,
+              'proactive_enabled': true,
+              'status': 'active',
+            }),
         'PATCH /bots/binding': (options) => ok(
             {'memory_enabled': (options.data as Map)['memory_enabled'], 'proactive_enabled': true}),
         for (final id in [_id1, _id2])
@@ -111,6 +120,29 @@ void main() {
 
     expect(adapter.log.where((item) => item.method == 'DELETE'), isEmpty);
     expect(find.text('她叫林夏,在杭州做设计'), findsOneWidget);
+  });
+
+  testWidgets('开关首屏取后端真值:memory_enabled=false → 开关就是关的', (tester) async {
+    final adapter = adapterWith(
+      memories: botMemoriesJson(items: [
+        botMemoryJson(id: _id1, content: '她叫林夏,在杭州做设计'),
+      ]),
+      memoryEnabled: false,
+    );
+    await pumpMemories(tester, adapter);
+
+    final toggle = tester.widget<Switch>(find.descendant(
+      of: find.byKey(const Key('botMemories.memorySwitch')),
+      matching: find.byType(Switch),
+    ));
+    expect(toggle.value, isFalse);
+
+    // 从「关」切到「开」:请求体也证明初值不是本地假定的
+    await tester.tap(find.byKey(const Key('botMemories.memorySwitch')));
+    await tester.pumpAndSettle();
+
+    expect(adapter.log.singleWhere((item) => item.method == 'PATCH').data,
+        {'memory_enabled': true});
   });
 
   testWidgets('开关切换 → PATCH /bots/binding {memory_enabled},列表仍可见', (tester) async {

@@ -65,6 +65,16 @@ class BotRepository {
   Future<void> unbind({bool purge = false}) =>
       _api.delete('/bots/bind', query: purge ? {'purge': '1'} : null);
 
+  /// 只读当前绑定的两个开关与绑定状态(`GET /bots/binding`,#596)。
+  ///
+  /// 读开关**只能**用它:用空 body 的 `PATCH` 冒充读是写语义(会连带把没提交的字段
+  /// 一起当成「不变」并留下一次写操作)。没有进行中的绑定时后端回 `403` + `40304`,
+  /// 与 `GET /bots/memories` 同口径。
+  Future<BotBindingState> fetchBinding() async {
+    final data = await _api.get('/bots/binding') as Map<String, dynamic>;
+    return BotBindingState.fromJson(data);
+  }
+
   /// 改记忆开关;返回两个开关的当前状态。
   Future<BotBindingState> setMemoryEnabled(bool enabled) async {
     final data = await _api.patch(

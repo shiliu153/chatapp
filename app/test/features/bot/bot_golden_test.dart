@@ -133,7 +133,15 @@ void main() {
       await pumpBot(
         tester,
         const BotMemoriesPage(),
-        {'GET /bots/memories': botMemoriesJson()},
+        {
+          'GET /bots/memories': botMemoriesJson(),
+          // 开关真值(#596):首屏要它,不铺会落到错误态
+          'GET /bots/binding': {
+            'memory_enabled': true,
+            'proactive_enabled': true,
+            'status': 'active',
+          },
+        },
         brightness: brightness,
         size: const Size(390, 844),
       );
@@ -160,6 +168,11 @@ void main() {
               content: '别问家里的事',
             ),
           ]),
+          'GET /bots/binding': {
+            'memory_enabled': true,
+            'proactive_enabled': true,
+            'status': 'active',
+          },
         },
         brightness: brightness,
         size: const Size(390, 844),

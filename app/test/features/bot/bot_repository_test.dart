@@ -102,6 +102,22 @@ void main() {
     expect(adapter.log.last.uri.queryParameters, {'purge': '1'});
   });
 
+  test('fetchBinding 只读开关真值(不带 body,不是空 PATCH)', () async {
+    adapter.routes['GET /bots/binding'] = (options) => ok({
+          'memory_enabled': false,
+          'proactive_enabled': true,
+          'status': 'active',
+        });
+
+    final binding = await repository.fetchBinding();
+
+    expect(binding.memoryEnabled, isFalse);
+    expect(binding.proactiveEnabled, isTrue);
+    expect(adapter.log.single.method, 'GET');
+    expect(adapter.log.single.path, '/bots/binding');
+    expect(adapter.log.single.data, isNull);
+  });
+
   test('setMemoryEnabled 只提交 memory_enabled 并以响应为准', () async {
     adapter.routes['PATCH /bots/binding'] = (options) =>
         ok({'memory_enabled': false, 'proactive_enabled': true});
