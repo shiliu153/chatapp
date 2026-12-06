@@ -1,0 +1,110 @@
+{% extends "ops/base.html" %}
+{% block page_title %}bot 记忆{% endblock %}
+{% block content %}
+{% if messages %}
+  {% for message in messages %}
+    <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
+  {% endfor %}
+{% endif %}
+
+<p class="ops-hint">
+  记忆存在 Qdrant 文档库里，<strong>MySQL 里没有记忆内容</strong>（设计稿 §0.2）。
+  这里默认什么都不显示：记忆属于隐私，必须显式指定一个绑定才能看。
+  填 <code>绑定 id</code> 直接看那一段记忆；填 <code>账号 id</code> 或手机号会列出该用户的绑定。
+</p>
+
+<form method="get" action="{% url 'ops:bot_memories' %}" class="ops-filters">
+  <label style="flex:0 0 200px">绑定 id
+    <input type="text" name="binding" value="{% if selected %}{{ selected.pk }}{% endif %}"
+           placeholder="如 37">
+  </label>
+  <label style="flex:0 0 220px">账号 id / 手机号
+    <input type="text" name="user" placeholder="如 12 或 13800000001">
+  </label>
+  <button type="submit">查看</button>
+</form>
+
+{% if bindings and not selected %}
+  <h3>候选绑定（{{ bindings|length }}）</h3>
+  <table class="ops-table">
+    <thead>
+      <tr><th>绑定</th><th>用户</th><th>bot</th><th>状态</th><th>记忆开关</th><th>创建</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for binding in bindings %}
+      <tr>
+        <td>#{{ binding.pk }}</td>
+        <td>{{ binding.user.phone }}</td>
+        <td>{{ binding.instance.display_name }}</td>
+        <td>{{ binding.get_status_display }}</td>
+        <td>{% if binding.memory_opt_out %}关{% else %}开{% endif %}</td>
+        <td>{{ binding.created_at|date:"m-d H:i" }}</td>
+        <td class="ops-actions">
+          <a href="{% url 'ops:bot_memories' %}?binding={{ binding.pk }}">看记忆</a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+{% endif %}
+
+{% if selected %}
+  <h3>绑定 #{{ selected.pk }} · {{ selected.instance.display_name }}
+    <small style="font-weight:normal">（用户 {{ selected.user.phone }}，
+      记忆{% if selected.memory_opt_out %}已关闭{% else %}开启{% endif %}）</small>
+  </h3>
+
+  {% if store_error %}
+    <p class="ops-notice error">记忆服务暂时不可用（Qdrant 连不上），稍后刷新重试。</p>
+  {% else %}
+    {% if card %}
+      <p class="ops-hint">
+        画像：{% for key, value in card.items %}{{ key }}={{ value }}{% if not forloop.last %}；{% endif %}{% endfor %}
+      </p>
+    {% else %}
+      <p class="ops-hint">还没有画像点（用户说得还不够多，或记忆刚被清空）。</p>
+    {% endif %}
+
+    <table class="ops-table">
+      <thead>
+        <tr><th>#</th><th>种类</th><th>正文</th><th>显著度</th><th>置顶</th><th>写入</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+      {% for row in rows %}
+        <tr>
+          <td><code>{{ row.id|slice:":8" }}</code></td>
+          <td>{{ row.kind }}</td>
+          <td>{{ row.content }}</td>
+          <td>{{ row.salience }}</td>
+          <td>{% if row.pinned %}是{% else %}—{% endif %}</td>
+          <td>{{ row.created_at|date:"m-d H:i" }}</td>
+          <td class="ops-actions">
+            <form method="post"
+                  action="{% url 'ops:bot_memory_delete' selected.pk row.id %}">
+              {% csrf_token %}<button type="submit" class="secondary">删除</button>
+            </form>
+          </td>
+        </tr>
+      {% empty %}
+        <tr><td colspan="7">这段记忆是空的。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+
+    <h3>清空</h3>
+    <form method="post" action="{% url 'ops:bot_memory_clear' selected.pk %}" class="ops-filters">
+      {% csrf_token %}
+      <label style="flex:1 1 320px">原因（写进审计日志，事后要靠它区分「用户要求」与「误点」）
+        <input type="text" name="reason" placeholder="如：用户在小程序里要求清空">
+      </label>
+      <button type="submit" class="danger">清空这段记忆</button>
+    </form>
+    <p class="ops-hint">
+      清空只删这个绑定在 Qdrant 里的记忆点（含画像），<strong>不删对话记录</strong>
+      （<code>BotTurn</code> 另有一条保留策略）。删除不可恢复。
+    </p>
+  {% endif %}
+{% elif not bindings %}
+  <p class="ops-hint">还没有指定绑定。</p>
+{% endif %}
+{% endblock %}

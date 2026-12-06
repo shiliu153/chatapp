@@ -20,6 +20,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型健康探针
+    2026-12-06        shiliu153          感情 bot P1:记忆抽取、会话摘要与空闲会话
 """
 
 import logging
@@ -34,7 +35,7 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import llm, prompt, safety, selection, services
+from . import llm, memory, prompt, safety, selection, services
 from .models import (BotBinding, BotCrisisEvent, BotModelConfig, BotSession, BotTurn)
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,21 @@ NON_TEXT_HINT = "我这边暂时看不了图片和语音,你打字跟我说说?"
 # 恢复补发时的延迟措辞(设计稿 §5.8):说得越久没回,越要交代一句
 LATE_NOTES = ((30, ""), (6 * 60, "刚在忙,现在才看到。"), (24 * 60, "刚看到,不好意思。"))
 
+# --- 记忆抽取(设计稿 §6.3):一次独立的低温度调用,输出严格 JSON ---
+EXTRACT_TEMPERATURE = 0.2       # 抽取要的是「照着原文抄」,不是发挥
+EXTRACT_MAX_ITEMS = 3           # 单轮最多收几条
+EXTRACT_MIN_CONFIDENCE = 0.6    # 低于它就当模型在猜
+EXTRACT_MIN_SALIENCE = 2        # 1 分的记忆活不过一周,不值得占 prompt
+EXTRACT_MIN_PINNED_SALIENCE = 5 # 用户明确说「记住」时强制拉满
+# 明确要求记住 / 忘掉的措辞:只认这两种,避免「你还记得我名字吗」把无关记忆置顶
+REMEMBER_CUES = ("记住", "别忘")
+FORGET_CUES = ("忘掉", "忘记", "别记着", "不要记")
+
+# --- 会话摘要(设计稿 §6.5)---
+SUMMARY_TEMPERATURE = 0.2
+SUMMARY_MAX_CHARS = 400         # 目标 120–200 字,留余量给模型的「话多」
+SUMMARY_TRANSCRIPT_CHARS = 6000 # 太长的会话只喂前 6000 字(摘要不是全文压缩)
+
 
 def _sleep(seconds: float) -> None:
     """睡一会儿(打字延迟与退避都走它)。
@@ -252,6 +268,8 @@ def _open_session(binding) -> BotSession:
     if last.ended_at is None:
         last.ended_at = now
         last.save(update_fields=["ended_at"])
+        # 会话关掉就排摘要:下一次开场要带上「之前聊过什么」(设计稿 §6.5)
+        summarize_session.apply_async(args=[last.pk])
     return BotSession.objects.create(binding=binding, seq=last.seq + 1)
 
 
@@ -338,7 +356,7 @@ def _finish(turn: BotTurn, status: str, **fields) -> None:
 
 
 def _schedule_memory(turn: BotTurn) -> None:
-    """回复发出后把「记忆抽取」排进队列(P1 接 Qdrant 后真正落库)。
+    """回复发出后把「记忆抽取」排进队列。
 
     参数说明:
         turn: 刚发出去的 ``BotTurn``。
@@ -350,13 +368,13 @@ def _schedule_memory(turn: BotTurn) -> None:
         ``_schedule_memory(turn)``(见 ``_respond``)
 
     备注信息:
-        记忆存在 Qdrant(设计稿 §0.2),P0 还没有那一层,所以这里只做开关判断 + debug 日志。
-        调用点先摆好,是为了让 P1 只改本函数、不动轮次主流程;``memory_opt_out`` 与
-        ``BOT_MEMORY_ENABLED`` 任一关着就一次抽取都不排。
+        ``memory_enabled`` 一次判两个开关(``BOT_MEMORY_ENABLED`` ∧ 用户没关),
+        关着时**一次抽取都不排** —— 「零写入零检索」这条口径的写侧入口就是这里。
+        抽取是异步的:它要再调一次模型(Qdrant 写入也在这里面),绝不能拖慢回复。
     """
-    if turn.binding.memory_opt_out or not bool(getattr(settings, "BOT_MEMORY_ENABLED", True)):
+    if not memory.memory_enabled(turn.binding):
         return
-    logger.debug("记忆抽取待接入(P1):turn=%s", turn.pk)
+    extract_memory.apply_async(args=[turn.pk])
 
 
 def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
@@ -413,7 +431,11 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
     if not str(turn.bot_text or "").strip():
         started = time.monotonic()
         _finish(turn, BotTurn.Status.GENERATING)
-        messages, stats = prompt.build_messages(binding, turn.user_text)
+        # 记忆是「可选上下文」:Qdrant 挂了 context 就是空的,回复照发(设计稿 §0.2 降级)
+        context = memory.retrieve(binding, turn.user_text)
+        messages, stats = prompt.build_messages(
+            binding, turn.user_text, card=context.card, memories=context.memories,
+            summaries=_recent_summaries(turn))
         try:
             result = llm.chat_complete(config, messages)
         except llm.LlmUnavailable as exc:
@@ -577,11 +599,32 @@ def _record_crisis(binding, turn: BotTurn, hit: dict) -> None:
         binding=binding, turn=turn, matched_terms=hit.get("terms") or [],
         action=f"template:{hit.get('level', '')}",
     )
-    target = safety.RISK_OF_LEVEL.get(hit.get("level", ""), BotBinding.RiskLevel.WATCH)
-    rank = {BotBinding.RiskLevel.NONE: 0, BotBinding.RiskLevel.WATCH: 1,
-            BotBinding.RiskLevel.HIGH: 2}
-    if rank.get(target, 0) > rank.get(binding.risk_level, 0):
-        binding.risk_level = target
+    _raise_risk(binding, safety.RISK_OF_LEVEL.get(hit.get("level", ""),
+                                                  BotBinding.RiskLevel.WATCH))
+
+
+def _raise_risk(binding, level: str) -> None:
+    """把绑定的风险等级抬到 ``level``(只升不降)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        level: 目标等级(``BotBinding.RiskLevel`` 的取值)。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_raise_risk(binding, BotBinding.RiskLevel.WATCH)``(见 ``_record_crisis``)
+
+    备注信息:
+        降级要人来判断:``high`` 不会被后续的 ``watch`` 覆盖,只会被运营在后台手工改。
+        「只升不降」写在一处,是因为危机有两个来源(规则命中、抽取模型判定),
+        两处各自实现迟早会分叉。
+    """
+    order = {BotBinding.RiskLevel.NONE: 0, BotBinding.RiskLevel.WATCH: 1,
+             BotBinding.RiskLevel.HIGH: 2}
+    if order.get(level, 0) > order.get(binding.risk_level, 0):
+        binding.risk_level = level
         binding.save(update_fields=["risk_level", "updated_at"])
 
 
@@ -709,3 +752,424 @@ def resume_deferred(bot_user_id: int) -> str:
     if resumed:
         return "resumed"
     return "expired" if expired else "none"
+
+
+# --- 记忆抽取、画像与摘要(设计稿 §6.3 / §6.5)---
+
+EXTRACT_SYSTEM_PROMPT = """你在做「对话记忆抽取」。从下面这一轮对话里挑出**值得长期记住**的东西,
+以及需要更新的画像字段。
+
+只输出一个 JSON 对象,不要解释、不要 markdown:
+{"memories": [{"kind": "fact", "content": "一句不超过 100 字的中文陈述",
+               "salience": 3, "confidence": 0.9, "tags": ["名字", "城市"]}],
+ "card_patch": {"city": "杭州"},
+ "crisis": false}
+
+规则:
+- kind 只能是 fact(事实)/ preference(偏好)/ event(事件)/ relation(关系)/
+  boundary(边界)/ goal(目标);
+- 只记对方**明确说过**、以后还有用的事;寒暄、客套、一次性的情绪发泄不要记;
+- content 用第三人称陈述(「她叫林夏,在杭州做设计」),不要写「对方说」;
+- salience:5 = 身份级(名字、核心边界),3 = 普通偏好,1 = 可能很快失效;
+- confidence 是「确实说过」的把握;模型自己推出来的低于 0.5;
+- 最多 3 条;没有值得记的就给空数组;
+- card_patch 只允许 name / city / relationship / key_people / concerns /
+  boundaries / preferences 这几个键,没提到就整段省略;
+- 对方表达自伤、伤人或极端绝望的念头时,crisis 置 true,并照常抽取 memories。"""
+
+SUMMARY_SYSTEM_PROMPT = """你在给一段聊天写摘要,给「下次接着聊」用。
+
+只输出 120–200 字的中文摘要,不要列表、不要标题、不要解释,包含四件事:
+1) 聊了什么主题;2) 情绪是怎么走的;3) 你给过什么建议;4) 还有什么没解决。
+不写评价、不写建议、不重复原话。"""
+
+
+def _recent_summaries(turn: BotTurn) -> list[str]:
+    """取当前会话与上一条会话的摘要(最新在前)。
+
+    参数说明:
+        turn: 正在生成回复的 ``BotTurn``。
+
+    返回参数:
+        摘要文本列表(最多两条);没有摘要时为空列表。
+
+    使用示例:
+        ``summaries = _recent_summaries(turn)``(见 ``_respond``)
+
+    备注信息:
+        按 ``seq`` 倒序只取两条:设计稿 §6.4 的预算是「当前 + 上一条」,
+        更早的摘要价值低于它占掉的 token。
+    """
+    rows = (BotSession.objects.filter(binding=turn.binding).exclude(summary="")
+            .order_by("-seq")[:2])
+    return [str(row.summary).strip() for row in rows if str(row.summary).strip()]
+
+
+def _explicit_remember(text: str) -> bool:
+    """判断用户这一轮有没有明确要求「记住」。
+
+    参数说明:
+        text: 用户输入。
+
+    返回参数:
+        True 表示这一轮抽出来的记忆要强制置顶。
+
+    使用示例:
+        ``if _explicit_remember(turn.user_text): item["pinned"] = True``
+
+    备注信息:
+        只认「记住 / 别忘」两种措辞:识别「你还记得我名字吗」这类**提问**会把无关记忆
+        置顶,而置顶的记忆不参与裁剪 —— 一次误判的代价是永久占着 prompt。
+    """
+    raw = str(text or "")
+    return any(cue in raw for cue in REMEMBER_CUES)
+
+
+def _explicit_forget(text: str) -> bool:
+    """判断用户这一轮有没有明确要求「忘掉」。
+
+    参数说明:
+        text: 用户输入。
+
+    返回参数:
+        True 表示这一轮只做「标过期」,不新增记忆。
+
+    使用示例:
+        ``if _explicit_forget(turn.user_text): memory.forget(binding, content)``
+
+    备注信息:
+        与「记住」相反的方向:用户说忘掉时,模型这一轮抽出来的正文正好是「要忘掉的是什么」,
+        拿它去匹配既有记忆比让模型自己挑安全得多。
+    """
+    raw = str(text or "")
+    return any(cue in raw for cue in FORGET_CUES)
+
+
+def _clean_item(item) -> dict | None:
+    """把模型给的一条记忆清洗成可入库的形状(不合格返回 ``None``)。
+
+    参数说明:
+        item: ``memories`` 数组里的一项。
+
+    返回参数:
+        ``{"kind", "content", "salience", "tags", "pinned"}``;被门槛挡掉时返回 ``None``。
+
+    使用示例:
+        ``cleaned = _clean_item(raw_item)``(见 ``extract_memory``)
+
+    备注信息:
+        三条门槛都在这里:``confidence >= 0.6``、``salience >= 2``、``content`` 截到
+        100 字并打码。判定与打码放在同一个函数里,是为了不出现「过滤了一份、入库了另一份」。
+    """
+    if not isinstance(item, dict):
+        return None
+    content = str(item.get("content") or "").strip()
+    if not content:
+        return None
+    try:
+        confidence = float(item.get("confidence") or 0)
+        salience = int(item.get("salience") or 0)
+    except (TypeError, ValueError):
+        return None
+    if confidence < EXTRACT_MIN_CONFIDENCE or salience < EXTRACT_MIN_SALIENCE:
+        return None
+    masked, hits = safety.mask_sensitive(content)
+    masked = masked[:memory.MAX_CONTENT_CHARS].strip()
+    if not masked:
+        return None
+    if hits:
+        logger.info("记忆正文已打码:%s", ",".join(hits))
+    kind = str(item.get("kind") or "fact")
+    return {
+        "kind": kind if kind in memory.MEMORY_KINDS else "fact",
+        "content": masked,
+        "salience": min(5, max(1, salience)),
+        "tags": item.get("tags") or [],
+        "pinned": bool(item.get("pinned")),
+    }
+
+
+def _request_extraction(config, turn: BotTurn) -> dict | None:
+    """调一次低温度模型,拿回抽取结果(失败返回 ``None``)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        turn: 要抽取的 ``BotTurn``。
+
+    返回参数:
+        解析出的字典;模型失败或输出不是 JSON 对象时返回 ``None``。
+
+    使用示例:
+        ``payload = _request_extraction(config, turn)``(见 ``extract_memory``)
+
+    备注信息:
+        ``attempts=1``:抽取是**附加动作**,重试只会在格式问题上多花一次钱;
+        失败就当这轮没抽到,下一轮还有机会。
+    """
+    messages = [
+        {"role": "system", "content": EXTRACT_SYSTEM_PROMPT},
+        {"role": "user", "content": (
+            f"【对方这一轮说】\n{turn.user_text}\n\n"
+            f"【你的回复】\n{turn.bot_text}\n\n"
+            f"【已有画像(可能为空)】\n{_existing_card_text(turn)}")},
+    ]
+    try:
+        result = llm.chat_complete(config, messages, temperature=EXTRACT_TEMPERATURE,
+                                   attempts=1)
+    except Exception as exc:  # noqa: BLE001  抽取失败不能冒泡到轮次
+        logger.warning("记忆抽取调用失败 turn=%s:%s", turn.pk, exc)
+        return None
+    payload = prompt.parse_json_object(result.text)
+    if payload is None:
+        logger.warning("记忆抽取输出不是 JSON 对象 turn=%s", turn.pk)
+    return payload
+
+
+def _existing_card_text(turn: BotTurn) -> str:
+    """把现有画像渲染成一小段文本,喂给抽取模型做增量判断。"""
+    try:
+        card = memory.retrieve(turn.binding, "").card
+    except Exception:  # noqa: BLE001  画像是可选输入
+        return "(取不到)"
+    if not card:
+        return "(还没有画像)"
+    return "\n".join(f"{key}:{value}" for key, value in card.items())
+
+
+@shared_task
+def extract_memory(turn_id: int) -> str:
+    """从一轮对话里抽取记忆与画像更新,写入 Qdrant(设计稿 §6.3)。
+
+    参数说明:
+        turn_id: ``BotTurn`` 主键(任务参数只传 id,任务体内自己查库)。
+
+    返回参数:
+        ``ok``(写了东西)/ ``empty``(这轮没什么值得记)/ ``merged``(全部合并进已有记忆)
+        / ``disabled``(记忆关着)/ ``skipped``(轮次不该抽)/ ``unavailable``(模型或 Qdrant
+        不可用)/ ``failed``(模型输出不可用)。
+
+    使用示例:
+        ``extract_memory.apply_async(args=[turn.pk])``(见 ``_schedule_memory``)
+
+    备注信息:
+        **永不抛异常**:它是回复发出之后的附加动作,失败只该少记一条,不该让 Celery
+        反复重试同一条(那会把一次格式错误放大成三次模型调用)。
+        明确「记住」→ 这一轮的记忆强制置顶、salience 拉满;明确「忘掉」→ 只把对应记忆
+        标过期,不新增、不真删(真删除只走用户亲手调接口)。
+    """
+    turn = (BotTurn.objects.select_related("binding__instance", "binding__instance__persona")
+            .filter(pk=turn_id).first())
+    if turn is None:
+        return "skipped"
+    binding = turn.binding
+    if turn.status != BotTurn.Status.SENT or not str(turn.user_text or "").strip():
+        return "skipped"
+    if not memory.memory_enabled(binding):
+        return "disabled"
+    config = services.default_config()
+    if not services.llm_available(config):
+        logger.info("记忆抽取跳过:模型不可用 turn=%s", turn.pk)
+        return "unavailable"
+    payload = _request_extraction(config, turn)
+    if payload is None:
+        return "failed"
+    try:
+        return _apply_extraction(binding, turn, payload)
+    except Exception:  # noqa: BLE001  写库 / 打码出意外也不该让任务炸掉
+        logger.exception("记忆写入异常 turn=%s", turn.pk)
+        return "failed"
+
+
+def _apply_extraction(binding, turn: BotTurn, payload: dict) -> str:
+    """把一次抽取结果落库(记忆、画像、忘掉与危机标记)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 触发这一轮的 ``BotTurn``(取用户原文判断「记住 / 忘掉」)。
+        payload: 模型返回的抽取结果(已解析成字典)。
+
+    返回参数:
+        ``ok`` / ``merged`` / ``empty``(与 ``extract_memory`` 的取值同义)。
+
+    使用示例:
+        ``return _apply_extraction(binding, turn, payload)``(见 ``extract_memory``)
+
+    备注信息:
+        拆出来的目的是让 ``extract_memory`` 能用一层 ``try`` 兜住「不该发生但可能发生」
+        的写库异常:任务的结果字符串只用于日志与排障,不能因为一次写入失败把整条
+        队列重试三遍。
+    """
+    now = timezone.now()
+    remember = _explicit_remember(turn.user_text)
+    forget = _explicit_forget(turn.user_text)
+    created = merged = 0
+    for raw_item in (payload.get("memories") or []):
+        if created + merged >= EXTRACT_MAX_ITEMS:
+            break
+        item = _clean_item(raw_item)
+        if item is None:
+            continue
+        if forget:
+            # 「忘掉……」:只把对应的既有记忆标过期(设计稿 §6.3),不新增、不真删
+            memory.forget(binding, item["content"], now=now)
+            continue
+        if remember:
+            item["pinned"] = True
+            item["salience"] = EXTRACT_MIN_PINNED_SALIENCE
+        outcome = memory.save_memory(binding, item, now=now)
+        if outcome == "created":
+            created += 1
+        elif outcome == "merged":
+            merged += 1
+
+    patch = payload.get("card_patch")
+    if isinstance(patch, dict) and patch:
+        confidence = 0.0
+        for raw_item in (payload.get("memories") or []):
+            try:
+                confidence = max(confidence, float((raw_item or {}).get("confidence") or 0))
+            except (TypeError, ValueError):
+                continue
+        memory.patch_card(binding, patch, confidence=confidence, now=now)
+
+    if payload.get("crisis") is True:
+        _note_extract_crisis(binding, turn)
+
+    if created or merged:
+        return "ok" if created else "merged"
+    return "empty"
+
+
+def _note_extract_crisis(binding, turn: BotTurn) -> None:
+    """记一条「抽取模型判定为危机」的事件并抬升风险等级。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 触发这一轮的 ``BotTurn``。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_note_extract_crisis(binding, turn)``(见 ``extract_memory``)
+
+    备注信息:
+        规则表(``safety.detect_crisis``)没有命中、模型却觉得不对劲时走这里:
+        这种轮次已经正常回复过了,不该再补一条回复,但运营必须看得到。
+        同一轮已经有一条规则命中事件时**不重复记**。
+    """
+    if BotCrisisEvent.objects.filter(turn=turn).exists():
+        return
+    BotCrisisEvent.objects.create(binding=binding, turn=turn, matched_terms=[],
+                                 action="extract")
+    metrics.BOT_CRISIS.inc()
+    _raise_risk(binding, BotBinding.RiskLevel.WATCH)
+
+
+def _transcript(turns: list[BotTurn]) -> str:
+    """把一段会话的轮次拼成摘要用的纯文本。
+
+    参数说明:
+        turns: 按时间正序的 ``BotTurn`` 列表(只含已发出的)。
+
+    返回参数:
+        形如 ``对方:…`` / ``你:…`` 的多行文本;超长时截断到 ``SUMMARY_TRANSCRIPT_CHARS``。
+
+    使用示例:
+        ``text = _transcript(turns)``(见 ``summarize_session``)
+
+    备注信息:
+        截断保留**前面**这段:摘要要的是「主题怎么起来的」,后面几轮的情绪细节
+        在下一段会话里还会再出现。
+    """
+    lines: list[str] = []
+    for turn in turns:
+        if str(turn.user_text or "").strip():
+            lines.append(f"对方:{turn.user_text.strip()}")
+        if str(turn.bot_text or "").strip():
+            lines.append(f"你:{turn.bot_text.strip()}")
+    return "\n".join(lines)[:SUMMARY_TRANSCRIPT_CHARS]
+
+
+@shared_task
+def summarize_session(session_id: int) -> str:
+    """给一段已关闭的会话写 120–200 字摘要(设计稿 §6.5)。
+
+    参数说明:
+        session_id: ``BotSession`` 主键。
+
+    返回参数:
+        ``ok`` / ``cached``(已有摘要,幂等)/ ``empty``(没有可摘要的轮次)/
+        ``unavailable``(模型不可用)/ ``failed``(模型输出为空)。
+
+    使用示例:
+        ``summarize_session.apply_async(args=[session.pk])``(见 ``_open_session``)
+
+    备注信息:
+        **失败不阻塞任何东西**:摘要是「下次开场更好」的优化项,写不出来只是下次少一段
+        背景。所以这里不抛异常、不重试,连 ``session.summary`` 都保持空。
+    """
+    session = BotSession.objects.select_related("binding").filter(pk=session_id).first()
+    if session is None:
+        return "empty"
+    if str(session.summary or "").strip():
+        return "cached"
+    turns = list(BotTurn.objects.filter(session=session, status=BotTurn.Status.SENT)
+                 .order_by("created_at", "id"))
+    if not turns:
+        return "empty"
+    config = services.default_config()
+    if not services.llm_available(config):
+        logger.info("会话摘要跳过:模型不可用 session=%s", session_id)
+        return "unavailable"
+    messages = [
+        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+        {"role": "user", "content": _transcript(turns)},
+    ]
+    try:
+        result = llm.chat_complete(config, messages, temperature=SUMMARY_TEMPERATURE,
+                                   max_tokens=500, attempts=1)
+    except Exception as exc:  # noqa: BLE001  摘要失败不影响任何回复
+        logger.warning("会话摘要调用失败 session=%s:%s", session_id, exc)
+        return "failed"
+    text = str(result.text or "").strip()[:SUMMARY_MAX_CHARS]
+    if not text:
+        return "failed"
+    session.summary = text
+    session.save(update_fields=["summary"])
+    return "ok"
+
+
+@shared_task
+def close_idle_sessions() -> int:
+    """关闭超时会话并排摘要(GET 之外的唯一入口:``bot_close_idle_sessions`` 与 beat)。
+
+    返回参数:
+        本次关掉的会话数。
+
+    使用示例:
+        ``close_idle_sessions.delay()``(见 ``bot_close_idle_sessions`` 命令)
+
+    备注信息:
+        两个关闭条件(设计稿 §6.5):距最后一轮超过 ``BOT_SESSION_GAP_MIN`` 分钟,
+        或本段已累计 ``MAX_TURNS_PER_SESSION`` 轮。只处理 ``active`` 绑定的会话 ——
+        解绑之后的会话由解绑流程负责,这里再关一次也没有坏处,只是没有意义。
+    """
+    now = timezone.now()
+    gap = timedelta(minutes=int(getattr(settings, "BOT_SESSION_GAP_MIN", 360)))
+    closed = 0
+    sessions = (BotSession.objects.filter(ended_at__isnull=True,
+                                          binding__status=BotBinding.Status.ACTIVE)
+                .select_related("binding"))
+    for session in sessions.iterator():
+        last = BotTurn.objects.filter(binding=session.binding).order_by("-created_at").first()
+        anchor = last.created_at if last is not None else session.started_at
+        idle = anchor is not None and (now - anchor) > gap
+        if idle or session.turn_count > MAX_TURNS_PER_SESSION:
+            session.ended_at = now
+            session.save(update_fields=["ended_at"])
+            summarize_session.apply_async(args=[session.pk])
+            closed += 1
+    if closed:
+        logger.info("关闭空闲会话 %s 段", closed)
+    return closed

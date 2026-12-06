@@ -1,0 +1,55 @@
+{% extends "ops/base.html" %}
+{% block page_title %}bot 危机事件{% endblock %}
+{% block content %}
+{% if messages %}
+  {% for message in messages %}
+    <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
+  {% endfor %}
+{% endif %}
+
+<p class="ops-hint">
+  危机词命中记录，<strong>永远不进 prompt、不回显给用户</strong>（设计稿 §9.1）。
+  待处理 <strong>{{ pending_count }}</strong> 条。命中词只在这一页可见；处理只记「谁在什么时候处理」，
+  处理过程属于线下判断。
+</p>
+
+<p class="ops-tabs">
+  <a href="?status=pending" class="{% if status == 'pending' %}active{% endif %}">待处理</a>
+  <a href="?status=handled" class="{% if status == 'handled' %}active{% endif %}">已处理</a>
+  <a href="?status=all" class="{% if status == 'all' %}active{% endif %}">全部</a>
+</p>
+
+<table class="ops-table">
+  <thead>
+    <tr><th>#</th><th>时间</th><th>用户</th><th>绑定</th><th>命中词</th>
+      <th>动作</th><th>轮次</th><th>处理</th><th>操作</th></tr>
+  </thead>
+  <tbody>
+  {% for event in events %}
+    <tr>
+      <td>{{ event.pk }}</td>
+      <td>{{ event.created_at|date:"m-d H:i" }}</td>
+      <td>{{ event.binding.user.phone }}</td>
+      <td>#{{ event.binding_id }}</td>
+      <td>{{ event.matched_terms|join:"、"|default:"（模型判定）" }}</td>
+      <td><code>{{ event.action }}</code></td>
+      <td>{% if event.turn %}#{{ event.turn_id }}{% else %}—{% endif %}</td>
+      <td>
+        {% if event.handled_at %}{{ event.handled_at|date:"m-d H:i" }}
+          {% if event.handled_by %}（{{ event.handled_by.phone }}）{% endif %}
+        {% else %}待处理{% endif %}
+      </td>
+      <td class="ops-actions">
+        {% if not event.handled_at %}
+        <form method="post" action="{% url 'ops:bot_crisis_handle' event.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">标记已处理</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="9">没有符合筛选的危机事件。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

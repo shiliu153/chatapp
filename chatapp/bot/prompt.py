@@ -31,6 +31,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-04        shiliu153          感情 bot P0:确定性拼装与预算裁剪
+    2026-12-06        shiliu153          感情 bot P1:宽容 JSON 解析(抽取 / 摘要共用)
 """
 
 import json
@@ -389,6 +390,45 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
     messages.extend(history)
     messages.append({"role": "user", "content": fenced})
     return messages, stats
+
+
+def parse_json_object(raw: str) -> dict | None:
+    """从模型输出里尽力取出一个 JSON 对象(抽取与摘要都用它)。
+
+    参数说明:
+        raw: 模型返回的正文。
+
+    返回参数:
+        解析出的字典;取不到对象时返回 ``None``。
+
+    使用示例:
+        ``payload = parse_json_object(result.text)``(见 ``bot/tasks.py`` 的
+        ``_request_extraction``)
+
+    备注信息:
+        免费代理会把 JSON 包在 ```json 代码块里,或者在前后加一句「好的,以下是结果」。
+        这里先从第一个 ``{`` 到最后一个 ``}`` 切一段再解析 —— **宽容**是刻意的:
+        解析不出来等于这一轮白抽一次,而没有必要为格式瑕疵多发一次模型调用。
+    """
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    if text.startswith("```"):
+        text = text.split("\n", 1)[-1]
+        if text.rstrip().endswith("```"):
+            text = text.rstrip()[:-3]
+    candidates = [text.strip()]
+    start, end = text.find("{"), text.rfind("}")
+    if 0 <= start < end:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            data = json.loads(candidate)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return None
 
 
 def parse_reply(raw: str) -> tuple[list[str], int | None]:

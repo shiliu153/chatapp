@@ -39,7 +39,7 @@ from accounts.models import User
 from config import error_codes
 from users import presence
 
-from . import crypto, llm, personas as persona_data, prompt, safety, services, tasks
+from . import crypto, llm, memory, personas as persona_data, prompt, safety, services, tasks
 from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
                      BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
 from .tasks import handle_turn, probe_llm, resume_deferred
@@ -699,6 +699,9 @@ class BotTurnChainTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        # 记忆走内存假实现:CI 没有 Qdrant,轮次用例也不该为它出网
+        memory.set_store(memory.InMemoryStore())
+        self.addCleanup(memory.set_store, None)
         self.user = User.objects.create_user(phone="13900000701")
         self.binding = _make_binding(self.user, _persona_row())
         self.bot_user_id = self.binding.instance.user_id
@@ -959,6 +962,8 @@ class BotJailbreakTests(TestCase):
 
     def setUp(self):
         cache.clear()
+        memory.set_store(memory.InMemoryStore())
+        self.addCleanup(memory.set_store, None)
         self.user = User.objects.create_user(phone="13900000901")
         self.binding = _make_binding(self.user, _persona_row())
         self.config = BotModelConfig.objects.create(

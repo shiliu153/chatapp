@@ -512,6 +512,93 @@ paths:
               schema:
                 $ref: '#/components/schemas/BotBindingState'
           description: ''
+  /api/v1/bots/memories:
+    get:
+      operationId: bots_memories_list
+      description: |-
+        列出(GET)或清空(DELETE)当前会话的长期记忆。
+
+        参数说明:
+            request: DRF 请求对象。GET 支持 ``limit`` / ``cursor`` 查询参数。
+
+        返回参数:
+            GET:200 ``{"items": [...], "next_cursor": ...}``;
+            DELETE:204 已清空;
+            403 + 40304 当前没有绑定;503 记忆存储暂时不可用。
+
+        使用示例:
+            ``self.client.get("/api/v1/bots/memories")``
+            ``self.client.delete("/api/v1/bots/memories")``(见 ``bot/test_memory.py``)
+
+        备注信息:
+            删除**立即生效**(下一轮就读不到),但**不删 ``BotTurn``** —— 对话记录是另一条
+            保留策略(设计稿 §6.6)。响应里不出现内部打分、来源消息 id 与向量。
+      parameters:
+      - in: query
+        name: cursor
+        schema:
+          type: string
+        description: 上一页返回的 next_cursor,原样回传;首页不传
+      - in: query
+        name: limit
+        schema:
+          type: integer
+        description: 每页条数,默认 20,上限 100
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotMemoryList'
+          description: ''
+    delete:
+      operationId: bots_memories_clear
+      description: 清空当前会话的全部长期记忆(立即生效,不影响对话记录)
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/bots/memories/{memory_id}:
+    delete:
+      operationId: bots_memories_delete
+      description: |-
+        删掉一条长期记忆(DELETE /api/v1/bots/memories/{memory_id})。
+
+        参数说明:
+            request: DRF 请求对象。
+            memory_id: 记忆 id(字符串;Qdrant 点 id 是 UUID,设计稿里的 ``id: 7`` 只是示意)。
+
+        返回参数:
+            204:已删除;403 + 40304:当前没有绑定;404 + 40404:记忆不存在或不属于当前用户;
+            503:记忆存储暂时不可用。
+
+        使用示例:
+            ``self.client.delete(f"/api/v1/bots/memories/{memory_id}")``
+
+        备注信息:
+            「不存在」与「别人的记忆」返回同一个 404 —— 分开回会变成「这个 id 存在」的
+            信息泄漏。删除即时生效,下一轮拼 prompt 时就读不到了。
+      parameters:
+      - in: path
+        name: memory_id
+        schema:
+          type: string
+        description: 记忆 id(Qdrant 点 id,UUID 字符串)
+        required: true
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/v1/bots/recommended:
     get:
       operationId: bots_recommended_retrieve
@@ -3326,6 +3413,62 @@ components:
       - occupation
       - session_id
       - user_id
+    BotMemory:
+      type: object
+      description: |-
+        一条长期记忆(用户侧可见的字段,设计稿 §6.6)。
+
+        注意事项:
+            ``id`` 是 Qdrant 点 id(``UUID`` 字符串),不是整数 —— 客户端只能原样回传,
+            **不要**解析成数字,也**不要**按它排序。
+      properties:
+        id:
+          type: string
+          description: 记忆 id(Qdrant 点 id,UUID 字符串,原样回传)
+        kind:
+          type: string
+          description: fact / preference / event / relation / boundary / goal
+        content:
+          type: string
+          description: 记忆正文(已打码手机号、身份证、详细住址)
+        salience:
+          type: integer
+          description: 显著度 1–5,越大越该记住
+        pinned:
+          type: boolean
+          description: 用户明确要求记住的事;不参与裁剪
+        created_at:
+          type: string
+          format: date-time
+          description: 写入时间(ISO 8601,带时区)
+      required:
+      - content
+      - created_at
+      - id
+      - kind
+      - pinned
+      - salience
+    BotMemoryList:
+      type: object
+      description: |-
+        ``GET /api/v1/bots/memories`` 的响应(游标分页)。
+
+        注意事项:
+            ``next_cursor`` 为 ``null`` 表示没有下一页;游标不透明,原样回传给
+            ``?cursor=`` 即可。
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BotMemory'
+          description: 按写入时间倒序的记忆
+        next_cursor:
+          type: string
+          nullable: true
+          description: 下一页游标;没有更多时为 null
+      required:
+      - items
+      - next_cursor
     BotPreview:
       type: object
       description: 发现页卡片:今天推荐的那个人(未绑定时)。

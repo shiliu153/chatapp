@@ -20,6 +20,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:接口结构
+    2026-12-06        shiliu153          感情 bot P1:记忆列表与条目结构
 """
 
 from rest_framework import serializers
@@ -91,6 +92,36 @@ class BotBindingStateSerializer(serializers.Serializer):
 
     memory_enabled = serializers.BooleanField()
     proactive_enabled = serializers.BooleanField()
+
+
+class BotMemorySerializer(serializers.Serializer):
+    """一条长期记忆(用户侧可见的字段,设计稿 §6.6)。
+
+    注意事项:
+        ``id`` 是 Qdrant 点 id(``UUID`` 字符串),不是整数 —— 客户端只能原样回传,
+        **不要**解析成数字,也**不要**按它排序。
+    """
+
+    id = serializers.CharField(help_text="记忆 id(Qdrant 点 id,UUID 字符串,原样回传)")
+    kind = serializers.CharField(
+        help_text="fact / preference / event / relation / boundary / goal")
+    content = serializers.CharField(help_text="记忆正文(已打码手机号、身份证、详细住址)")
+    salience = serializers.IntegerField(help_text="显著度 1–5,越大越该记住")
+    pinned = serializers.BooleanField(help_text="用户明确要求记住的事;不参与裁剪")
+    created_at = serializers.DateTimeField(help_text="写入时间(ISO 8601,带时区)")
+
+
+class BotMemoryListSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/memories`` 的响应(游标分页)。
+
+    注意事项:
+        ``next_cursor`` 为 ``null`` 表示没有下一页;游标不透明,原样回传给
+        ``?cursor=`` 即可。
+    """
+
+    items = BotMemorySerializer(many=True, help_text="按写入时间倒序的记忆")
+    next_cursor = serializers.CharField(
+        allow_null=True, help_text="下一页游标;没有更多时为 null")
 
 
 class BotStatusSerializer(serializers.Serializer):

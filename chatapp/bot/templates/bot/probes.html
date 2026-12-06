@@ -1,0 +1,39 @@
+{% extends "ops/base.html" %}
+{% block page_title %}bot 破甲事件{% endblock %}
+{% block content %}
+<p class="ops-hint">
+  身份试探、索要设定、要求扮演、夹注入的命中记录（设计稿 §5.7）。
+  命中时按固定模板「先否定、再转移」，<strong>不交给模型自由发挥</strong>。
+  同一绑定反复试探会降级成「这个话题我不太想聊」—— 这类信号用来补词表。
+</p>
+
+<form method="get" action="{% url 'ops:bot_probes' %}" class="ops-filters">
+  <label style="flex:0 0 200px">绑定 id（可选）
+    <input type="text" name="binding" value="{% if binding_id %}{{ binding_id }}{% endif %}"
+           placeholder="如 37">
+  </label>
+  <button type="submit">筛选</button>
+</form>
+
+<table class="ops-table">
+  <thead>
+    <tr><th>#</th><th>时间</th><th>用户</th><th>绑定</th><th>动作</th>
+      <th>命中词</th><th>轮次</th></tr>
+  </thead>
+  <tbody>
+  {% for event in events %}
+    <tr>
+      <td>{{ event.pk }}</td>
+      <td>{{ event.created_at|date:"m-d H:i" }}</td>
+      <td>{{ event.binding.user.phone }}</td>
+      <td>#{{ event.binding_id }}</td>
+      <td><code>{{ event.action }}</code></td>
+      <td>{{ event.matched_terms|join:"、"|default:"—" }}</td>
+      <td>{% if event.turn %}#{{ event.turn_id }}{% else %}—{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="7">还没有破甲事件。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

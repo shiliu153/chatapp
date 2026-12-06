@@ -23,13 +23,14 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型配置运维页
+    2026-12-06        shiliu153          感情 bot P1:记忆 / 危机 / 破甲三个页面
 """
 
 import logging
 
 from django.contrib import messages
 from django.db import transaction
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.views.decorators.http import require_POST
 
 from ops.decorators import staff_required
@@ -242,3 +243,263 @@ def bot_model_test(request, config_id: int):
     _audit(request, "probe", config)
     messages.success(request, f"已排入探针任务(配置 #{config.pk}),几秒后看「健康」列")
     return redirect("ops:bot_models")
+
+
+# --- 记忆、危机与破甲三个页面(设计稿 §10.3:运营必看,但都不进 prompt)---
+
+#: 运营页一次最多展示多少条(再多的请按绑定筛选)
+OPS_PAGE_LIMIT = 100
+#: 记忆页一次最多列几条
+OPS_MEMORY_LIMIT = 200
+
+
+def _binding_candidates(request):
+    """按 ``binding`` / ``user`` 过滤出待查看的绑定(最多 50 条)。
+
+    参数说明:
+        request: Django 请求对象,支持 ``binding``(绑定 id)与 ``user``(账号 id 或手机号)。
+
+    返回参数:
+        ``(绑定列表, 选中的那一条或 None)``。
+
+    使用示例:
+        ``bindings, selected = _binding_candidates(request)``(见 ``bot_memories``)
+
+    备注信息:
+        不给参数时返回空列表:记忆内容属于隐私,运营页**不该默认把所有人的记忆
+        列出来**,必须显式指定一个绑定。
+    """
+    from django.db.models import Q
+
+    from config.params import optional_id
+
+    from .models import BotBinding
+
+    binding_id = optional_id(request.GET.get("binding"))
+    user_key = str(request.GET.get("user") or "").strip()
+    queryset = BotBinding.objects.select_related("user", "instance").order_by("-created_at")
+    if binding_id:
+        queryset = queryset.filter(pk=binding_id)
+    elif user_key:
+        if user_key.isdigit():
+            queryset = queryset.filter(Q(user_id=int(user_key)) | Q(user__phone=user_key))
+        else:
+            queryset = queryset.filter(user__phone=user_key)
+    else:
+        return [], None
+    rows = list(queryset[:50])
+    selected = rows[0] if binding_id and rows else None
+    return rows, selected
+
+
+@staff_required
+def bot_memories(request):
+    """记忆查看 / 删除页(GET /ops/bots/memories/)。
+
+    参数说明:
+        request: Django 请求对象,支持 ``binding``(绑定 id)与 ``user``(账号 id / 手机号)。
+
+    返回参数:
+        渲染后的整页;``binding`` 命中时列出该绑定的记忆与画像。
+
+    使用示例:
+        ``self.client.get(f"/ops/bots/memories/?binding={binding.pk}")``
+
+    备注信息:
+        记忆只存在 Qdrant(设计稿 §0.2),所以这一页是**唯一**能看到记忆原文的入口 ——
+        也正因如此它只给运营,且必须显式指定绑定。Qdrant 不可用时页面照常打开,
+        只是记忆区显示「暂时读不到」。
+    """
+    from . import memory
+
+    bindings, selected = _binding_candidates(request)
+    rows: list[dict] = []
+    card: dict | None = None
+    store_error = False
+    if selected is not None:
+        try:
+            items, _ = memory.list_memories(selected, limit=OPS_MEMORY_LIMIT)
+            rows = items
+            card = memory.load_card(selected)
+        except memory.MemoryUnavailable:
+            store_error = True
+    return render(request, "bot/memories.html", {
+        "bindings": bindings,
+        "selected": selected,
+        "rows": rows,
+        "card": card,
+        "store_error": store_error,
+        "query": request.GET.get("binding") or request.GET.get("user") or "",
+    })
+
+
+@require_POST
+@staff_required
+def bot_memory_delete(request, binding_id: int, memory_id: str):
+    """删掉某条记忆(POST /ops/bots/memories/<binding_id>/<memory_id>/delete)。
+
+    参数说明:
+        request: Django 请求对象。
+        binding_id: 绑定主键(URL 里带,避免「删到了别人的记忆」)。
+        memory_id: Qdrant 点 id。
+
+    返回参数:
+        重定向回记忆页(PRG)。
+
+    使用示例:
+        ``self.client.post(f"/ops/bots/memories/{binding.pk}/{point_id}/delete")``
+
+    备注信息:
+        运营删记忆是**用户请求的补救动作**(例如用户要求清掉某件事),所以走真删除而不是
+        「标过期」:用户看到的就是「没了」。每次删除都留一行结构化日志。
+    """
+    from . import memory
+    from .models import BotBinding
+
+    binding = get_object_or_404(BotBinding, pk=binding_id)
+    try:
+        removed = memory.delete_memory(binding, memory_id)
+    except memory.MemoryUnavailable:
+        messages.error(request, "记忆服务暂时不可用,删除未生效")
+        return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
+    logger.info("运营删除记忆 operator=%s binding=%s memory=%s removed=%s",
+                getattr(request.user, "pk", None), binding.pk, memory_id, removed)
+    if removed:
+        messages.success(request, "已删除这条记忆")
+    else:
+        messages.error(request, "没有这条记忆(可能已被删除)")
+    return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
+
+
+@require_POST
+@staff_required
+def bot_memory_clear(request, binding_id: int):
+    """清空某个绑定的全部记忆(POST /ops/bots/memories/<binding_id>/clear)。
+
+    参数说明:
+        request: Django 请求对象,可选 ``reason``(写进审计日志)。
+        binding_id: 绑定主键。
+
+    返回参数:
+        重定向回记忆页(PRG)。
+
+    使用示例:
+        ``self.client.post(f"/ops/bots/memories/{binding.pk}/clear", {"reason": "用户要求"})``
+
+    备注信息:
+        清空是不可恢复的(记忆不进备份的 MySQL),所以必须写明原因 —— 审计日志里
+        没有原因的清空,事后无法判断是用户要求还是运营误点。
+    """
+    from . import memory
+    from .models import BotBinding
+
+    binding = get_object_or_404(BotBinding, pk=binding_id)
+    reason = str(request.POST.get("reason", "")).strip()[:200]
+    try:
+        removed = memory.clear(binding)
+    except memory.MemoryUnavailable:
+        messages.error(request, "记忆服务暂时不可用,清空未生效")
+        return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
+    logger.info("运营清空记忆 operator=%s binding=%s removed=%s reason=%s",
+                getattr(request.user, "pk", None), binding.pk, removed, reason or "-")
+    messages.success(request, f"已清空 {removed} 条记忆")
+    return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
+
+
+@staff_required
+def bot_crisis(request):
+    """危机事件页(GET /ops/bots/crisis/):默认只看未处理。
+
+    参数说明:
+        request: Django 请求对象,支持 ``status``(``pending`` / ``handled`` / ``all``)。
+
+    返回参数:
+        渲染后的整页(最多 ``OPS_PAGE_LIMIT`` 条)。
+
+    使用示例:
+        ``self.client.get("/ops/bots/crisis/?status=all")``
+
+    备注信息:
+        危机事件**永不进 prompt**,也不会回显给用户:它只回答运营的两个问题 ——
+        「谁需要我关注」「处理过没有」。命中词只在这页可见。
+    """
+    from .models import BotCrisisEvent
+
+    status = str(request.GET.get("status") or "pending")
+    queryset = BotCrisisEvent.objects.select_related("binding__user", "turn").order_by(
+        "-created_at", "-id")
+    if status == "pending":
+        queryset = queryset.filter(handled_at__isnull=True)
+    elif status == "handled":
+        queryset = queryset.filter(handled_at__isnull=False)
+    return render(request, "bot/crisis.html", {
+        "events": list(queryset[:OPS_PAGE_LIMIT]),
+        "status": status,
+        "pending_count": BotCrisisEvent.objects.filter(handled_at__isnull=True).count(),
+    })
+
+
+@require_POST
+@staff_required
+def bot_crisis_handle(request, event_id: int):
+    """把一条危机事件标记为已处理(POST /ops/bots/crisis/<event_id>/handle)。
+
+    参数说明:
+        request: Django 请求对象。
+        event_id: 事件主键。
+
+    返回参数:
+        重定向回列表页(PRG)。
+
+    使用示例:
+        ``self.client.post(f"/ops/bots/crisis/{event.pk}/handle")``
+
+    备注信息:
+        只记「谁在什么时候处理过」,不记录处理过程:过程属于线下判断,
+        把它塞进一个备注框只会得到「已处理」三个字。
+    """
+    from django.utils import timezone as dj_timezone
+
+    from .models import BotCrisisEvent
+
+    event = get_object_or_404(BotCrisisEvent, pk=event_id)
+    if event.handled_at is None:
+        event.handled_at = dj_timezone.now()
+        event.handled_by = request.user
+        event.save(update_fields=["handled_at", "handled_by"])
+    logger.info("运营处理危机事件 operator=%s event=%s", getattr(request.user, "pk", None),
+                event.pk)
+    messages.success(request, f"事件 #{event.pk} 已标记为已处理")
+    return redirect("ops:bot_crisis")
+
+
+@staff_required
+def bot_probes(request):
+    """破甲事件页(GET /ops/bots/probes/):按时间倒序抽检用。
+
+    参数说明:
+        request: Django 请求对象,支持 ``binding``(绑定 id)过滤。
+
+    返回参数:
+        渲染后的整页(最多 ``OPS_PAGE_LIMIT`` 条)。
+
+    使用示例:
+        ``self.client.get("/ops/bots/probes/")``
+
+    备注信息:
+        破甲事件是**人设稳定性**的信号:某个 binding 反复试探,说明 pua / 套设定的
+        人在持续攻击;某类试探集中出现,说明模板要补词表。
+    """
+    from config.params import optional_id
+
+    from .models import BotProbeEvent
+
+    binding_id = optional_id(request.GET.get("binding"))
+    queryset = BotProbeEvent.objects.select_related("binding__user", "turn").order_by(
+        "-created_at", "-id")
+    if binding_id:
+        queryset = queryset.filter(binding_id=binding_id)
+    return render(request, "bot/probes.html", {
+        "events": list(queryset[:OPS_PAGE_LIMIT]),
+        "binding_id": binding_id,
+    })

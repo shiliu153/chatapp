@@ -287,6 +287,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "bot.tasks.probe_llm",
         "schedule": float(os.getenv("BOT_PROBE_INTERVAL", "60")),
     },
+    # 关空闲会话并排摘要:用户聊完就走时,会话永远等不到下一次切换
+    # (没起 beat 时用 ``manage.py bot_close_idle_sessions`` 挂 cron,两者同一函数)
+    "bot-close-idle-sessions": {
+        "task": "bot.tasks.close_idle_sessions",
+        "schedule": 600.0,
+    },
 }
 
 
