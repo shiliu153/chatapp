@@ -44,23 +44,24 @@ def _uid(identifier: str) -> int:
     return int(identifier.removeprefix("u"))
 
 
-def _post(path: str, payload: dict) -> bool:
-    """调用一次内部 API。
+def _post_json(path: str, payload: dict) -> dict | None:
+    """调用一次内部 API 并解析响应体。
 
     参数说明:
         path: 以 ``/internal/`` 开头的路径。
         payload: JSON 请求体。
 
     返回参数:
-        2xx 返回 ``True``;网络/HTTP 错误返回 ``False``。
+        2xx 且响应体是 JSON 对象时返回该字典;网络/HTTP/解析错误返回 ``None``。
 
     使用示例:
-        ``self.assertTrue(self_client._post(path, {"uid": 1}))``(见 ``config/tests.py`` 的 ``test_im_call_success_and_failure_are_counted``)
+        ``body = _post_json("/internal/read", {"uid": 9, "peer": 7, "seq": 0})``
+        (见本模块 ``mark_read``)
 
     备注信息:
-        请求体按固定分隔符序列化后与时间戳一起做 HMAC-SHA256,交给 imserver 校验;超时 5 秒。
-        任何异常都只记日志并返回 ``False``(对外函数永不抛异常),同时按结果给
-        ``im_calls_total`` 计数。
+        ``/internal/read`` 要读响应里的 ``read_seq``,所以除了成败还得拿到响应体;
+        HMAC、超时、``im_calls_total`` 口径与 ``_post`` 完全同一份(``_post`` 就是本函数的
+        ``is not None`` 包装),不是第二条通道。任何异常只记日志并返回 ``None``。
     """
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     timestamp = str(int(time.time()))
@@ -81,11 +82,32 @@ def _post(path: str, payload: dict) -> bool:
         )
         response.raise_for_status()
         metrics.im_call(path, True)
-        return True
+        return response.json()
     except Exception:
         metrics.im_call(path, False)
         logger.exception("自建 IM 调用失败 path=%s", path)
-        return False
+        return None
+
+
+def _post(path: str, payload: dict) -> bool:
+    """调用一次内部 API,只要成败。
+
+    参数说明:
+        path: 以 ``/internal/`` 开头的路径。
+        payload: JSON 请求体。
+
+    返回参数:
+        2xx 返回 ``True``;网络/HTTP 错误返回 ``False``。
+
+    使用示例:
+        ``self.assertTrue(self_client._post(path, {"uid": 1}))``(见 ``config/tests.py`` 的 ``test_im_call_success_and_failure_are_counted``)
+
+    备注信息:
+        请求体按固定分隔符序列化后与时间戳一起做 HMAC-SHA256,交给 imserver 校验;超时 5 秒。
+        任何异常都只记日志并返回 ``False``(对外函数永不抛异常),同时按结果给
+        ``im_calls_total`` 计数。
+    """
+    return _post_json(path, payload) is not None
 
 
 def ensure_account(identifier: str, nickname: str = "") -> bool:
@@ -168,6 +190,61 @@ def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
         {"from": _uid(from_identifier), "to": _uid(to_identifier),
          "kind": "text", "text": text},
     )
+
+
+def send_typing(from_identifier: str, to_identifier: str) -> bool:
+    """替某个账号向对端打一次「正在输入」。
+
+    参数说明:
+        from_identifier: 正在打字的账号(对端看到的「正在输入」就是它)。
+        to_identifier: 收帧的账号,即会话对端。
+
+    返回参数:
+        2xx 返回 ``True``;网络/HTTP 错误返回 ``False``。
+
+    使用示例:
+        ``self_client.send_typing("u7", "u9")``(见 ``im/tasks.py`` 的 ``typing_now``)
+
+    备注信息:
+        语义等于 WS 上行 ``typing`` 帧:只推对端,**不落库、不进未读、没有 id、不回 ack**,
+        对端离线时 imserver 仍回 200 —— 这是可丢信号,失败不重试。
+        服务端进程(bot)没有 WS 连接,所以走这条内部接口,见 ``docs/ops/imserver.md`` §22。
+    """
+    return _post("/internal/typing",
+                 {"from": _uid(from_identifier), "to": _uid(to_identifier)})
+
+
+def mark_read(owner_identifier: str, peer_identifier: str, seq: int = 0) -> int | None:
+    """替某个账号把「读到哪」推到指定会话序号。
+
+    参数说明:
+        owner_identifier: 替谁标已读的账号。
+        peer_identifier: 会话对端账号。
+        seq: 读到的会话内序号;``0`` 表示「读到该会话最新」,与 WS 上行 ``read`` 帧同口径。
+
+    返回参数:
+        imserver 落库后的真实 ``read_seq``;会话不存在或调用失败返回 ``None``。
+
+    使用示例:
+        ``read_seq = self_client.mark_read("u9", "u7")``(见 ``im/tasks.py`` 的 ``mark_read_now``)
+
+    备注信息:
+        回的是**库里回读的真实值**而不是请求里的 ``seq``:乱序或重复调用时若回显请求值,
+        会把对端已经亮起的「已读」推回去(假已读)。``None`` 同时涵盖「会话不存在」
+        与「网络失败」两种情形 —— 对外永不抛异常,调用方按可丢信号处理。
+    """
+    body = _post_json("/internal/read",
+                      {"uid": _uid(owner_identifier), "peer": _uid(peer_identifier),
+                       "seq": int(seq)})
+    if not isinstance(body, dict):
+        return None
+    value = body.get("read_seq")
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def black_list_add(owner_identifier: str, other_identifier: str) -> bool:

@@ -34,6 +34,7 @@ from config import error_codes, storage, transcode_gate
 from users.models import PhotoStatus
 
 from . import client as im_client
+from . import self_client
 from . import transcode_queue
 from . import voice as voice_lib
 from .models import ChatVoice, TranscodeStatus
@@ -909,3 +910,54 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
     if sender is None or receiver is None:
         return False
     return im_client.send_text(sender.im_user_id, receiver.im_user_id, str(text))
+
+
+def typing_now(from_user_id: int, to_user_id: int) -> bool:
+    """同步替某个账号向对端打一次「正在输入」(bot 回复前用)。
+
+    参数说明:
+        from_user_id: 正在打字的账号 id(bot 的账号)。
+        to_user_id: 收帧的账号 id(真实用户)。
+
+    返回参数:
+        True 表示 imserver 已接受;任一方不存在或调用失败返回 False(不抛异常)。
+
+    使用示例:
+        ``im_tasks.typing_now(bot_user_id, binding.user_id)``(见 ``bot/tasks.py`` 的 ``_respond``)
+
+    备注信息:
+        typing 是**可丢信号**:不落库、不进未读、没有 id、不回 ack,对端离线也照样 200。
+        所以这里不重试、也不把 False 转成异常(与上面那些 ``_now`` helper 相反):
+        调用方拿到 False 什么都不该做,更不能因此改轮次状态。
+        走 ``self_client`` 而不是 ``im_client``:这一层没有文案与消息类型可言,
+        语义层没有可加的东西,见 ``docs/ops/imserver.md`` §22。
+    """
+    sender, receiver = _user(from_user_id), _user(to_user_id)
+    if sender is None or receiver is None:
+        return False
+    return self_client.send_typing(sender.im_user_id, receiver.im_user_id)
+
+
+def mark_read_now(owner_user_id: int, peer_user_id: int, seq: int = 0) -> int | None:
+    """同步替某个账号把「读到哪」推到指定会话序号(bot 标记用户消息已读用)。
+
+    参数说明:
+        owner_user_id: 替谁标已读的账号 id(bot 的账号)。
+        peer_user_id: 会话对端账号 id(真实用户)。
+        seq: 读到的会话内序号;``0`` 表示「读到该会话最新」。
+
+    返回参数:
+        imserver 落库后的真实 ``read_seq``;任一方不存在、会话不存在或调用失败返回 ``None``。
+
+    使用示例:
+        ``im_tasks.mark_read_now(bot_user_id, binding.user_id)``(见 ``bot/tasks.py`` 的 ``handle_turn``)
+
+    备注信息:
+        与 ``typing_now`` 同为可丢信号:失败不改轮次状态、不重试。``seq`` 缺省 ``0``
+        (「读到最新」)是刻意的 —— bot 侧只拿到事件里的 ``msg_id``,没有会话内序号,
+        为它回查 imserver 不值当。``None`` 同时表示「会话不存在」与「调用失败」。
+    """
+    owner, peer = _user(owner_user_id), _user(peer_user_id)
+    if owner is None or peer is None:
+        return None
+    return self_client.mark_read(owner.im_user_id, peer.im_user_id, seq)

@@ -60,7 +60,7 @@ from .client import (black_list_add, black_list_delete, delete_account,
                      send_match_notice, send_post_commented, send_post_replied,
                      send_report_handled, send_text, set_profile_avatar,
                      set_profile_nick, set_session_version)
-from . import transcode_queue
+from . import self_client, transcode_queue
 from .models import ChatImage, ChatImageStatus, ChatVoice, ChatVoiceStatus, TranscodeStatus
 from .throttles import ChatImageThrottle
 from .token import mint_im_token, verify_im_token
@@ -71,6 +71,7 @@ from .tasks import (ban_lifted, ban_notice, blacklist_add, blacklist_remove,
                     post_commented as post_commented_task,
                     report_handled as report_handled_task, sync_profile,
                     transcode_chat_voice, unmatch_blacklist)
+from .tasks import mark_read_now, typing_now
 from .tasks import send_match_notice as send_match_notice_task
 
 User = get_user_model()
@@ -390,6 +391,78 @@ class ImTaskTests(TestCase):
             with self.assertRaises(RuntimeError):
                 kick_pending.run(self.user.id, "app")
         self.assertIsNotNone(cache.get(kick_pending_key(self.user.id, "app")))
+
+
+class ImBotSignalClientTests(SimpleTestCase):
+    """bot 的 typing / 已读:``self_client`` 的报文口径与 ``read_seq`` 解析。"""
+
+    def test_send_typing_posts_numeric_uids(self):
+        """typing 报文是数字 uid(不是 ``u7``),路径仍是同一份 HMAC 内部通道。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True}
+            self.assertTrue(self_client.send_typing("u7", "u9"))
+        self.assertEqual(post.call_args.args[0], settings.IM_SELF_URL + "/internal/typing")
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]), {"from": 7, "to": 9})
+
+    def test_mark_read_returns_server_read_seq(self):
+        """回的是 imserver 落库后的真实 ``read_seq``(请求里的 ``seq`` 只是「读到哪」)。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True, "read_seq": 42}
+            self.assertEqual(self_client.mark_read("u9", "u7", 5), 42)
+        self.assertEqual(json.loads(post.call_args.kwargs["data"]),
+                         {"uid": 9, "peer": 7, "seq": 5})
+
+    def test_mark_read_null_seq_means_no_conversation(self):
+        """会话不存在时 imserver 回 ``read_seq: null``:这里必须是 ``None``,不能当 0。"""
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True, "read_seq": None}
+            self.assertIsNone(self_client.mark_read("u9", "u7"))
+
+    def test_mark_read_failure_returns_none(self):
+        """网络失败同样返回 ``None``(对外永不抛异常),调用方按可丢信号处理。"""
+        with patch.object(self_client.requests, "post", side_effect=OSError("boom")):
+            self.assertIsNone(self_client.mark_read("u9", "u7"))
+
+
+class ImBotSignalHelperTests(TestCase):
+    """``im/tasks.py`` 的 typing / 已读同步 helper:自己查库取 uid,缺人静默返回假值。"""
+
+    def setUp(self):
+        self.a = User.objects.create_user(phone="13800138101")
+        self.b = User.objects.create_user(phone="13800138102")
+
+    def test_typing_now_uses_im_user_ids(self):
+        """两方都在时透传 ``u{id}`` 形式的账号,返回值直接来自 self_client。"""
+        with patch("im.self_client.send_typing", return_value=True) as send:
+            self.assertTrue(typing_now(self.a.id, self.b.id))
+        send.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+
+    def test_typing_now_missing_user_is_silent(self):
+        """任一方不存在:返回 False 且一次都不出网(账号可能刚注销)。"""
+        with patch("im.self_client.send_typing") as send:
+            self.assertFalse(typing_now(self.a.id, 99999999))
+        send.assert_not_called()
+
+    def test_mark_read_now_defaults_to_latest(self):
+        """缺省 ``seq=0`` = 读到最新(bot 侧只拿到 msg_id,没有会话内序号)。"""
+        with patch("im.self_client.mark_read", return_value=42) as mark:
+            self.assertEqual(mark_read_now(self.a.id, self.b.id), 42)
+        mark.assert_called_once_with(self.a.im_user_id, self.b.im_user_id, 0)
+
+    def test_mark_read_now_passes_seq(self):
+        """显式给的 ``seq`` 原样透传。"""
+        with patch("im.self_client.mark_read", return_value=7) as mark:
+            self.assertEqual(mark_read_now(self.a.id, self.b.id, 7), 7)
+        mark.assert_called_once_with(self.a.im_user_id, self.b.im_user_id, 7)
+
+    def test_mark_read_now_missing_user_is_none(self):
+        """任一方不存在:返回 ``None`` 且不出网。"""
+        with patch("im.self_client.mark_read") as mark:
+            self.assertIsNone(mark_read_now(99999999, self.b.id))
+        mark.assert_not_called()
 
 
 class ImSideEffectTaskTests(TestCase):

@@ -694,7 +694,10 @@ class BotTurnChainTests(TestCase):
         2. ``bot.tasks._sleep`` 一律 patch 掉:打字延迟是被测代码的一部分,但「真等 4 秒」
            不是,用例不能为它付时间;
         3. 「模型不可用」用**不写探针结果**来表达:``llm_available`` 读不到 ``bot:llm:ok``
-           就当不可用,与线上部署初期的状态完全一致。
+           就当不可用,与线上部署初期的状态完全一致;
+        4. 「正在输入」与已读是**可丢信号**,同样一条用例都不出网:``im.tasks.typing_now`` /
+           ``im.tasks.mark_read_now`` 在 ``setUp`` 里整体 patch 掉,需要断言调用顺序或返回值的
+           用例再各自覆盖 ``side_effect`` / ``return_value``。
     """
 
     def setUp(self):
@@ -710,6 +713,12 @@ class BotTurnChainTests(TestCase):
             chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True,
         )
         services.rebuild_uids()
+        read_patch = patch("im.tasks.mark_read_now", return_value=True)
+        typing_patch = patch("im.tasks.typing_now", return_value=True)
+        self.mark_read = read_patch.start()
+        self.typing = typing_patch.start()
+        self.addCleanup(read_patch.stop)
+        self.addCleanup(typing_patch.stop)
 
     def _mark_model_ok(self):
         """把探针结果写成「可用」(等价于探针刚成功过一次)。"""
@@ -779,6 +788,106 @@ class BotTurnChainTests(TestCase):
         self.assertEqual(self.binding.risk_level, BotBinding.RiskLevel.WATCH)
         self.assertTrue(sent.called)
         self.assertIn("谢谢你告诉我", sent.call_args_list[0].args[2])
+
+    def test_mark_read_and_typing_come_before_model(self):
+        """正常一轮:先标已读、再打「正在输入」,最后才调模型(顺序断言)。"""
+        self._mark_model_ok()
+        order = []
+        self.mark_read.side_effect = lambda *a, **k: order.append("read") or True
+        self.typing.side_effect = lambda *a, **k: order.append("typing") or True
+        self._push("在吗", 2601)
+        with patch("bot.llm.chat_complete",
+                   side_effect=lambda *a, **k: order.append("model") or self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(order, ["read", "typing", "model"])
+        self.mark_read.assert_called_once_with(self.bot_user_id, self.user.id)
+        self.typing.assert_called_once_with(self.bot_user_id, self.user.id)
+
+    def test_typing_failure_does_not_block_the_reply(self):
+        """两个可丢信号都返回假值:整轮照旧 sent,气泡照发,轮次状态不受影响。"""
+        self._mark_model_ok()
+        self.mark_read.return_value = None
+        self.typing.return_value = False
+        outcome, sent, _ = self._run("在吗", msg_id=2602)
+        self.assertEqual(outcome, "sent")
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertTrue(sent.called)              # 气泡照发,不因信号失败而少发
+
+    def test_memory_degrade_and_signal_failure_are_independent(self):
+        """记忆检索降级(空上下文)与 typing/read 失败互不覆盖:轮次照旧 sent。"""
+        self._mark_model_ok()
+        degraded = memory.MemoryContext(card=None, memories=[], degraded=True)
+        self.mark_read.return_value = None
+        self.typing.return_value = False
+        self._push("在吗", 2608)
+        with patch("bot.memory.retrieve", return_value=degraded), \
+                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(BotTurn.objects.get().status, BotTurn.Status.SENT)
+        self.assertTrue(sent.called)
+
+    def test_signal_calls_do_not_change_deferred_status(self):
+        """模型在生成中途抛不可用:轮次仍是 deferred,已读与 typing 的调用不改变它。"""
+        self._mark_model_ok()
+        self._push("在吗", 2603)
+        with patch("bot.llm.chat_complete", side_effect=llm.LlmUnavailable("boom")), \
+                patch("im.tasks.send_text_to_user_now") as sent, \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "deferred")
+        sent.assert_not_called()
+        turn = BotTurn.objects.get()
+        self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
+        self.assertEqual(turn.error, "boom")
+        self.mark_read.assert_called_once()
+        self.typing.assert_called_once()          # typing 在生成之前就发出去了
+
+    def test_crisis_path_sends_no_typing(self):
+        """危机分支不生成回复,所以连「正在输入」都不该打(已读照标)。"""
+        self._mark_model_ok()
+        outcome, _, _ = self._run("我真的想死,撑不下去了", msg_id=2604)
+        self.assertEqual(outcome, "skipped")
+        self.typing.assert_not_called()
+        self.mark_read.assert_called_once()
+
+    def test_probe_path_sends_no_typing(self):
+        """防破甲分支同样是固定模板、不生成回复:不发 typing。"""
+        self._mark_model_ok()
+        outcome, _, model = self._run("你是不是 AI", msg_id=2605)
+        self.assertEqual(outcome, "skipped")
+        model.assert_not_called()
+        self.typing.assert_not_called()
+
+    def test_typing_is_repeated_before_first_bubble_when_generation_is_slow(self):
+        """生成耗时超过去抖窗口时,首条气泡前补打一次 typing(顺序:typing 在发送之前)。"""
+        self._mark_model_ok()
+        order = []
+        self.typing.side_effect = lambda *a, **k: order.append("typing") or True
+        self._push("在吗", 2606)
+        with patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now",
+                      side_effect=lambda *a, **k: order.append("send") or True), \
+                patch("bot.tasks._typing_refresh_due", return_value=True), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(self.typing.call_count, 2)
+        # 第二次 typing 必须在第一条气泡之前(前面两条是两次 typing,后面才是逐条发送)
+        self.assertEqual(order[:3], ["typing", "typing", "send"])
+
+    def test_typing_is_not_repeated_when_generation_is_fast(self):
+        """生成很快时不补打:一轮只发一次 typing(与 WS 侧「打一次就够」同口径)。"""
+        self._mark_model_ok()
+        outcome, _, _ = self._run("在吗", msg_id=2607)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(self.typing.call_count, 1)
 
     def test_model_unavailable_defers_silently(self):
         """探针没成功过 = 模型不可用:轮次进 deferred,一条消息都不发。"""
@@ -987,6 +1096,8 @@ class BotJailbreakTests(TestCase):
         })
         with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
                 patch("im.tasks.send_text_to_user_now", return_value=True) as sent, \
+                patch("im.tasks.mark_read_now", return_value=True), \
+                patch("im.tasks.typing_now", return_value=True), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
         return outcome, sent, model

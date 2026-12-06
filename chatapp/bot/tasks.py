@@ -242,6 +242,26 @@ def _bubble_gap(index: int) -> float:
     return BUBBLE_GAP_STEPS[index % len(BUBBLE_GAP_STEPS)]
 
 
+def _typing_refresh_due(started: float) -> bool:
+    """判断「正在输入」是否已经过期,需要在首条气泡前补打一次。
+
+    参数说明:
+        started: 上一次打 typing 的 ``time.monotonic()`` 时刻。
+
+    返回参数:
+        True 表示该补打一次。
+
+    使用示例:
+        ``if _typing_refresh_due(typing_started): ...``(见 ``_respond``)
+
+    备注信息:
+        判据取 ``BOT_DEBOUNCE_MS``:连发本来就在这个窗口里并成一轮,生成也按同一量级估。
+        单独包一层是为了让用例直接把「生成很慢」stub 出来,不必真等几秒。
+    """
+    window = float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0
+    return (time.monotonic() - started) > window
+
+
 def _open_session(binding) -> BotSession:
     """取当前会话,必要时开一段新的。
 
@@ -428,6 +448,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         return "deferred"
 
     messages = None
+    typing_started: float | None = None
     if not str(turn.bot_text or "").strip():
         started = time.monotonic()
         _finish(turn, BotTurn.Status.GENERATING)
@@ -436,6 +457,11 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         messages, stats = prompt.build_messages(
             binding, turn.user_text, card=context.card, memories=context.memories,
             summaries=_recent_summaries(turn))
+        # 「正在输入」在调模型之前亮起:bot 账号永远没有 WS 连接,发不出上行 typing 帧,
+        # 只能由这里替它走 imserver 的内部接口(设计稿 §5.6)。可丢信号 —— 返回 False
+        # 不改轮次状态、不重试;危机与防破甲分支不生成回复,所以不走这段、自然不发 typing。
+        im_tasks.typing_now(binding.instance.user_id, binding.user_id)
+        typing_started = time.monotonic()
         try:
             result = llm.chat_complete(config, messages)
         except llm.LlmUnavailable as exc:
@@ -479,6 +505,11 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
     if prefix:
         # 延迟措辞拼进第一条:先说「刚在忙」,再回内容 —— 单独多发一条会像机器人报时
         bubbles = [prefix, *bubbles[:2]]
+
+    if typing_started is not None and _typing_refresh_due(typing_started):
+        # 生成耗时超过一个去抖窗口,首条气泡前再补一次「正在输入」——
+        # imserver 侧不落库,重复发无害(设计稿 §5.6)。
+        im_tasks.typing_now(binding.instance.user_id, binding.user_id)
 
     ok, reason = _send_bubbles(binding, bubbles)
     joined = "\n".join(bubbles)
@@ -682,6 +713,11 @@ def handle_turn(binding_id: int) -> str:
             return "duplicate"
         binding.last_user_msg_at = timezone.now()
         binding.save(update_fields=["last_user_msg_at", "updated_at"])
+
+        # 拿到本轮消息就先替 bot 标已读(seq 缺省 0 = 读到最新):否则用户发给 bot 的消息
+        # 永远停在「未读」(设计稿 §5.6)。可丢信号 —— 失败不改轮次状态、不重试;
+        # 危机与防破甲分支同样先标已读,因为那些消息 bot 确实收到了。
+        im_tasks.mark_read_now(binding.instance.user_id, binding.user_id)
 
         if all(str(item.get("kind") or "text") == "non_text" for item in items):
             # 只有图片 / 语音:按规则不回,但给一次限频的兜底提示
