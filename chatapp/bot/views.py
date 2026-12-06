@@ -1,4 +1,4 @@
-"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关(读 / 写)、状态、记忆与质量反馈。
+"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关(读 / 写)、状态、记忆、质量反馈与轮次映射。
 
 **一个用户同时只有一个 active bot**,所以路径里不带 id(``/bots/bind`` 而不是
 ``/bots/{id}/bind``)。消息不走这里 —— 必须走 IM WS,否则同一段对话会有两套落库路径。
@@ -9,7 +9,9 @@
     2. **绑定是同步的**:``/bind`` 内建 ``User`` / ``Profile`` / ``BotInstance`` /
        ``BotBinding``,并同步调 ``im/tasks.py`` 的 helper 建 IM 账号与配对;IM 失败整笔回滚
        并返回 503(客户端可重试),不让「绑定成功但发不出消息」出现;
-    3. **不碰第三方**:响应路径只写库 + 调 imserver 内部 API,不调模型、不碰 Qdrant。
+    3. **不碰第三方**:响应路径只写库 + 调 imserver 内部 API,不调模型、不碰 Qdrant;
+    4. **「可评价的轮次」只有一份口径**:``FEEDBACK_TURN_STATUSES`` 在 ``bot/constants.py``,
+       ``POST /feedback``(写入)与 ``GET /turns``(读映射)共用,不会出现「列出来却点不动」。
 
 注意事项:
     绑定行上的两个开关对外叫 ``memory_enabled`` / ``proactive_enabled``(正向语义),
@@ -32,6 +34,7 @@
     2026-12-06        shiliu153          感情 bot P1:记忆三接口(列表 / 删一条 / 清空)
     2026-12-06        shiliu153          新增只读 GET /bots/binding(与 PATCH 同路径)
     2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback(幂等按 (turn, user))
+    2026-12-06        shiliu153          新增只读 GET /bots/turns(bot 消息 → 轮次映射)
 """
 
 import logging
@@ -40,22 +43,27 @@ from datetime import date
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import F, FilteredRelation, Q
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from config import error_codes
+from config.cursor import apply_before, decode_cursor, encode_cursor
+from config.params import int_param
 from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
 from . import memory, selection, services
+from .constants import FEEDBACK_TURN_STATUSES
 from .models import BotBinding, BotFeedback, BotInstance, BotPersona, BotSession, BotTurn
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
                           BotBindingPatchSerializer, BotBindingReadSerializer,
                           BotBindingStateSerializer, BotFeedbackPostSerializer,
                           BotFeedbackResponseSerializer, BotMemoryListSerializer,
-                          BotRecommendedSerializer, BotStatusSerializer)
+                          BotRecommendedSerializer, BotStatusSerializer,
+                          BotTurnListSerializer)
 from .tasks import close_binding, open_binding
 
 logger = logging.getLogger(__name__)
@@ -564,9 +572,6 @@ def memory_detail(request, memory_id: str):
 # --- 质量反馈(设计稿 §8.1 的最后一个用户侧接口)---
 
 FEEDBACK_RATINGS = tuple(BotFeedback.Rating.values)
-# 只有这两种状态算「用户已经收到回复 / 已经处理完」,可以对它评价;
-# pending / generating 还没回,deferred / failed / superseded 用户根本没收到回复。
-FEEDBACK_TURN_STATUSES = (BotTurn.Status.SENT, BotTurn.Status.SKIPPED)
 
 
 @extend_schema(request=BotFeedbackPostSerializer,
@@ -627,3 +632,106 @@ def feedback(request):
     logger.info("用户反馈 user=%s binding=%s turn=%s rating=%s",
                 request.user.pk, binding.pk, turn.pk, rating)
     return Response({"ok": True, "rating": rating})
+
+
+# --- 轮次映射(把「这条 bot 消息」对到「哪一轮」,#618)---
+
+TURN_PAGE_SIZE = 50
+TURN_MAX_PAGE_SIZE = 200
+
+
+def _turn_cursor(request):
+    """取出 ``?cursor=`` 并解成 ``(created_at, 主键)``(没有游标返回 ``None``)。
+
+    参数说明:
+        request: DRF 请求对象。
+
+    返回参数:
+        ``(created_at, 主键)`` 或 ``None``(首页)。
+
+    使用示例:
+        ``before = _turn_cursor(request)``(见本模块 ``turns``)
+
+    备注信息:
+        参数名是 ``cursor``(与 ``GET /bots/memories`` 一致),内部仍复用
+        ``config.cursor`` 的 ``(时间, 主键)`` 复合游标编码 —— 不用 ``before`` 是为了
+        和记忆接口的客户端代码保持同一个参数名。坏游标由 ``decode_cursor`` 抛
+        ``ValidationError``,全局异常处理会转成 400 与「请从第一页重新拉取」。
+    """
+    raw = str(request.query_params.get("cursor") or "").strip()
+    if not raw:
+        return None
+    return decode_cursor(raw)
+
+
+@extend_schema(operation_id="bots_turns_list", parameters=[
+    OpenApiParameter(name="limit", type=int, required=False,
+                     description="每页条数,默认 50,上限 200"),
+    OpenApiParameter(name="cursor", type=str, required=False,
+                     description="上一页返回的 next_cursor,原样回传;首页不传"),
+], responses={200: BotTurnListSerializer},
+    description="把 bot 消息 id 映射到轮次 id(只读,供点赞点踩;不返回任何消息内容)")
+@api_view(["GET"])
+def turns(request):
+    """列出可评价的轮次(GET /api/v1/bots/turns)。
+
+    参数说明:
+        request: DRF 请求对象。支持 ``limit``(默认 50、上限 200)与 ``cursor``
+            (上一页的 ``next_cursor``,原样回传)。
+
+    返回参数:
+        200 ``{"items": [{"turn_id", "bot_msg_id", "rating", "status"}], "next_cursor": ...}``;
+        403 + 40304:当前没有进行中的绑定;
+        400:游标不是本接口返回的那串东西(统一错误信封)。
+
+    使用示例:
+        ``self.client.get("/api/v1/bots/turns", {"limit": 2})``(见 ``bot/tests.py``)
+
+    备注信息:
+        1. **只返回能评价的轮次**:``bot_msg_id`` 非空且状态在
+           ``FEEDBACK_TURN_STATUSES``(``sent`` / ``skipped``)—— 与 ``POST /bots/feedback``
+           共用同一个常量,列表里出现的一定点得动;
+        2. **一次查询**:``BotTurn`` 左连接**当前用户**的 ``BotFeedback``(``FilteredRelation``
+           把条件写进 JOIN 的 ``ON``),评价跟着行一起取回,不做逐行回表;
+           聊天页会反复调这个接口,N+1 会立刻变成慢查询;
+        3. **只做 id 映射**:不返回 ``user_text`` / ``bot_text`` —— 内容已经在 IM 历史里,
+           这里再给一份等于多开一条隐私出口;
+        4. 按 ``created_at`` 倒序、游标分页:与 ``GET /bots/memories`` 同一种不透明游标,
+           翻页期间插入新轮次也不会重复或漏行。
+    """
+    binding = _active_binding(request.user)
+    if binding is None:
+        return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
+
+    limit = int_param(request, "limit", default=TURN_PAGE_SIZE, minimum=1,
+                      maximum=TURN_MAX_PAGE_SIZE)
+    queryset = (
+        BotTurn.objects
+        # 左连接「我」的反馈:条件写在 JOIN 的 ON 上,别的用户的评价不会串进来,
+        # 也不会因为某轮没有反馈而把这一行丢掉(LEFT JOIN)。
+        .annotate(mine=FilteredRelation("feedback", condition=Q(feedback__user=request.user)))
+        .filter(binding=binding, bot_msg_id__isnull=False,
+                status__in=FEEDBACK_TURN_STATUSES)
+        .annotate(rating=F("mine__rating"))
+        .order_by("-created_at", "-pk")
+    )
+    before = _turn_cursor(request)
+    if before is not None:
+        queryset = apply_before(queryset, "created_at", before)
+    rows = list(queryset.values("pk", "bot_msg_id", "rating", "status", "created_at")[:limit + 1])
+    has_more = len(rows) > limit
+    rows = rows[:limit]
+    next_cursor = None
+    if has_more and rows:
+        # 游标 = 本页最后一行的 (created_at, 主键);取出来就是为了它,不额外查库。
+        last = rows[-1]
+        next_cursor = encode_cursor(last["created_at"], last["pk"])
+    return Response({
+        "items": [{
+            "turn_id": row["pk"],
+            "bot_msg_id": row["bot_msg_id"],
+            "rating": row["rating"],
+            "status": row["status"],
+        } for row in rows],
+        "next_cursor": next_cursor,
+    })

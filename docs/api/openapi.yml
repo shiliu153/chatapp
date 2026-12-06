@@ -733,6 +733,32 @@ paths:
               schema:
                 $ref: '#/components/schemas/BotStatus'
           description: ''
+  /api/v1/bots/turns:
+    get:
+      operationId: bots_turns_list
+      description: 把 bot 消息 id 映射到轮次 id(只读,供点赞点踩;不返回任何消息内容)
+      parameters:
+      - in: query
+        name: cursor
+        schema:
+          type: string
+        description: 上一页返回的 next_cursor,原样回传;首页不传
+      - in: query
+        name: limit
+        schema:
+          type: integer
+        description: 每页条数,默认 50,上限 200
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotTurnList'
+          description: ''
   /api/v1/client-errors:
     post:
       operationId: client_errors_create
@@ -3675,6 +3701,54 @@ components:
       - online
       - reply_pending
       - session_id
+    BotTurnItem:
+      type: object
+      description: |-
+        ``GET /api/v1/bots/turns`` 的一条:bot 消息 → 轮次。
+
+        注意事项:
+            **只有 id 与状态,没有消息内容** —— 原文已经在 IM 历史里,这里再给一份
+            等于多开一条隐私出口。``rating`` 是当前用户对这一轮的评价,没评价过为 ``null``。
+      properties:
+        turn_id:
+          type: integer
+          description: 轮次 id,原样传给 POST /bots/feedback
+        bot_msg_id:
+          type: integer
+          description: bot 那条 IM 消息的 id(客户端拿它找气泡)
+        rating:
+          type: string
+          nullable: true
+          description: 当前用户对这一轮的评价:up / down;没评价过为 null
+        status:
+          type: string
+          description: 轮次状态:sent / skipped(只有这两种会出现在这里)
+      required:
+      - bot_msg_id
+      - rating
+      - status
+      - turn_id
+    BotTurnList:
+      type: object
+      description: |-
+        ``GET /api/v1/bots/turns`` 的响应(游标分页)。
+
+        注意事项:
+            ``next_cursor`` 为 ``null`` 表示没有下一页;游标不透明,原样回传给
+            ``?cursor=`` 即可。
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/BotTurnItem'
+          description: 按 created_at 倒序的可评价轮次
+        next_cursor:
+          type: string
+          nullable: true
+          description: 下一页游标;没有更多时为 null
+      required:
+      - items
+      - next_cursor
     Candidate:
       type: object
       description: 候选卡片的对外表示。
