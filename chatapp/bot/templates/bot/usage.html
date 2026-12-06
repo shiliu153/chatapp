@@ -1,0 +1,98 @@
+{% extends "ops/base.html" %}
+{% block page_title %}bot 成本看板{% endblock %}
+{% block content %}
+<article>
+<h3>近 {{ summary.days }} 天汇总
+  <small>{{ summary.start|date:"Y-m-d" }} ~ {{ summary.end|date:"Y-m-d" }}</small></h3>
+<div class="ops-stats ops-stats-5">
+  <div class="ops-stat">
+    <div class="ops-stat-label">轮次</div>
+    <div class="ops-stat-value" id="stat-turns">{{ summary.turns }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">输入 tokens</div>
+    <div class="ops-stat-value" id="stat-prompt">{{ summary.prompt_tokens }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">输出 tokens</div>
+    <div class="ops-stat-value" id="stat-completion">{{ summary.completion_tokens }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">失败数</div>
+    <div class="ops-stat-value" id="stat-failures">{{ summary.failures }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">成本（元）</div>
+    <div class="ops-stat-value" id="stat-cost">{{ summary.cost_text }}</div>
+  </div>
+</div>
+<p class="ops-hint">
+  汇总条固定看<strong>近 {{ summary.days }} 天</strong>（{{ summary.start|date:"Y-m-d" }} ~
+  {{ summary.end|date:"Y-m-d" }}，含今天），不跟下面主表的日期区间联动：主表可以翻历史，
+  这一条回答的是「最近一周花了多少」。
+  {% if cost_unpriced %}
+    两个单价（<code>BOT_PRICE_INPUT_PER_1K</code> / <code>BOT_PRICE_OUTPUT_PER_1K</code>）现在都是 0，
+    所以成本列显示「未配置单价」而不是 0.00 —— 那是「没算」，不是「免费」。
+  {% else %}
+    成本按 <code>BOT_PRICE_INPUT_PER_1K</code> / <code>BOT_PRICE_OUTPUT_PER_1K</code> 折算成元。
+  {% endif %}
+</p>
+</article>
+
+<article>
+<form method="get" class="ops-filters">
+  <label>bot
+    <select name="instance">
+      <option value="">全部</option>
+      {% for item in instances %}
+        <option value="{{ item.instance_id }}"
+          {% if instance_id == item.instance_id %}selected{% endif %}>{{ item.display_name }}（#{{ item.instance_id }}）</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>起<input type="date" name="start" value="{{ start|date:'Y-m-d' }}"></label>
+  <label>止<input type="date" name="end" value="{{ end|date:'Y-m-d' }}"></label>
+  <button type="submit">筛选</button>
+</form>
+</article>
+
+<article>
+<h3>按天明细 <small>{{ start|date:"Y-m-d" }} ~ {{ end|date:"Y-m-d" }}</small></h3>
+<table>
+  <thead><tr>
+    <th>日期</th><th>bot</th><th>实例</th><th>轮次</th>
+    <th>输入 tokens</th><th>输出 tokens</th><th>失败</th><th>成本（元）</th>
+  </tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.date|date:"Y-m-d" }}</td>
+      <td>{{ row.instance.display_name }}</td>
+      <td>#{{ row.instance_id }}</td>
+      <td>{{ row.turns }}</td>
+      <td>{{ row.prompt_tokens }}</td>
+      <td>{{ row.completion_tokens }}</td>
+      <td>{{ row.failures }}</td>
+      <td>{{ row.cost_text }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">还没有用量记录：bot 还没跑过一轮，或者这个日期区间里没有数据。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if page_obj.paginator.count %}
+<p class="ops-hint">
+  共 {{ page_obj.paginator.count }} 行，每页 {{ page_size }} 行，第 {{ page_obj.number }} /
+  {{ page_obj.paginator.num_pages }} 页
+  {% if page_obj.has_previous %}· <a href="{% querystring page=page_obj.previous_page_number %}">上一页</a>{% endif %}
+  {% if page_obj.has_next %}· <a href="{% querystring page=page_obj.next_page_number %}">下一页</a>{% endif %}
+</p>
+{% endif %}
+<p class="ops-hint">
+  本页只读 <code>bot_usagedaily</code>：一行 = 一个 bot 实例一天。数字由回复链路每轮累加，
+  所以当天那行要等第一轮对话跑完才出现；成本是<strong>记账那一刻</strong>的单价算出来的，
+  之后才填单价不会回头改旧行。同口径的表格与 CSV 导出走
+  <code>python manage.py bot_usage_report</code>。
+</p>
+</article>
+{% endblock %}

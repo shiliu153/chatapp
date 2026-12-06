@@ -184,10 +184,10 @@ bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 i
 
 ## 7. P3 —— 更懂你
 
-- [ ] 主动消息(§5.9):6 小时、没回就停、静默、opt-out、每天上限。
+- [x] 主动消息(§5.9):6 小时、没回就停、静默、opt-out、每天上限(`#599` → PR #601)。
 - [ ] 情绪阶梯调优(按 `BotFeedback` 与抽审)。
 - [ ] 人设 A/B(按 binding 分流,看留存/反馈)。
-- [ ] 成本看板(`BotUsageDaily`)。
+- [x] 成本看板(`BotUsageDaily`):`/ops/bots/usage/` + `bot_usage_report`(只读)。
 - [ ] 人设导入器(CCv2 → schema + linter)。
 - [ ] 记忆效果抽检脚本。
 
