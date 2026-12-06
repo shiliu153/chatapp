@@ -35,6 +35,7 @@ import ImageViewer from './ImageViewer.vue'
 import MessageBubble from './MessageBubble.vue'
 import MessageMenu from './MessageMenu.vue'
 import UnmatchDialog from './UnmatchDialog.vue'
+import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
 import { clearDraft, readDraft, saveDraft } from './draft'
 import { canQuote, quoteSummaryOf } from './quote'
 import { canSelectMessage } from './select'
@@ -88,6 +89,10 @@ const menu = ref<{ message: ChatMessage; x: number; y: number } | null>(null)
 const showEmoji = ref(false)
 const moreOpen = ref(false)
 const unmatchOpen = ref(false)
+/** bot 会话的「结束这段会话」(P2 / T14):与真人的「解除配对」是两套解绑,互不共用 */
+const endBotOpen = ref(false)
+const endBotBusy = ref(false)
+const endBotError = ref('')
 const unmatching = ref(false)
 const unmatchError = ref('')
 /** 消息区是否已向上滚过:顶栏「滚动后才补下边线」(§3.4) */
@@ -369,9 +374,16 @@ const botPeer = computed(
   () => bot.botUserId !== null && props.peerId === `u${bot.botUserId}`,
 )
 
-/** 配对列表已加载且没有这个人 → 已被对方解除(系统通知不是配对,排除)。 */
+/**
+ * 配对列表已加载且没有这个人 → 已被对方解除(系统通知不是配对,排除)。
+ *
+ * bot 会话**永远不算**「已解除」:bot 没有 Match 行(它走的是 `im_pair`),拿配对的
+ * 口径去套必然判成「没配对」,结果就是 bot 会话里顶着一条「你们已解除配对」并且输入框
+ * 全禁用 —— 那一屏等于不能用。P2 把 bot 会话做成了入口,这里必须显式排除。
+ */
 const unmatched = computed(
   () =>
+    !botPeer.value &&
     props.peerId !== 'system_notice' &&
     discovery.matchesLoaded &&
     !discovery.matches.some((item) => item.im_user_id === props.peerId),
@@ -386,6 +398,32 @@ function openMemory(): void {
 function openUnmatch(): void {
   moreOpen.value = false
   unmatchOpen.value = true
+}
+
+/** bot 会话的「结束这段会话」:走 `DELETE /bots/bind`(可带 `?purge=1`),与真人那条无关 */
+function openEndBot(): void {
+  moreOpen.value = false
+  endBotOpen.value = true
+}
+
+/**
+ * 结束与 bot 的会话。成功后回消息列表 —— 会话历史还在(IM 不动),但对方不会再回复;
+ * 留在聊天页会让人以为还能继续聊。失败把文案留在 Dialog 里(spec §5 的口径)。
+ */
+async function onEndBot(purge: boolean): Promise<void> {
+  endBotBusy.value = true
+  endBotError.value = ''
+  try {
+    await bot.endBinding({ purge })
+  } catch (e) {
+    endBotError.value = parseApiError(e).message
+    endBotBusy.value = false
+    return
+  }
+  endBotBusy.value = false
+  endBotOpen.value = false
+  toast.show('已结束这段会话')
+  await router.push({ name: 'chats' })
 }
 
 async function onUnmatch(): Promise<void> {  if (unmatching.value) return
@@ -789,10 +827,11 @@ async function onPickImage(event: Event) {
 
     <ChatMoreMenu
       v-if="moreOpen"
-      :memory-visible="botPeer"
+      :bot-peer="botPeer"
       @close="moreOpen = false"
       @unmatch="openUnmatch"
       @memory="openMemory"
+      @end-bot="openEndBot"
     />
 
     <DeleteMessagesDialog
@@ -801,6 +840,15 @@ async function onPickImage(event: Event) {
       :busy="bulkDeleting"
       @close="bulkDeleteOpen = false"
       @confirm="confirmBulkDelete"
+    />
+
+    <EndBindingDialog
+      :open="endBotOpen"
+      :busy="endBotBusy"
+      :error="endBotError"
+      :bot-name="peerName || 'Ta'"
+      @close="endBotOpen = false"
+      @confirm="onEndBot"
     />
 
     <UnmatchDialog

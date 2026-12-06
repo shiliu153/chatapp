@@ -631,10 +631,12 @@ describe('ChatPage', () => {
     expect(localStorage.getItem('chat_draft:u8')).toBe('打了一半就走')
   })
 
-  // ---------- 「Ta 的记忆」入口(P2 / T14;page spec 2026-12-06 §5)----------
-
-  it('对面是 bot:「更多」菜单多一行「Ta 的记忆」并跳记忆页', async () => {
-    const { w, router } = await mountPage([msg()], {
+  /**
+   * 预置「对面就是当前绑定的那位 bot」:bot 的账号 id 8 == 本用例的 `peerId`。
+   * 聊天页挂载时会 `bot.ensureCard()`,所以直接写 store(`cardLoaded` 一起置位,免掉那一发请求)。
+   */
+  async function presetBotPeer() {
+    return mountPage([msg()], {
       beforeMount: () => {
         const bot = useBotStore()
         bot.cardLoaded = true
@@ -651,12 +653,20 @@ describe('ChatPage', () => {
         }
       },
     })
+  }
+
+  // ---------- 「Ta 的记忆」入口(P2 / T14;page spec 2026-12-06 §5)----------
+
+  it('对面是 bot:「更多」菜单给「Ta 的记忆」+「结束这段会话」,**没有**「解除配对」', async () => {
+    const { w, router } = await presetBotPeer()
     await flushPromises()
 
     await w.find('.chat__more').trigger('click')
     const item = w.find('[data-test="chat-more-memory"]')
-    expect(item.exists()).toBe(true)
     expect(item.text()).toBe('Ta 的记忆')
+    // bot 没有 Match 行:真人那条「解除配对」在这里是错的解绑路径,不许出现
+    expect(w.find('.chat-more__unmatch').exists()).toBe(false)
+    expect(w.find('[data-test="chat-more-end-bot"]').text()).toBe('结束这段会话')
 
     await item.trigger('click')
     await flushPromises()
@@ -664,13 +674,51 @@ describe('ChatPage', () => {
     expect(router.currentRoute.value.name).toBe('bot-memories')
   })
 
-  it('对面是真人:菜单里不出现「Ta 的记忆」', async () => {
+  it('对面是真人:菜单里没有「Ta 的记忆 / 结束这段会话」,只有「解除配对」', async () => {
     const { w } = await mountPage([msg()])
     await flushPromises()
 
     await w.find('.chat__more').trigger('click')
 
     expect(w.find('[data-test="chat-more-memory"]').exists()).toBe(false)
+    expect(w.find('[data-test="chat-more-end-bot"]').exists()).toBe(false)
     expect(w.find('.chat-more__unmatch').exists()).toBe(true)
+  })
+
+  it('bot 会话「结束这段会话」:勾选清空记忆 → DELETE /bots/bind?purge=1 → 回消息列表', async () => {
+    let purge: string | null = null
+    server.use(
+      mswHttp.delete('/api/v1/bots/bind', ({ request }) => {
+        purge = new URL(request.url).searchParams.get('purge')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const { w, router } = await presetBotPeer()
+    await flushPromises()
+
+    await w.find('.chat__more').trigger('click')
+    await w.find('[data-test="chat-more-end-bot"]').trigger('click')
+    await flushPromises()
+
+    // 破坏性确认:明确动词 + 图标 + 勾选项默认不勾
+    expect(w.find('.bot-end-dialog__confirm').text()).toBe('结束会话')
+    const purgeBox = w.find('[data-test="bot-end-dialog-purge"] input')
+    expect((purgeBox.element as HTMLInputElement).checked).toBe(false)
+    await purgeBox.setValue(true)
+
+    await w.find('.bot-end-dialog__confirm').trigger('click')
+    await flushPromises()
+
+    expect(purge).toBe('1')
+    expect(w.find('.ember-toast').text()).toBe('已结束这段会话')
+    expect(router.currentRoute.value.name).toBe('chats')
+  })
+
+  it('bot 会话不是「已解除配对」:没有横幅,输入框可用', async () => {
+    const { w } = await presetBotPeer()
+    await flushPromises()
+
+    expect(w.find('.chat__unmatched').exists()).toBe(false)
+    expect((w.find('textarea').element as HTMLTextAreaElement).disabled).toBe(false)
   })
 })
