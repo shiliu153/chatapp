@@ -23,6 +23,7 @@
     2026-12-06        shiliu153          感情 bot P1:记忆抽取、会话摘要与空闲会话
     2026-12-06        shiliu153          感情 bot P3:主动消息(扫描 / 生成 / 发送)
     2026-12-06        shiliu153          回填 BotTurn.bot_msg_id(发送响应里取消息 id)
+    2026-12-06        shiliu153          对话原文保留期:过期打码(prune_turns)
 """
 
 import logging
@@ -1594,3 +1595,102 @@ def _scan_proactive() -> str:
     if candidates:
         logger.info("主动消息扫描:排入 %s 条候选", len(candidates))
     return f"queued:{len(candidates)}"
+
+
+# --- 对话原文保留期(设计稿 §6.5、§8.5):过期打码,不删行 ---
+# 打码用的固定占位串,同时是「已打码」的唯一判据 —— 本单不动模型、不加 ``masked_at`` 列,
+# 所以幂等只能靠「两列都已经等于它」来认。
+TURN_MASKED_TEXT = "[已过期]"
+# 每批打码多少行:一次 ``update()`` 全表会长时间锁行,也会把整张表读进内存。
+TURN_MASK_BATCH = 500
+
+
+def _mask_turn_batch(turn_ids: list[int]) -> int:
+    """把一批轮次的原文换成占位串,返回真正被改动的行数。
+
+    参数说明:
+        turn_ids: 本批要打码的 ``BotTurn`` 主键列表。
+
+    返回参数:
+        实际被 ``update()`` 的行数(已被别的进程打过码的行不计入)。
+
+    使用示例:
+        ``_mask_turn_batch(batch)``(见 ``prune_turns`` 的分批循环)
+
+    备注信息:
+        ``update()`` 不走 ``save()``,所以 ``updated_at`` 保持原值 —— 打码不该让轮次看起来
+        「刚被重写过」。条件里再排除一次已打码的行:并发跑两份时计数不会重复累加。
+    """
+    if not turn_ids:
+        return 0
+    return (BotTurn.objects.filter(pk__in=turn_ids)
+            .exclude(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT)
+            .update(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT))
+
+
+@shared_task
+def prune_turns(dry_run: bool = False, days: int | None = None) -> dict:
+    """把超过保留期的对话原文打码(行与统计字段全部保留)。
+
+    参数说明:
+        dry_run: True 时只统计不写库,便于先确认规模。
+        days: 覆盖 ``BOT_TURN_RETENTION_DAYS`` 的保留期(天);为空时读配置。
+
+    返回参数:
+        ``{"scanned": 保留期外的轮次总数, "masked": 本次(或将)打码的条数,
+        "oldest" / "newest": 待打码轮次的时间范围(无待打码行时为 None),
+        "cutoff": 本次使用的分界时刻}``。
+
+    使用示例:
+        ``prune_turns.delay()``(见 ``bot_prune_turns`` 命令);排查用
+        ``prune_turns.apply(args=[True, 30])`` 只看 30 天的口径。
+
+    备注信息:
+        **打码不是删除**:``BotUsageDaily`` 的轮次统计、``BotCrisisEvent`` /
+        ``BotProbeEvent`` 的关联、以及「这个用户聊了多久」都靠 ``BotTurn`` 行存在,
+        删行会把这些一起带走。所以只把 ``user_text`` / ``bot_text`` 换成
+        ``TURN_MASKED_TEXT``,``status`` / token / ``latency_ms`` / ``*_msg_id`` /
+        ``created_at`` 原样保留。
+
+        幂等靠占位串判定:两列都已经等于占位串就不再更新,所以连跑两次第二次
+        ``masked == 0``;不新增 ``masked_at`` 列。
+
+        主动消息轮次的 ``user_text`` 本来就是空串 —— 判据是「**两列都已打码**」而不是
+        「任一列为空」,否则这类轮次的 ``bot_text`` 会永远留着原文。
+
+        按主键升序游标分批(每批 ``TURN_MASK_BATCH`` 行)走 ``update()``,
+        既不是逐行 ``save()``,也不是一次 update 全表。
+    """
+    retention_days = int(days if days is not None
+                         else getattr(settings, "BOT_TURN_RETENTION_DAYS", 180))
+    if retention_days <= 0:
+        # 0 天等于「全部原文立刻打码」,只可能是参数写错:宁可失败,也不静默清空原文。
+        raise ValueError(f"保留期必须是正整数天,拿到 {retention_days}")
+    cutoff = timezone.now() - timedelta(days=retention_days)
+    expired = BotTurn.objects.filter(created_at__lt=cutoff)
+    pending = expired.exclude(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT)
+    scanned = expired.count()
+    oldest = pending.order_by("created_at").values_list("created_at", flat=True).first()
+    newest = pending.order_by("-created_at").values_list("created_at", flat=True).first()
+    if dry_run:
+        masked = pending.count()
+    else:
+        masked = 0
+        # 主键游标分批:每批是一次独立的 ``LIMIT 500`` 查询 + 一次 ``update()``。
+        # 不用 ``iterator()`` —— MySQL 的流式游标在遍历途中再执行 ``update()`` 会撞上
+        # 「Commands out of sync」,而这条任务是「边读边写」的。
+        cursor = 0
+        while True:
+            batch = list(pending.filter(pk__gt=cursor).order_by("pk")
+                         .values_list("pk", flat=True)[:TURN_MASK_BATCH])
+            if not batch:
+                break
+            masked += _mask_turn_batch(batch)
+            cursor = batch[-1]
+        if masked:
+            metrics.BOT_TURNS_MASKED.inc(masked)
+    if masked:
+        logger.info("对话原文打码:scanned=%s masked=%s cutoff=%s dry_run=%s",
+                    scanned, masked, cutoff.isoformat(), dry_run)
+    return {"scanned": scanned, "masked": masked, "oldest": oldest,
+            "newest": newest, "cutoff": cutoff}
