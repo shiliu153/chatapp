@@ -585,8 +585,9 @@ bool HttpApi::verify_internal(const http::request<http::string_body>& req) {
 // 返回参数     response_type     响应对象
 // 使用示例     return internal_route(req, target);
 // 备注信息     healthz readyz stats 三个只读探针不读请求体
-//              其余九个接口按 path 分发 accounts/ensure profile send blacklist kick unblock pair session_version delete_account
+//              其余十一个接口按 path 分发 accounts/ensure profile send blacklist kick unblock pair session_version delete_account typing read
 //              请求体非 JSON 或字段缺失回 422 + 42201 发送失败回 400 加消息服务业务码 未匹配回 404 + 40401
+//              typing 与 read 是给服务端(如 bot)用的「替某人打字 / 替某人标已读」 与 WS 同名上行帧同口径
 //-------------------------------------------------------------------------------------------------------------------
 HttpApi::response_type HttpApi::internal_route(
     const http::request<http::string_body>& req, const Target& target) {
@@ -727,6 +728,35 @@ HttpApi::response_type HttpApi::internal_route(
       const bool ok = messages_.delete_account(uid);
       return json_response(req, ok ? http::status::ok : http::status::internal_server_error,
                            {{"ok", ok}});
+    }
+    if (target.path == "/internal/typing") {
+      const auto from = body.at("from").get<uint64_t>();
+      const auto to = body.at("to").get<uint64_t>();
+      if (from == 0 || to == 0 || from == to) {
+        return error_response(req, http::status::unprocessable_entity, 42201, "参数不合法");
+      }
+      // 与 WS 上行 typing 分支的**同一行**:只推对端,不落库、不进未读、没有 id、不回 ack。
+      // 对端离线时 send_to 返回 false,这不是错误 —— typing 是可丢信号,补发只会放大流量。
+      registry_.send_to(to, typing_frame(peer_id(from)));
+      return json_response(req, http::status::ok, {{"ok", true}});
+    }
+    if (target.path == "/internal/read") {
+      const auto uid = body.at("uid").get<uint64_t>();
+      const auto peer = body.at("peer").get<uint64_t>();
+      if (uid == 0 || peer == 0 || uid == peer) {
+        return error_response(req, http::status::unprocessable_entity, 42201, "参数不合法");
+      }
+      // 与 WS 上行 read 分支同口径:落库用 GREATEST(seq=0 表示读到最新),而且**回读实库**
+      // 再往对端推 —— mark_read 返回的就是库里的真实值;直接回显请求里的 seq 会在乱序 /
+      // 重复调用时把对端已经亮起的「已读」推回去(假已读)。
+      const auto marked = messages_.mark_read(uid, peer, body.value("seq", 0ULL));
+      if (!marked.has_value()) {
+        // 会话不存在(未配对 / 从没聊过):没有已读可记,也就没东西可广播。
+        // 与 WS 分支「只回 ack 不广播」同一语义,这里对应回 read_seq=null。
+        return json_response(req, http::status::ok, {{"ok", true}, {"read_seq", nullptr}});
+      }
+      registry_.send_to(peer, read_frame(peer_id(uid), *marked));
+      return json_response(req, http::status::ok, {{"ok", true}, {"read_seq", *marked}});
     }
   } catch (const std::exception&) {
     return error_response(req, http::status::unprocessable_entity, 42201, "参数不合法");
