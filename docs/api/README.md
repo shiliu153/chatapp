@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **66** paths / **82** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **67** paths / **83** operations。
 
-下表 **82** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **83** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -120,6 +120,7 @@
 | DELETE | `/api/v1/bots/memories/{memory_id}` | 删一条记忆(即时生效) | [bot](bot.md) |
 | DELETE | `/api/v1/bots/memories` | 清空长期记忆 | [bot](bot.md) |
 | POST | `/api/v1/bots/feedback` | 对某一轮 bot 回复点赞 / 点踩(幂等,重复提交是更新) | [bot](bot.md) |
+| GET | `/api/v1/bots/turns` | 可评价轮次列表(bot 消息 id → 轮次 id,游标分页) | [bot](bot.md) |
 | GET | `/api/v1/health` | 存活探针 | [health](health.md) |
 | GET | `/api/v1/readyz` | 就绪探针(DB/Redis) | [health](health.md) |
 

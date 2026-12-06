@@ -484,7 +484,75 @@ DELETE /api/v1/bots/memories
 
 ---
 
-## 6. 行为口径(读接口前先看这一节)
+## 6. 轮次映射
+
+> 把「这条 bot 消息」对到「哪一轮」:客户端只有 IM 消息里的 `msg_id`,而
+> `POST /bots/feedback` 要的是 `turn_id`。这个接口**只读、只做 id 映射** ——
+> 不返回任何消息内容(原文已经在 IM 历史里,这里再给一份等于多开一条隐私出口)。
+
+### 6.1 可评价轮次列表
+
+> `GET` `/api/v1/bots/turns` · 需要鉴权
+
+**接口描述**
+
+按创建时间倒序返回当前会话**可以评价**的轮次,游标分页。
+
+- 只返回 `bot_msg_id` 非空、且状态是 `sent` / `skipped` 的轮次 —— 与 §5.1 是
+  **同一份白名单常量**:列表里出现的一定点得动,不出现的一定点不动;
+- `rating` 是**当前用户**对这一轮的评价(`up` / `down`),没评价过为 `null`;
+  别人的评价既不会回填到这里,也不会让同一轮在列表里出现两次;
+- 不返回 `user_text` / `bot_text`:内容以 IM 历史为准;
+- 聊天页会反复调这个接口,服务端用**一次查询**(轮次左连接当前用户的评价)取回整页,
+  翻页不会变成逐行回表。
+
+**请求参数**(Query)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|---|---|---|---|
+| limit | 否 | Integer | 每页条数,默认 50,上限 200 |
+| cursor | 否 | String | 上一页返回的 `next_cursor`,原样回传;首页不传 |
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| items | Object[] | 可评价轮次,按创建时间倒序;元素结构见下表 |
+| next_cursor | String | 下一页游标;没有更多时为 `null` |
+
+`items[]` 字段:
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| turn_id | Integer | 轮次 id,原样传给 `POST /bots/feedback` |
+| bot_msg_id | Integer | bot 那条 IM 消息的 id(客户端拿它找气泡) |
+| rating | String | 当前用户对这一轮的评价:`up` / `down`;没评价过为 `null` |
+| status | String | 轮次状态:`sent` / `skipped`(只有这两种会出现在这里) |
+
+**请求示例**
+
+```
+GET /api/v1/bots/turns?limit=50
+```
+
+**响应示例**
+
+```json
+{"items": [{"turn_id": 12, "bot_msg_id": 345, "rating": "up", "status": "sent"},
+           {"turn_id": 11, "bot_msg_id": 340, "rating": null, "status": "skipped"}],
+ "next_cursor": "MjAyNi0xMi0wNlQxMDowMDowMC4wMDAwMDArMDA6MDB8MTE"}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 400 | — | `cursor` 不是本接口返回的游标(统一错误信封,按第一页重新拉) |
+| 403 | 40304 | 当前没有进行中的绑定 |
+
+---
+
+## 7. 行为口径(读接口前先看这一节)
 
 这几条决定了「接口之外会看到什么」,不理解它们会在联调时误判成 bug。
 
@@ -501,7 +569,7 @@ DELETE /api/v1/bots/memories
 
 ---
 
-## 7. 业务码汇总
+## 8. 业务码汇总
 
 | HTTP | 业务码 | 名称 | 场景 |
 |---|---|---|---|

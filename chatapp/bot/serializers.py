@@ -23,6 +23,7 @@
     2026-12-06        shiliu153          感情 bot P1:记忆列表与条目结构
     2026-12-06        shiliu153          新增 GET /bots/binding 的读结构
     2026-12-06        shiliu153          感情 bot P3:点赞点踩(/bots/feedback)的请求与响应结构
+    2026-12-06        shiliu153          新增 GET /bots/turns 的轮次映射结构
 """
 
 from rest_framework import serializers
@@ -170,3 +171,31 @@ class BotFeedbackResponseSerializer(serializers.Serializer):
 
     ok = serializers.BooleanField(help_text="固定 true;客户端不需要判断是不是第一次提交")
     rating = serializers.CharField(help_text="落库后的评价:up / down")
+
+
+class BotTurnItemSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/turns`` 的一条:bot 消息 → 轮次。
+
+    注意事项:
+        **只有 id 与状态,没有消息内容** —— 原文已经在 IM 历史里,这里再给一份
+        等于多开一条隐私出口。``rating`` 是当前用户对这一轮的评价,没评价过为 ``null``。
+    """
+
+    turn_id = serializers.IntegerField(help_text="轮次 id,原样传给 POST /bots/feedback")
+    bot_msg_id = serializers.IntegerField(help_text="bot 那条 IM 消息的 id(客户端拿它找气泡)")
+    rating = serializers.CharField(
+        allow_null=True, help_text="当前用户对这一轮的评价:up / down;没评价过为 null")
+    status = serializers.CharField(help_text="轮次状态:sent / skipped(只有这两种会出现在这里)")
+
+
+class BotTurnListSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/turns`` 的响应(游标分页)。
+
+    注意事项:
+        ``next_cursor`` 为 ``null`` 表示没有下一页;游标不透明,原样回传给
+        ``?cursor=`` 即可。
+    """
+
+    items = BotTurnItemSerializer(many=True, help_text="按 created_at 倒序的可评价轮次")
+    next_cursor = serializers.CharField(
+        allow_null=True, help_text="下一页游标;没有更多时为 null")

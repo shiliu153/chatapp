@@ -19,6 +19,7 @@
     2026-12-06        shiliu153          感情 bot P1:记忆路由(路径不带 bot id)
     2026-12-06        shiliu153          /binding 同时挂 GET(只读)与 PATCH
     2026-12-06        shiliu153          感情 bot P3:质量反馈路由 /feedback
+    2026-12-06        shiliu153          新增只读路由 /turns(bot 消息 → 轮次映射)
 """
 
 from django.urls import path
@@ -37,4 +38,6 @@ urlpatterns = [
     path("memories/<str:memory_id>", views.memory_detail, name="memory_detail"),
     # 质量反馈:幂等键是 (turn, user),同一轮重复提交是覆盖
     path("feedback", views.feedback, name="feedback"),
+    # 轮次映射:bot 消息 id → 轮次 id(只读,供点赞点踩;不返回消息内容)
+    path("turns", views.turns, name="turns"),
 ]

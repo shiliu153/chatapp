@@ -22,6 +22,7 @@
     2026-12-06        shiliu153          成本看板与 bot_usage_report 用例
     2026-12-06        shiliu153          对话原文保留期打码用例
     2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback 用例(幂等/404/422/零模型调用)
+    2026-12-06        shiliu153          新增 GET /bots/turns 用例(白名单/评价归属/游标/查询数)
 """
 
 import json
@@ -2064,3 +2065,158 @@ class BotPruneTurnsTests(TestCase):
                 call_command("bot_prune_turns", "--days", value, stdout=StringIO())
         self.assertEqual(BotTurn.objects.get().user_text, "我妈又催我相亲")
 
+
+
+class BotTurnsTests(APITestCase):
+    """``GET /api/v1/bots/turns``:只列可评价轮次、评价只取自己的、游标不重不漏、查询数恒定。
+
+    设计要点:
+        1. **口径与 ``POST /feedback`` 同源**:列表里出现的轮次必须正好是 ``sent`` /
+           ``skipped`` 且 ``bot_msg_id`` 非空的那批 —— 多列一条就是「看得见点不动」,
+           少列一条就是「收到回复却无处评价」;
+        2. **评价不串用户**:``FilteredRelation`` 的条件在 JOIN 的 ``ON`` 上,
+           别人的 ``BotFeedback`` 既不进 ``rating`` 也不该把那一轮复制成两行;
+        3. **查询数恒定**:页大小从 1 变到 30,查询条数必须一模一样 —— 这条用例是
+           防 N+1 回归的唯一机械保证(聊天页会反复调这个接口);
+        4. **只做 id 映射**:响应里**没有** ``user_text`` / ``bot_text``,形状就是
+           ``turn_id`` / ``bot_msg_id`` / ``rating`` / ``status`` 四个键。
+    """
+
+    URL = "/api/v1/bots/turns"
+
+    def setUp(self):
+        """建用户、绑定、一段会话与鉴权头;``_turn`` 自己维护 ``user_msg_id`` 计数器。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000571")
+        self.persona = _make_persona()
+        self.binding = _make_binding(self.user, self.persona)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        self._user_msg_seq = 940000
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+
+    def _turn(self, status, bot_msg_id, *, binding=None, session=None):
+        """造一轮对话,返回 ``BotTurn``。
+
+        参数说明:
+            status: 轮次状态(``BotTurn.Status`` 的取值)。
+            bot_msg_id: bot 回复的 IM 消息 id;传 ``None`` 表示这一轮没有回复消息。
+            binding: 归属的绑定;不传用当前用户的绑定。
+            session: 归属的会话;不传用当前用户的第一段会话。
+
+        返回参数:
+            新建的 ``BotTurn``。
+
+        备注信息:
+            ``user_msg_id`` 列上有唯一约束,所以这里自增一个计数器,调用方不用操心。
+        """
+        self._user_msg_seq += 1
+        return BotTurn.objects.create(
+            binding=binding or self.binding, session=session or self.session,
+            user_msg_id=self._user_msg_seq, user_text="在吗", bot_text="嗯,我在",
+            bot_msg_id=bot_msg_id, status=status,
+        )
+
+    def _get(self, **params):
+        """调一次列表接口(``GET /api/v1/bots/turns``)。
+
+        参数说明:
+            **params: 查询参数(``limit`` / ``cursor``)。
+
+        返回参数:
+            DRF 响应对象。
+        """
+        return self.client.get(self.URL, params)
+
+    def test_only_evaluable_turns_are_listed(self):
+        """只出现 ``sent`` / ``skipped`` 且 ``bot_msg_id`` 非空的轮次,别的状态一律不出现。"""
+        sent = self._turn(BotTurn.Status.SENT, 101)
+        skipped = self._turn(BotTurn.Status.SKIPPED, 102)
+        for status in (BotTurn.Status.PENDING, BotTurn.Status.GENERATING,
+                       BotTurn.Status.DEFERRED, BotTurn.Status.FAILED,
+                       BotTurn.Status.SUPERSEDED):
+            self._turn(status, 200)
+        # 没有回复消息的轮次(状态是终态也不行):客户端拿它找不到气泡
+        self._turn(BotTurn.Status.SENT, None)
+
+        resp = self._get()
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual({item["turn_id"] for item in body["items"]}, {sent.pk, skipped.pk})
+        self.assertEqual(body["next_cursor"], None)
+
+    def test_item_shape_is_the_agreed_contract(self):
+        """每条就是四个键,且**不含** ``user_text`` / ``bot_text``(不多开隐私出口)。"""
+        turn = self._turn(BotTurn.Status.SENT, 301)
+        item = self._get().json()["items"][0]
+        self.assertEqual(set(item), {"turn_id", "bot_msg_id", "rating", "status"})
+        self.assertEqual(item, {"turn_id": turn.pk, "bot_msg_id": 301,
+                                "rating": None, "status": "sent"})
+
+    def test_rating_comes_from_the_current_user_only(self):
+        """``rating`` 只取当前用户的评价:别人的评价既不回填也不把那一轮复制成两行。"""
+        mine = self._turn(BotTurn.Status.SENT, 401)
+        theirs = self._turn(BotTurn.Status.SENT, 402)
+        untouched = self._turn(BotTurn.Status.SENT, 403)
+        BotFeedback.objects.create(turn=mine, binding=self.binding, user=self.user,
+                                   rating=BotFeedback.Rating.DOWN, reason="答非所问")
+        stranger = User.objects.create_user(phone="13900000572")
+        BotFeedback.objects.create(turn=theirs, binding=self.binding, user=stranger,
+                                   rating=BotFeedback.Rating.UP)
+
+        items = self._get().json()["items"]
+        by_turn = {item["turn_id"]: item["rating"] for item in items}
+        self.assertEqual(by_turn, {mine.pk: "down", theirs.pk: None, untouched.pk: None})
+        self.assertEqual(len(items), 3, "别人的评价不该让同一轮在列表里出现两次")
+
+    def test_cursor_pages_cover_every_turn_exactly_once(self):
+        """游标翻页不重不漏:三页拼起来的 id 集合与全量一致,最后一页 ``next_cursor`` 为 null。"""
+        expected = {self._turn(BotTurn.Status.SENT, 500 + index).pk for index in range(5)}
+        seen, cursor, pages = [], None, 0
+        while True:
+            params = {"limit": 2}
+            if cursor:
+                params["cursor"] = cursor
+            body = self._get(**params).json()
+            seen += [item["turn_id"] for item in body["items"]]
+            pages += 1
+            cursor = body["next_cursor"]
+            if cursor is None:
+                break
+            self.assertLess(pages, 10, "游标没有收敛,疑似下一页条件写错")
+        self.assertEqual(len(seen), len(set(seen)), "翻页出现重复行")
+        self.assertEqual(set(seen), expected)
+        self.assertEqual(pages, 3)
+
+    def test_invalid_cursor_returns_400(self):
+        """游标不是本接口返回的那串东西 → 400(统一错误信封,不是 500)。"""
+        self._turn(BotTurn.Status.SENT, 601)
+        resp = self._get(cursor="not-a-cursor")
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("message", resp.json())
+
+    def test_without_binding_returns_40304(self):
+        """没有进行中的绑定 → 403 + 40304(与其它 bot 接口同口径)。"""
+        self._turn(BotTurn.Status.SENT, 701)
+        BotBinding.objects.filter(pk=self.binding.pk).update(status=BotBinding.Status.CLOSED)
+        resp = self._get()
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_NOT_BOUND)
+
+    def test_query_count_does_not_grow_with_page_size(self):
+        """页大小 1 → 30 查询条数不变(一次查询把评价带回来,不是逐行回表)。"""
+        for index in range(30):
+            self._turn(BotTurn.Status.SENT, 800 + index)
+        # 先空跑一次:首个认证请求会顺带补建 ``Profile`` / ``Preference``(信号里的懒建),
+        # 那是「第一次访问才发生」的一次性写入,不该算进本用例要钉的条数里。
+        self.assertEqual(self._get(limit=1).status_code, 200)
+        # 钉死的 6 条,与页大小无关:鉴权取 ``User`` / 端会话版本 / ``Profile`` /
+        # ``Preference`` 各 1(前四条是全局鉴权与权限类的固定开销)+ 取绑定 1 +
+        # 轮次列表 1(评价在同一条 SQL 的 LEFT JOIN 里)。以后谁在响应路径上加了
+        # 「逐行查评价 / 逐行查绑定」,这里立刻红。
+        with self.assertNumQueries(6):
+            small = self._get(limit=1)
+        with self.assertNumQueries(6):
+            large = self._get(limit=30)
+        self.assertEqual(len(small.json()["items"]), 1)
+        self.assertEqual(len(large.json()["items"]), 30)
