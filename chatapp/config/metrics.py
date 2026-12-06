@@ -196,6 +196,15 @@ BOT_TURNS = Counter(
     registry=REGISTRY,
 )
 
+# 对话原文过期打码(设计稿 §6.5、§8.5)。单开一个计数器而不是给 ``BOT_TURNS`` 加标签:
+# 打码是**离线**动作,与「这一轮聊成什么样」不是同一个维度;混进 ``bot_turns_total``
+# 会让按终态算的回复率分母凭空多出一批 ``masked``。它回答的是「保留期到底有没有在执行」。
+BOT_TURNS_MASKED = Counter(
+    "bot_turns_masked_total",
+    "对话原文过期打码的轮次数(行与统计字段保留,只换占位串)",
+    registry=REGISTRY,
+)
+
 BOT_EVENTS = Counter(
     "bot_events_total",
     "bot 内部事件处理结果(接受 / 忽略 / 重复)",

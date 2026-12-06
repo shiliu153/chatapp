@@ -20,6 +20,7 @@
     2026-12-06        shiliu153          新增 GET /bots/binding 的读用例
     2026-12-06        shiliu153          感情 bot P3:主动消息用例(opt-out、门槛、上限、静默)
     2026-12-06        shiliu153          成本看板与 bot_usage_report 用例
+    2026-12-06        shiliu153          对话原文保留期打码用例
 """
 
 import json
@@ -41,7 +42,7 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
-from config import error_codes
+from config import error_codes, metrics
 from users import presence
 
 from . import crypto, llm, memory, personas as persona_data, prompt, safety, services, tasks
@@ -1778,3 +1779,139 @@ class BotUsageReportCommandTests(TestCase):
             call_command("bot_usage_report", "--days", "0", stdout=StringIO())
         with self.assertRaises(CommandError):
             call_command("bot_usage_report", "--instance", "999999", stdout=StringIO())
+
+
+class BotPruneTurnsTests(TestCase):
+    """对话原文保留期:过期打码、行与统计字段保留、幂等、dry-run 与参数校验。"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(phone="13900000601")
+        self.binding = _make_binding(self.user, _make_persona())
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        self._seq = 0
+
+    def _turn(self, days_ago, user_text="我妈又催我相亲", bot_text="听起来有点累",
+              user_msg_id="auto", **extra):
+        """造一轮 ``days_ago`` 天前的对话。
+
+        参数说明:
+            days_ago: 轮次「创建于多少天前」。
+            user_text: 用户原文(主动消息轮次传空串)。
+            bot_text: 回复原文。
+            user_msg_id: 首条消息 id;``auto`` 表示自增,``None`` 表示主动消息轮次。
+            **extra: 透传给 ``BotTurn`` 的额外字段。
+
+        返回参数:
+            新建并已改好 ``created_at`` 的 ``BotTurn``。
+
+        备注信息:
+            ``created_at`` 是 ``auto_now_add``,传参会被覆盖,只能建完再 ``update()``。
+        """
+        if user_msg_id == "auto":
+            self._seq += 1
+            user_msg_id = 610000 + self._seq
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=user_msg_id,
+            user_text=user_text, bot_text=bot_text, **extra)
+        BotTurn.objects.filter(pk=turn.pk).update(
+            created_at=timezone.now() - timedelta(days=days_ago))
+        turn.refresh_from_db()
+        return turn
+
+    def test_expired_masked_and_fresh_untouched(self):
+        """超期轮次两列都变占位串;未超期的一个字都不动。"""
+        old = self._turn(200, user_text="我最近总失眠", bot_text="是不是压力太大")
+        fresh = self._turn(1, user_text="今天挺好的", bot_text="那就好")
+        stats = tasks.prune_turns()
+        old.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertEqual(stats["scanned"], 1)
+        self.assertEqual(stats["masked"], 1)
+        self.assertEqual(old.user_text, tasks.TURN_MASKED_TEXT)
+        self.assertEqual(old.bot_text, tasks.TURN_MASKED_TEXT)
+        self.assertEqual(fresh.user_text, "今天挺好的")
+        self.assertEqual(fresh.bot_text, "那就好")
+
+    def test_row_and_statistics_preserved(self):
+        """打码后行还在,status / token / latency / 消息 id / created_at 全部不变。"""
+        turn = self._turn(200, user_text="我确诊了", bot_text="我听着", status=BotTurn.Status.SENT,
+                          prompt_tokens=11, completion_tokens=22, latency_ms=345,
+                          bot_msg_id=7001)
+        created_at = turn.created_at
+        user_msg_id = turn.user_msg_id
+        tasks.prune_turns()
+        self.assertEqual(BotTurn.objects.count(), 1)
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        self.assertEqual(turn.prompt_tokens, 11)
+        self.assertEqual(turn.completion_tokens, 22)
+        self.assertEqual(turn.latency_ms, 345)
+        self.assertEqual(turn.bot_msg_id, 7001)
+        self.assertEqual(turn.user_msg_id, user_msg_id)
+        self.assertEqual(turn.created_at, created_at)
+        self.assertEqual(turn.binding_id, self.binding.pk)
+
+    def test_second_run_masks_nothing(self):
+        """幂等:连跑两次,第二次 masked == 0(靠占位串判定,不靠新列)。"""
+        self._turn(200)
+        first = tasks.prune_turns()
+        second = tasks.prune_turns()
+        self.assertEqual(first["masked"], 1)
+        self.assertEqual(second["masked"], 0)
+        self.assertEqual(second["scanned"], 1)
+
+    def test_dry_run_writes_nothing(self):
+        """dry_run 只统计:库里两列原文完全不变。"""
+        turn = self._turn(200, user_text="我不想上班", bot_text="那先歇两天")
+        stats = tasks.prune_turns(dry_run=True)
+        self.assertEqual(stats["scanned"], 1)
+        self.assertEqual(stats["masked"], 1)
+        turn.refresh_from_db()
+        self.assertEqual(turn.user_text, "我不想上班")
+        self.assertEqual(turn.bot_text, "那先歇两天")
+
+    def test_days_argument_overrides_retention(self):
+        """``days`` 覆盖保留期:40 天前的轮次在 30 天口径下会被打码。"""
+        turn = self._turn(40, user_text="上个月的抱怨", bot_text="我记着")
+        stats = tasks.prune_turns(days=30)
+        turn.refresh_from_db()
+        self.assertEqual(stats["masked"], 1)
+        self.assertEqual(turn.bot_text, tasks.TURN_MASKED_TEXT)
+
+    def test_proactive_turn_with_empty_user_text_is_masked(self):
+        """主动消息轮次的 user_text 本来就是空串,它的 bot_text 也必须被打码。"""
+        turn = self._turn(200, user_text="", bot_text="今天想起你说过的事", user_msg_id=None)
+        stats = tasks.prune_turns()
+        turn.refresh_from_db()
+        self.assertEqual(stats["masked"], 1)
+        self.assertEqual(turn.user_text, tasks.TURN_MASKED_TEXT)
+        self.assertEqual(turn.bot_text, tasks.TURN_MASKED_TEXT)
+
+    def test_metric_counts_only_real_masks(self):
+        """``bot_turns_masked_total`` 只记真正改动的行数,dry-run 不计数。"""
+        before = metrics.REGISTRY.get_sample_value("bot_turns_masked_total") or 0
+        self._turn(200)
+        tasks.prune_turns(dry_run=True)
+        self.assertEqual(metrics.REGISTRY.get_sample_value("bot_turns_masked_total") or 0, before)
+        tasks.prune_turns()
+        self.assertEqual(metrics.REGISTRY.get_sample_value("bot_turns_masked_total"), before + 1)
+
+    def test_command_outputs_operational_line(self):
+        """命令输出一行可贴进运维记录的汇总(scanned / masked / range / cutoff)。"""
+        self._turn(200)
+        out = StringIO()
+        call_command("bot_prune_turns", stdout=out)
+        text = out.getvalue()
+        self.assertIn("scanned=1", text)
+        self.assertIn("masked=1", text)
+        self.assertIn("range=", text)
+        self.assertIn("cutoff=", text)
+
+    def test_command_rejects_non_positive_days(self):
+        """--days 0 与负数一律 CommandError,不静默把全部原文清掉。"""
+        self._turn(200)
+        for value in ("0", "-1"):
+            with self.assertRaises(CommandError):
+                call_command("bot_prune_turns", "--days", value, stdout=StringIO())
+        self.assertEqual(BotTurn.objects.get().user_text, "我妈又催我相亲")
+
