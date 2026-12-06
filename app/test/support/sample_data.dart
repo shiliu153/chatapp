@@ -303,3 +303,85 @@ Map<String, dynamic> deviceJson({
       'created_at': (createdAt ?? DateTime(2026, 11, 9, 10, 20, 31)).toIso8601String(),
       'last_active_at': lastActiveAt?.toIso8601String(),
     };
+
+/// 造一份感情 bot 推荐卡的 `preview`(`GET /bots/recommended` 未绑定分支)。
+Map<String, dynamic> botPreviewJson({
+  String personaSlug = 'xiaoman',
+  String name = '林夏',
+  String gender = 'female',
+  int age = 25,
+  String city = '绍兴',
+  String occupation = '绘本作者',
+  String avatarUrl = '',
+  String tagline = '一个愿意听你说话的树洞',
+  bool online = true,
+}) =>
+    {
+      'persona_slug': personaSlug,
+      'name': name,
+      'gender': gender,
+      'age': age,
+      'city': city,
+      'occupation': occupation,
+      'avatar_url': avatarUrl,
+      'tagline': tagline,
+      'online': online,
+    };
+
+/// 造 `GET /bots/recommended` 的已绑定分支里的 `instance`。
+Map<String, dynamic> botInstanceJson({
+  int userId = 37,
+  String name = '林夏',
+  String city = '绍兴',
+  String occupation = '绘本作者',
+  String avatarUrl = '',
+  int? sessionId = 9,
+}) =>
+    {
+      'user_id': userId,
+      'name': name,
+      'city': city,
+      'occupation': occupation,
+      'avatar_url': avatarUrl,
+      'session_id': sessionId,
+    };
+
+/// 造 `GET /bots/recommended` 的响应(未绑定 = 只带 `preview`)。
+Map<String, dynamic> botRecommendedJson({
+  Map<String, dynamic>? preview,
+  Map<String, dynamic>? instance,
+}) =>
+    {
+      'bound': instance != null,
+      'preview': instance == null ? (preview ?? botPreviewJson()) : null,
+      'instance': instance,
+    };
+
+/// 造 `GET /bots/memories` 里的一条记忆。
+///
+/// [createdAt] 默认取「4 天前多一点」而不是写死日期:页面上是按 `formatPostTime`
+/// 显示相对时间的,写死绝对日期会让 golden 在跨年后变成「2026 年 1 月 2 日」。
+Map<String, dynamic> botMemoryJson({
+  String id = '6f3d1c2e-8a4b-4c1d-9f70-2b1e5a7c9d10',
+  String kind = 'fact',
+  String content = '她叫林夏，在杭州做设计',
+  int salience = 4,
+  bool pinned = false,
+  DateTime? createdAt,
+}) =>
+    {
+      'id': id,
+      'kind': kind,
+      'content': content,
+      'salience': salience,
+      'pinned': pinned,
+      'created_at': (createdAt ?? DateTime.now().subtract(const Duration(days: 4, hours: 2)))
+          .toIso8601String(),
+    };
+
+/// 造 `GET /bots/memories` 的一页。
+Map<String, dynamic> botMemoriesJson({
+  List<Map<String, dynamic>> items = const [],
+  String? nextCursor,
+}) =>
+    {'items': items, 'next_cursor': nextCursor};

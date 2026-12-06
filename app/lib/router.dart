@@ -6,6 +6,7 @@ import 'core/theme/ember_motion.dart';
 import 'features/auth/login_page.dart';
 import 'features/auth/session.dart';
 import 'features/auth/splash_page.dart';
+import 'features/bot/memories_page.dart';
 import 'features/chat/chat_page.dart';
 import 'features/chat/search_page.dart';
 import 'features/discovery/likes_received_page.dart';
@@ -104,6 +105,14 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/settings/notifications',
           builder: (context, state) => const NotificationSettingsPage()),
       GoRoute(path: '/settings/about', builder: (context, state) => const AboutPage()),
+      // 记忆管理(感情 bot P2):独立二级页(§9.3「需要专注完成的流程」),从聊天页
+      // 「更多 → Ta 的记忆」与设置页「感情 bot」两处进入,所以挂在顶层而不是
+      // `/settings/**` 下面。
+      GoRoute(
+        path: '/bot/memories',
+        pageBuilder: (context, state) =>
+            subPageRoute(context, state, const BotMemoriesPage()),
+      ),
       GoRoute(path: '/settings/stats', builder: (context, state) => const StatsPage()),
       GoRoute(path: '/settings/feedback',
           builder: (context, state) => const FeedbackPage()),

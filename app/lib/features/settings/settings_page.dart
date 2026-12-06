@@ -7,6 +7,8 @@ import '../../core/api_exception.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
 import '../auth/session.dart';
+import '../bot/bot_card_controller.dart';
+import '../bot/bot_repository.dart';
 import 'settings_repository.dart';
 import 'widgets/delete_account_dialog.dart';
 import 'widgets/settings_rows.dart';
@@ -74,8 +76,43 @@ class SettingsPage extends ConsumerWidget {
     await ref.read(sessionProvider.notifier).logout();
   }
 
+  /// 结束这段会话(感情 bot P2 §5):Dialog 二次确认 + 勾选项「同时清空 Ta 的记忆」
+  /// (`?purge=1`)。破坏性动作走 Dialog + 图标 + 明确动词(§9.3)。
+  Future<void> _endBotSession(BuildContext context, WidgetRef ref) async {
+    var purge = false;
+    final confirmed = await showEmberDialog(
+      context,
+      icon: PhosphorIconsRegular.userMinus,
+      title: '结束这段会话?',
+      message: '结束后 Ta 不会再回复你,聊天记录会留下。之后可以重新开始一段。',
+      confirmLabel: '结束会话',
+      danger: true,
+      content: StatefulBuilder(
+        builder: (context, setState) => EmberSettingsTile(
+          key: const Key('settings.bot.purge'),
+          title: '同时清空 Ta 的记忆',
+          switchValue: purge,
+          onChanged: (value) => setState(() => purge = value),
+          padding: EdgeInsets.zero,
+        ),
+      ),
+    );
+    if (!confirmed) return;
+    try {
+      await ref.read(botRepositoryProvider).unbind(purge: purge);
+      // 两个入口缓存都要放掉:卡片回到「推荐」,聊天页 / 设置页的入口一起消失
+      ref.invalidate(botBindingProvider);
+      ref.invalidate(botCardProvider);
+      if (context.mounted) EmberToast.show(context, '已结束这段会话');
+    } on ApiException catch (error) {
+      if (context.mounted) EmberToast.show(context, error.message);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // 当前绑定(没绑定 / 接口挂了都是 null):决定「感情 bot」那组入口出不出
+    final botInstance = ref.watch(botBindingProvider).value;
     return EmberPageScaffold(
       title: '设置',
       backKey: const Key('settings.back'),
@@ -112,6 +149,28 @@ class SettingsPage extends ConsumerWidget {
               ),
             ],
           ),
+          // 感情 bot 的两行(页面规范 §5):只在一个进行中的绑定存在时出现 ——
+          // 没绑定时「Ta 的记忆」是空页面、「结束这段会话」也无从谈起。
+          if (botInstance != null) ...[
+            SizedBox(height: tokens.space12),
+            SettingsGroup(
+              children: [
+                _entryRow(
+                  key: const Key('settings.row.bot'),
+                  icon: PhosphorIconsRegular.sparkle,
+                  title: '感情 bot',
+                  onTap: () => context.push('/bot/memories'),
+                ),
+                _entryRow(
+                  key: const Key('settings.row.botEnd'),
+                  icon: PhosphorIconsRegular.userMinus,
+                  title: '结束这段会话',
+                  showDivider: false,
+                  onTap: () => _endBotSession(context, ref),
+                ),
+              ],
+            ),
+          ],
           SizedBox(height: tokens.space12),
           SettingsGroup(
             children: [

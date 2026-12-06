@@ -10,6 +10,7 @@ import '../../core/theme/app_typography.dart';
 import '../../core/theme/ember_theme_context.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
+import '../bot/widgets/bot_entry_card.dart';
 import '../chat/match_cache.dart';
 import '../presence/presence_controller.dart';
 import '../profile/models.dart';
@@ -31,6 +32,13 @@ import 'widgets/undo_button.dart';
 
 /// 额度用完时的统一提示(discovery.md §3.10)。
 const likeQuotaExhaustedHint = '今日喜欢次数已用完,明天再来';
+
+/// 卡组至少要保留的高度:操作行 + 底部间距(**只**保证卡组不溢出)。
+///
+/// 为什么需要它:顶部区块(大标题 + bot 入口卡 + 两个入口 + 筛选 + 今日精选)在矮屏
+/// (360×600)上能占掉 468dp,卡组只剩几十像素 —— 那是 `RenderFlex overflowed` 的
+/// 直接来源。给卡组钉一个下限、顶部区块超出就滚动,矮屏上至少不会崩版。
+const _deckReservedHeight = SwipeDeck.actionRowHeight + tokens.space20;
 
 /// 遇见(发现)页(「余烬 Ember」§9.1 主轴 + E-5.2 page spec §1 / §3)。
 ///
@@ -58,83 +66,106 @@ class DiscoveryPage extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         bottom: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.space20,
-                tokens.space16,
-                tokens.space20,
-                tokens.space12,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      // `display` 32 / Fraunces(§4.2 Tab 大标题档)。
-                      Text(
-                        '遇见',
-                        style: AppText.display.copyWith(color: colors.textPrimary),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _TopEntry(
-                            entryKey: const Key('discovery.likes'),
-                            icon: PhosphorIconsRegular.heart,
-                            selectedIcon: PhosphorIconsFill.heart,
-                            label: '喜欢我的人',
-                            count: ref.watch(likesReceivedCountProvider).value ?? 0,
-                            onTap: () => context.push('/likes'),
-                          ),
-                          SizedBox(width: tokens.space8),
-                          _TopEntry(
-                            entryKey: const Key('discovery.visits'),
-                            icon: PhosphorIconsRegular.eye,
-                            selectedIcon: PhosphorIconsFill.eye,
-                            label: '谁看过我',
-                            count: ref.watch(visitsCountProvider).value ?? 0,
-                            onTap: () => context.push('/visits'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: tokens.space8),
-                  // 筛选入口单独占一行:三个入口 + 计数角标挤在标题行里,
-                  // 360dp 窄屏会溢出(标题行保持原样不动)。
-                  Row(
-                    children: [
-                      const _FilterEntry(),
-                      const Spacer(),
-                      if (remaining != null)
-                        Text(
-                          '今日还可喜欢 $remaining 次',
-                          key: const Key('discovery.quota'),
-                          style: AppText.caption.copyWith(color: colors.textSecondary),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            // 今日精选(批次 S):空/失败/加载中都整块不渲染,不抢滑卡的注意力
-            if (profile.value?.isComplete == true) const DailyStrip(),
-            Expanded(
-              child: profile.when(
-                loading: () => const DeckSkeleton(),
-                error: (error, _) => _ErrorView(
-                  message: apiMessageOf(error),
-                  onRetry: () => ref.read(profileProvider.notifier).reload(),
+        // 顶部区块(标题 / bot 入口卡 / 两个入口 / 筛选 / 今日精选)在矮屏上会占掉
+        // 大半个屏幕,把卡组挤到 `RenderFlex overflowed`(360×600 + 今日精选实测
+        // 溢出 50px)。这里给卡组留出 [_deckReservedHeight],顶部区块超出就自己滚动;
+        // 正常屏上顶部区块本来就矮,限制不生效,页面不会多出一条滚动。
+        child: LayoutBuilder(
+          builder: (context, constraints) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: (constraints.maxHeight - _deckReservedHeight)
+                      .clamp(0.0, constraints.maxHeight),
                 ),
-                data: (data) =>
-                    data.isComplete ? const _DeckView() : _IncompleteView(profile: data),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          tokens.space20,
+                          tokens.space16,
+                          tokens.space20,
+                          tokens.space12,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            // `display` 32 / Fraunces(§4.2 Tab 大标题档)。
+                            Text(
+                              '遇见',
+                              style: AppText.display.copyWith(color: colors.textPrimary),
+                            ),
+                            SizedBox(height: tokens.space12),
+                            // 感情 bot 的入口卡(2026-12-06 P2 页面规范 §2):**独立一行,放在
+                            // 「喜欢我的人 / 谁看过我」那一行之上**,不进滑卡 deck —— deck 的
+                            // 喜欢 / 跳过对 bot 有语义冲突,而绑定是 tap 不是 swipe。
+                            //
+                            // 布局上把原先挤在标题行右侧的两个入口拆成独立一行(卡片要整宽一行,
+                            // 只能独占一行);两个入口的 key 与文案一字未动。
+                            const BotEntryCard(),
+                            SizedBox(height: tokens.space12),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                _TopEntry(
+                                  entryKey: const Key('discovery.likes'),
+                                  icon: PhosphorIconsRegular.heart,
+                                  selectedIcon: PhosphorIconsFill.heart,
+                                  label: '喜欢我的人',
+                                  count: ref.watch(likesReceivedCountProvider).value ?? 0,
+                                  onTap: () => context.push('/likes'),
+                                ),
+                                SizedBox(width: tokens.space8),
+                                _TopEntry(
+                                  entryKey: const Key('discovery.visits'),
+                                  icon: PhosphorIconsRegular.eye,
+                                  selectedIcon: PhosphorIconsFill.eye,
+                                  label: '谁看过我',
+                                  count: ref.watch(visitsCountProvider).value ?? 0,
+                                  onTap: () => context.push('/visits'),
+                                ),
+                              ],
+                            ),
+                            SizedBox(height: tokens.space8),
+                            // 筛选入口单独占一行:入口 + 计数角标挤在标题行里,
+                            // 360dp 窄屏会溢出。
+                            Row(
+                              children: [
+                                const _FilterEntry(),
+                                const Spacer(),
+                                if (remaining != null)
+                                  Text(
+                                    '今日还可喜欢 $remaining 次',
+                                    key: const Key('discovery.quota'),
+                                    style: AppText.caption.copyWith(color: colors.textSecondary),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      // 今日精选(批次 S):空/失败/加载中都整块不渲染,不抢滑卡的注意力
+                      if (profile.value?.isComplete == true) const DailyStrip(),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          ],
+              Expanded(
+                child: profile.when(
+                  loading: () => const DeckSkeleton(),
+                  error: (error, _) => _ErrorView(
+                    message: apiMessageOf(error),
+                    onRetry: () => ref.read(profileProvider.notifier).reload(),
+                  ),
+                  data: (data) =>
+                      data.isComplete ? const _DeckView() : _IncompleteView(profile: data),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
