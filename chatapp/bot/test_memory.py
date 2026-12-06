@@ -6,7 +6,9 @@
     2. **时间必须注入**:衰减与 TTL 都跟「现在几点」有关,用例传 ``now`` 而不是等系统时钟;
     3. 验收口径逐条对应 issue:打分排序、``lexical < 0.05`` 回退、过期不参与、
        精确 + 模糊去重、裁剪保留 pinned、删除后下一轮读不到、清空后为空、
-       ``memory_enabled=false`` 零写入零检索、摘要失败不影响回复、Qdrant 挂了照发。
+       ``memory_enabled=false`` 零写入零检索、摘要失败不影响回复、Qdrant 挂了照发;
+    4. **抽检命令的六条红旗各一条用例**:红旗是「一眼能看出问题」的清单,判据写死在
+       ``bot_memory_audit`` 里,用例负责把「该报」与「不该报」两边都钉住。
 
 文件信息:
     文件名称          bot/test_memory.py
@@ -18,10 +20,16 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-06        shiliu153          感情 bot P1:记忆层与接口用例
+    2026-12-06        shiliu153          感情 bot P3:记忆效果抽检用例(六条红旗)
 """
 
+import copy
 import json
+import shutil
+import tempfile
 from datetime import timedelta
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -32,8 +40,10 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
+from config import metrics
 
 from . import crypto, llm, memory, services, tasks
+from .management.commands import bot_memory_audit
 from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
                      BotProbeEvent, BotSession, BotTurn)
 
@@ -839,3 +849,246 @@ class BotMemoryCommandTests(MemoryStoreTestCase):
             user_text="在吗", bot_text="嗯", status=BotTurn.Status.SENT)
         with self.assertRaises(CommandError):
             call_command("bot_retry_turn", turn.pk, verbosity=0)
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class BotMemoryAuditTests(MemoryStoreTestCase):
+    """``bot_memory_audit``:六条红旗、活跃排序与上限、JSON 与打印同源、全程不写库。"""
+
+    def setUp(self):
+        """建用户、绑定、会话,并准备一个临时目录放 JSON。"""
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="bot-memory-audit-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.user = User.objects.create_user(phone="13900001012")
+        self.binding = _binding(self.user)
+        self.session = BotSession.objects.create(binding=self.binding, seq=1)
+        self.msg_id = 9000
+
+    def _audit(self, *args):
+        """跑一次命令,同时取回 JSON 与 stdout(两者必须来自同一份数据)。
+
+        参数说明:
+            *args: 传给命令的参数(如 ``"--binding", "3"``)。
+
+        返回参数:
+            ``(payload, stdout)``:JSON 反序列化后的字典与打印出来的文本。
+
+        使用示例:
+            ``payload, out = self._audit("--days", "7")``
+
+        备注信息:
+            断言一律读 JSON:它就是打印的同一份数据,数字不会因为解析 stdout 而漂移。
+        """
+        path = Path(self.tmp) / "audit.json"
+        out = StringIO()
+        call_command("bot_memory_audit", *args, "--json", str(path), stdout=out)
+        return json.loads(path.read_text(encoding="utf-8")), out.getvalue()
+
+    def _other(self, phone):
+        """再建一条独立绑定(每条红旗在自己的 binding 上验,互不干扰)。"""
+        binding = _binding(User.objects.create_user(phone=phone))
+        return binding, BotSession.objects.create(binding=binding, seq=1)
+
+    def _turns(self, binding, session, count, *, minutes_ago=0):
+        """造 ``count`` 轮用户轮次(时间落在 ``minutes_ago`` 分钟前)。"""
+        rows = []
+        for _ in range(count):
+            self.msg_id += 1
+            rows.append(BotTurn.objects.create(
+                binding=binding, session=session, user_msg_id=self.msg_id,
+                user_text="今天有点累,不想说话", status=BotTurn.Status.SENT))
+        if minutes_ago:
+            BotTurn.objects.filter(pk__in=[row.pk for row in rows]).update(
+                created_at=self.now - timedelta(minutes=minutes_ago))
+        return rows
+
+    def _point(self, binding, content, *, kind="fact", salience=3, pinned=False,
+               days_ago=0, expires_days=365, use_count=1):
+        """往内存库里塞一条记忆(可指定 use_count 与创建时间)。"""
+        created = self.now - timedelta(days=days_ago)
+        point_id = memory._new_point_id()
+        self.store.upsert(point_id, {
+            "binding_id": binding.pk, "kind": kind, "content": content,
+            "content_hash": memory.content_hash(content), "tags": [],
+            "salience": salience, "pinned": pinned, "use_count": use_count,
+            "created_at": memory._iso(created), "last_used_at": memory._iso(created),
+            "expires_at": memory._iso(created + timedelta(days=expires_days)),
+        })
+        return point_id
+
+    def _card(self, binding, card):
+        """写一个画像点(字段与 ``memory.patch_card`` 同形)。"""
+        self.store.upsert(memory.card_point_id(binding.pk), {
+            "binding_id": binding.pk, "kind": memory.KIND_CARD, "card": card,
+            "created_at": memory._iso(self.now), "last_used_at": memory._iso(self.now),
+            "expires_at": "", "content_hash": "", "tags": [], "salience": 5, "pinned": True,
+        })
+
+    def test_no_memory_flag(self):
+        """≥ 10 条用户轮次且一条记忆都没有 → ``no-memory``;9 条不报。"""
+        self._turns(self.binding, self.session, 10)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("no-memory", row["red_flags"])
+        self.assertEqual(row["memory_total"], 0)
+
+        quiet, quiet_session = self._other("13900001013")
+        self._turns(quiet, quiet_session, 9)
+        row = self._audit("--binding", str(quiet.pk))[0]["bindings"][0]
+        self.assertNotIn("no-memory", row["red_flags"])
+
+    def test_no_card_flag(self):
+        """≥ 10 条轮次但画像点为空 → ``no-card``;补上画像就不报。"""
+        self._turns(self.binding, self.session, 10)
+        self._point(self.binding, "她叫林夏", salience=4)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("no-card", row["red_flags"])
+        self.assertNotIn("no-memory", row["red_flags"])
+        self.assertEqual(row["card_present"], [])
+
+        self._card(self.binding, {"name": "林夏", "city": "杭州"})
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertNotIn("no-card", row["red_flags"])
+        self.assertEqual(row["card_present"], ["name", "city"])
+        self.assertIn("relationship", row["card_missing"])
+
+    def test_cold_memory_flag(self):
+        """高显著度 + 从未用过 + 创建超过 7 天 → ``cold-memory``;新写的或用过的不报。"""
+        self._point(self.binding, "她在杭州做设计", salience=5, use_count=0, days_ago=8)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("cold-memory", row["red_flags"])
+        self.assertEqual(row["cold_count"], 1)
+
+        fresh, _fresh_session = self._other("13900001014")
+        self._point(fresh, "她在杭州做设计", salience=5, use_count=0, days_ago=2)
+        row = self._audit("--binding", str(fresh.pk))[0]["bindings"][0]
+        self.assertNotIn("cold-memory", row["red_flags"])
+        self.assertEqual(row["cold_count"], 0)
+
+        used, _used_session = self._other("13900001015")
+        self._point(used, "她讨厌下雨天", salience=5, use_count=3, days_ago=30)
+        row = self._audit("--binding", str(used.pk))[0]["bindings"][0]
+        self.assertNotIn("cold-memory", row["red_flags"])
+
+    def test_pinned_flood_flag(self):
+        """置顶超过 10 条 → ``pinned-flood``;正好 10 条不报,打印只列前 6 条。"""
+        for index in range(11):
+            self._point(self.binding, f"置顶的第 {index} 件事", pinned=True)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("pinned-flood", row["red_flags"])
+        self.assertEqual(row["pinned_count"], 11)
+        self.assertEqual(len(row["pinned"]), memory.PINNED_LIMIT)
+
+        edge, _edge_session = self._other("13900001016")
+        for index in range(10):
+            self._point(edge, f"置顶的第 {index} 件事", pinned=True)
+        row = self._audit("--binding", str(edge.pk))[0]["bindings"][0]
+        self.assertNotIn("pinned-flood", row["red_flags"])
+
+    def test_expired_only_flag(self):
+        """全部记忆都过期 → ``expired-only``;补一条存活的就不报。"""
+        self._point(self.binding, "早就该忘的事", expires_days=-1)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("expired-only", row["red_flags"])
+        self.assertNotIn("no-memory", row["red_flags"])
+        self.assertEqual((row["memory_total"], row["memory_alive"]), (1, 0))
+
+        self._point(self.binding, "还记得的事")
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertNotIn("expired-only", row["red_flags"])
+        self.assertEqual((row["memory_total"], row["memory_expired"]), (2, 1))
+
+    def test_memory_off_flag(self):
+        """关了记忆却还有记忆 → ``memory-off``;关着且没记忆时不误报。"""
+        BotBinding.objects.filter(pk=self.binding.pk).update(memory_opt_out=True)
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertTrue(row["memory_opt_out"])
+        self.assertNotIn("memory-off", row["red_flags"])
+
+        self._point(self.binding, "关掉之后不该再写进来的事")
+        row = self._audit("--binding", str(self.binding.pk))[0]["bindings"][0]
+        self.assertIn("memory-off", row["red_flags"])
+
+    def test_selection_is_recent_first_and_limited(self):
+        """无 ``--binding`` 时按最近活跃排序、``--limit`` 生效、窗口外的绑定不出现。"""
+        older, older_session = self._other("13900001017")
+        stale, stale_session = self._other("13900001018")
+        self._turns(self.binding, self.session, 1, minutes_ago=1)
+        self._turns(older, older_session, 1, minutes_ago=60)
+        self._turns(stale, stale_session, 1, minutes_ago=60 * 24 * 10)
+
+        payload, _ = self._audit("--days", "7", "--limit", "5")
+        self.assertEqual([row["binding_id"] for row in payload["bindings"]],
+                         [self.binding.pk, older.pk])
+
+        payload, _ = self._audit("--days", "7", "--limit", "1")
+        self.assertEqual([row["binding_id"] for row in payload["bindings"]], [self.binding.pk])
+        self.assertEqual(payload["summary"]["bindings"], 1)
+
+    def test_json_and_stdout_share_one_source(self):
+        """``--json`` 的键与打印口径一致(同一份数据,不是两套取数)。"""
+        self._turns(self.binding, self.session, 10)
+        payload, out = self._audit("--binding", str(self.binding.pk))
+        row = payload["bindings"][0]
+        self.assertEqual(row["user_turns"], 10)
+        self.assertIn("no-memory", row["red_flags"])
+        self.assertIn(f"记忆 {row['memory_total']} 条", out)
+        self.assertIn("红旗 no-memory", out)
+        self.assertIn(f"窗口内用户轮次 {row['user_turns']}", out)
+        self.assertEqual(payload["summary"]["flags"],
+                         {flag: 1 for flag in row["red_flags"]})
+        self.assertIn("no-memory", payload["summary"]["flags"])
+        self.assertEqual(len(row["recent_user_texts"]), bot_memory_audit.RECENT_TURNS)
+        for text in row["recent_user_texts"]:
+            self.assertLessEqual(len(text), bot_memory_audit.TEXT_PREVIEW_CHARS)
+
+    def test_command_never_writes(self):
+        """抽检前后 ``BotTurn`` / ``BotBinding`` 的 ``updated_at`` 不变,内存库也不变。"""
+        self._turns(self.binding, self.session, 10)
+        self._point(self.binding, "她叫林夏", salience=4, pinned=True)
+        self._card(self.binding, {"name": "林夏"})
+        bindings_before = dict(BotBinding.objects.values_list("pk", "updated_at"))
+        turns_before = dict(BotTurn.objects.values_list("pk", "updated_at"))
+        points_before = copy.deepcopy(self.store.points)
+
+        self._audit("--binding", str(self.binding.pk))
+        self._audit("--days", "7")
+
+        self.assertEqual(dict(BotBinding.objects.values_list("pk", "updated_at")),
+                         bindings_before)
+        self.assertEqual(dict(BotTurn.objects.values_list("pk", "updated_at")), turns_before)
+        self.assertEqual(self.store.points, points_before)
+
+    def test_unknown_binding_and_bad_arguments(self):
+        """打错 id 或参数越界都直接报错,不打印一张空表。"""
+        for args in (("--binding", "999999"), ("--days", "0"), ("--limit", "0")):
+            with self.assertRaises(CommandError):
+                call_command("bot_memory_audit", *args, stdout=StringIO())
+
+    def test_store_down_is_an_error(self):
+        """Qdrant 读不到时以 ``CommandError`` 退出,不静默成功。"""
+        memory.set_store(FailingStore())
+        with self.assertRaises(CommandError):
+            call_command("bot_memory_audit", "--binding", str(self.binding.pk),
+                         stdout=StringIO())
+
+
+class MemoryRecallMetricTests(MemoryStoreTestCase):
+    """召回条数直方图:每轮成功召回观测一次,值等于实际带上的条数。"""
+
+    def test_recall_histogram_observes_count(self):
+        """召回 2 条 → ``bot_memory_recalled_count`` 与 ``le=2`` 桶各 +1。"""
+        user = User.objects.create_user(phone="13900001019")
+        binding = _binding(user)
+        before = metrics.REGISTRY.get_sample_value("bot_memory_recalled_count") or 0.0
+        before_bucket = metrics.REGISTRY.get_sample_value(
+            "bot_memory_recalled_bucket", {"le": "2.0"}) or 0.0
+        self.seeded(binding, "她叫林夏,在杭州做设计", salience=4)
+        self.seeded(binding, "她养了一只猫叫豆豆", salience=3)
+        context = memory.retrieve(binding, "我叫什么", now=self.now)
+        self.assertEqual(len(context.memories), 2)
+        after = metrics.REGISTRY.get_sample_value("bot_memory_recalled_count") or 0.0
+        after_bucket = metrics.REGISTRY.get_sample_value(
+            "bot_memory_recalled_bucket", {"le": "2.0"}) or 0.0
+        self.assertEqual(after - before, 1.0)
+        self.assertEqual(after_bucket - before_bucket, 1.0)

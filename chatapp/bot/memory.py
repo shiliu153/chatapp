@@ -928,6 +928,7 @@ def retrieve(binding, query_text: str = "", *, now: datetime | None = None) -> M
         if content and content not in rows:
             rows.append(content)
     metrics.BOT_MEMORY.labels(op="recall").inc()
+    metrics.BOT_MEMORY_RECALLED.observe(len(rows))
     return MemoryContext(card=_card_payload(card_point), memories=rows, degraded=False)
 
 

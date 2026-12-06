@@ -226,6 +226,17 @@ BOT_MEMORY = Counter(
     registry=REGISTRY,
 )
 
+# 每轮召回了几条记忆。``bot_memory_total{op="recall"}`` 只回答「召回有没有发生」,
+# 回答不了「召回了 0 条」与「召回了 6 条」这两种截然不同的状态 —— 前者等于没有长期记忆,
+# 后者才是设计稿期望的样子。桶按条数分组:0 / 1-2 / 3-5 / 6-8 / 9+(le 是累计桶,
+# 所以边界取 0 / 2 / 5 / 8)。
+BOT_MEMORY_RECALLED = Histogram(
+    "bot_memory_recalled",
+    "bot 每轮召回的记忆条数(0 / 1-2 / 3-5 / 6-8 / 9+)",
+    buckets=(0, 2, 5, 8),
+    registry=REGISTRY,
+)
+
 BOT_PROBE = Counter(
     "bot_probe_total",
     "模型健康探针结果(在线状态的事实来源)",
