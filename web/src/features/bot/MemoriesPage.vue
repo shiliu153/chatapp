@@ -55,9 +55,9 @@ onMounted(() => {
 /**
  * 首屏 / 重试:拉记忆列表 + 读开关当前值。
  *
- * 读开关用 `store.loadBindingState()`(后端没有 GET /bots/binding,空 body 的 PATCH 就是那唯一的读法,
- * 见 `api/bots.ts::patchBinding`)。它失败不影响列表 —— 开关留在「未知」(`null`),页面按关渲染,
- * 用户点一下就会把真值写回去。
+ * 读开关用 `store.loadBindingState()`(只读的 `GET /bots/binding`,见 `api/bots.ts::getBinding`)。
+ * 没有绑定时它自己按 `40304` 走未绑定分支(`notBound`),不弹错误;其它失败也不影响列表 ——
+ * 开关留在「未知」(`null`),页面按关渲染,用户点一下就会把真值写回去。
  */
 async function reload(): Promise<void> {
   actionError.value = ''
