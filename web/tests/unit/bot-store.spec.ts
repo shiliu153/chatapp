@@ -268,20 +268,40 @@ describe('bot store:绑定', () => {
 describe('bot store:记忆', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('开关:空 body 的 PATCH 就是「读当前值」', async () => {
-    let body: unknown = 'never-called'
+  it('开关:首屏走只读的 GET,拿回真实值', async () => {
+    const methods: string[] = []
     server.use(
-      mswHttp.patch('/api/v1/bots/binding', async ({ request }) => {
-        body = await request.json()
-        return HttpResponse.json({ memory_enabled: false, proactive_enabled: true })
+      mswHttp.get('/api/v1/bots/binding', ({ request }) => {
+        methods.push(request.method)
+        return HttpResponse.json({
+          memory_enabled: false,
+          proactive_enabled: true,
+          status: 'active',
+        })
       }),
     )
     const store = useBotStore()
 
     await store.loadBindingState()
 
-    expect(body).toEqual({})
+    // 读开关只能读:`PATCH` 那条路没被碰过(全局假网络未处理请求即报错)
+    expect(methods).toEqual(['GET'])
     expect(store.memoryEnabled).toBe(false)
+    expect(store.notBound).toBe(false)
+  })
+
+  it('开关:没有绑定(40304)→ notBound,不抛错', async () => {
+    server.use(
+      mswHttp.get('/api/v1/bots/binding', () =>
+        HttpResponse.json({ code: 40304, message: '还没有建立会话' }, { status: 403 }),
+      ),
+    )
+    const store = useBotStore()
+
+    await expect(store.loadBindingState()).resolves.toBeUndefined()
+
+    expect(store.notBound).toBe(true)
+    expect(store.memoryEnabled).toBeNull()
   })
 
   it('开关:乐观切态,失败回滚', async () => {

@@ -237,13 +237,13 @@ export const useBotStore = defineStore('bot', () => {
    * 使用示例:`await bot.loadBindingState()`
    *
    * 备注信息:
-   *   后端**没有** `GET /bots/binding`,而 PATCH 的两个字段都可选、响应就是「当前两个开关」,
-   *   所以这里发一个空 body 的 PATCH —— 不改任何值,只把真值读回来。若不这么做,开关首屏只能
-   *   假定「开着」,用户上次关过的话会看到与实际相反的开关。后端补 GET 之后换掉这一行。
+   *   走只读的 `GET /bots/binding`(纯读:不写库、不排任务)。没有绑定时后端回 403 + `40304`,
+   *   这里按记忆页既有的未绑定分支处理(`notBound = true`),**不弹错误**;其它失败原样上抛,
+   *   页面把它降级成「开关留在未知」(`null`,按关渲染)而不是整页错误。
    */
   async function loadBindingState(): Promise<void> {
     try {
-      const state = await botsApi.patchBinding({})
+      const state = await botsApi.getBinding()
       memoryEnabled.value = state.memory_enabled
     } catch (e) {
       const error = parseApiError(e)

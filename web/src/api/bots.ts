@@ -1,5 +1,6 @@
 import { http } from './http'
 import type {
+  BotBindingRead,
   BotBindingState,
   BotBindResponse,
   BotMemoryList,
@@ -87,6 +88,26 @@ export async function endBinding(options: { purge?: boolean } = {}): Promise<voi
 }
 
 /**
+ * 读两个开关的真值(GET /bots/binding)。
+ *
+ * 参数说明:无。
+ *
+ * 返回参数:
+ *   `{memory_enabled, proactive_enabled, status}`(比 PATCH 的响应多一个 `status`)。
+ *
+ * 使用示例:
+ *   `const state = await getBinding()`(记忆页首屏,见 `stores/bot.ts::loadBindingState`)
+ *
+ * 备注信息:
+ *   纯读:后端只查一次库、不写库、不排任务,所以读开关**只走这里**,不要再用 PATCH 冒充读。
+ *   没有绑定时后端回 403 + `40304`,调用方按「未绑定」渲染,不报错。
+ */
+export async function getBinding(): Promise<BotBindingRead> {
+  const { data } = await http.get<BotBindingRead>('/bots/binding')
+  return data
+}
+
+/**
  * 改两个开关:长期记忆 / 主动消息(PATCH /bots/binding)。
  *
  * 参数说明:
@@ -99,10 +120,8 @@ export async function endBinding(options: { purge?: boolean } = {}): Promise<voi
  *   `const state = await patchBinding({memory_enabled: false})`
  *
  * 备注信息:
- *   **空 body 是「读当前开关」的唯一办法**:后端没有 `GET /bots/binding`,
- *   而 PATCH 两个字段都可选、返回的就是「当前是否允许长期记忆 / 主动消息」,
- *   所以记忆页首屏用 `patchBinding({})` 读初始态(不改任何值)。这一条已记进 issue 591
- *   的遗留项:后端补 GET 之后换成真读。
+ *   **写接口**:读当前值走 `getBinding()`(空 body 的 PATCH 没有语义,别拿它当读)。
+ *   没有绑定时后端同样回 403 + `40304`。
  */
 export async function patchBinding(patch: {
   memory_enabled?: boolean

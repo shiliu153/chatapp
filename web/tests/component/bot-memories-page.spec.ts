@@ -19,11 +19,14 @@ import { server } from '../support/server'
  * - 分页用 next_cursor 的「加载更多」,不做无限滚动。
  */
 
-/** 完整的开关报文(后端 PATCH 的响应形状) */
+/** PATCH /bots/binding 的响应形状(写开关之后两个开关的真值) */
 const state = (memoryEnabled = true) => ({
   memory_enabled: memoryEnabled,
   proactive_enabled: true,
 })
+
+/** GET /bots/binding 的响应形状(读开关:比 PATCH 多一个 `status`) */
+const readState = (memoryEnabled = true) => ({ ...state(memoryEnabled), status: 'active' })
 
 const memory = (id: string, kind: string, content: string) => ({
   id,
@@ -43,7 +46,7 @@ const ITEMS = [
   memory('m6', 'goal', '想在今年学会游泳'),
 ]
 
-/** 默认把六个接口都铺好,各用例只覆盖自己要改的那一条 */
+/** 默认把记忆页要用的接口都铺好,各用例只覆盖自己要改的那一条 */
 function useDefaultHandlers() {
   server.use(
     mswHttp.get('/api/v1/bots/memories', () =>
@@ -51,6 +54,7 @@ function useDefaultHandlers() {
     ),
     mswHttp.delete('/api/v1/bots/memories/:id', () => new HttpResponse(null, { status: 204 })),
     mswHttp.delete('/api/v1/bots/memories', () => new HttpResponse(null, { status: 204 })),
+    mswHttp.get('/api/v1/bots/binding', () => HttpResponse.json(readState())),
     mswHttp.patch('/api/v1/bots/binding', () => HttpResponse.json(state())),
   )
 }
@@ -182,7 +186,6 @@ describe('MemoriesPage:开关', () => {
       mswHttp.patch('/api/v1/bots/binding', async ({ request }) => {
         const body = (await request.json()) as { memory_enabled?: boolean }
         bodies.push(body)
-        // 首屏那次是空 body(读真值),之后是用户真正提交的那次
         return HttpResponse.json(state(body.memory_enabled ?? true))
       }),
     )
@@ -192,16 +195,17 @@ describe('MemoriesPage:开关', () => {
     await input.setValue(false)
     await flushPromises()
 
-    expect(bodies).toEqual([{}, { memory_enabled: false }])
+    // 首屏的读走 GET(见默认处理器),PATCH 只在用户真的拨开关时发一次
+    expect(bodies).toEqual([{ memory_enabled: false }])
     expect(w.find('[data-test="memories-switch"] input').attributes('aria-checked')).toBe('false')
     // 关掉只是不再产生新记忆:列表照样在,删除按钮也在
     expect(w.findAll('[data-test="memories-row"]')).toHaveLength(6)
     expect(w.findAll('[data-test="memories-delete"]')).toHaveLength(6)
   })
 
-  it('开关首屏读的是后端的真实值(空 body PATCH 读回)', async () => {
+  it('后端返回 memory_enabled=false 时,开关首屏就是关的', async () => {
     server.use(
-      mswHttp.patch('/api/v1/bots/binding', () => HttpResponse.json(state(false))),
+      mswHttp.get('/api/v1/bots/binding', () => HttpResponse.json(readState(false))),
     )
     const { w } = await mountPage()
 
@@ -210,6 +214,8 @@ describe('MemoriesPage:开关', () => {
 
   it('开关失败:回滚并给一行文案', async () => {
     server.use(
+      // 首屏读到「关着」,用户拨到「开着」时后端 503 → 开关回滚成关、页面落一行文案
+      mswHttp.get('/api/v1/bots/binding', () => HttpResponse.json(readState(false))),
       mswHttp.patch('/api/v1/bots/binding', () =>
         HttpResponse.json({ code: 503, message: '记忆暂时读不到' }, { status: 503 }),
       ),
@@ -228,7 +234,7 @@ describe('MemoriesPage:加载 / 空 / 错误 / 未绑定', () => {
   it('空态:纯文案变体,不拿灰色图标占位', async () => {
     server.use(
       mswHttp.get('/api/v1/bots/memories', () => HttpResponse.json({ items: [], next_cursor: null })),
-      mswHttp.patch('/api/v1/bots/binding', () => HttpResponse.json(state())),
+      mswHttp.get('/api/v1/bots/binding', () => HttpResponse.json(readState())),
     )
     const { w } = await mountPage()
 
@@ -246,7 +252,7 @@ describe('MemoriesPage:加载 / 空 / 错误 / 未绑定', () => {
           ? HttpResponse.json({ code: 503, message: '记忆存储暂时不可用' }, { status: 503 })
           : HttpResponse.json({ items: ITEMS, next_cursor: null })
       }),
-      mswHttp.patch('/api/v1/bots/binding', () => HttpResponse.json(state())),
+      mswHttp.get('/api/v1/bots/binding', () => HttpResponse.json(readState())),
     )
     const { w } = await mountPage()
 
@@ -263,7 +269,7 @@ describe('MemoriesPage:加载 / 空 / 错误 / 未绑定', () => {
       mswHttp.get('/api/v1/bots/memories', () =>
         HttpResponse.json({ code: 40304, message: '还没有建立会话' }, { status: 403 }),
       ),
-      mswHttp.patch('/api/v1/bots/binding', () =>
+      mswHttp.get('/api/v1/bots/binding', () =>
         HttpResponse.json({ code: 40304, message: '还没有建立会话' }, { status: 403 }),
       ),
     )
