@@ -7,6 +7,23 @@
 
 ---
 
+## 0. 执行记录（2026-12-06 回填）
+
+| 批次 | 单 | 合并 SHA |
+|---|---|---|
+| P0（T1–T8） | #581 → PR #582 | `ffeca23` |
+| P1 imserver（T12 前半，`/internal/typing` + `/internal/read`） | #584 → PR #585 | `c542c89` |
+| P1 backend（T9–T11，Qdrant 记忆 / 抽取 / 记忆接口） | #583 → PR #587 | `dd2f9aa` |
+| T12 后端接线（`im` helper + bot 的 typing/已读） | #586 → PR #588 | `eb76278` |
+| P2 页面规范 | PR #589 | `b2b297c` |
+| P2（T13 / T14） | #590 / #591 | 进行中 |
+
+- T12 在计划里写的是「imserver + `im/tasks.py` 加 helper」，跨了两条栈；实际拆成 imserver 单（#584）+ backend 接线单（#586）两单做，见 `docs/superpowers/specs/2026-12-03-emotion-bot-design.md` §8.3。
+- `contract` 轨在 **Windows 检出**上会因 CRLF 在 `design-tokens` 上假红；判断绿只看 **Linux 检出**或 CI。
+
+
+---
+
 ## 1. 架构一句话
 
 bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 imserver 的「离线新消息」事件回调 Django;Django 在 `bot` 队列里聚合、拼 prompt、调 OpenAI 兼容模型(`cn:hy4flash-free`)、分条发回;长期记忆存 Qdrant 文档库,用字符 bigram 检索,不调 embedding。
@@ -38,72 +55,72 @@ bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 i
 
 ### T1 骨架、模型、配置、指标
 
-- [ ] 新建 `chatapp/bot/`(`apps.py`、`models.py`、`__init__.py`),`INSTALLED_APPS` 追加 `bot`。
-- [ ] 十张表(§7.1):`BotPersona`、`BotInstance`、`BotBinding`、`BotSession`、`BotTurn`、`BotFeedback`、`BotUsageDaily`、`BotCrisisEvent`、`BotProbeEvent`、`BotModelConfig`。
-- [ ] `config/error_codes.py` 加 `40303` / `40304` / `40404`;`config/settings.py` 加 `BOT_*`(§8.5);`CELERY_TASK_ROUTES` 加 `bot`;`config/metrics.py` 的 `QUEUES` 加 `bot`,新增 §10.1 的计数器。
-- [ ] 迁移 + `admin.py`。
+- [x] 新建 `chatapp/bot/`(`apps.py`、`models.py`、`__init__.py`),`INSTALLED_APPS` 追加 `bot`。
+- [x] 十张表(§7.1):`BotPersona`、`BotInstance`、`BotBinding`、`BotSession`、`BotTurn`、`BotFeedback`、`BotUsageDaily`、`BotCrisisEvent`、`BotProbeEvent`、`BotModelConfig`。
+- [x] `config/error_codes.py` 加 `40303` / `40304` / `40404`;`config/settings.py` 加 `BOT_*`(§8.5);`CELERY_TASK_ROUTES` 加 `bot`;`config/metrics.py` 的 `QUEUES` 加 `bot`,新增 §10.1 的计数器。
+- [x] 迁移 + `admin.py`。
 
 **验收**:`python manage.py makemigrations --check --dry-run` 无待生成;`scripts/verify.sh backend` 绿。
 
 ### T2 原型、名字池、城市表、头像
 
-- [ ] `bot/data/personas/*.json` 16 份(§4.4 名单),字段按 §4.4 的 schema。
-- [ ] `bot/data/names_female.txt` / `names_male.txt` 各 300 个;`cities.json`(约 60 城 + 邻居);`avatars.json`(原型 → 2 张)。
-- [ ] `bot/assets/avatars/` 32 张 1024×1024,AI 生成、非真人;主选 [SFHQ](https://github.com/SelfishGene/SFHQ-dataset)(合成、1024×1024、无肖像权),备选 [UI Faces AI](https://www.uifaces.co/)(DALL-E,可商用);`avatars.json` 记 `source` / `license`;`bot_seed` 复制到 `MEDIA_ROOT` 并生成 `avatar_url`。
-- [ ] `bot_seed` 只种**原型与数据文件**,不建用户;人设 linter(必填、长度、禁用词、示例对话 ≥2 组)。
+- [x] `bot/data/personas/*.json` 16 份(§4.4 名单),字段按 §4.4 的 schema。
+- [x] `bot/data/names_female.txt` / `names_male.txt` 各 300 个;`cities.json`(约 60 城 + 邻居);`avatars.json`(原型 → 2 张)。
+- [x] `bot/assets/avatars/` 32 张 1024×1024,AI 生成、非真人;主选 [SFHQ](https://github.com/SelfishGene/SFHQ-dataset)(合成、1024×1024、无肖像权),备选 [UI Faces AI](https://www.uifaces.co/)(DALL-E,可商用);`avatars.json` 记 `source` / `license`;`bot_seed` 复制到 `MEDIA_ROOT` 并生成 `avatar_url`。
+- [x] `bot_seed` 只种**原型与数据文件**,不建用户;人设 linter(必填、长度、禁用词、示例对话 ≥2 组)。
 
 **验收**:`bot_seed` 跑两遍结果一致;linter 对坏数据报错;`scripts/verify.sh backend` 绿。
 
 ### T3 模型配置与在线健康
 
-- [ ] `BotModelConfig` 加解密(`BOT_SECRET_KEY` → Fernet),接口/页面不回显明文。
-- [ ] `bot_set_model` 命令:写入 `base_url=https://wb.shiliu153.me/v1`、`model=cn:hy4flash-free` 与加密 key。
-- [ ] `/ops/bots/models/`:列表、编辑、测试连接、启停、设默认、审计。
-- [ ] `bot.tasks.probe_llm`(beat 60s)写 `bot:llm:ok`;熔断 `bot:cb`。
-- [ ] `users.presence.get_presence` 对 bot 覆盖 `online`(§0.1);`presence_status` 不写死。
+- [x] `BotModelConfig` 加解密(`BOT_SECRET_KEY` → Fernet),接口/页面不回显明文。
+- [x] `bot_set_model` 命令:写入 `base_url=https://wb.shiliu153.me/v1`、`model=cn:hy4flash-free` 与加密 key。
+- [x] `/ops/bots/models/`:列表、编辑、测试连接、启停、设默认、审计。
+- [x] `bot.tasks.probe_llm`(beat 60s)写 `bot:llm:ok`;熔断 `bot:cb`。
+- [x] `users.presence.get_presence` 对 bot 覆盖 `online`(§0.1);`presence_status` 不写死。
 
 **验收**:单测覆盖「探针成功/失败/连续失败 3 次」「bot online 随探针变化」;`scripts/verify.sh backend` 绿。
 
 ### T4 绑定、推荐与自动匹配
 
-- [ ] `GET /bots/recommended`(§8.1 的 7 条规则)、`POST /bind`、`DELETE /bind`、`PATCH /binding`、`GET /status`。
-- [ ] 预览与绑定用**同一个 seed**(`hash(user_id + date + slug)`)抽样名字/城市/职业/年龄/头像;名字避开已有 `display_name`。
-- [ ] `/bind` 内创建 `User`/`Profile`/`BotInstance`/`BotBinding`,同步 `ensure_account + pair_add`(走 `im/tasks.py` helper),`on_commit` 排 `open_binding`;失败回滚 + 503。
-- [ ] `bot_sync_pairs` 命令;`bot:uids` 在 bind/retire 时增删。
+- [x] `GET /bots/recommended`(§8.1 的 7 条规则)、`POST /bind`、`DELETE /bind`、`PATCH /binding`、`GET /status`。
+- [x] 预览与绑定用**同一个 seed**(`hash(user_id + date + slug)`)抽样名字/城市/职业/年龄/头像;名字避开已有 `display_name`。
+- [x] `/bind` 内创建 `User`/`Profile`/`BotInstance`/`BotBinding`,同步 `ensure_account + pair_add`(走 `im/tasks.py` helper),`on_commit` 排 `open_binding`;失败回滚 + 503。
+- [x] `bot_sync_pairs` 命令;`bot:uids` 在 bind/retire 时增删。
 
 **验收**:API 单测(幂等、40303/40304、预览与绑定一致、性别/年龄/兜底、名字去重);`docs/api/bot.md` 初版;`scripts/verify.sh backend` 绿。
 
 ### T5 内部事件分支
 
-- [ ] `notifications/internal.py` 的 `new_message` 加 bot 分支:命中 `bot:uids` → `msg_id` 去重 → `RPUSH bot:pending` → 去抖排 `handle_turn` → 202;非 bot 走原推送路径不变。
-- [ ] bot 收件人时 `preview` 放宽到 `BOT_MAX_INPUT_CHARS`;`kind != 1` 记 `skipped` + 频率受限的兜底提示。
-- [ ] 单测:重复事件只入队一次、非 bot 不受影响、验签失败仍 401。
+- [x] `notifications/internal.py` 的 `new_message` 加 bot 分支:命中 `bot:uids` → `msg_id` 去重 → `RPUSH bot:pending` → 去抖排 `handle_turn` → 202;非 bot 走原推送路径不变。
+- [x] bot 收件人时 `preview` 放宽到 `BOT_MAX_INPUT_CHARS`;`kind != 1` 记 `skipped` + 频率受限的兜底提示。
+- [x] 单测:重复事件只入队一次、非 bot 不受影响、验签失败仍 401。
 
 **验收**:`scripts/verify.sh backend` 绿;`docs/ops/push.md` 补 bot 分支说明。
 
 ### T6 `handle_turn` 全链路
 
-- [ ] `bot/llm.py`:OpenAI 兼容 chat,超时/重试/熔断/usage 记账。
-- [ ] `bot/prompt.py`:确定性拼装(人设 → 画像 → 记忆 → 摘要 → 近轮 → 输入),按 §6.4 预算裁剪。
-- [ ] `bot/services.py`:锁、pending 聚合、session、`mood`、开关。
-- [ ] `handle_turn`:聚合 → 危机/健康检查 → 生成 → 输出过滤 → 分条发送(打字延迟)→ 记 turn → 排 `extract_memory`;失败 `deferred`。
-- [ ] `resume_deferred`(§5.8):恢复后合并最近一条、`superseded` 旧的、延迟措辞、24h 过期。
+- [x] `bot/llm.py`:OpenAI 兼容 chat,超时/重试/熔断/usage 记账。
+- [x] `bot/prompt.py`:确定性拼装(人设 → 画像 → 记忆 → 摘要 → 近轮 → 输入),按 §6.4 预算裁剪。
+- [x] `bot/services.py`:锁、pending 聚合、session、`mood`、开关。
+- [x] `handle_turn`:聚合 → 危机/健康检查 → 生成 → 输出过滤 → 分条发送(打字延迟)→ 记 turn → 排 `extract_memory`;失败 `deferred`。
+- [x] `resume_deferred`(§5.8):恢复后合并最近一条、`superseded` 旧的、延迟措辞、24h 过期。
 
 **验收**:假模型 + 假 IM 的单测覆盖:连发聚合、锁、危机、deferred/resume、发送 40302、重试;`scripts/verify.sh backend` 绿。
 
 ### T7 防破甲
 
-- [ ] `bot/safety.py`:输入规则表、五条模板、输出元信息过滤、`BotProbeEvent`。
-- [ ] 危机分支优先于人设;输出过滤命中先重生成一次。
-- [ ] 表驱动单测:七类攻击各至少一条,断言「先否定 + 转移」且不泄漏内部词。
+- [x] `bot/safety.py`:输入规则表、五条模板、输出元信息过滤、`BotProbeEvent`。
+- [x] 危机分支优先于人设;输出过滤命中先重生成一次。
+- [x] 表驱动单测:七类攻击各至少一条,断言「先否定 + 转移」且不泄漏内部词。
 
 **验收**:`scripts/verify.sh backend` 绿。
 
 ### T8 接口文档与契约
 
-- [ ] `docs/api/bot.md`(9 个接口的参数表 + 示例 + 错误码)、`docs/api/README.md` 接口一览表补行。
-- [ ] `python manage.py spectacular --file ../docs/api/openapi.yml --validate`;`python scripts/gen_web_schema.py`;`python scripts/facts.py --write`。
-- [ ] `docs/ops/push.md` 更新 bot 分支;`docs/pitfalls/backend.md` 加一条「bot 轮次锁与 deferred」。
+- [x] `docs/api/bot.md`(9 个接口的参数表 + 示例 + 错误码)、`docs/api/README.md` 接口一览表补行。
+- [x] `python manage.py spectacular --file ../docs/api/openapi.yml --validate`;`python scripts/gen_web_schema.py`;`python scripts/facts.py --write`。
+- [x] `docs/ops/push.md` 更新 bot 分支;`docs/pitfalls/backend.md` 加一条「bot 轮次锁与 deferred」。
 
 **验收**:`scripts/verify.sh backend` + `scripts/verify.sh contract` 绿。
 
@@ -113,33 +130,33 @@ bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 i
 
 ### T9 Qdrant 文档库与字符检索
 
-- [ ] `bot/qdrant.py`(或 `memory.py`):payload-only collection `bot_memory_v1`、payload 索引、scroll、upsert、delete-by-filter、快照说明。
-- [ ] 字符打分(§0.2):bigram Dice + tag + 显著度 + 新近度;`lexical < 0.05` 回退。
-- [ ] 降级:Qdrant 不可用只带近轮 + 摘要。
-- [ ] `bot_prune_memory` 命令。
+- [x] `bot/qdrant.py`(或 `memory.py`):payload-only collection `bot_memory_v1`、payload 索引、scroll、upsert、delete-by-filter、快照说明。
+- [x] 字符打分(§0.2):bigram Dice + tag + 显著度 + 新近度;`lexical < 0.05` 回退。
+- [x] 降级:Qdrant 不可用只带近轮 + 摘要。
+- [x] `bot_prune_memory` 命令。
 
 **验收**:单测用内存假实现覆盖打分排序、去重、过期裁剪、删除后读不到;`scripts/verify.sh backend` 绿。
 
 ### T10 记忆抽取、画像、摘要
 
-- [ ] `extract_memory`:低温度 JSON、confidence/salience 门槛、PII 打码、`content_hash` + 模糊去重、显式「记住/忘掉」。
-- [ ] 画像点 `kind=card`:白名单键、列表追加去重、标量高置信覆盖。
-- [ ] `summarize_session` + `bot_close_idle_sessions`;摘要失败不影响回复。
+- [x] `extract_memory`:低温度 JSON、confidence/salience 门槛、PII 打码、`content_hash` + 模糊去重、显式「记住/忘掉」。
+- [x] 画像点 `kind=card`:白名单键、列表追加去重、标量高置信覆盖。
+- [x] `summarize_session` + `bot_close_idle_sessions`;摘要失败不影响回复。
 
 **验收**:单测覆盖合并规则、`memory_enabled=false` 零写入、摘要失败;`scripts/verify.sh backend` 绿。
 
 ### T11 记忆接口与运营台
 
-- [ ] `GET/DELETE /bots/{id}/memories`、单条删除、清空;`?purge=1`。
-- [ ] `/ops/bots/` 记忆查看/删除、危机事件、破甲事件。
+- [x] `GET/DELETE /bots/{id}/memories`、单条删除、清空;`?purge=1`。
+- [x] `/ops/bots/` 记忆查看/删除、危机事件、破甲事件。
 
 **验收**:`scripts/verify.sh backend` 绿;`docs/api/bot.md` 同步。
 
 ### T12 imserver:typing 与 read(单独一单,`imserver` 栈)
 
-- [ ] `POST /internal/typing`(复用 `typing_frame`)与 `POST /internal/read`(复用 `mark_read`),HMAC 同口径。
-- [ ] `im/tasks.py` 加对应 helper;`docs/ops/imserver.md` 补内部 API。
-- [ ] C++ 注释块按 `docs/standards/cpp.md`。
+- [x] `POST /internal/typing`(复用 `typing_frame`)与 `POST /internal/read`(复用 `mark_read`),HMAC 同口径。
+- [x] `im/tasks.py` 加对应 helper;`docs/ops/imserver.md` 补内部 API。
+- [x] C++ 注释块按 `docs/standards/cpp.md`。
 
 **验收**:`scripts/verify.sh imserver` 绿;`python scripts/check_cpp_comments.py --check` 绿。
 
