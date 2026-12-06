@@ -80,4 +80,6 @@ urlpatterns = [
     path("bots/crisis/<int:event_id>/handle", bot_views.bot_crisis_handle,
          name="bot_crisis_handle"),
     path("bots/probes/", bot_views.bot_probes, name="bot_probes"),
+    # 成本看板:只读 bot_usagedaily,不改任何 bot 行为
+    path("bots/usage/", bot_views.bot_usage, name="bot_usage"),
 ]

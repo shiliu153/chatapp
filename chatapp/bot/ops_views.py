@@ -1,4 +1,4 @@
-"""模型配置的运营页(``/ops/bots/models/``):列表、编辑、启停、设默认、测试连接。
+"""感情 bot 的运营页:模型配置、记忆、危机、破甲,以及只读的成本看板(``/ops/bots/usage/``)。
 
 **密钥永不回显**:页面只显示 ``crypto.mask_secret`` 的指纹,编辑框留空表示「不改 key」。
 测试连接不在响应路径里调模型 —— 只入队一次 ``probe_llm``,结果写进 Redis 后回到列表看
@@ -8,10 +8,16 @@
     1. **只做后台**:用户侧没有任何模型选择入口,``GET /api/v1/bots`` 只回 ``llm_available``;
     2. **默认唯一在代码里保证**:MySQL 不建条件唯一索引,``bot_model_default`` 先清后设;
     3. **每次变更留痕**:``updated_by`` + 一行结构化日志(操作人、动作、配置 id、改了哪些字段),
-       密钥本身永远不进日志。
+       密钥本身永远不进日志;
+    4. **成本看板只读**:``/ops/bots/usage/`` 与 ``manage.py bot_usage_report`` 共用本模块里的
+       取数与成本展示口径,既不写库也不碰 ``bot/tasks.py``(那是回复链路,改它等于改 bot 行为)。
+
+注意事项:
+    成本列在单价未配置时写「未配置单价」而不是 ``0.00``:把「没算」显示成 0 会被读成「免费」。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7、§10.3)
+    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7、§9.3、§10.3)
+    - 运维口径:docs/ops/capacity-and-reliability.md(成本看板与告警建议)
 
 文件信息:
     文件名称          bot/ops_views.py
@@ -24,6 +30,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型配置运维页
     2026-12-06        shiliu153          感情 bot P1:记忆 / 危机 / 破甲三个页面
+    2026-12-06        shiliu153          感情 bot P3:只读成本看板 /ops/bots/usage/
 """
 
 import logging
@@ -502,4 +509,281 @@ def bot_probes(request):
     return render(request, "bot/probes.html", {
         "events": list(queryset[:OPS_PAGE_LIMIT]),
         "binding_id": binding_id,
+    })
+
+
+# --- 成本看板(设计稿 §9.3、§10.3:只读,不改任何 bot 行为)---
+
+#: 成本看板主表一页多少行
+USAGE_PAGE_SIZE = 50
+#: 顶部汇总条固定看最近几天(不跟主表的日期区间联动)
+USAGE_SUMMARY_DAYS = 7
+#: 主表默认区间天数(近 30 天)
+USAGE_DEFAULT_DAYS = 30
+#: 筛选下拉框最多列几个 bot 实例
+USAGE_INSTANCE_LIMIT = 200
+#: 单价未配置时的成本列文案(写 0.00 会把「没算」看成「免费」)
+COST_UNPRICED = "未配置单价"
+
+
+def usage_price_configured() -> bool:
+    """判断 ``BOT_PRICE_INPUT_PER_1K`` / ``BOT_PRICE_OUTPUT_PER_1K`` 是否配过单价。
+
+    返回参数:
+        任一侧单价大于 0 时为 ``True``,两侧都是 0(默认值)时为 ``False``。
+
+    使用示例:
+        ``if usage_price_configured(): ...``(见本文件 ``usage_cost_text``)
+
+    备注信息:
+        只看当前配置,不看历史行 —— 单价是记账那一刻读的,所以「现在配了单价」不代表
+        旧行的 ``cost_micros`` 不再是 0。
+    """
+    from django.conf import settings
+
+    price_in = float(getattr(settings, "BOT_PRICE_INPUT_PER_1K", 0) or 0)
+    price_out = float(getattr(settings, "BOT_PRICE_OUTPUT_PER_1K", 0) or 0)
+    return price_in > 0 or price_out > 0
+
+
+def usage_cost_text(cost_micros: int) -> str:
+    """把 ``cost_micros`` 渲染成看板上的成本列文案。
+
+    参数说明:
+        cost_micros: 该行或该窗口的成本,单位是元的百万分之一(与
+            ``bot.services.record_usage`` 的换算口径一致)。
+
+    返回参数:
+        单价已配置时是两位小数的元(``"0.00"`` 也是合法结果);单价未配置时是
+        ``"未配置单价"``。
+
+    使用示例:
+        ``text = usage_cost_text(row.cost_micros)``(见本文件 ``usage_row``)
+
+    备注信息:
+        页面与 ``bot_usage_report`` 都调这一个函数,两处的成本口径不会各自漂移。
+    """
+    if not usage_price_configured():
+        return COST_UNPRICED
+    return f"{cost_micros / 1_000_000:.2f}"
+
+
+def usage_queryset(instance_id, start, end):
+    """取某个日期区间(含两端)的用量行,按日期倒序。
+
+    参数说明:
+        instance_id: bot 实例主键;``None`` 表示全部 bot。
+        start: 区间起始自然日(含)。
+        end: 区间结束自然日(含)。
+
+    返回参数:
+        已 ``select_related("instance")`` 的 ``BotUsageDaily`` 查询集,排序为
+        ``-date, instance_id``。
+
+    使用示例:
+        ``rows = usage_queryset(None, start, end)``(见本文件 ``bot_usage``)
+
+    备注信息:
+        排序必须显式给全:分页器逐页取数,顺序不定会让同一条记录出现在两页上。
+    """
+    from .models import BotUsageDaily
+
+    queryset = BotUsageDaily.objects.select_related("instance").filter(
+        date__gte=start, date__lte=end)
+    if instance_id:
+        queryset = queryset.filter(instance_id=instance_id)
+    return queryset.order_by("-date", "instance_id")
+
+
+def usage_totals(queryset) -> dict:
+    """把一批用量行按轮次 / token / 失败 / 成本求和。
+
+    参数说明:
+        queryset: ``BotUsageDaily`` 查询集(已按区间与 bot 过滤)。
+
+    返回参数:
+        五个键的字典:``turns`` / ``prompt_tokens`` / ``completion_tokens`` /
+        ``failures`` / ``cost_micros``;空集时五个数都是 0。
+
+    使用示例:
+        ``totals = usage_totals(usage_queryset(None, start, end))``
+
+    备注信息:
+        求和交给数据库(一条 ``SUM`` 聚合),不在 Python 里累加:看板要能开在几千行上,
+        而主表一页只取 50 行 —— 合计必须覆盖整个窗口而不是当前页。
+    """
+    from django.db.models import Sum
+
+    from .models import BotUsageDaily
+
+    aggregated = queryset.aggregate(
+        turns=Sum("turns"), prompt_tokens=Sum("prompt_tokens"),
+        completion_tokens=Sum("completion_tokens"), failures=Sum("failures"),
+        cost_micros=Sum("cost_micros"),
+    )
+    return {field: int(aggregated[field] or 0) for field in (
+        "turns", "prompt_tokens", "completion_tokens", "failures", "cost_micros")}
+
+
+def usage_summary(instance_id, end, days: int = USAGE_SUMMARY_DAYS) -> dict:
+    """算顶部汇总条:含 ``end`` 当天在内最近 ``days`` 天的合计。
+
+    参数说明:
+        instance_id: bot 实例主键;``None`` 表示全部 bot。
+        end: 窗口最后一天(看板上是「今天」)。
+        days: 窗口天数,默认 ``USAGE_SUMMARY_DAYS``。
+
+    返回参数:
+        ``usage_totals`` 的五个数字,外加 ``start`` / ``end`` / ``days`` /
+        ``cost_text``(成本列的展示文案)。
+
+    使用示例:
+        ``summary = usage_summary(None, today)``(见本文件 ``bot_usage``)
+
+    备注信息:
+        窗口固定「从今天往回数」,不跟主表的日期区间联动:主表看历史,汇总条回答
+        「最近一周花了多少」;两个窗口混用会让同一屏出现两种口径。
+    """
+    from datetime import timedelta
+
+    start = end - timedelta(days=max(days, 1) - 1)
+    summary = usage_totals(usage_queryset(instance_id, start, end))
+    summary.update({
+        "start": start,
+        "end": end,
+        "days": days,
+        "cost_text": usage_cost_text(summary["cost_micros"]),
+    })
+    return summary
+
+
+def usage_row(item) -> dict:
+    """把一行 ``BotUsageDaily`` 整理成模板与命令行共用的字典。
+
+    参数说明:
+        item: 一条 ``BotUsageDaily``;``instance`` 需已 ``select_related``,
+            否则每行都会多一次查询。
+
+    返回参数:
+        ``date`` / ``instance_id`` / ``instance`` / ``turns`` / ``prompt_tokens`` /
+        ``completion_tokens`` / ``failures`` / ``cost_micros`` / ``cost_text``。
+
+    使用示例:
+        ``rows = [usage_row(item) for item in page_obj.object_list]``
+
+    备注信息:
+        数字保留原值,只有成本另外给一个 ``cost_text``:CSV 要原始数字,
+        页面要「未配置单价」这句人话。
+    """
+    return {
+        "date": item.date,
+        "instance_id": item.instance_id,
+        "instance": item.instance,
+        "turns": item.turns,
+        "prompt_tokens": item.prompt_tokens,
+        "completion_tokens": item.completion_tokens,
+        "failures": item.failures,
+        "cost_micros": item.cost_micros,
+        "cost_text": usage_cost_text(item.cost_micros),
+    }
+
+
+def usage_instances(limit: int = USAGE_INSTANCE_LIMIT) -> list:
+    """列出有过记账记录的 bot 实例,给筛选下拉框用。
+
+    参数说明:
+        limit: 最多返回几个。
+
+    返回参数:
+        ``[{"instance_id": …, "display_name": …}]``,按昵称排序。
+
+    使用示例:
+        ``instances = usage_instances()``(见本文件 ``bot_usage``)
+
+    备注信息:
+        只列**有记账记录**的实例:一个从没跑过一轮的 bot 出现在筛选里,
+        只会让人以为它的数据丢了。
+    """
+    from .models import BotUsageDaily
+
+    rows = (BotUsageDaily.objects.values("instance_id", "instance__display_name")
+            .distinct().order_by("instance__display_name", "instance_id")[:limit])
+    return [{
+        "instance_id": row["instance_id"],
+        "display_name": row["instance__display_name"] or f"#{row['instance_id']}",
+    } for row in rows]
+
+
+def parse_usage_date(raw):
+    """把页面 / 命令行传来的 ``YYYY-MM-DD`` 解析成自然日。
+
+    参数说明:
+        raw: 原始字符串,可能为空、可能非法。
+
+    返回参数:
+        ``datetime.date``;空串或格式非法时返回 ``None``(由调用方兜成默认值)。
+
+    使用示例:
+        ``start = parse_usage_date(request.GET.get("start"))``
+
+    备注信息:
+        运营页的筛选框是手输日期,非法值不该让页面 500 —— 退回默认区间比报错有用。
+    """
+    from datetime import date
+
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+@staff_required
+def bot_usage(request):
+    """成本看板(GET /ops/bots/usage/):按天按 bot 的轮次、token、失败与成本。
+
+    参数说明:
+        request: Django 请求对象,支持 ``instance``(bot 实例 id)、``start`` / ``end``
+            (``YYYY-MM-DD``,默认近 30 天)与 ``page``。
+
+    返回参数:
+        渲染后的整页(每页 ``USAGE_PAGE_SIZE`` 行);没有任何用量行时同样 200,
+        表格里给一行「还没有用量记录」。
+
+    使用示例:
+        ``self.client.get("/ops/bots/usage/?instance=3&start=2026-12-01")``
+        (见 ``bot/tests.py`` 的 ``BotOpsUsageViewTests``)
+
+    备注信息:
+        本页**只读**:只读 ``bot_usagedaily``,不写任何表、不查 IM 库、不碰回复链路。
+        日期区间反了就地对调(运营在起止框里填反是常事,报错只会多一次来回)。
+    """
+    from datetime import timedelta
+
+    from django.core.paginator import Paginator
+
+    from config.params import optional_id
+
+    today = services.timezone_localdate()
+    end = parse_usage_date(request.GET.get("end")) or today
+    start = parse_usage_date(request.GET.get("start")) or (
+        end - timedelta(days=USAGE_DEFAULT_DAYS - 1))
+    if start > end:
+        start, end = end, start
+    instance_id = optional_id(request.GET.get("instance"))
+    queryset = usage_queryset(instance_id, start, end)
+    page_obj = Paginator(queryset, USAGE_PAGE_SIZE).get_page(request.GET.get("page"))
+    return render(request, "bot/usage.html", {
+        "rows": [usage_row(item) for item in page_obj.object_list],
+        "page_obj": page_obj,
+        "page_size": USAGE_PAGE_SIZE,
+        "summary": usage_summary(instance_id, today),
+        "cost_unpriced": not usage_price_configured(),
+        "start": start,
+        "end": end,
+        "today": today,
+        "instance_id": instance_id,
+        "instances": usage_instances(),
     })

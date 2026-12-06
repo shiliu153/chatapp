@@ -737,6 +737,7 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | `bot_prune_memory` | 删过期与超额记忆 |
 | `bot_retry_turn <turn_id>` | 人工重发某轮回复(发送失败时用) |
 | `bot_set_model --base-url <url> --model <id> --api-key <key>` | 加密写入 `BotModelConfig`;key 不进 `.env`、不回显 |
+| `bot_usage_report [--days 30] [--instance <id>] [--csv <path>]` | 打印 / 导出按天用量与成本(只读,口径同 `/ops/bots/usage/`) |
 
 ### 8.5 配置项(`.env`,全部带默认值)
 

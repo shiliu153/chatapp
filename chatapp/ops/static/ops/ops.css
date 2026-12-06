@@ -109,6 +109,8 @@ tbody tr:last-child td { border-bottom: none; }
 
 /* ===== 运营看板(只读快照,V-2) ===== */
 .ops-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* bot 成本看板是 5 张卡(轮次 / 输入 / 输出 / 失败 / 成本),只把列数调到 5,其余沿用 .ops-stats。 */
+.ops-stats-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ops-stat { padding: 12px 14px; border: 1px solid #e8eaed; border-radius: 6px; background: #fafbfc; }
 .ops-stat-label { color: #6b7280; font-size: 13px; }
 .ops-stat-label small { display: block; margin-top: 2px; font-size: 12px; }

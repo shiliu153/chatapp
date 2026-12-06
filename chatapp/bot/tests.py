@@ -19,6 +19,7 @@
     2026-12-03        shiliu153          感情 bot P0:模型层与数据文件用例
     2026-12-06        shiliu153          新增 GET /bots/binding 的读用例
     2026-12-06        shiliu153          感情 bot P3:主动消息用例(opt-out、门槛、上限、静默)
+    2026-12-06        shiliu153          成本看板与 bot_usage_report 用例
 """
 
 import json
@@ -31,6 +32,7 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -1478,3 +1480,179 @@ class BotProactiveTests(TestCase):
         printed = out.getvalue()
         self.assertIn("静默时段", printed)
         self.assertIn("08:00", printed)
+
+
+class BotOpsUsageViewTests(TestCase):
+    """运维页 /ops/bots/usage/:权限、汇总与区间、成本文案、空态与分页。"""
+
+    def setUp(self):
+        cache.clear()
+        self.staff = User.objects.create_user(phone="13900000401", is_staff=True)
+        self.mortal = User.objects.create_user(phone="13900000402")
+        self.binding = _make_binding(User.objects.create_user(phone="13900000403"),
+                                     _make_persona())
+        self.instance = self.binding.instance
+        self.today = timezone.localdate()
+
+    def _usage(self, days_ago, instance=None, **extra):
+        """造一行某天的用量记录(默认 2 轮 / 100 输入 / 50 输出 / 0 失败 / 0 成本)。"""
+        payload = {"turns": 2, "prompt_tokens": 100, "completion_tokens": 50,
+                   "failures": 0, "cost_micros": 0}
+        payload.update(extra)
+        return BotUsageDaily.objects.create(
+            date=self.today - timedelta(days=days_ago),
+            instance=instance or self.instance, **payload)
+
+    def test_non_staff_is_forbidden(self):
+        """非运营账号访问 403(装饰器挡住,不进模板)。"""
+        self.client.force_login(self.mortal)
+        self.assertEqual(self.client.get("/ops/bots/usage/").status_code, 403)
+
+    def test_staff_sees_summary_and_default_range(self):
+        """staff 能开页:汇总条只算近 7 天,主表默认近 30 天。"""
+        self._usage(0, turns=3, prompt_tokens=300, completion_tokens=150, failures=1)
+        self._usage(6, turns=2, prompt_tokens=200, completion_tokens=100)
+        self._usage(20, turns=9, prompt_tokens=900, completion_tokens=450)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.status_code, 200)
+        summary = resp.context["summary"]
+        self.assertEqual(summary["turns"], 5)
+        self.assertEqual(summary["prompt_tokens"], 500)
+        self.assertEqual(summary["completion_tokens"], 250)
+        self.assertEqual(summary["failures"], 1)
+        self.assertEqual(summary["days"], 7)
+        self.assertEqual(len(resp.context["rows"]), 3)
+        self.assertEqual(resp.context["rows"][0]["date"], self.today)
+
+    def test_range_filter_narrows_rows_only(self):
+        """日期区间只筛主表,汇总条仍固定近 7 天。"""
+        self._usage(0, turns=3)
+        self._usage(20, turns=9)
+        self.client.force_login(self.staff)
+        day = (self.today - timedelta(days=20)).isoformat()
+        resp = self.client.get("/ops/bots/usage/", {"start": day, "end": day})
+        self.assertEqual(len(resp.context["rows"]), 1)
+        self.assertEqual(resp.context["rows"][0]["turns"], 9)
+        self.assertEqual(resp.context["summary"]["turns"], 3)
+
+    def test_instance_filter_and_reversed_range(self):
+        """按 bot 过滤只留该实例;起止填反了就对调而不是报错。"""
+        other = _make_binding(User.objects.create_user(phone="13900000405"),
+                              _make_persona("ali"))
+        self._usage(0, turns=4)
+        self._usage(1, instance=other.instance, turns=7)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/", {
+            "instance": other.instance.pk,
+            "start": self.today.isoformat(),
+            "end": (self.today - timedelta(days=5)).isoformat(),
+        })
+        self.assertEqual([row["turns"] for row in resp.context["rows"]], [7])
+        self.assertEqual(resp.context["start"], self.today - timedelta(days=5))
+        self.assertEqual(resp.context["end"], self.today)
+
+    @override_settings(BOT_PRICE_INPUT_PER_1K=0, BOT_PRICE_OUTPUT_PER_1K=0)
+    def test_unpriced_cost_is_not_shown_as_zero(self):
+        """单价没配时成本列写「未配置单价」,不写 0.00(否则会被读成免费)。"""
+        self._usage(0, cost_micros=0)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertContains(resp, "未配置单价")
+        self.assertNotContains(resp, ">0.00<")
+        self.assertEqual(resp.context["summary"]["cost_text"], "未配置单价")
+        self.assertEqual(resp.context["rows"][0]["cost_text"], "未配置单价")
+
+    @override_settings(BOT_PRICE_INPUT_PER_1K=0.02, BOT_PRICE_OUTPUT_PER_1K=0.04)
+    def test_configured_price_renders_yuan(self):
+        """单价配好后成本按元显示,两位小数,汇总与明细同口径。"""
+        self._usage(0, cost_micros=1_234_567)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.context["rows"][0]["cost_text"], "1.23")
+        self.assertEqual(resp.context["summary"]["cost_text"], "1.23")
+
+    def test_empty_state(self):
+        """一条用量都没有时页面照常 200,并给一行说明。"""
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "还没有用量记录")
+        self.assertEqual(resp.context["rows"], [])
+
+    def test_pagination_is_50_per_page(self):
+        """每页 50 行:第 2 页只剩余数,翻页链接保留筛选参数。"""
+        other = _make_binding(User.objects.create_user(phone="13900000406"),
+                              _make_persona("ali"))
+        for days_ago in range(26):
+            self._usage(days_ago)
+            self._usage(days_ago, instance=other.instance)
+        self.client.force_login(self.staff)
+        first = self.client.get("/ops/bots/usage/")
+        self.assertEqual(len(first.context["rows"]), 50)
+        self.assertEqual(first.context["page_obj"].paginator.num_pages, 2)
+        self.assertContains(first, "page=2")
+        second = self.client.get("/ops/bots/usage/?page=2")
+        self.assertEqual(len(second.context["rows"]), 2)
+
+
+class BotUsageReportCommandTests(TestCase):
+    """``bot_usage_report``:stdout 表格、CSV 行数、实例过滤与参数校验。"""
+
+    def setUp(self):
+        cache.clear()
+        self.binding = _make_binding(User.objects.create_user(phone="13900000501"),
+                                     _make_persona())
+        self.instance = self.binding.instance
+        self.today = timezone.localdate()
+
+    def _usage(self, days_ago, instance=None, **extra):
+        """造一行某天的用量记录(默认 2 轮 / 100 输入 / 50 输出 / 0 失败 / 0 成本)。"""
+        payload = {"turns": 2, "prompt_tokens": 100, "completion_tokens": 50,
+                   "failures": 0, "cost_micros": 0}
+        payload.update(extra)
+        return BotUsageDaily.objects.create(
+            date=self.today - timedelta(days=days_ago),
+            instance=instance or self.instance, **payload)
+
+    def test_csv_has_header_plus_one_line_per_record(self):
+        """CSV 行数 = 记录数 + 表头,且是 UTF-8 带表头。"""
+        for days_ago in range(3):
+            self._usage(days_ago)
+        out = StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "usage.csv"
+            call_command("bot_usage_report", "--days", "7", "--csv", str(path), stdout=out)
+            lines = path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(lines[0].split(",")[0], "日期")
+        self.assertIn("已写入", out.getvalue())
+
+    def test_instance_filter_and_totals(self):
+        """--instance 只统计该实例;合计行与明细同口径。"""
+        other = _make_binding(User.objects.create_user(phone="13900000502"),
+                              _make_persona("ali"))
+        self._usage(0, turns=3, prompt_tokens=300)
+        self._usage(1, instance=other.instance, turns=7, prompt_tokens=700)
+        out = StringIO()
+        call_command("bot_usage_report", "--days", "7", "--instance", str(other.instance.pk),
+                     stdout=out)
+        text = out.getvalue()
+        self.assertIn("合计:轮次 7", text)
+        self.assertIn("输入 700", text)
+        self.assertNotIn("轮次 3", text)
+
+    @override_settings(BOT_PRICE_INPUT_PER_1K=0, BOT_PRICE_OUTPUT_PER_1K=0)
+    def test_unpriced_cost_uses_same_text_as_page(self):
+        """命令行同样写「未配置单价」,不写 0.00。"""
+        self._usage(0)
+        out = StringIO()
+        call_command("bot_usage_report", "--days", "7", stdout=out)
+        self.assertIn("未配置单价", out.getvalue())
+
+    def test_bad_arguments_are_rejected(self):
+        """--days 必须 ≥ 1;--instance 指向不存在的实例要报错而不是打空表。"""
+        with self.assertRaises(CommandError):
+            call_command("bot_usage_report", "--days", "0", stdout=StringIO())
+        with self.assertRaises(CommandError):
+            call_command("bot_usage_report", "--instance", "999999", stdout=StringIO())
