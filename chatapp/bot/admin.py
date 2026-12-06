@@ -83,7 +83,7 @@ class BotTurnAdmin(admin.ModelAdmin):
 class BotFeedbackAdmin(admin.ModelAdmin):
     """点赞/点踩的质量信号。"""
 
-    list_display = ("id", "turn", "binding", "rating", "created_at")
+    list_display = ("id", "user", "turn", "binding", "rating", "created_at")
     list_filter = ("rating",)
     readonly_fields = ("created_at",)
 

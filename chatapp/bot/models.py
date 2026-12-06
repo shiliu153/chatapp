@@ -41,6 +41,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:十张表
     2026-12-06        shiliu153          感情 bot P3:主动消息的扫描索引与空 user_msg_id 约定
+    2026-12-06        shiliu153          BotFeedback 补 user 字段(幂等键 (turn, user))
 """
 
 from django.conf import settings
@@ -323,7 +324,14 @@ class BotTurn(models.Model):
 
 
 class BotFeedback(models.Model):
-    """用户对某一轮的点踩/点赞,质量信号;P3 再谈按它调参。"""
+    """用户对某一轮的点踩/点赞,质量信号;P3 再谈按它调参。
+
+    Attributes:
+        user: 提交评价的真人账号。``(turn, user)`` 是幂等键 —— 同一用户对同一轮重复提交
+            是**覆盖**(``update_or_create``),不堆重复行,避免刷票把统计做歪。
+        binding: 冗余一份(``turn.binding`` 就能推出来),为的是按绑定聚合反馈率时
+            不必回表 join 用户;写入方必须保证它与 ``turn.binding`` 一致。
+    """
 
     class Rating(models.TextChoices):
         """评价取值。"""
@@ -333,6 +341,9 @@ class BotFeedback(models.Model):
 
     turn = models.ForeignKey(BotTurn, on_delete=models.CASCADE, related_name="feedback")
     binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE, related_name="feedback")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bot_feedback",
+    )
     rating = models.CharField("评价", max_length=8, choices=Rating.choices)
     reason = models.CharField("原因", max_length=200, blank=True)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
@@ -340,8 +351,10 @@ class BotFeedback(models.Model):
     class Meta:
         ordering = ["-created_at", "-id"]
         constraints = [
-            # 同一轮只记一次评价:重复提交按覆盖处理,避免刷票把统计做歪
-            models.UniqueConstraint(fields=["turn", "binding"], name="uniq_bot_feedback_turn"),
+            # 幂等键就是 (turn, user):同一用户对同一轮只留一行,重复提交走覆盖。
+            # 不再单列 (turn, binding) —— turn 只属于一条 binding,两条约束等价,
+            # 多一条只是多一个索引(见 migrations/0003_bot_feedback_user)。
+            models.UniqueConstraint(fields=["turn", "user"], name="uniq_bot_feedback_turn_user"),
         ]
 
     def __str__(self):

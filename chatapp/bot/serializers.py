@@ -22,6 +22,7 @@
     2026-12-03        shiliu153          感情 bot P0:接口结构
     2026-12-06        shiliu153          感情 bot P1:记忆列表与条目结构
     2026-12-06        shiliu153          新增 GET /bots/binding 的读结构
+    2026-12-06        shiliu153          感情 bot P3:点赞点踩(/bots/feedback)的请求与响应结构
 """
 
 from rest_framework import serializers
@@ -146,3 +147,26 @@ class BotStatusSerializer(serializers.Serializer):
     online = serializers.BooleanField(help_text="模型可用即在线")
     reply_pending = serializers.BooleanField(help_text="是否正在生成回复")
     session_id = serializers.IntegerField(allow_null=True)
+
+
+class BotFeedbackPostSerializer(serializers.Serializer):
+    """``POST /api/v1/bots/feedback`` 的请求体。
+
+    注意事项:
+        ``rating`` 只接受 ``up`` / ``down``,其它取值回 ``422`` + ``42201``(不是 DRF 的 400)。
+        ``turn_id`` 是「某一轮」的主键,来自 IM 消息的扩展字段,客户端不要自己猜。
+    """
+
+    turn_id = serializers.IntegerField(help_text="轮次 id(IM 消息扩展字段里的那一轮)")
+    rating = serializers.ChoiceField(
+        choices=["up", "down"], help_text="up = 有用 / down = 没用")
+    reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=200,
+        help_text="可选,≤200 字;通常只在点踩时才写")
+
+
+class BotFeedbackResponseSerializer(serializers.Serializer):
+    """``POST /api/v1/bots/feedback`` 的响应(新建与更新同一个形状)。"""
+
+    ok = serializers.BooleanField(help_text="固定 true;客户端不需要判断是不是第一次提交")
+    rating = serializers.CharField(help_text="落库后的评价:up / down")
