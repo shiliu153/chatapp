@@ -32,6 +32,7 @@
     修改记录
     2026-12-04        shiliu153          感情 bot P0:确定性拼装与预算裁剪
     2026-12-06        shiliu153          感情 bot P1:宽容 JSON 解析(抽取 / 摘要共用)
+    2026-12-06        shiliu153          感情 bot P3:主动开口的指令与拼装(复用同一段 system)
 """
 
 import json
@@ -61,6 +62,15 @@ USER_FENCE_OPEN = "<用户消息>"
 USER_FENCE_CLOSE = "</用户消息>"
 # 单条气泡的软上限(字);超了就按句号切开
 BUBBLE_MAX_CHARS = 60
+# 主动消息的「这一轮做什么」指令(设计稿 §5.9):接在既有上下文之后,只许一条气泡
+PROACTIVE_INSTRUCTION = """现在没有新消息。你想起对方了,想主动说一句。
+
+要求:
+- 只发一条,像随手发出去的那样,不超过 25 个字;
+- 要有具体内容:可以带上现在的时间感(几点、星期几),或者说一件你记得的关于对方的事;
+- 「在吗」「睡了吗」「在干嘛」这类空话不许说;
+- 不要解释你为什么突然发消息,不要提你们多久没联系,不要问对方为什么不回;
+- 仍然按上面的 JSON 格式输出,bubbles 只能有 1 条。"""
 
 
 def estimate_tokens(text: str) -> int:
@@ -130,6 +140,32 @@ def _fit(lines: list[str], budget_tokens: int) -> list[str]:
         kept.append(line)
         used += cost
     return list(reversed(kept))
+
+
+def _trim_to_budget(history: list[dict], stats: dict, total_budget: int) -> None:
+    """总预算兜底:从最旧的历史开始丢,直到进预算(原地修改)。
+
+    参数说明:
+        history: 已拼好的近轮消息数组(会被原地 ``pop``)。
+        stats: ``build_messages`` / ``build_proactive_messages`` 的估算字典(会被更新)。
+        total_budget: ``BOT_CONTEXT_TOKEN_BUDGET`` 的当前值。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_trim_to_budget(history, stats, total_budget)``(见 ``build_messages``)
+
+    备注信息:
+        只可能在极小预算里触发(各段预算之和通常远小于总预算)。
+        两个拼装入口共用这一处:正常轮次与主动消息的裁剪口径必须一致,
+        否则同一段上下文会出现「回复时带摘要、主动消息时不带」这种说不清的行为。
+    """
+    while history and stats["total_tokens"] + OUTPUT_RESERVE > total_budget:
+        dropped = history.pop(0)
+        stats["history_tokens"] -= estimate_tokens(dropped["content"])
+        stats["total_tokens"] = (stats["system_tokens"] + stats["history_tokens"]
+                                 + stats["input_tokens"])
 
 
 def _now_line(now: datetime | None, last_at: datetime | None) -> str:
@@ -322,6 +358,38 @@ def history_messages(binding, limit: int) -> list[dict]:
     return messages
 
 
+def _system_prompt(binding, *, card: dict | None = None,
+                   memories: list[str] | None = None,
+                   summaries: list[str] | None = None,
+                   now: datetime | None = None) -> str:
+    """拼 system 那一整段(人设 → 画像 → 记忆 → 摘要)。
+
+    参数说明:
+        binding: ``BotBinding``(人设、情绪、最近消息时间都从它取)。
+        card: 用户画像,可空。
+        memories: 长期记忆正文列表,可空。
+        summaries: 会话摘要列表,可空。
+        now: 当前时间,用于人设段的时间感知。
+
+    返回参数:
+        拼好的 system 文本;所有附加段都为空时只剩人设与护栏。
+
+    使用示例:
+        ``system = _system_prompt(binding, card=card, memories=rows)``
+
+    备注信息:
+        正常轮次与主动消息共用这一段:两处若要各自拼一遍,迟早出现
+        「主动消息里没有护栏」这种漏洞 —— 人设与护栏必须对两种入口完全一致。
+    """
+    blocks = [
+        persona_block(binding, now=now),
+        card_block(card),
+        memory_block(memories),
+        summary_block(summaries),
+    ]
+    return "\n\n".join(block for block in blocks if block)
+
+
 def build_messages(binding, user_text: str, *, card: dict | None = None,
                    memories: list[str] | None = None,
                    summaries: list[str] | None = None,
@@ -348,13 +416,8 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
         system 段不参与裁剪(人设与护栏永远完整);用户输入超预算时**截断并标注**,
         而不是丢掉 —— 丢掉会让模型答非所问,截断至少能答前半句。
     """
-    blocks = [
-        persona_block(binding, now=now),
-        card_block(card),
-        memory_block(memories),
-        summary_block(summaries),
-    ]
-    system = "\n\n".join(block for block in blocks if block)
+    system = _system_prompt(binding, card=card, memories=memories,
+                            summaries=summaries, now=now)
     history = history_messages(binding, int(getattr(settings, "BOT_CONTEXT_TURNS", 30)))
 
     input_limit_chars = int(_section("input") * CHARS_PER_TOKEN)
@@ -376,19 +439,59 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
     }
     stats["total_tokens"] = stats["system_tokens"] + stats["history_tokens"] + stats["input_tokens"]
     if stats["total_tokens"] + OUTPUT_RESERVE > total_budget:
-        # 只可能在极小预算里触发:从最旧的历史开始丢,直到进预算
-        while history and stats["history_tokens"] > 0:
-            dropped = history.pop(0)
-            stats["history_tokens"] -= estimate_tokens(dropped["content"])
-            stats["total_tokens"] = (stats["system_tokens"] + stats["history_tokens"]
-                                     + stats["input_tokens"])
-            if stats["total_tokens"] + OUTPUT_RESERVE <= total_budget:
-                break
+        _trim_to_budget(history, stats, total_budget)
         logger.info("prompt 超预算已裁剪 binding=%s tokens=%s", binding.pk, stats["total_tokens"])
 
     messages = [{"role": "system", "content": system}]
     messages.extend(history)
     messages.append({"role": "user", "content": fenced})
+    return messages, stats
+
+
+def build_proactive_messages(binding, *, card: dict | None = None,
+                             memories: list[str] | None = None,
+                             summaries: list[str] | None = None,
+                             now: datetime | None = None) -> tuple[list[dict], dict]:
+    """拼一次「bot 主动开口」的补全消息(设计稿 §5.9)。
+
+    参数说明:
+        binding: ``BotBinding``(人设、情绪、最近消息时间都从它取)。
+        card: 用户画像,可空。
+        memories: 长期记忆正文列表,可空(记忆关掉时调用方传空)。
+        summaries: 会话摘要列表,可空。
+        now: 当前时间,用于时间感知与预算判断。
+
+    返回参数:
+        ``(messages, stats)``,形状与 ``build_messages`` 相同,便于复用同一段日志与记账。
+
+    使用示例:
+        ``messages, stats = build_proactive_messages(binding, card=ctx.card)``
+        (见 ``bot/tasks.py`` 的 ``_generate_proactive``)
+
+    备注信息:
+        与正常轮次的差别只有最后那条消息:这里没有用户输入,末条是一条**指令**
+        (``PROACTIVE_INSTRUCTION``),不加用户消息的围栏 —— 它说的是「现在轮到你开口」,
+        不是「对方说了这句话」。人设、护栏、画像、记忆、摘要、近轮原文全部与正常轮次同源,
+        所以主动消息的语气和上下文不会突然换一个人。
+    """
+    system = _system_prompt(binding, card=card, memories=memories,
+                            summaries=summaries, now=now)
+    history = history_messages(binding, int(getattr(settings, "BOT_CONTEXT_TURNS", 30)))
+    total_budget = int(getattr(settings, "BOT_CONTEXT_TOKEN_BUDGET", 12000))
+    stats = {
+        "system_tokens": estimate_tokens(system),
+        "history_tokens": sum(estimate_tokens(item["content"]) for item in history),
+        "input_tokens": estimate_tokens(PROACTIVE_INSTRUCTION),
+        "truncated_input": False,
+    }
+    stats["total_tokens"] = stats["system_tokens"] + stats["history_tokens"] + stats["input_tokens"]
+    if stats["total_tokens"] + OUTPUT_RESERVE > total_budget:
+        _trim_to_budget(history, stats, total_budget)
+        logger.info("主动消息 prompt 超预算已裁剪 binding=%s tokens=%s",
+                    binding.pk, stats["total_tokens"])
+    messages = [{"role": "system", "content": system}]
+    messages.extend(history)
+    messages.append({"role": "user", "content": PROACTIVE_INSTRUCTION})
     return messages, stats
 
 

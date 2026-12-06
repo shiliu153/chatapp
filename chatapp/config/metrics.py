@@ -253,6 +253,17 @@ BOT_CRISIS = Counter(
     registry=REGISTRY,
 )
 
+# 主动消息(设计稿 §5.9)。标签取值域固定:``sent`` / ``skipped_quiet`` /
+# ``skipped_cap``(当天上限)/ ``skipped_replied``(发过、对方还没回)/ ``failed``。
+# 其余跳过原因(opt-out、模型不可用、没聊过)只记日志不打指标:它们要么已被索引条件挡在
+# SQL 之外,要么由探针/开关类指标另有表达,打上来只是噪音。
+BOT_PROACTIVE = Counter(
+    "bot_proactive_total",
+    "主动消息结果(发出 / 静默 / 上限 / 对方没回 / 失败)",
+    ["result"],
+    registry=REGISTRY,
+)
+
 BOT_COST_MICROS = Counter(
     "bot_cost_micros_total",
     "bot 成本(微单位,按实例)",

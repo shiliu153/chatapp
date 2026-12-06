@@ -615,8 +615,7 @@ class SessionSummaryTests(MemoryStoreTestCase):
         self.session.summary = "上一段聊了工作压力"
         self.session.save(update_fields=["summary"])
         messages, _ = tasks.prompt.build_messages(
-            self.binding, "在吗", summaries=tasks._recent_summaries(
-                BotTurn.objects.filter(binding=self.binding).first()))
+            self.binding, "在吗", summaries=tasks._recent_summaries(self.binding))
         self.assertIn("工作压力", messages[0]["content"])
 
     def test_close_idle_sessions_only_closes_idle_or_full(self):

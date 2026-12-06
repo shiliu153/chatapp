@@ -18,12 +18,14 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型层与数据文件用例
     2026-12-06        shiliu153          新增 GET /bots/binding 的读用例
+    2026-12-06        shiliu153          感情 bot P3:主动消息用例(opt-out、门槛、上限、静默)
 """
 
 import json
 import tempfile
 import time
 from datetime import timedelta
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1211,3 +1213,268 @@ class BotJailbreakTests(TestCase):
         self.assertEqual(outcome, "sent")
         self.assertEqual(model.call_count, 2)
         self.assertEqual(sent.call_args.args[2], safety.SAFE_FALLBACK)
+
+
+PROACTIVE_JSON = '{"bubbles": ["今天降温了,记得加件外套"], "mood": 3}'
+PROACTIVE_TEMPLATE_JSON = '{"bubbles": ["在吗"], "mood": 3}'
+
+
+def _local(hour, minute=0):
+    """造一个「本地时区的今天 + 指定时刻」的时刻(带时区,Asia/Shanghai)。"""
+    return timezone.localtime().replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+def _frozen(moment):
+    """把 ``django.utils.timezone.now`` 冻在某个时刻。
+
+    参数说明:
+        moment: 要冻结的带时区时刻。
+
+    返回参数:
+        ``patch`` 对象(用 ``with`` 使用)。
+
+    备注信息:
+        ``timezone.localtime()`` 内部调的就是本模块的 ``now()``,所以冻住它之后
+        「现在几点」「静默时段」与「当天计数用哪一天」全都会跟着走 —— 主动消息的
+        每个判定都依赖这三样,不冻时间就只能靠真等到凌晨三点跑用例。
+    """
+    return patch("django.utils.timezone.now", return_value=moment)
+
+
+@override_settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET_KEY_FOR_TEST)
+class BotProactiveTests(TestCase):
+    """主动消息(设计稿 §5.9):门槛、opt-out、上限、静默、模型不可用与模板句。"""
+
+    def setUp(self):
+        cache.clear()
+        memory.set_store(memory.InMemoryStore())
+        self.addCleanup(memory.set_store, None)
+        self.now = _local(15, 0)
+        self.user = User.objects.create_user(phone="13900000801")
+        self.binding = _make_binding(self.user, _persona_row())
+        self.bot_user_id = self.binding.instance.user_id
+        self.config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True,
+        )
+        services.rebuild_uids()
+
+    def _mark_model_ok(self):
+        """把探针结果写成「可用」(等价于探针刚成功过一次)。"""
+        services.record_probe(self.config.pk, True)
+
+    def _seen(self, hours=0, minutes=0, now=None):
+        """把「最后一条用户消息」推到 ``now`` 之前若干小时。"""
+        moment = (now or self.now) - timedelta(hours=hours, minutes=minutes)
+        BotBinding.objects.filter(pk=self.binding.pk).update(last_user_msg_at=moment)
+        self.binding.refresh_from_db()
+        return moment
+
+    def _result(self, text=PROACTIVE_JSON):
+        """造一个模型返回(与 ``llm.ChatResult`` 同形)。"""
+        return llm.ChatResult(text=text, prompt_tokens=9, completion_tokens=5,
+                              model="cn:hy4flash-free", latency_ms=80)
+
+    def _run(self, sent_ok=True, reply=PROACTIVE_JSON, side_effect=None, now=None):
+        """冻住时间跑一次单条绑定,返回 ``(结果, 发送桩, 模型桩)``。"""
+        kwargs = {"side_effect": side_effect} if side_effect else {"return_value": self._result(reply)}
+        with _frozen(now or self.now), \
+                patch("bot.llm.chat_complete", **kwargs) as model, \
+                patch("im.tasks.send_text_to_user_now", return_value=sent_ok) as sent, \
+                patch("bot.tasks._sleep"):
+            outcome = tasks.proactive_checkin(self.binding.pk)
+        return outcome, sent, model
+
+    def test_opt_out_binding_never_gets_proactive_message(self):
+        """opt-out 的绑定一次都不发,也不出现在候选里。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        BotBinding.objects.filter(pk=self.binding.pk).update(proactive_opt_out=True)
+        self.binding.refresh_from_db()
+        self.assertNotIn(self.binding, tasks.proactive_candidates(self.now))
+        outcome, sent, model = self._run()
+        self.assertEqual(outcome, "skipped:opted-out")
+        sent.assert_not_called()
+        model.assert_not_called()
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+        self.assertFalse(BotTurn.objects.filter(binding=self.binding).exists())
+
+    def test_below_threshold_is_skipped(self):
+        """5 小时 59 分不发:门槛是 6 小时。"""
+        self._mark_model_ok()
+        self._seen(hours=5, minutes=59)
+        outcome, sent, _ = self._run()
+        self.assertEqual(outcome, "skipped:too-recent")
+        sent.assert_not_called()
+
+    def test_past_threshold_sends_exactly_one_bubble(self):
+        """6 小时 1 分发一条;落一轮 user_msg_id 为空的轮次,并进下一次的上下文。"""
+        self._mark_model_ok()
+        self._seen(hours=6, minutes=1)
+        outcome, sent, model = self._run()
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(model.call_count, 1)
+        self.assertEqual(sent.call_count, 1)          # 只发一条气泡
+        self.assertIn("降温", sent.call_args.args[2])
+        turn = BotTurn.objects.get(binding=self.binding)
+        self.assertIsNone(turn.user_msg_id)            # 主动消息的唯一标记
+        self.assertEqual(turn.status, BotTurn.Status.SENT)
+        # 下一轮回复要能看到 bot 自己说过的话,否则用户回一句「谢谢」它就断片了
+        history = prompt.history_messages(self.binding, 30)
+        self.assertIn("降温", "\n".join(item["content"] for item in history))
+        self.binding.refresh_from_db()
+        self.assertIsNotNone(self.binding.last_proactive_at)
+        self.assertEqual(services.proactive_count_today(self.binding.pk), 1)
+
+    def test_no_second_message_until_user_replies(self):
+        """发完没回就不再发:第二次扫描直接跳过,不再问模型。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        self.assertEqual(self._run()[0], "sent")
+        outcome, sent, model = self._run(now=self.now + timedelta(hours=1))
+        self.assertEqual(outcome, "skipped:already-proactive")
+        sent.assert_not_called()
+        model.assert_not_called()      # 判定就在模型之前:第二次一次都没问模型
+
+    def test_daily_cap_blocks_third_message(self):
+        """当天已发 2 条(默认上限)时第 3 条不发。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        services.bump_proactive_count(self.binding.pk)
+        services.bump_proactive_count(self.binding.pk)
+        outcome, sent, _ = self._run()
+        self.assertEqual(outcome, "skipped:daily-cap")
+        sent.assert_not_called()
+
+    def test_quiet_hours_skip_then_send_after_quiet_ends(self):
+        """00:30 命中静默不发、不写 last_proactive_at;当天 08:01 同一条就发了。"""
+        self._mark_model_ok()
+        quiet_now = _local(0, 30)
+        self._seen(hours=7, now=quiet_now)
+        outcome, sent, _ = self._run(now=quiet_now)
+        self.assertEqual(outcome, "skipped:quiet")
+        sent.assert_not_called()
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+        # 顺延到当天静默结束之后,没有跨天补发这件事:到了 08:01 就是正常的一条
+        outcome, sent, _ = self._run(now=_local(8, 1))
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(sent.call_count, 1)
+
+    def test_model_down_skips_without_deferred(self):
+        """模型不可用:跳过、不落 deferred、不写 last_proactive_at。"""
+        self._seen(hours=7)          # 不写探针结果 = 模型不可用
+        outcome, sent, model = self._run()
+        self.assertEqual(outcome, "skipped:model-down")
+        sent.assert_not_called()
+        model.assert_not_called()
+        self.assertFalse(BotTurn.objects.filter(status=BotTurn.Status.DEFERRED).exists())
+        self.assertFalse(BotTurn.objects.filter(binding=self.binding).exists())
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+
+    def test_memory_off_does_not_retrieve(self):
+        """关闭记忆的绑定照常发,但一次检索都不做。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        BotBinding.objects.filter(pk=self.binding.pk).update(memory_opt_out=True)
+        with _frozen(self.now), patch("bot.memory.retrieve") as retrieve, \
+                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now", return_value=True), \
+                patch("bot.tasks._sleep"):
+            outcome = tasks.proactive_checkin(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        retrieve.assert_not_called()
+
+    def test_template_phrase_is_regenerated_then_dropped(self):
+        """「在吗」这类空话:先重生成一次,仍不合格就这次不发。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        outcome, sent, model = self._run(reply=PROACTIVE_TEMPLATE_JSON)
+        self.assertEqual(outcome, "skipped:generate")
+        self.assertEqual(model.call_count, 2)     # 重生成一次
+        sent.assert_not_called()
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+        self.assertFalse(BotTurn.objects.filter(binding=self.binding).exists())
+
+    def test_template_phrase_is_replaced_by_regeneration(self):
+        """重生成拿到合格的一句时,发的是新那句而不是「在吗」。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        outcome, sent, _ = self._run(side_effect=[
+            self._result(PROACTIVE_TEMPLATE_JSON), self._result(PROACTIVE_JSON)])
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(sent.call_count, 1)
+        self.assertIn("降温", sent.call_args.args[2])
+        self.assertNotIn("在吗", sent.call_args.args[2])
+
+    def test_send_failure_keeps_last_proactive_at_empty(self):
+        """发送失败:落 failed 轮次、不写 last_proactive_at,下次扫描还能再试。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        outcome, sent, _ = self._run(sent_ok=False)
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(sent.call_count, 3)      # 沿用 _send_bubbles 的任务内 3 次重试
+        turn = BotTurn.objects.get(binding=self.binding)
+        self.assertEqual(turn.status, BotTurn.Status.FAILED)
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+        self.assertEqual(services.proactive_count_today(self.binding.pk), 0)
+
+    def test_candidates_only_contain_eligible_bindings(self):
+        """候选只含「沉默够久 + 没关开关」的绑定;索引三列必须声明在模型上。"""
+        self._seen(hours=7)
+        fresh = _make_binding(User.objects.create_user(phone="13900000802"),
+                              _persona_row("ali"), tag="b")
+        BotBinding.objects.filter(pk=fresh.pk).update(last_user_msg_at=self.now - timedelta(hours=1))
+        muted = _make_binding(User.objects.create_user(phone="13900000803"),
+                              _persona_row("mumu"), tag="c")
+        BotBinding.objects.filter(pk=muted.pk).update(
+            last_user_msg_at=self.now - timedelta(hours=9), proactive_opt_out=True)
+        self.assertEqual(tasks.proactive_candidates(self.now), [self.binding])
+        names = {index.name for index in BotBinding._meta.indexes}
+        self.assertIn("bot_binding_proactive_scan_idx", names)
+
+    def test_scan_mode_queues_candidates(self):
+        """扫描模式只排队,自己不生成内容。"""
+        self._seen(hours=7)
+        with _frozen(self.now), patch("bot.tasks.proactive_checkin.apply_async") as queued:
+            outcome = tasks.proactive_checkin()
+        self.assertEqual(outcome, "queued:1")
+        queued.assert_called_once_with(args=[self.binding.pk])
+
+    def test_scan_mode_short_circuits_in_quiet_hours(self):
+        """静默时段整轮跳过:一条都不排队(否则每 30 分钟刷一次跳过指标)。"""
+        self._seen(hours=7)
+        with _frozen(_local(0, 30)), patch("bot.tasks.proactive_checkin.apply_async") as queued:
+            self.assertEqual(tasks.proactive_checkin(), "quiet")
+        queued.assert_not_called()
+
+    def test_dry_run_command_prints_hits_and_skips_without_sending(self):
+        """``--dry-run`` 打印命中 / 跳过原因,一条消息都不发。"""
+        self._mark_model_ok()
+        self._seen(hours=7)
+        out = StringIO()
+        with _frozen(self.now), patch("im.tasks.send_text_to_user_now") as sent:
+            call_command("bot_proactive_checkin", "--dry-run", stdout=out)
+        printed = out.getvalue()
+        self.assertIn("命中", printed)
+        self.assertIn(f"binding#{self.binding.pk}", printed)
+        self.assertIn("汇总", printed)
+        sent.assert_not_called()
+        self.binding.refresh_from_db()
+        self.assertIsNone(self.binding.last_proactive_at)
+
+    def test_dry_run_command_explains_quiet_hours(self):
+        """静默时段在清单里说清楚原因,而不是只显示「跳过」。"""
+        self._mark_model_ok()
+        quiet_now = _local(0, 30)
+        self._seen(hours=7, now=quiet_now)
+        out = StringIO()
+        with _frozen(quiet_now):
+            call_command("bot_proactive_checkin", "--dry-run", stdout=out)
+        printed = out.getvalue()
+        self.assertIn("静默时段", printed)
+        self.assertIn("08:00", printed)

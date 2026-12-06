@@ -293,6 +293,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "bot.tasks.close_idle_sessions",
         "schedule": 600.0,
     },
+    # 主动消息扫描:每 30 分钟挑一遍「沉默够久」的绑定并逐条排队(设计稿 §5.9);
+    # 静默时段整轮跳过,不跨天补发 —— 顺延交给下一次扫描,不排定时器。
+    # (没起 beat 时用 ``manage.py bot_proactive_checkin`` 挂 cron,两者同一函数)
+    "bot-proactive-checkin": {
+        "task": "bot.tasks.proactive_checkin",
+        "schedule": 1800.0,
+    },
 }
 
 
