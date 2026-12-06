@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **65** paths / **80** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **65** paths / **81** operations。
 
-下表 **80** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **81** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -113,6 +113,7 @@
 | GET | `/api/v1/bots/recommended` | 发现页推荐卡片(已绑定则返回当前实例) | [bot](bot.md) |
 | POST | `/api/v1/bots/bind` | 绑定一个 bot(幂等,IM 失败整笔回滚 503) | [bot](bot.md) |
 | DELETE | `/api/v1/bots/bind` | 结束当前会话(`?purge=1` 清记忆 / `?retire=1` 退休实例) | [bot](bot.md) |
+| GET | `/api/v1/bots/binding` | 读长期记忆 / 主动消息开关的真值与绑定状态(只读) | [bot](bot.md) |
 | PATCH | `/api/v1/bots/binding` | 改长期记忆 / 主动消息开关 | [bot](bot.md) |
 | GET | `/api/v1/bots/status` | 绑定态、是否在线、是否正在生成 | [bot](bot.md) |
 | GET | `/api/v1/bots/memories` | 长期记忆列表(游标分页) | [bot](bot.md) |

@@ -173,7 +173,50 @@ DELETE /api/v1/bots/bind?retire=1
 
 ## 3. 开关与状态
 
-### 3.1 修改记忆 / 主动消息开关
+### 3.1 查询记忆 / 主动消息开关(真值)
+
+> `GET` `/api/v1/bots/binding` · 需要鉴权
+
+**接口描述**
+
+只读返回当前会话的两个开关的真值与绑定状态。客户端读开关用它,**不要**再用「空 body 的
+`PATCH`」冒充读(那是写语义)。
+
+- **纯读**:不写库、不排任何任务;`status` 取 `BotBinding.status` 原值(`active` / `paused` / `closed`);
+- 没有进行中的绑定 → `403` + `40304`,与 `GET /bots/memories` 同口径;
+- 响应比 `PATCH` 多一个 `status`;`PATCH` 的入参与响应都**没有**变。
+
+**请求参数**
+
+无。
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|---|---|---|
+| memory_enabled | Boolean | 当前是否允许长期记忆 |
+| proactive_enabled | Boolean | 当前是否允许主动消息 |
+| status | String | 绑定状态:`active` / `paused` / `closed` |
+
+**请求示例**
+
+```
+GET /api/v1/bots/binding
+```
+
+**响应示例**
+
+```json
+{"memory_enabled": true, "proactive_enabled": true, "status": "active"}
+```
+
+**错误码**
+
+| HTTP | 业务码 | 场景 |
+|---|---|---|
+| 403 | 40304 | 当前没有进行中的绑定 |
+
+### 3.2 修改记忆 / 主动消息开关
 
 > `PATCH` `/api/v1/bots/binding` · 需要鉴权
 
@@ -216,7 +259,7 @@ DELETE /api/v1/bots/bind?retire=1
 |---|---|---|
 | 403 | 40304 | 当前没有进行中的绑定 |
 
-### 3.2 查询状态
+### 3.3 查询状态
 
 > `GET` `/api/v1/bots/status` · 需要鉴权
 
@@ -407,7 +450,7 @@ DELETE /api/v1/bots/memories
 | HTTP | 业务码 | 名称 | 场景 |
 |---|---|---|---|
 | 403 | 40303 | `BOT_DISABLED` | bot 不存在、已下线,或一个可用原型都没有 |
-| 403 | 40304 | `BOT_NOT_BOUND` | 还没有建立会话,却访问状态 / 开关 / 记忆 |
+| 403 | 40304 | `BOT_NOT_BOUND` | 还没有建立会话,却读 / 写开关、查状态或访问记忆 |
 | 404 | 40404 | `BOT_MEMORY_NOT_FOUND` | 记忆不存在或不属于当前用户 |
 
 模型不可用、记忆存储不可用**都不占业务码**:前者表现为 `online=false`(bot 显示离线)与轮次

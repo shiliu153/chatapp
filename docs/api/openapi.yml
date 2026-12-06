@@ -473,21 +473,63 @@ paths:
         '204':
           description: No response body
   /api/v1/bots/binding:
-    patch:
-      operationId: bots_binding_partial_update
+    get:
+      operationId: bots_binding_read
       description: |-
-        改两个开关:长期记忆与主动消息(PATCH /api/v1/bots/binding)。
+        读两个开关的真值(GET)或改它们(PATCH)(/api/v1/bots/binding)。
 
         参数说明:
-            request: DRF 请求对象,body 见 ``BotBindingPatchSerializer``(两个字段都可选)。
+            request: DRF 请求对象。PATCH 的 body 见 ``BotBindingPatchSerializer``(两个字段都可选);
+                GET 没有参数。
 
         返回参数:
-            200:当前两个开关的状态;403 + 40304:当前没有绑定。
+            GET:200 ``{"memory_enabled", "proactive_enabled", "status"}``;
+            PATCH:200 当前两个开关的状态;
+            两者都是 403 + 40304:当前没有绑定。
 
         使用示例:
+            ``self.client.get("/api/v1/bots/binding")``
             ``self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")``
 
         备注信息:
+            GET 是**纯读**:只查一次库、不写库、不排任何任务(客户端读开关不必再用空 body 的
+            PATCH 冒充读)。``status`` 取 ``BotBinding.status`` 原值,不做语义加工 ——
+            ``active`` 之外的状态下 ``_active_binding`` 本来就取不到,所以这里实际恒为 ``active``。
+            关掉记忆不会删已有记忆,只是不再抽取、不再检索;关掉主动消息后
+            ``proactive_checkin`` 不会再给这个 binding 发消息。
+      tags:
+      - bots
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BotBindingRead'
+          description: ''
+    patch:
+      operationId: bots_binding_partial_update
+      description: |-
+        读两个开关的真值(GET)或改它们(PATCH)(/api/v1/bots/binding)。
+
+        参数说明:
+            request: DRF 请求对象。PATCH 的 body 见 ``BotBindingPatchSerializer``(两个字段都可选);
+                GET 没有参数。
+
+        返回参数:
+            GET:200 ``{"memory_enabled", "proactive_enabled", "status"}``;
+            PATCH:200 当前两个开关的状态;
+            两者都是 403 + 40304:当前没有绑定。
+
+        使用示例:
+            ``self.client.get("/api/v1/bots/binding")``
+            ``self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")``
+
+        备注信息:
+            GET 是**纯读**:只查一次库、不写库、不排任何任务(客户端读开关不必再用空 body 的
+            PATCH 冒充读)。``status`` 取 ``BotBinding.status`` 原值,不做语义加工 ——
+            ``active`` 之外的状态下 ``_active_binding`` 本来就取不到,所以这里实际恒为 ``active``。
             关掉记忆不会删已有记忆,只是不再抽取、不再检索;关掉主动消息后
             ``proactive_checkin`` 不会再给这个 binding 发消息。
       tags:
@@ -3377,6 +3419,29 @@ components:
       - occupation
       - session_id
       - user_id
+    BotBindingRead:
+      type: object
+      description: |-
+        ``GET /api/v1/bots/binding`` 的响应:两个开关的真值 + 绑定状态。
+
+        注意事项:
+            这是**读**用的结构,比 ``PATCH`` 的响应多一个 ``status``。两者刻意分开:写接口的
+            响应形状不跟着读接口长大,``PATCH`` 的入参与响应都保持原样。``status`` 取
+            ``BotBinding.status`` 的原值(``active`` / ``paused`` / ``closed``)。
+      properties:
+        memory_enabled:
+          type: boolean
+          description: 当前是否允许长期记忆
+        proactive_enabled:
+          type: boolean
+          description: 当前是否允许主动消息
+        status:
+          type: string
+          description: 绑定状态:active / paused / closed
+      required:
+      - memory_enabled
+      - proactive_enabled
+      - status
     BotBindingState:
       type: object
       description: '``PATCH /api/v1/bots/binding`` 的响应:当前两个开关的状态。'

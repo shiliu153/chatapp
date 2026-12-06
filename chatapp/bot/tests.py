@@ -17,6 +17,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型层与数据文件用例
+    2026-12-06        shiliu153          新增 GET /bots/binding 的读用例
 """
 
 import json
@@ -539,6 +540,71 @@ class BotBindTests(APITestCase):
             self.assertEqual(gone.status_code, 204)
         self.assertEqual(self.client.get("/api/v1/bots/status").status_code, 403)
         self.assertIsNotNone(BotInstance.objects.get().retired_at)
+
+
+class BotBindingReadTests(APITestCase):
+    """只读开关接口 ``GET /api/v1/bots/binding``:真值、40304,以及「读真的不写库」。
+
+    设计要点:
+        1. 这是 Web 记忆页拿去显示开关的读入口,所以**真值**要逐档钉住:默认两个都开,
+           ``memory_opt_out`` / ``proactive_opt_out`` 为真时必须翻成 ``false``;
+        2. 「只读」是本单的核心口径,用 ``updated_at`` 前后不变 + 零轮次 + 没排任务三条一起钉,
+           少哪条都可能让「顺手写了点东西」的改动混过去;
+        3. 无绑定与 ``GET /bots/memories`` 同口径(403 + 40304),不另立业务码。
+    """
+
+    def setUp(self):
+        """建用户、原型、绑定,并带上鉴权头。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900000551")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+
+    def test_returns_switch_truth_and_status(self):
+        """有绑定时返回两个开关的真值与 ``status=active``,字段集合固定。"""
+        _make_binding(self.user, _make_persona())
+        resp = self.client.get("/api/v1/bots/binding")
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(set(body), {"memory_enabled", "proactive_enabled", "status"})
+        self.assertTrue(body["memory_enabled"])
+        self.assertTrue(body["proactive_enabled"])
+        self.assertEqual(body["status"], BotBinding.Status.ACTIVE)
+
+    def test_reflects_opt_out_flags(self):
+        """库里关掉记忆但开着主动消息时,读到的就是 ``false`` / ``true``。"""
+        _make_binding(self.user, _make_persona(), memory_opt_out=True)
+        body = self.client.get("/api/v1/bots/binding").json()
+        self.assertFalse(body["memory_enabled"])
+        self.assertTrue(body["proactive_enabled"])
+
+    def test_without_binding_returns_40304(self):
+        """没有进行中的绑定 → 403 + 40304(与 ``GET /bots/memories`` 同口径)。"""
+        resp = self.client.get("/api/v1/bots/binding")
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.json()["code"], error_codes.BOT_NOT_BOUND)
+
+    def test_get_does_not_write(self):
+        """GET 前后 ``updated_at`` 不变、不建轮次、不排任何任务。"""
+        binding = _make_binding(self.user, _make_persona())
+        before = BotBinding.objects.get(pk=binding.pk).updated_at
+        with patch("bot.views.open_binding.delay") as opened, \
+                patch("bot.views.close_binding.delay") as closed:
+            resp = self.client.get("/api/v1/bots/binding")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(BotBinding.objects.get(pk=binding.pk).updated_at, before)
+        self.assertEqual(BotTurn.objects.filter(binding=binding).count(), 0)
+        opened.assert_not_called()
+        closed.assert_not_called()
+
+    def test_patch_response_shape_is_unchanged(self):
+        """写接口仍然只回两个开关(读结构多出来的 ``status`` 不外溢到 PATCH)。"""
+        _make_binding(self.user, _make_persona())
+        resp = self.client.patch("/api/v1/bots/binding",
+                                 {"memory_enabled": False}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(set(resp.json()), {"memory_enabled", "proactive_enabled"})
+        self.assertFalse(resp.json()["memory_enabled"])
 
 
 INTERNAL_SECRET = "bot-internal-secret-32-bytes-minimum"

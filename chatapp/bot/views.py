@@ -1,4 +1,4 @@
-"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关与状态。
+"""用户侧 bot 接口:发现页推荐、绑定/解绑、开关(读 / 写)与状态。
 
 **一个用户同时只有一个 active bot**,所以路径里不带 id(``/bots/bind`` 而不是
 ``/bots/{id}/bind``)。消息不走这里 —— 必须走 IM WS,否则同一段对话会有两套落库路径。
@@ -30,6 +30,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:用户侧接口
     2026-12-06        shiliu153          感情 bot P1:记忆三接口(列表 / 删一条 / 清空)
+    2026-12-06        shiliu153          新增只读 GET /bots/binding(与 PATCH 同路径)
 """
 
 import logging
@@ -50,9 +51,9 @@ from users.models import Profile, ProfileStatus
 from . import memory, selection, services
 from .models import BotBinding, BotInstance, BotPersona, BotSession, BotTurn
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
-                          BotBindingPatchSerializer, BotBindingStateSerializer,
-                          BotMemoryListSerializer, BotRecommendedSerializer,
-                          BotStatusSerializer)
+                          BotBindingPatchSerializer, BotBindingReadSerializer,
+                          BotBindingStateSerializer, BotMemoryListSerializer,
+                          BotRecommendedSerializer, BotStatusSerializer)
 from .tasks import close_binding, open_binding
 
 logger = logging.getLogger(__name__)
@@ -137,6 +138,28 @@ def _preview_payload(user, persona, day: date) -> dict:
         "avatar_url": preview["avatar_url"],
         "tagline": preview["tagline"],
         "online": services.llm_available(config),
+    }
+
+
+def _binding_switches(binding) -> dict:
+    """把绑定行上的两个 ``*_opt_out`` 翻成对外正向语义的两个开关。
+
+    参数说明:
+        binding: 进行中的 ``BotBinding``。
+
+    返回参数:
+        ``{"memory_enabled": bool, "proactive_enabled": bool}``。
+
+    使用示例:
+        ``return Response(_binding_switches(binding))``(见 ``binding`` 的 PATCH 分支)
+
+    备注信息:
+        库里存的是「关闭」(`*_opt_out` 默认为 False = 开着),对外只暴露正向语义;
+        翻转只在这一处做,读(GET)与写(PATCH)共用,避免两边口径漂移。
+    """
+    return {
+        "memory_enabled": not binding.memory_opt_out,
+        "proactive_enabled": not binding.proactive_opt_out,
     }
 
 
@@ -333,27 +356,39 @@ def _after_unbind(binding_id: int) -> None:
     close_binding.delay(binding_id)
 
 
-@extend_schema(request=BotBindingPatchSerializer, responses={200: BotBindingStateSerializer})
-@api_view(["PATCH"])
+@extend_schema(methods=["GET"], operation_id="bots_binding_read",
+               responses={200: BotBindingReadSerializer})
+@extend_schema(methods=["PATCH"], request=BotBindingPatchSerializer,
+               responses={200: BotBindingStateSerializer})
+@api_view(["GET", "PATCH"])
 def binding(request):
-    """改两个开关:长期记忆与主动消息(PATCH /api/v1/bots/binding)。
+    """读两个开关的真值(GET)或改它们(PATCH)(/api/v1/bots/binding)。
 
     参数说明:
-        request: DRF 请求对象,body 见 ``BotBindingPatchSerializer``(两个字段都可选)。
+        request: DRF 请求对象。PATCH 的 body 见 ``BotBindingPatchSerializer``(两个字段都可选);
+            GET 没有参数。
 
     返回参数:
-        200:当前两个开关的状态;403 + 40304:当前没有绑定。
+        GET:200 ``{"memory_enabled", "proactive_enabled", "status"}``;
+        PATCH:200 当前两个开关的状态;
+        两者都是 403 + 40304:当前没有绑定。
 
     使用示例:
+        ``self.client.get("/api/v1/bots/binding")``
         ``self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")``
 
     备注信息:
+        GET 是**纯读**:只查一次库、不写库、不排任何任务(客户端读开关不必再用空 body 的
+        PATCH 冒充读)。``status`` 取 ``BotBinding.status`` 原值,不做语义加工 ——
+        ``active`` 之外的状态下 ``_active_binding`` 本来就取不到,所以这里实际恒为 ``active``。
         关掉记忆不会删已有记忆,只是不再抽取、不再检索;关掉主动消息后
         ``proactive_checkin`` 不会再给这个 binding 发消息。
     """
     binding = _active_binding(request.user)
     if binding is None:
         return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
+    if request.method == "GET":
+        return Response({**_binding_switches(binding), "status": binding.status})
     serializer = BotBindingPatchSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
@@ -362,10 +397,7 @@ def binding(request):
     if "proactive_enabled" in data:
         binding.proactive_opt_out = not bool(data["proactive_enabled"])
     binding.save(update_fields=["memory_opt_out", "proactive_opt_out", "updated_at"])
-    return Response({
-        "memory_enabled": not binding.memory_opt_out,
-        "proactive_enabled": not binding.proactive_opt_out,
-    })
+    return Response(_binding_switches(binding))
 
 
 @extend_schema(responses={200: BotStatusSerializer})

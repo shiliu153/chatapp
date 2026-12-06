@@ -17,6 +17,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:用户侧路由
     2026-12-06        shiliu153          感情 bot P1:记忆路由(路径不带 bot id)
+    2026-12-06        shiliu153          /binding 同时挂 GET(只读)与 PATCH
 """
 
 from django.urls import path

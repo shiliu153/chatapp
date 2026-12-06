@@ -21,6 +21,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:接口结构
     2026-12-06        shiliu153          感情 bot P1:记忆列表与条目结构
+    2026-12-06        shiliu153          新增 GET /bots/binding 的读结构
 """
 
 from rest_framework import serializers
@@ -92,6 +93,20 @@ class BotBindingStateSerializer(serializers.Serializer):
 
     memory_enabled = serializers.BooleanField()
     proactive_enabled = serializers.BooleanField()
+
+
+class BotBindingReadSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/binding`` 的响应:两个开关的真值 + 绑定状态。
+
+    注意事项:
+        这是**读**用的结构,比 ``PATCH`` 的响应多一个 ``status``。两者刻意分开:写接口的
+        响应形状不跟着读接口长大,``PATCH`` 的入参与响应都保持原样。``status`` 取
+        ``BotBinding.status`` 的原值(``active`` / ``paused`` / ``closed``)。
+    """
+
+    memory_enabled = serializers.BooleanField(help_text="当前是否允许长期记忆")
+    proactive_enabled = serializers.BooleanField(help_text="当前是否允许主动消息")
+    status = serializers.CharField(help_text="绑定状态:active / paused / closed")
 
 
 class BotMemorySerializer(serializers.Serializer):
