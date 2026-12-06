@@ -667,11 +667,18 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // (设计稿:配对语义不该被 bot 污染)。所以这里单独认一下当前会话对端是不是那个
     // 已绑定的 bot,否则一进 bot 会话就会被判成「已解除配对」—— 横幅挂上、输入框
     // 禁用,发现页卡片点进来根本聊不了。
-    final botInstance = ref.watch(botBindingProvider).value;
+    final botBinding = ref.watch(botBindingProvider);
+    final botInstance = botBinding.value;
     final botPeer = botInstance != null && botInstance.peerId == widget.peerId;
+    // 绑定态**还没解析出来**(冷启动从消息列表直接进 bot 会话)时不许判「已解除配对」:
+    // `FutureProvider` 加载中 `.value` 是 null,照上面那条判就成了「不是 bot → 没配对」
+    // —— 第一帧挂横幅 + 禁输入,等推荐接口回来才恢复,闪一下(2026-12-06 评审实测)。
+    // 宁可晚一点、宁可不显示,也不要先挂一个错的再撤。
+    final botBindingPending = botBinding.isLoading && !botBinding.hasValue;
     final unmatched = cacheReady &&
         widget.peerId != systemNoticePeerId &&
         !botPeer &&
+        !botBindingPending &&
         !matchesAsync.value!.containsKey(widget.peerId);
     // 多选模式的计数只在**还在列表里**的选中项上算:撤回 / 别的端删除会让集合里
     // 留下幽灵 id,直接拿 _selected.length 会多算(详见 [_selectedMessages])。
