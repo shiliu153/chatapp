@@ -29,6 +29,7 @@
 | 星芒 | `IconSparkle.vue` | `sparkle` | 发现页「今日精选」区块标题(W-5.2a) |
 | 眼睛 | `IconEye.vue` / `IconEyeFill.vue` | `eye` | 发现页「谁看过我」入口用 Fill(W-5.2a);Regular 留给 W-5.6 的列表页 |
 | 逆时针箭头 | `IconArrowCounterClockwise.vue` | `arrow-counter-clockwise` | 发现页撤销钮字形(W-5.2a) |
+| 顺时针双箭头 | `IconArrowsClockwise.vue` | `arrows-clockwise` | 发现页 bot 卡片的「换一个推荐」图标钮(P2 / T14;纯图标按钮,语义由按钮的 `aria-label` 承担) |
 | 书签 | `IconBookmark.vue` / `IconBookmarkFill.vue` | `bookmark` | 回声页动态卡「收藏」(未收 Regular / 已收 Fill,W-5.3) |
 | 三点 | `IconDotsThree.vue` | `dots-three` | 回声页「更多」入口(W-5.3,本单未落地按钮,图标先备) |
 | 放大镜 | `IconMagnifyingGlass.vue` / `IconMagnifyingGlassFill.vue` | `magnifying-glass` | 对话页搜索入口与搜索框前缀(W-5.4a) |

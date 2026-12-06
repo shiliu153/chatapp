@@ -53,13 +53,37 @@ const tags = [
   { id: 2, name: '电影', icon: 'movie' },
 ]
 
-function mountPage(quota: Quota = unlimitedQuota, daily: Daily = emptyDaily) {
-  // 页面挂载时会打额度、今日精选、我的资料(筛选默认值)三个请求;
+/** 发现页顶部的 bot 卡片默认给一张未绑定的预览(P2 / T14);单独要测空 / 错就自己覆盖 */
+const botPreview = {
+  bound: false,
+  preview: {
+    persona_slug: 'xiaoman',
+    name: '林夏',
+    gender: 'female',
+    age: 25,
+    city: '绍兴',
+    occupation: '绘本作者',
+    avatar_url: 'https://cdn/bot.webp',
+    tagline: '一个愿意听你说话的树洞',
+    online: true,
+  },
+}
+
+function mountPage(
+  quota: Quota = unlimitedQuota,
+  daily: Daily = emptyDaily,
+  /** bot 推荐的那一发:默认一张预览卡;40303 那格传 `{body, status: 403}` */
+  bot: { body: Record<string, unknown>; status?: number } = { body: botPreview },
+) {
+  // 页面挂载时会打额度、今日精选、我的资料(筛选默认值)与 bot 推荐卡四个请求;
   // 不给 handler 会被 msw 当成未处理请求
   server.use(
     mswHttp.get('/api/v1/discovery/quota', () => HttpResponse.json(quota)),
     mswHttp.get('/api/v1/discovery/daily', () => HttpResponse.json(daily)),
     mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
+    mswHttp.get('/api/v1/bots/recommended', () =>
+      HttpResponse.json(bot.body, bot.status ? { status: bot.status } : undefined),
+    ),
   )
   return mount(DiscoveryPage, {
     global: {
@@ -401,5 +425,40 @@ describe('DiscoveryPage', () => {
     expect(last.has('age_min')).toBe(false)
     expect(w.find('.discovery__filter').classes()).not.toContain('discovery__filter--active')
     w.unmount()
+  })
+})
+
+describe('DiscoveryPage:感情 bot 卡片(P2 / T14)', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('卡片在「喜欢我的人 / 谁看过我」那一行**之上**,而不是塞进滑卡 deck', async () => {
+    server.use(
+      mswHttp.get('/api/v1/discovery/candidates', () => HttpResponse.json([])),
+      mswHttp.get('/api/v1/matches', () => HttpResponse.json(emptyMatches)),
+    )
+    const w = mountPage()
+    await flushPromises()
+
+    const children = Array.from(w.find('.discovery').element.children)
+    const cardIndex = children.findIndex((el) => el.classList.contains('bot-card-slot'))
+    const entryIndex = children.findIndex((el) => el.classList.contains('discovery__entries'))
+    expect(cardIndex).toBe(0)
+    expect(entryIndex).toBeGreaterThan(cardIndex)
+    expect(w.find('.swipe-deck .bot-card').exists()).toBe(false)
+    expect(w.text()).toContain('林夏')
+  })
+
+  it('40303(原型没种):整行不渲染', async () => {
+    server.use(
+      mswHttp.get('/api/v1/discovery/candidates', () => HttpResponse.json([])),
+      mswHttp.get('/api/v1/matches', () => HttpResponse.json(emptyMatches)),
+    )
+    const w = mountPage(unlimitedQuota, emptyDaily, {
+      status: 403,
+      body: { code: 40303, message: '暂时没有可用的推荐', request_id: 'r' },
+    })
+    await flushPromises()
+
+    expect(w.find('.bot-card-slot').exists()).toBe(false)
   })
 })

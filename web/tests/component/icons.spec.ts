@@ -4,6 +4,7 @@ import { mount } from '@vue/test-utils'
 import type { Component } from 'vue'
 import { describe, expect, it } from 'vitest'
 import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
+import IconArrowsClockwise from '@/components/icons/IconArrowsClockwise.vue'
 import IconArrowLeft from '@/components/icons/IconArrowLeft.vue'
 import IconBell from '@/components/icons/IconBell.vue'
 import IconBellFill from '@/components/icons/IconBellFill.vue'
@@ -50,6 +51,7 @@ import IconX from '@/components/icons/IconX.vue'
  */
 const ICONS: { file: string; component: Component }[] = [
   { file: 'IconArrowCounterClockwise', component: IconArrowCounterClockwise },
+  { file: 'IconArrowsClockwise', component: IconArrowsClockwise },
   { file: 'IconArrowLeft', component: IconArrowLeft },
   { file: 'IconBell', component: IconBell },
   { file: 'IconBellFill', component: IconBellFill },

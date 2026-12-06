@@ -1,6 +1,12 @@
 <script setup lang="ts">
 /**
- * 聊天页顶栏的「更多」浮层:目前只有「解除配对」一项。
+ * 聊天页顶栏的「更多」浮层:真人对面 = 「解除配对」;bot 对面 = 「Ta 的记忆」+
+ * 「结束这段会话」(P2 / T14,page spec 2026-12-06 §5)。
+ *
+ * **为什么 bot 会话里不能出现「解除配对」**:那是真人那条 `discovery.unmatch`
+ * (`DELETE /discovery/matches/{id}` 语义),bot 从来没有 Match 行 —— 拿它去解绑只会
+ * 打到一个对的接口上都对不上的地方。bot 的解绑只有一个入口:`DELETE /bots/bind`
+ * (可带 `?purge=1`),即「结束这段会话」。
  *
  * 为什么它在 W-5.4b 而不是 c(page spec §9 第 3 条 / PR 567 回填):它长在聊天页头部,
  * 留到收尾单会让同一屏新旧两套浮层混排。
@@ -15,7 +21,14 @@
  */
 import { onMounted, onUnmounted } from 'vue'
 
-const emit = defineEmits<{ close: []; unmatch: [] }>()
+const props = withDefaults(
+  defineProps<{
+    /** 对面是不是当前绑定的那位 bot(由页面的 `botPeer` 判定) */
+    botPeer?: boolean
+  }>(),
+  { botPeer: false },
+)
+const emit = defineEmits<{ close: []; unmatch: []; memory: []; endBot: [] }>()
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
@@ -46,7 +59,29 @@ onUnmounted(() => {
 
 <template>
   <div class="chat-more ember-popover" role="menu" aria-label="聊天操作">
+    <!-- bot 对面:记忆入口 + 自己的解绑(§5)。真人那条「解除配对」在这里**不渲染** -->
+    <template v-if="props.botPeer">
+      <button
+        type="button"
+        class="chat-more__memory ember-popover__item"
+        role="menuitem"
+        data-test="chat-more-memory"
+        @click.stop="emit('memory')"
+      >
+        Ta 的记忆
+      </button>
+      <button
+        type="button"
+        class="chat-more__end-bot ember-popover__item ember-popover__item--danger"
+        role="menuitem"
+        data-test="chat-more-end-bot"
+        @click.stop="emit('endBot')"
+      >
+        结束这段会话
+      </button>
+    </template>
     <button
+      v-else
       type="button"
       class="chat-more__unmatch ember-popover__item ember-popover__item--danger"
       role="menuitem"

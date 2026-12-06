@@ -53,9 +53,39 @@ const SETTINGS_ROUTE_NAMES = [
   'settings-about',
   'legal-agreement',
   'legal-privacy',
+  // 感情 bot 的二级页(P2 / T14):设置页「Ta 的记忆」那一行指向它
+  'bot-memories',
 ]
 
-async function mountPage() {
+/**
+ * 设置页的「感情 bot」一组按绑定态决定渲不渲染(P2 / T14),所以每一发挂载都要铺
+ * `GET /bots/recommended`:默认「没绑定」(403 + 40303),要测那一组就传 bound 报文。
+ */
+const BOT_UNBOUND = {
+  status: 403,
+  body: { code: 40303, message: '暂时没有可用的推荐', request_id: 'r' },
+}
+
+const BOT_BOUND = {
+  body: {
+    bound: true,
+    instance: {
+      user_id: 37,
+      name: '林夏',
+      city: '绍兴',
+      occupation: '绘本作者',
+      avatar_url: 'https://cdn/a.webp',
+      session_id: 9,
+    },
+  },
+}
+
+async function mountPage(bot: { body: Record<string, unknown>; status?: number } = BOT_UNBOUND) {
+  server.use(
+    mswHttp.get('/api/v1/bots/recommended', () =>
+      HttpResponse.json(bot.body, bot.status ? { status: bot.status } : undefined),
+    ),
+  )
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -331,5 +361,79 @@ describe('SettingsPage', () => {
 
     expect(localStorage.getItem(THEME_MODE_KEY)).toBe('dark')
     expect(w.findAll('.ember-segmented__tab')[2].attributes('aria-selected')).toBe('true')
+  })
+
+  // ---------- 感情 bot(P2 / T14;page spec 2026-12-06 §5)----------
+
+  it('有绑定时给出「Ta 的记忆」与「结束这段会话」两个入口', async () => {
+    stubIm()
+    const { w } = await mountPage(BOT_BOUND)
+    await flushPromises()
+
+    const section = w.findAll('.settings__group').find((g) => g.text().includes('感情 bot'))
+    expect(section).toBeTruthy()
+    const memoryTile = section!.find('.ember-settings-tile')
+    expect(memoryTile.text()).toContain('Ta 的记忆')
+    expect(memoryTile.attributes('href')).toBe('/bot-memories')
+    expect(w.find('[data-test="settings-bot-end"]').text()).toBe('结束这段会话')
+  })
+
+  it('没绑定时整组不渲染(不摆一个注定 403 的按钮)', async () => {
+    stubIm()
+    const { w } = await mountPage()
+    await flushPromises()
+
+    expect(w.text()).not.toContain('感情 bot')
+    expect(w.find('[data-test="settings-bot-end"]').exists()).toBe(false)
+  })
+
+  it('结束会话:Dialog 勾选「同时清空 Ta 的记忆」→ DELETE 带 purge=1', async () => {
+    stubIm()
+    let purge: string | null = null
+    server.use(
+      mswHttp.delete('/api/v1/bots/bind', ({ request }) => {
+        purge = new URL(request.url).searchParams.get('purge')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const { w } = await mountPage(BOT_BOUND)
+    await flushPromises()
+
+    await w.find('[data-test="settings-bot-end"]').trigger('click')
+    await flushPromises()
+
+    // 破坏性确认:明确动词 + 图标,勾选项默认不勾
+    expect(w.find('.bot-end-dialog__confirm').text()).toBe('结束会话')
+    expect(w.find('.bot-end-dialog__icon').exists()).toBe(true)
+    const purgeBox = w.find('[data-test="bot-end-dialog-purge"] input')
+    expect((purgeBox.element as HTMLInputElement).checked).toBe(false)
+
+    await purgeBox.setValue(true)
+    await w.find('.bot-end-dialog__confirm').trigger('click')
+    await flushPromises()
+
+    expect(purge).toBe('1')
+    expect(w.find('.ember-toast').text()).toBe('已结束这段会话')
+    // 绑定没了 → 那一组随之消失
+    expect(w.find('[data-test="settings-bot-end"]').exists()).toBe(false)
+  })
+
+  it('结束会话失败:错误留在 Dialog 里,弹窗不关', async () => {
+    stubIm()
+    server.use(
+      mswHttp.delete('/api/v1/bots/bind', () =>
+        HttpResponse.json({ code: 500, message: '服务器开小差了', request_id: 'r' }, { status: 500 }),
+      ),
+    )
+    const { w } = await mountPage(BOT_BOUND)
+    await flushPromises()
+
+    await w.find('[data-test="settings-bot-end"]').trigger('click')
+    await flushPromises()
+    await w.find('.bot-end-dialog__confirm').trigger('click')
+    await flushPromises()
+
+    expect(w.find('.bot-end-dialog__error').text()).toContain('服务器开小差了')
+    expect(w.find('.bot-end-dialog__confirm').exists()).toBe(true)
   })
 })

@@ -22,6 +22,7 @@ import type { DiscoveryFilters, Preference } from '@/api/types'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { usePresenceStore } from '@/stores/presence'
 import { useProfileStore } from '@/stores/profile'
+import BotCard from './BotCard.vue'
 import DailyStrip from './DailyStrip.vue'
 import DiscoveryFilterPanel from './DiscoveryFilterPanel.vue'
 import LikesEntry from './LikesEntry.vue'
@@ -116,6 +117,10 @@ function onChat() {
 
 <template>
   <section class="discovery">
+    <!-- 感情 bot 卡片(P2 / T14):独立一整行,放在「喜欢我的人 / 谁看过我」**之上**。
+         不进滑卡 deck(bot 不是候选,tap 才是绑定;page spec 2026-12-06 §2) -->
+    <BotCard />
+
     <div class="discovery__entries">
       <LikesEntry />
       <VisitsEntry />
