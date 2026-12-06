@@ -173,12 +173,24 @@ bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 i
 
 **验收**:`scripts/verify.sh app` 绿 + 模拟器逐页手测(留给人验)。
 
+> **T13 状态(2026-12-06)**:代码已完成、CI 全绿(PR #595,`app` 栈),但**按规矩挂在 draft**
+> —— `app/` 的 UI 可见改动必须由主人在 Pixel_7 上逐页手测并补 Before/After 截图后才能合并。
+> 点赞点踩的 App 半边等 #595 合并后再单独派单(同一条栈、同一个 `chat_page`,现在派会撞)。
+
 ### T14 Web 同款(`web`)
 
-- [ ] 发现页卡片、记忆页、在线点。
-- [ ] `vue-tsc` / eslint / vitest 全绿。
+- [x] 发现页卡片、记忆页、在线点(PR #593)。
+- [x] `vue-tsc` / eslint / vitest 全绿。
+- [x] 记忆开关改走只读 `GET /bots/binding`,不再用空 body 的 PATCH 当读(PR #598)。
+- [x] 点赞点踩入口(PR #619;数据源是新增的 `GET /bots/turns`,见下)。
 
 **验收**:`scripts/verify.sh web` 绿。
+
+> **P2 期间补的两个后端接口**(计划里没列,因为写计划时还没发现缺):
+> - `POST /api/v1/bots/feedback`(#613 → PR #614):设计稿 §8.1 九个接口里唯一没实现的那个,
+>   也是 P3「情绪阶梯调优」的唯一数据源;
+> - `GET /api/v1/bots/turns`(#618 → PR #620):客户端拿不到 `turn_id`(`BotTurn.bot_msg_id`
+>   回填后才有的映射能力),没有它点赞点踩入口永远不渲染。
 
 ---
 
