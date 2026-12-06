@@ -122,6 +122,10 @@ INSTALLED_APPS = [
     "appconfig",
     "telemetry",
     "stats",
+    # 感情 bot(P0):原型、实例、绑定、轮次、用量与模型配置。
+    # 依赖方向是 bot → im / users / notifications(IM 副作用仍只走 im/tasks.py 的 helper),
+    # 反向 import 一律不允许 —— 否则 im 的测试会连带拉起 bot 的第三方依赖。
+    "bot",
 ]
 
 MIDDLEWARE = [
@@ -263,11 +267,27 @@ CELERY_TASK_ROUTES = {
     # 不该和封禁踢人抢同一个队列。
     "im.tasks.transcode_chat_voice": {"queue": "bulk"},
     "im.tasks.transcode_profile_voice": {"queue": "bulk"},
+    # 感情 bot(P0):一轮对话要等外部模型(秒级),混进 critical 会让「封禁踢人」排队等它。
+    # 用通配把 ``bot.tasks.*`` 整族收进来:新增 bot 任务不必回来改这张表,也就不会漏配。
+    # 部署侧必须在 worker 启动参数里加 ``-Q bot``(deploy/** 由主人改,见实施计划 §8)。
+    "bot.tasks.*": {"queue": "bot"},
 }
 # notify 队列的消费速率上限(条/秒)。imserver 单机实测天花板 ~215 msg/s,
 # 配对高峰(一次活动 500 对)瞬间产生 1000 条灰条,不限速会把 imserver 打满、
 # ack p99 从 93ms 涨到秒级。0 = 不限速。
 IM_NOTICE_RATE_PER_SEC = int(os.getenv("IM_NOTICE_RATE_PER_SEC", "50"))
+
+# --- 定时任务(Celery beat)---
+# 服务器上目前**没有常驻 beat**:定时任务走服务器 crontab 里的 ``manage.py`` 命令
+# (见 docs/ops/runbook.md)。所以这张表只有在起了 beat 进程时才生效;没起 beat 时用
+# ``manage.py bot_probe_llm`` 挂 cron —— 两者调的是同一个函数,不会出现两套口径。
+CELERY_BEAT_SCHEDULE = {
+    # 模型健康探针:写 bot:llm:ok:{id},并刷新 bot:online(bot 的在线状态来源)
+    "bot-probe-llm": {
+        "task": "bot.tasks.probe_llm",
+        "schedule": float(os.getenv("BOT_PROBE_INTERVAL", "60")),
+    },
+}
 
 
 # --- 密码校验(Django 内置四条;本项目登录走短信验证码,此处主要约束 admin 账号) ---
@@ -765,3 +785,60 @@ if HTTPS_ENABLED:
 # 与是否 HTTPS 无关的纵深防御头(nginx 静态页也需同步,见部署核对单)
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
+
+
+# --- 感情 bot(P0)---
+# 模型地址、模型 id 与 API key **不在这里**:它们只存库(BotModelConfig,key 是 Fernet 密文),
+# 由 ``python manage.py bot_set_model`` 写入,后台可换供应商而不用发版。
+# 下面这些是行为开关与预算,全部带默认值 —— 不配也能起服务,bot 只是不工作。
+#
+# 总开关:与 Redis 的 ``bot:enabled`` 取与(kill switch 不需要发版)。
+BOT_ENABLED = os.getenv("BOT_ENABLED", "0") == "1"
+# 加密 BotModelConfig 密钥的 Fernet 密钥(32+ 字符);缺失时后台与 bot_set_model 拒绝写入。
+BOT_SECRET_KEY = os.getenv("BOT_SECRET_KEY", "")
+
+# 模型调用:免费代理偶尔慢,超时给足;超时与 5xx 都进 deferred,不重试到用户看见报错。
+BOT_LLM_TIMEOUT = int(os.getenv("BOT_LLM_TIMEOUT", "30"))
+# 单轮输出上限(防跑飞,不是配额);v2 取消了「每人每天多少轮」这类额度。
+BOT_LLM_MAX_TOKENS = int(os.getenv("BOT_LLM_MAX_TOKENS", "800"))
+BOT_LLM_TEMPERATURE = float(os.getenv("BOT_LLM_TEMPERATURE", "0.85"))
+
+# 输入输出长度:输入与 imserver 的 ``text_max`` 对齐;输出是聊天观感上限(分条后单条更短)。
+BOT_MAX_INPUT_CHARS = int(os.getenv("BOT_MAX_INPUT_CHARS", "2000"))
+BOT_MAX_OUTPUT_CHARS = int(os.getenv("BOT_MAX_OUTPUT_CHARS", "300"))
+# 连发聚合窗口(毫秒):「在吗」「我想说个事」「算了」要被合成一轮,而不是回三条。
+BOT_DEBOUNCE_MS = int(os.getenv("BOT_DEBOUNCE_MS", "1200"))
+
+# 上下文:轮数与 token 软预算。预算只影响拼装裁剪,不拒绝请求。
+BOT_CONTEXT_TURNS = int(os.getenv("BOT_CONTEXT_TURNS", "30"))
+BOT_CONTEXT_TOKEN_BUDGET = int(os.getenv("BOT_CONTEXT_TOKEN_BUDGET", "12000"))
+
+# 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本;BOT_RETRIEVAL 留 dense 升级位。
+BOT_QDRANT_URL = os.getenv("BOT_QDRANT_URL", "http://127.0.0.1:6333")
+BOT_QDRANT_API_KEY = os.getenv("BOT_QDRANT_API_KEY", "")
+BOT_RETRIEVAL = os.getenv("BOT_RETRIEVAL", "char")
+BOT_EMBEDDING_ENABLED = os.getenv("BOT_EMBEDDING_ENABLED", "0") == "1"
+# 仅 dense 用;改维度等于新建 collection 并全量重建,不能原地改。
+BOT_EMBEDDING_DIM = os.getenv("BOT_EMBEDDING_DIM", "")
+BOT_MEMORY_ENABLED = os.getenv("BOT_MEMORY_ENABLED", "1") == "1"
+BOT_MEMORY_TOP_K = int(os.getenv("BOT_MEMORY_TOP_K", "8"))
+BOT_MEMORY_MAX_PER_USER = int(os.getenv("BOT_MEMORY_MAX_PER_USER", "2000"))
+BOT_MEMORY_TTL_DAYS = int(os.getenv("BOT_MEMORY_TTL_DAYS", "365"))
+
+# 会话切分与保留:间隔超过 gap 或轮次过多就开新会话;原文过期打码,统计保留。
+BOT_SESSION_GAP_MIN = int(os.getenv("BOT_SESSION_GAP_MIN", "360"))
+BOT_TURN_RETENTION_DAYS = int(os.getenv("BOT_TURN_RETENTION_DAYS", "180"))
+
+# 模型健康:探针结果写 Redis(``bot:llm:ok:{config_id}``),在线状态由它派生。
+BOT_PROBE_INTERVAL = int(os.getenv("BOT_PROBE_INTERVAL", "60"))
+# 模型恢复后最多补发多久之前的 deferred 轮次;超过就标 expired 不补。
+BOT_DEFER_MAX_HOURS = int(os.getenv("BOT_DEFER_MAX_HOURS", "24"))
+
+# 主动消息(P3):多久没聊触发一次、每天上限、静默时段(即可发 08:00–24:00)。
+BOT_PROACTIVE_AFTER_HOURS = int(os.getenv("BOT_PROACTIVE_AFTER_HOURS", "6"))
+BOT_PROACTIVE_MAX_PER_DAY = int(os.getenv("BOT_PROACTIVE_MAX_PER_DAY", "2"))
+BOT_QUIET_HOURS = os.getenv("BOT_QUIET_HOURS", "00:00-08:00")
+
+# 成本换算(分/千 token):只用于看板与告警,不参与限额判断。
+BOT_PRICE_INPUT_PER_1K = float(os.getenv("BOT_PRICE_INPUT_PER_1K", "0"))
+BOT_PRICE_OUTPUT_PER_1K = float(os.getenv("BOT_PRICE_OUTPUT_PER_1K", "0"))

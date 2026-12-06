@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **15** 份人读分册 + 本页;`openapi.yml` 共 **59** paths / **72** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **63** paths / **77** operations。
 
-下表 **72** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **77** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -110,6 +110,11 @@
 | GET | `/api/v1/feed/following` | 关注流(我关注的人的动态) | [feed](feed.md) |
 | GET | `/api/v1/feed/favorites` | 我的收藏(按收藏时间倒序,游标分页) | [feed](feed.md) |
 | GET | `/api/v1/stats/me` | 个人使用报告(周/月/年七项数字) | [stats](stats.md) |
+| GET | `/api/v1/bots/recommended` | 发现页推荐卡片(已绑定则返回当前实例) | [bot](bot.md) |
+| POST | `/api/v1/bots/bind` | 绑定一个 bot(幂等,IM 失败整笔回滚 503) | [bot](bot.md) |
+| DELETE | `/api/v1/bots/bind` | 结束当前会话(`?purge=1` 清记忆 / `?retire=1` 退休实例) | [bot](bot.md) |
+| PATCH | `/api/v1/bots/binding` | 改长期记忆 / 主动消息开关 | [bot](bot.md) |
+| GET | `/api/v1/bots/status` | 绑定态、是否在线、是否正在生成 | [bot](bot.md) |
 | GET | `/api/v1/health` | 存活探针 | [health](health.md) |
 | GET | `/api/v1/readyz` | 就绪探针(DB/Redis) | [health](health.md) |
 

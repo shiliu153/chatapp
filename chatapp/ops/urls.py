@@ -13,6 +13,8 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
+from bot import ops_views as bot_views
+
 from . import views
 from .forms import OpsLoginForm
 from .otp import otp_verify
@@ -59,4 +61,13 @@ urlpatterns = [
     path("allowlist/add", views.allowlist_add, name="allowlist_add"),
     path("allowlist/<int:entry_id>/toggle", views.allowlist_toggle,
          name="allowlist_toggle"),
+    # 感情 bot 的模型配置(视图在 bot/ops_views.py:ops 可以 import bot,反过来不行)
+    path("bots/models/", bot_views.bot_models, name="bot_models"),
+    path("bots/models/save", bot_views.bot_model_save, name="bot_model_save"),
+    path("bots/models/<int:config_id>/toggle", bot_views.bot_model_toggle,
+         name="bot_model_toggle"),
+    path("bots/models/<int:config_id>/default", bot_views.bot_model_default,
+         name="bot_model_default"),
+    path("bots/models/<int:config_id>/test", bot_views.bot_model_test,
+         name="bot_model_test"),
 ]

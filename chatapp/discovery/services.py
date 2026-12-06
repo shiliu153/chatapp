@@ -180,7 +180,10 @@ def candidate_pool_queryset(me, preference, pool_size: int,
     qs = (Profile.objects.filter(status=ProfileStatus.COMPLETE, user_id__in=with_photos)
           .exclude(user_id=me.id)
           .exclude(swiped_exists)
-          .exclude(matched_exists))
+          .exclude(matched_exists)
+          # bot 不进滑卡池:bot 的资料状态本来就是 incomplete(下面这条是双保险,
+          # 万一将来有人给 bot 补全资料,也不会出现在滑卡里)。不 import bot,只按反向关系名过滤。
+          .exclude(user__bot_profile__isnull=False))
     qs = exclude_blocked(qs, me, "user_id")
 
     if preference.target_gender:

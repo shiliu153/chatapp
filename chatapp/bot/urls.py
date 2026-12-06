@@ -1,0 +1,32 @@
+"""bot 的用户侧路由表(挂在 ``/api/v1/bots/`` 下)。
+
+**没有 ``POST /bots/{id}/messages``**:消息必须走 IM WS,否则同一段对话会有两套落库路径
+(历史、未读、引用全会打架)。这条约束写在这里,防止后来者「顺手加一个」。
+
+关联文档:
+    - 接口契约:docs/api/bot.md
+
+文件信息:
+    文件名称          bot/urls.py
+    项目名称          chat_app / chatapp
+    公司名称          个人项目（shiliu153）
+    版本信息          查看 app/pubspec.yaml 内 version 字段 版本说明
+    开发环境          Python 3.11 + Django 5.2 LTS
+    适用平台          Linux x86_64 服务端
+    仓库地址          https://github.com/shiliu153/chatapp
+    修改记录
+    2026-12-03        shiliu153          感情 bot P0:用户侧路由
+"""
+
+from django.urls import path
+
+from . import views
+
+app_name = "bot"
+
+urlpatterns = [
+    path("recommended", views.recommended, name="recommended"),
+    path("bind", views.bind, name="bind"),
+    path("binding", views.binding, name="binding"),
+    path("status", views.status, name="status"),
+]

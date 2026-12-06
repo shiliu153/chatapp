@@ -1,0 +1,102 @@
+"""用户侧 bot 接口的请求 / 响应结构(DRF 序列化器,同时供 OpenAPI 导出)。
+
+这些序列化器只描述**形状**,不做业务校验:业务规则(能不能绑、抽到谁)在
+``bot/views.py`` 与 ``bot/selection.py`` 里。单独放一份是为了让 ``@extend_schema``
+能把字段与说明写进 ``docs/api/openapi.yml``。
+
+注意事项:
+    响应里**不出现** bot 标识字段(对外按真人展示),也不回任何模型/密钥信息。
+
+关联文档:
+    - 接口契约:docs/api/bot.md
+
+文件信息:
+    文件名称          bot/serializers.py
+    项目名称          chat_app / chatapp
+    公司名称          个人项目（shiliu153）
+    版本信息          查看 app/pubspec.yaml 内 version 字段 版本说明
+    开发环境          Python 3.11 + Django 5.2 LTS
+    适用平台          Linux x86_64 服务端
+    仓库地址          https://github.com/shiliu153/chatapp
+    修改记录
+    2026-12-03        shiliu153          感情 bot P0:接口结构
+"""
+
+from rest_framework import serializers
+
+
+class BotPreviewSerializer(serializers.Serializer):
+    """发现页卡片:今天推荐的那个人(未绑定时)。"""
+
+    persona_slug = serializers.CharField(help_text="原型代号,绑定时要原样带回")
+    name = serializers.CharField(help_text="实例化出来的名字")
+    gender = serializers.CharField(help_text="female / male")
+    age = serializers.IntegerField()
+    city = serializers.CharField()
+    occupation = serializers.CharField()
+    avatar_url = serializers.CharField(help_text="头像地址(可能为空,客户端用默认头像)")
+    tagline = serializers.CharField(help_text="一句话简介")
+    online = serializers.BooleanField(help_text="模型可用即在线;不可用时为 false")
+
+
+class BotInstanceSerializer(serializers.Serializer):
+    """已绑定的那个实例(不含 bot 标识)。"""
+
+    user_id = serializers.IntegerField(help_text="bot 的账号 id,同时用于 IM 会话")
+    name = serializers.CharField()
+    city = serializers.CharField()
+    occupation = serializers.CharField()
+    avatar_url = serializers.CharField()
+    session_id = serializers.IntegerField(allow_null=True)
+
+
+class BotRecommendedSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/recommended`` 的响应。"""
+
+    bound = serializers.BooleanField()
+    preview = BotPreviewSerializer(required=False, allow_null=True)
+    instance = BotInstanceSerializer(required=False, allow_null=True)
+
+
+class BotBindRequestSerializer(serializers.Serializer):
+    """``POST /api/v1/bots/bind`` 的请求体。"""
+
+    persona_slug = serializers.CharField(help_text="来自 /bots/recommended 的 preview.persona_slug")
+    preview_date = serializers.DateField(
+        required=False, allow_null=True,
+        help_text="预览那天的日期(YYYY-MM-DD);不传按今天,用于跨零点仍绑定同一个人")
+
+
+class BotBindResponseSerializer(serializers.Serializer):
+    """``POST /api/v1/bots/bind`` 的响应。"""
+
+    bound = serializers.BooleanField()
+    user_id = serializers.IntegerField()
+    name = serializers.CharField()
+    city = serializers.CharField()
+    occupation = serializers.CharField()
+    avatar_url = serializers.CharField()
+    session_id = serializers.IntegerField(allow_null=True)
+
+
+class BotBindingPatchSerializer(serializers.Serializer):
+    """``PATCH /api/v1/bots/binding`` 的请求体:只允许两个开关。"""
+
+    memory_enabled = serializers.BooleanField(required=False, help_text="是否允许长期记忆")
+    proactive_enabled = serializers.BooleanField(required=False, help_text="是否允许主动消息")
+
+
+class BotBindingStateSerializer(serializers.Serializer):
+    """``PATCH /api/v1/bots/binding`` 的响应:当前两个开关的状态。"""
+
+    memory_enabled = serializers.BooleanField()
+    proactive_enabled = serializers.BooleanField()
+
+
+class BotStatusSerializer(serializers.Serializer):
+    """``GET /api/v1/bots/status`` 的响应。"""
+
+    bound = serializers.BooleanField()
+    online = serializers.BooleanField(help_text="模型可用即在线")
+    reply_pending = serializers.BooleanField(help_text="是否正在生成回复")
+    session_id = serializers.IntegerField(allow_null=True)

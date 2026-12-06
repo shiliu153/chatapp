@@ -1,0 +1,198 @@
+# 感情 bot 实施计划
+
+> **Spec**:[2026-12-03-emotion-bot-design.md](../specs/2026-12-03-emotion-bot-design.md)(v2.1,含 §0 决策与 §12 输入清单)
+> **Goal**:在现有 IM 里跑通「多个人设 + 真人感 + 字符记忆」的情感 bot,从 P0 聊起来做到 P3。
+> **栈**:P0/P1 = `backend`;T12 = `imserver`;P2 = `app` / `web` 各一单;`deploy/**` 只由主人改。
+> **验收命令**:见 §3;每个 Task 结束跑该 Task 的命令并提交,再进下一个。
+
+---
+
+## 1. 架构一句话
+
+bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 imserver 的「离线新消息」事件回调 Django;Django 在 `bot` 队列里聚合、拼 prompt、调 OpenAI 兼容模型(`cn:hy4flash-free`)、分条发回;长期记忆存 Qdrant 文档库,用字符 bigram 检索,不调 embedding。
+
+## 2. Global Constraints
+
+1. **响应路径禁止第三方调用**:LLM、Qdrant 只能在 Celery 任务里;内部事件入口只做验签 + 入队 + 202。
+2. **IM 副作用唯一入口 `im/tasks.py`**:bot 回复走新增的同步 helper `send_text_to_user_now(...)`,`bot/` 不直接 import `im_client`。
+3. **不新增 `POST /bots/{id}/messages`**:消息必须走 IM WS,否则历史/未读/引用分叉。
+4. **记忆不进 MySQL**:只存 Qdrant;MySQL 只留 turn/session/usage/审计/配置。
+5. **不改 `Match` 语义**:用户与 bot 的关系用 `BotBinding`。
+6. **文档门禁**:新增 `.py` 必须有模块/函数 docstring;新增 `/api/v1` 接口必须同改 `docs/api/bot.md` 并重生成 `openapi.yml` 与 `web/src/api/schema.d.ts`;新增接口/文档后先 `python scripts/facts.py --write`。
+7. **部署**:`CELERY_TASK_ROUTES` 加 `bot` 队列、worker 加 `-Q bot`;`deploy/**` 由主人改,PR 里写成交接项。
+8. **UI**:`app` 改动开 draft PR,等模拟器验收,不得声称 ready。
+
+## 3. 验收命令
+
+| 栈 | 命令 |
+|---|---|
+| backend | `scripts/verify.sh backend` |
+| imserver | `scripts/verify.sh imserver` |
+| app | `scripts/verify.sh app` |
+| web | `scripts/verify.sh web` |
+| 只改文档 | `scripts/verify.sh contract` |
+
+---
+
+## 4. P0 —— 能聊起来(`backend`)
+
+### T1 骨架、模型、配置、指标
+
+- [ ] 新建 `chatapp/bot/`(`apps.py`、`models.py`、`__init__.py`),`INSTALLED_APPS` 追加 `bot`。
+- [ ] 十张表(§7.1):`BotPersona`、`BotInstance`、`BotBinding`、`BotSession`、`BotTurn`、`BotFeedback`、`BotUsageDaily`、`BotCrisisEvent`、`BotProbeEvent`、`BotModelConfig`。
+- [ ] `config/error_codes.py` 加 `40303` / `40304` / `40404`;`config/settings.py` 加 `BOT_*`(§8.5);`CELERY_TASK_ROUTES` 加 `bot`;`config/metrics.py` 的 `QUEUES` 加 `bot`,新增 §10.1 的计数器。
+- [ ] 迁移 + `admin.py`。
+
+**验收**:`python manage.py makemigrations --check --dry-run` 无待生成;`scripts/verify.sh backend` 绿。
+
+### T2 原型、名字池、城市表、头像
+
+- [ ] `bot/data/personas/*.json` 16 份(§4.4 名单),字段按 §4.4 的 schema。
+- [ ] `bot/data/names_female.txt` / `names_male.txt` 各 300 个;`cities.json`(约 60 城 + 邻居);`avatars.json`(原型 → 2 张)。
+- [ ] `bot/assets/avatars/` 32 张 1024×1024,AI 生成、非真人;主选 [SFHQ](https://github.com/SelfishGene/SFHQ-dataset)(合成、1024×1024、无肖像权),备选 [UI Faces AI](https://www.uifaces.co/)(DALL-E,可商用);`avatars.json` 记 `source` / `license`;`bot_seed` 复制到 `MEDIA_ROOT` 并生成 `avatar_url`。
+- [ ] `bot_seed` 只种**原型与数据文件**,不建用户;人设 linter(必填、长度、禁用词、示例对话 ≥2 组)。
+
+**验收**:`bot_seed` 跑两遍结果一致;linter 对坏数据报错;`scripts/verify.sh backend` 绿。
+
+### T3 模型配置与在线健康
+
+- [ ] `BotModelConfig` 加解密(`BOT_SECRET_KEY` → Fernet),接口/页面不回显明文。
+- [ ] `bot_set_model` 命令:写入 `base_url=https://wb.shiliu153.me/v1`、`model=cn:hy4flash-free` 与加密 key。
+- [ ] `/ops/bots/models/`:列表、编辑、测试连接、启停、设默认、审计。
+- [ ] `bot.tasks.probe_llm`(beat 60s)写 `bot:llm:ok`;熔断 `bot:cb`。
+- [ ] `users.presence.get_presence` 对 bot 覆盖 `online`(§0.1);`presence_status` 不写死。
+
+**验收**:单测覆盖「探针成功/失败/连续失败 3 次」「bot online 随探针变化」;`scripts/verify.sh backend` 绿。
+
+### T4 绑定、推荐与自动匹配
+
+- [ ] `GET /bots/recommended`(§8.1 的 7 条规则)、`POST /bind`、`DELETE /bind`、`PATCH /binding`、`GET /status`。
+- [ ] 预览与绑定用**同一个 seed**(`hash(user_id + date + slug)`)抽样名字/城市/职业/年龄/头像;名字避开已有 `display_name`。
+- [ ] `/bind` 内创建 `User`/`Profile`/`BotInstance`/`BotBinding`,同步 `ensure_account + pair_add`(走 `im/tasks.py` helper),`on_commit` 排 `open_binding`;失败回滚 + 503。
+- [ ] `bot_sync_pairs` 命令;`bot:uids` 在 bind/retire 时增删。
+
+**验收**:API 单测(幂等、40303/40304、预览与绑定一致、性别/年龄/兜底、名字去重);`docs/api/bot.md` 初版;`scripts/verify.sh backend` 绿。
+
+### T5 内部事件分支
+
+- [ ] `notifications/internal.py` 的 `new_message` 加 bot 分支:命中 `bot:uids` → `msg_id` 去重 → `RPUSH bot:pending` → 去抖排 `handle_turn` → 202;非 bot 走原推送路径不变。
+- [ ] bot 收件人时 `preview` 放宽到 `BOT_MAX_INPUT_CHARS`;`kind != 1` 记 `skipped` + 频率受限的兜底提示。
+- [ ] 单测:重复事件只入队一次、非 bot 不受影响、验签失败仍 401。
+
+**验收**:`scripts/verify.sh backend` 绿;`docs/ops/push.md` 补 bot 分支说明。
+
+### T6 `handle_turn` 全链路
+
+- [ ] `bot/llm.py`:OpenAI 兼容 chat,超时/重试/熔断/usage 记账。
+- [ ] `bot/prompt.py`:确定性拼装(人设 → 画像 → 记忆 → 摘要 → 近轮 → 输入),按 §6.4 预算裁剪。
+- [ ] `bot/services.py`:锁、pending 聚合、session、`mood`、开关。
+- [ ] `handle_turn`:聚合 → 危机/健康检查 → 生成 → 输出过滤 → 分条发送(打字延迟)→ 记 turn → 排 `extract_memory`;失败 `deferred`。
+- [ ] `resume_deferred`(§5.8):恢复后合并最近一条、`superseded` 旧的、延迟措辞、24h 过期。
+
+**验收**:假模型 + 假 IM 的单测覆盖:连发聚合、锁、危机、deferred/resume、发送 40302、重试;`scripts/verify.sh backend` 绿。
+
+### T7 防破甲
+
+- [ ] `bot/safety.py`:输入规则表、五条模板、输出元信息过滤、`BotProbeEvent`。
+- [ ] 危机分支优先于人设;输出过滤命中先重生成一次。
+- [ ] 表驱动单测:七类攻击各至少一条,断言「先否定 + 转移」且不泄漏内部词。
+
+**验收**:`scripts/verify.sh backend` 绿。
+
+### T8 接口文档与契约
+
+- [ ] `docs/api/bot.md`(9 个接口的参数表 + 示例 + 错误码)、`docs/api/README.md` 接口一览表补行。
+- [ ] `python manage.py spectacular --file ../docs/api/openapi.yml --validate`;`python scripts/gen_web_schema.py`;`python scripts/facts.py --write`。
+- [ ] `docs/ops/push.md` 更新 bot 分支;`docs/pitfalls/backend.md` 加一条「bot 轮次锁与 deferred」。
+
+**验收**:`scripts/verify.sh backend` + `scripts/verify.sh contract` 绿。
+
+---
+
+## 5. P1 —— 记得住(`backend`)
+
+### T9 Qdrant 文档库与字符检索
+
+- [ ] `bot/qdrant.py`(或 `memory.py`):payload-only collection `bot_memory_v1`、payload 索引、scroll、upsert、delete-by-filter、快照说明。
+- [ ] 字符打分(§0.2):bigram Dice + tag + 显著度 + 新近度;`lexical < 0.05` 回退。
+- [ ] 降级:Qdrant 不可用只带近轮 + 摘要。
+- [ ] `bot_prune_memory` 命令。
+
+**验收**:单测用内存假实现覆盖打分排序、去重、过期裁剪、删除后读不到;`scripts/verify.sh backend` 绿。
+
+### T10 记忆抽取、画像、摘要
+
+- [ ] `extract_memory`:低温度 JSON、confidence/salience 门槛、PII 打码、`content_hash` + 模糊去重、显式「记住/忘掉」。
+- [ ] 画像点 `kind=card`:白名单键、列表追加去重、标量高置信覆盖。
+- [ ] `summarize_session` + `bot_close_idle_sessions`;摘要失败不影响回复。
+
+**验收**:单测覆盖合并规则、`memory_enabled=false` 零写入、摘要失败;`scripts/verify.sh backend` 绿。
+
+### T11 记忆接口与运营台
+
+- [ ] `GET/DELETE /bots/{id}/memories`、单条删除、清空;`?purge=1`。
+- [ ] `/ops/bots/` 记忆查看/删除、危机事件、破甲事件。
+
+**验收**:`scripts/verify.sh backend` 绿;`docs/api/bot.md` 同步。
+
+### T12 imserver:typing 与 read(单独一单,`imserver` 栈)
+
+- [ ] `POST /internal/typing`(复用 `typing_frame`)与 `POST /internal/read`(复用 `mark_read`),HMAC 同口径。
+- [ ] `im/tasks.py` 加对应 helper;`docs/ops/imserver.md` 补内部 API。
+- [ ] C++ 注释块按 `docs/standards/cpp.md`。
+
+**验收**:`scripts/verify.sh imserver` 绿;`python scripts/check_cpp_comments.py --check` 绿。
+
+---
+
+## 6. P2 —— 有入口(`app` / `web`)
+
+### T13 App 发现页卡片与记忆页(`app`)
+
+- [ ] 发现页 bot 卡片(名字/一句话/在线点),点卡片 = bind + 进聊天。
+- [ ] 聊天页复用现有;「正在输入」/已读由 T12 驱动。
+- [ ] 记忆管理页(列表/删除/清空/开关)。
+- [ ] 按 Ember;开 draft PR,等模拟器验收。
+
+**验收**:`scripts/verify.sh app` 绿 + 模拟器逐页手测(留给人验)。
+
+### T14 Web 同款(`web`)
+
+- [ ] 发现页卡片、记忆页、在线点。
+- [ ] `vue-tsc` / eslint / vitest 全绿。
+
+**验收**:`scripts/verify.sh web` 绿。
+
+---
+
+## 7. P3 —— 更懂你
+
+- [ ] 主动消息(§5.9):6 小时、没回就停、静默、opt-out、每天上限。
+- [ ] 情绪阶梯调优(按 `BotFeedback` 与抽审)。
+- [ ] 人设 A/B(按 binding 分流,看留存/反馈)。
+- [ ] 成本看板(`BotUsageDaily`)。
+- [ ] 人设导入器(CCv2 → schema + linter)。
+- [ ] 记忆效果抽检脚本。
+
+**验收**:`scripts/verify.sh backend` 绿;主动消息有 opt-out 单测。
+
+---
+
+## 8. 开工前主人要做的两件事(与 spec §12.1 同)
+
+| 事项 | 怎么做 |
+|---|---|
+| 写 `.env` | `BOT_ENABLED=1`、`BOT_SECRET_KEY=<32+ 随机>`、`BOT_QDRANT_URL=http://127.0.0.1:6333` |
+| 改 worker 队列 | Celery 启动参数加 `-Q critical,default,notify,bulk,bot` |
+
+其余(头像、危机文案、名字池、城市表、职业、静默时段、Qdrant 容器、换一个)都已定,不需要再提供。API key 用 `bot_set_model` 加密入库,不进 `.env`。
+
+## 9. 明确不要做
+
+- 不加 `POST /bots/{id}/messages`;
+- 不在请求路径调 LLM / Qdrant;
+- 不把记忆写进 MySQL;
+- 不用 `Match` 表达 bot 关系;
+- 不批量导入 chub.ai 角色卡;
+- 不在 `bot/` 里直接 import `im_client`(走 `im/tasks.py` helper);
+- 不改 `deploy/**`。
