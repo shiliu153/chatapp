@@ -185,13 +185,18 @@ bot 是普通 `User`(`u{id}`),消息走现有 IM;用户发给 bot 的消息由 i
 ## 7. P3 —— 更懂你
 
 - [x] 主动消息(§5.9):6 小时、没回就停、静默、opt-out、每天上限(`#599` → PR #601)。
-- [ ] 情绪阶梯调优(按 `BotFeedback` 与抽审)。
-- [ ] 人设 A/B(按 binding 分流,看留存/反馈)。
+- [ ] 情绪阶梯调优(按 `BotFeedback` 与抽审)—— **等真实流量**;没有 `BotFeedback` 数据前调不出东西。
+- [ ] 人设 A/B(按 binding 分流,看留存/反馈)—— **等真实流量**,同上。
 - [x] 成本看板(`BotUsageDaily`):`/ops/bots/usage/` + `bot_usage_report`(只读)。
-- [ ] 人设导入器(CCv2 → schema + linter)。
-- [ ] 记忆效果抽检脚本。
+- [x] 人设导入器(CCv2 → schema + linter):`bot_import_persona`(`#603` → PR #605)。
+- [x] 记忆效果抽检脚本:`bot_memory_audit` + 召回条数指标(`#606` → PR #609)。
 
 **验收**:`scripts/verify.sh backend` 绿;主动消息有 opt-out 单测。
+
+> **P3 收口(2026-12-06)**:主动消息 / 成本看板 / 人设导入器 / 记忆抽检已交付;
+> 剩下「情绪阶梯调优」与「人设 A/B」两项**刻意挂着** —— 它们要靠真实 `BotFeedback` 与留存数据,
+> 现在生产还没跑起来(等 deploy 侧 `-Q bot` + Qdrant + `.env`),没数据可调。
+> 另有一项设计稿要求但计划里没列的已补单:`BOT_TURN_RETENTION_DAYS` 对话原文过期打码(`#610`)。
 
 ---
 
