@@ -4,11 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/ChatPage.vue'
 import { primevuePlugin } from '../support/ember'
+import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { freshPinia } from '../support/pinia'
 import { ApiError } from '@/api/error'
 import { resetDrafts, saveDraft } from '@/features/chat/draft'
+import { HttpResponse, http as mswHttp } from 'msw'
+import { server } from '../support/server'
 import { ChatMessageKind } from '@/im/types'
 import type { ChatMessage } from '@/im/types'
 
@@ -41,6 +44,15 @@ async function mountPage(
   options: { focus?: string; beforeMount?: (store: ReturnType<typeof useChatStore>) => void } = {},
 ) {
   const pinia = freshPinia()
+  // 聊天页挂载会问一次「对面是不是感情 bot」(P2 / T14);默认给「没有绑定」
+  server.use(
+    mswHttp.get('/api/v1/bots/recommended', () =>
+      HttpResponse.json(
+        { code: 40303, message: '暂时没有可用的推荐', request_id: 'r' },
+        { status: 403 },
+      ),
+    ),
+  )
   const store = useChatStore()
   const discovery = useDiscoveryStore()
   store.messages = { u8: messages }
@@ -72,6 +84,7 @@ async function mountPage(
       { path: '/', redirect: '/chats' },
       { path: '/chats', name: 'chats', component: { template: '<div>消息</div>' } },
       { path: '/chat/:peerId', name: 'chat', component: { template: '<div />' } },
+      { path: '/bot/memories', name: 'bot-memories', component: { template: '<div />' } },
     ],
   })
   // 必须先完成导航再挂载:ChatPage 在 setup 里读 route.query.focus
@@ -616,5 +629,48 @@ describe('ChatPage', () => {
     w.unmount()
 
     expect(localStorage.getItem('chat_draft:u8')).toBe('打了一半就走')
+  })
+
+  // ---------- 「Ta 的记忆」入口(P2 / T14;page spec 2026-12-06 §5)----------
+
+  it('对面是 bot:「更多」菜单多一行「Ta 的记忆」并跳记忆页', async () => {
+    const { w, router } = await mountPage([msg()], {
+      beforeMount: () => {
+        const bot = useBotStore()
+        bot.cardLoaded = true
+        bot.card = {
+          bound: true,
+          instance: {
+            user_id: 8,
+            name: '林夏',
+            city: '绍兴',
+            occupation: '绘本作者',
+            avatar_url: '',
+            session_id: 9,
+          },
+        }
+      },
+    })
+    await flushPromises()
+
+    await w.find('.chat__more').trigger('click')
+    const item = w.find('[data-test="chat-more-memory"]')
+    expect(item.exists()).toBe(true)
+    expect(item.text()).toBe('Ta 的记忆')
+
+    await item.trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value.name).toBe('bot-memories')
+  })
+
+  it('对面是真人:菜单里不出现「Ta 的记忆」', async () => {
+    const { w } = await mountPage([msg()])
+    await flushPromises()
+
+    await w.find('.chat__more').trigger('click')
+
+    expect(w.find('[data-test="chat-more-memory"]').exists()).toBe(false)
+    expect(w.find('.chat-more__unmatch').exists()).toBe(true)
   })
 })

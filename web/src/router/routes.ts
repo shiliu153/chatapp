@@ -144,6 +144,13 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/features/settings/AboutPage.vue'),
   },
   {
+    // 「Ta 的记忆」(P2 / T14):聊天页「更多」菜单与设置页「感情 bot」两个入口都指向它。
+    // 路径放在 /bot 下而不是 /settings:它不是设置项,而是「这一段关系」的二级页。
+    path: '/bot/memories',
+    name: 'bot-memories',
+    component: () => import('@/features/bot/MemoriesPage.vue'),
+  },
+  {
     path: '/settings/feedback',
     name: 'settings-feedback',
     component: () => import('@/features/settings/FeedbackPage.vue'),

@@ -350,3 +350,18 @@ export interface MyStats {
   post_likes: number
   new_followers: number
 }
+
+/**
+ * 感情 bot 的对外结构(docs/api/bot.md):一律**引用生成类型**,不手写第二份形状。
+ *
+ * 为什么不再包一层接口:`types.ts` 里的手写类型带业务注释与语义化别名,而 bot 这几张
+ * 结构的注释与语义已经全部写在生成物的 JSDoc 里(源自后端 docstring),重抄一遍只会制造
+ * 两个事实来源。后端改字段 → `python scripts/gen_web_schema.py` → 这里编译期就红。
+ */
+export type BotPreview = components['schemas']['BotPreview']
+export type BotInstance = components['schemas']['BotInstance']
+export type BotRecommended = components['schemas']['BotRecommended']
+export type BotBindResponse = components['schemas']['BotBindResponse']
+export type BotBindingState = components['schemas']['BotBindingState']
+export type BotMemory = components['schemas']['BotMemory']
+export type BotMemoryList = components['schemas']['BotMemoryList']

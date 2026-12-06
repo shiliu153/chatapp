@@ -9,10 +9,14 @@ import EmberSwitch from '@/components/ember/EmberSwitch.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconSignOut from '@/components/icons/IconSignOut.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
+import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
 import { useProfileStore } from '@/stores/profile'
 import { useSessionStore } from '@/stores/session'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
+import { useToast } from '@/composables/useToast'
+import EmberToast from '@/components/ember/EmberToast.vue'
+import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
 import DeleteAccountDialog from './DeleteAccountDialog.vue'
 
 /**
@@ -30,7 +34,9 @@ import DeleteAccountDialog from './DeleteAccountDialog.vue'
  *   否则就是 button 套 input)+ `EmberSwitch`;开关的可见文字标签就是行标题,
  *   `hideLabel` 只隐藏重复的那一份,语义仍读「隐身浏览」;
  * - 外观 = `EmberSegmented` 三档(spec §8 第 6 条保留原样,`[data-theme]` 链路不动);
- * - 注销 / 退出 = 危险描边按钮,共用底部一张卡(与 App 侧同位置:危险动作留在上方一屏内)。
+ * - 注销 / 退出 = 危险描边按钮,共用底部一张卡(与 App 侧同位置:危险动作留在上方一屏内);
+ * - 感情 bot(P2 / T14)= 独立一组,只在有绑定时出现:`EmberSettingsTile` 进记忆页 +
+ *   危险文字按钮「结束这段会话」(`EndBindingDialog`,勾选即 `?purge=1`)。
  *
  * 二级页**不再自绘大标题**:§9.4 的 shell 已经把页面名放在顶栏(17/w600 居中),
  * 正文再排一个 24 Fraunces 的「设置」= 同一句话写两遍。标题类名 `settings__title`
@@ -44,6 +50,16 @@ import DeleteAccountDialog from './DeleteAccountDialog.vue'
 const router = useRouter()
 const session = useSessionStore()
 const chat = useChatStore()
+/**
+ * 感情 bot(P2 / T14,page spec 2026-12-06 §5):设置页给两个入口 —— 「Ta 的记忆」进记忆页,
+ * 「结束这段会话」走 `DELETE /bots/bind`(可勾选 `?purge=1`)。没绑定时整组不渲染:
+ * 把一个注定 40304 的按钮摆在设置里,比不摆更差。
+ */
+const bot = useBotStore()
+const toast = useToast(2000)
+const endOpen = ref(false)
+const endBusy = ref(false)
+const endError = ref('')
 const profile = useProfileStore()
 const theme = useThemeStore()
 
@@ -77,6 +93,8 @@ const visitsHidden = computed(
 
 onMounted(() => {
   if (!profile.profile) profile.load()
+  // 「感情 bot」那一组要按绑定态决定渲不渲染;失败就当没绑定(不打扰设置页其他部分)
+  void bot.ensureCard().catch(() => {})
 })
 
 /** 二级页返回:直接打开链接时没有上一页,退回「我」—— 返回键不能点了没反应。 */
@@ -130,6 +148,22 @@ const groups = [
     ],
   },
 ] as const
+
+/** 「结束这段会话」:Dialog 里勾了「同时清空 Ta 的记忆」就带 `?purge=1` */
+async function onEndBinding(purge: boolean) {
+  endBusy.value = true
+  endError.value = ''
+  try {
+    await bot.endBinding({ purge })
+  } catch (e) {
+    endError.value = parseApiError(e).message
+    endBusy.value = false
+    return
+  }
+  endBusy.value = false
+  endOpen.value = false
+  toast.show('已结束这段会话')
+}
 
 async function onLogout() {
   if (!window.confirm('确定退出登录?')) return
@@ -237,6 +271,23 @@ async function onDeleteSubmitted(phone: string) {
         </div>
       </section>
 
+      <!-- 感情 bot(P2 / T14):只在有绑定时出现,两个入口都指向记忆页 / 结束会话 -->
+      <section v-if="bot.bound" class="settings__group">
+        <h2 class="settings__group-title">感情 bot</h2>
+        <nav class="ember-card settings__list" aria-label="感情 bot">
+          <EmberSettingsTile
+            title="Ta 的记忆"
+            :subtitle="bot.instance?.name ? `看看 ${bot.instance.name} 记住了什么` : '看看 Ta 记住了什么'"
+            :to="{ name: 'bot-memories' }"
+          />
+        </nav>
+        <div class="settings__bot-end">
+          <EmberButton variant="text" data-test="settings-bot-end" @click="endOpen = true">
+            结束这段会话
+          </EmberButton>
+        </div>
+      </section>
+
       <!-- 危险动作留在上方一屏内(与 App 侧同位置) -->
       <div class="ember-card settings__danger">
         <EmberButton
@@ -260,6 +311,17 @@ async function onDeleteSubmitted(phone: string) {
         </EmberButton>
       </div>
     </div>
+
+    <EndBindingDialog
+      :open="endOpen"
+      :busy="endBusy"
+      :error="endError"
+      :bot-name="bot.instance?.name ?? 'Ta'"
+      @close="endOpen = false"
+      @confirm="onEndBinding"
+    />
+
+    <EmberToast :text="toast.text.value" />
 
     <DeleteAccountDialog
       :open="deleteOpen"
@@ -315,6 +377,10 @@ async function onDeleteSubmitted(phone: string) {
   flex-direction: column;
   gap: var(--space-12);
   padding: var(--space-16);
+}
+.settings__bot-end {
+  display: flex;
+  justify-content: center;
 }
 .settings__error {
   margin: 0;

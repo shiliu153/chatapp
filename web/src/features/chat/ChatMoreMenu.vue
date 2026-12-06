@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 聊天页顶栏的「更多」浮层:目前只有「解除配对」一项。
+ * 聊天页顶栏的「更多」浮层:「Ta 的记忆」(只在 bot 会话里出现)+「解除配对」。
  *
  * 为什么它在 W-5.4b 而不是 c(page spec §9 第 3 条 / PR 567 回填):它长在聊天页头部,
  * 留到收尾单会让同一屏新旧两套浮层混排。
@@ -15,7 +15,8 @@
  */
 import { onMounted, onUnmounted } from 'vue'
 
-const emit = defineEmits<{ close: []; unmatch: [] }>()
+const props = withDefaults(defineProps<{ memoryVisible?: boolean }>(), { memoryVisible: false })
+const emit = defineEmits<{ close: []; unmatch: []; memory: [] }>()
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
@@ -46,6 +47,17 @@ onUnmounted(() => {
 
 <template>
   <div class="chat-more ember-popover" role="menu" aria-label="聊天操作">
+    <!-- 「Ta 的记忆」(P2 / T14):只在对面是 bot 时出现 —— 跟真人说「Ta 的记忆」是错的 -->
+    <button
+      v-if="props.memoryVisible"
+      type="button"
+      class="chat-more__memory ember-popover__item"
+      role="menuitem"
+      data-test="chat-more-memory"
+      @click.stop="emit('memory')"
+    >
+      Ta 的记忆
+    </button>
     <button
       type="button"
       class="chat-more__unmatch ember-popover__item ember-popover__item--danger"
