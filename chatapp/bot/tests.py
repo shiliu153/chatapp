@@ -33,6 +33,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
@@ -47,7 +48,8 @@ from accounts.models import User
 from config import error_codes, metrics
 from users import presence
 
-from . import crypto, llm, memory, personas as persona_data, prompt, safety, services, tasks
+from . import crypto, internal as bot_internal, llm, memory
+from . import personas as persona_data, prompt, safety, services, tasks
 from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
                      BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
 from .tasks import handle_turn, probe_llm, resume_deferred
@@ -1027,6 +1029,116 @@ class BotTurnChainTests(TestCase):
         self.assertIn("在吗", turn.user_text)
         self.assertIn("我想说个事", turn.user_text)
         self.assertIn("算了", turn.user_text)
+
+    def test_idle_turn_reschedules_nothing(self):
+        """空闲:跑完一轮就彻底停 —— 待处理列表已空,收尾一个 ``apply_async`` 都不该有。
+
+        收尾若只判「抢得到 tick」,本轮开头刚 release 掉的键必然抢得到,于是每
+        ``BOT_DEBOUNCE_MS`` 再排一轮、永不停(#634 的自旋);这里把它钉死。
+        """
+        self._mark_model_ok()
+        with patch("bot.tasks.handle_turn.apply_async") as queued:
+            outcome, _, _ = self._run("在吗", msg_id=2301)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(services.pending_count(self.binding.pk), 0)
+        queued.assert_not_called()
+
+    def test_turn_with_empty_queue_reschedules_nothing(self):
+        """队列本来就空(消息已被并发轮次吃掉):回 ``empty``,同样不复排。"""
+        with patch("bot.tasks.handle_turn.apply_async") as queued:
+            outcome = handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "empty")
+        queued.assert_not_called()
+
+    def test_message_arriving_mid_turn_reschedules_exactly_once(self):
+        """本轮执行中途又来一条:收尾恰好补排一轮,且补排的那轮能把它回掉。"""
+        self._mark_model_ok()
+        self._push("在吗", 2302)
+        arrived = []
+
+        def _model(*args, **kwargs):
+            if not arrived:                       # 只塞一次,免得补排的那轮又触发
+                arrived.append(True)
+                self._push("我还有一句", 2303)     # 模型生成期间用户又发了一条
+            return self._result()
+
+        with patch("bot.tasks.handle_turn.apply_async") as queued, \
+                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(queued.call_count, 1)
+        self.assertEqual(queued.call_args.kwargs["args"], [self.binding.pk])
+        self.assertAlmostEqual(
+            queued.call_args.kwargs["countdown"],
+            float(settings.BOT_DEBOUNCE_MS) / 1000.0,
+        )
+        self.assertEqual(services.pending_count(self.binding.pk), 1)
+
+        # 补排的那一轮跑起来:积压被回掉,并且它自己不再排下一轮
+        with patch("bot.tasks.handle_turn.apply_async") as again, \
+                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
+                patch("bot.tasks._sleep"):
+            self.assertEqual(handle_turn(self.binding.pk), "sent")
+        again.assert_not_called()
+        self.assertEqual(BotTurn.objects.count(), 2)
+        self.assertIn("我还有一句", BotTurn.objects.order_by("-id").first().user_text)
+
+    def test_several_arrivals_mid_turn_still_reschedule_once(self):
+        """中途连来三条(入队侧各抢各的 tick)也只补排一轮:不会一轮排一轮地翻倍。"""
+        self._mark_model_ok()
+        self._push("在吗", 2304)
+        state = {"n": 0}
+
+        def _model(*args, **kwargs):
+            while state["n"] < 3:                 # 生成期间连来三条
+                state["n"] += 1
+                self._push(f"补充{state['n']}", 2310 + state["n"])
+            return self._result()
+
+        with patch("bot.tasks.handle_turn.apply_async") as queued, \
+                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(queued.call_count, 1)
+        self.assertEqual(services.pending_count(self.binding.pk), 3)
+
+    def test_enqueue_side_schedule_is_not_duplicated_at_turn_end(self):
+        """运行期间来的消息已由入队侧(``bot/internal.py``)抢 tick 排过:收尾不重复排。
+
+        入队侧是 ``push_pending`` → ``claim_tick`` → ``apply_async``,收尾再抢 tick 必然抢不到,
+        所以两条路合计恰好一次。
+        """
+        self._mark_model_ok()
+        self._push("在吗", 2306)
+        state = {"n": 0}
+
+        def _model(*args, **kwargs):
+            if state["n"] == 0:                   # 只走一次完整入队路径
+                state["n"] = 1
+                bot_internal.handle_new_message({
+                    "to_user_id": self.bot_user_id,
+                    "from_user_id": self.user.id,
+                    "preview": "我还有一句",
+                    "dedupe_key": "mid-turn-2307",
+                })
+            return self._result()
+
+        with patch("bot.tasks.handle_turn.apply_async") as queued, \
+                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
+                patch("bot.tasks._sleep"):
+            outcome = handle_turn(self.binding.pk)
+
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(queued.call_count, 1)      # 只有入队侧那一次,收尾没再加一轮
+        self.assertEqual(services.pending_count(self.binding.pk), 1)
 
     def test_lock_blocks_concurrent_turn(self):
         """同一 binding 已有一轮在跑时,第二轮直接回 busy,不落轮次、不调模型。"""
