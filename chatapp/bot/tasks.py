@@ -714,8 +714,10 @@ def handle_turn(binding_id: int) -> str:
         (见 ``bot/internal.py`` 的 ``handle_new_message``)
 
     备注信息:
-        锁在 ``finally`` 里释放,崩溃时靠 90 秒 TTL 自愈;收尾会重新抢一次 tick ——
-        这一轮跑的时候又来了消息,不能把它们卡在列表里。
+        锁在 ``finally`` 里释放,崩溃时靠 90 秒 TTL 自愈;收尾只在这轮跑的时候**真的又来了
+        消息**(``pending_count`` 非空)时才补排一轮,不能把它们卡在列表里。
+        **判据不能是「抢得到 tick」**:本轮开头刚 ``release_tick`` 删掉那个键,收尾再抢必然
+        成功 —— 那样每 ``BOT_DEBOUNCE_MS`` 空排一轮、永不停止(2026-12-07 联调实测)。
     """
     if not services.globally_enabled():
         return "disabled"
@@ -770,8 +772,12 @@ def handle_turn(binding_id: int) -> str:
         return _respond(binding, turn)
     finally:
         services.release_lock(binding_id, token)
-        # 这期间又来了消息:重新排一轮,别让它们卡在列表里
-        if services.claim_tick(binding_id):
+        # 这期间又来了消息(或者积压超过一轮的合并上限):补排一轮,别让它们卡在列表里。
+        # 先问「真的还有积压」再抢 tick:本轮开头刚 release_tick,单抢 tick 必然成功,
+        # 空闲会话会因此每 BOT_DEBOUNCE_MS 自旋一轮、永不停止(#634)。
+        # 两条一起判也顺手去重:入队侧(``bot/internal.py``)已经抢到 tick 排过的那条,
+        # 这里抢不到 tick,不会重复排。
+        if services.pending_count(binding_id) and services.claim_tick(binding_id):
             delay = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
             handle_turn.apply_async(args=[binding_id], countdown=delay)
 

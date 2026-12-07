@@ -530,7 +530,7 @@ def pop_pending(binding_id: int, limit: int = MAX_PENDING_PER_TURN) -> list[dict
 
     备注信息:
         用 ``LPOP key count`` 一次取走,天然按 FIFO;超过 ``limit`` 的留在列表里,
-        本轮结束后由下一次 tick 继续处理。
+        由 ``pending_count`` 在 ``handle_turn`` 收尾时发现并补排一轮。
     """
     client = _redis_client()
     if client is None:
@@ -552,6 +552,38 @@ def pop_pending(binding_id: int, limit: int = MAX_PENDING_PER_TURN) -> list[dict
         except ValueError:
             logger.warning("待处理消息不是合法 JSON,binding=%s", binding_id)
     return result
+
+
+def pending_count(binding_id: int) -> int:
+    """看一眼待处理列表里还剩几条(只数不取)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        列表长度;Redis 不可用或列表不存在时返回 0。
+
+    使用示例:
+        ``if pending_count(binding.id) and claim_tick(binding.id): ...``
+        (见 ``handle_turn`` 的收尾)
+
+    备注信息:
+        ``handle_turn`` 收尾判断「还有没有积压」**只能用这个**,不能拿 ``bot:tick`` 当判据:
+        该轮开头刚 ``release_tick`` 把键删掉,收尾再抢必然成功,于是每 1.2 秒空排一轮、
+        永不停止(2026-12-07 本机联调实测:20 秒内 ``handle_turn`` 从 80 涨到 112)。
+        只数不取:并发轮次可能正往同一个列表里追加,这里不改变任何状态。
+        Redis 抖时返回 0 = 不补排:积压留在列表里,用户下一条消息会重新触发一轮。
+    """
+    client = _redis_client()
+    if client is None:
+        return 0
+    try:
+        return int(client.llen(pending_key(binding_id)) or 0)
+    except Exception:  # noqa: BLE001
+        logger.warning("统计待处理消息失败 binding=%s", binding_id, exc_info=True)
+        return 0
+    finally:
+        client.close()
 
 
 def mark_seen(msg_id) -> bool:
@@ -590,6 +622,7 @@ def claim_tick(binding_id: int) -> bool:
 
     备注信息:
         键 10 秒过期:即使任务没排上(worker 挂了),10 秒后新的消息还能再触发。
+        **它是「已经排了一轮」的标记,不是「还有积压」的信号**:判断积压看 ``pending_count``。
     """
     try:
         return bool(cache.add(tick_key(binding_id), 1, TICK_TTL))
@@ -611,7 +644,8 @@ def release_tick(binding_id: int) -> None:
         ``release_tick(binding.id)``(见 ``handle_turn``)
 
     备注信息:
-        轮次结束前还会再抢一次(如果这期间又来了消息),见 ``handle_turn`` 的收尾。
+        删掉之后本轮收尾**不能**靠再抢一次来判断「还有没有新消息」:键刚被自己删掉,
+        再抢必然成功。收尾要先看 ``pending_count``,见 ``handle_turn``。
     """
     try:
         cache.delete(tick_key(binding_id))
