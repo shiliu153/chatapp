@@ -10,6 +10,8 @@ import '../../core/theme/app_typography.dart';
 import '../../core/theme/ember_theme_context.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
+import '../bot/bot_card_controller.dart';
+import '../bot/bot_repository.dart';
 import '../bot/widgets/bot_entry_card.dart';
 import '../chat/match_cache.dart';
 import '../presence/presence_controller.dart';
@@ -89,6 +91,59 @@ bool _showsStateColumn(
   return candidates != null && candidates.isEmpty; // → `_EmptyView`
 }
 
+/// 首屏块(「遇见」大标题 + bot 入口卡 + 两个入口 + 筛选行)的自然高度。
+///
+/// 顶部区块被限高时,这一整块**必须**完整露出 —— 裁成半截的筛选入口等于把主入口藏起来:
+/// #632 评审实测 360×640dp 下筛选只剩 21px(≈7dp)、字完全看不见,用户也想不到去滚。
+///
+/// 为什么敢用「算」的而不是抄实测值:这一块全由**固定盒 + 单行标题**构成,
+/// 三段盒高都有出处(`BotEntryCard.cardHeight` 76 / 两行 `sizeTouchApp` 48),
+/// 标题行高是 `fontSizeDisplay × fontLineHeightDisplay`(倍数由 token 给,不随字体文件
+/// 漂移)。唯一会随系统字号变的就是标题那一行,所以它过一遍 `TextScaler`。
+double _firstScreenBlockHeight(BuildContext context, {required bool botRow}) {
+  final titleLine = MediaQuery.textScalerOf(context).scale(tokens.fontSizeDisplay) *
+      tokens.fontLineHeightDisplay;
+  // bot 入口卡这一行(卡片 + 它下面的 space12):`40303` 时整行不渲染,首屏块就矮这么多。
+  final botBlock = botRow ? BotEntryCard.cardHeight + tokens.space12 : 0.0;
+  return tokens.space16 + // 上内边距
+      titleLine + // 「遇见」
+      tokens.space12 + // → bot 入口卡
+      botBlock + // bot 入口卡(§3.2「高 76」;骨架 / 错误态同高)
+      tokens.sizeTouchApp + // 喜欢我的人 / 谁看过我
+      tokens.space8 + // → 筛选行
+      tokens.sizeTouchApp + // 筛选 + 今日额度
+      tokens.space12; // 下内边距
+}
+
+/// 顶部区块的限高 = 视口 − 下面那块要的高度,并且**只落在块边界上**。
+///
+/// 三条约束,按优先级:
+/// 1. 整列三态(空 / 错 / 资料不全)要 [_stateColumnBudget]:给小了主按钮被底栏压住(#630);
+/// 2. 首屏块(见 [_firstScreenBlockHeight])**必须整块露出**:半截的筛选入口等于藏起来(#632);
+/// 3. 今日精选要么整块露出、要么整块落到折叠线以下:只露一条小标题行同样算「半截元素」。
+///
+/// 所以:预算够放下「首屏块 + 今日精选」就照预算走;不够就让今日精选整块滚到折叠线以下,
+/// 顶部区块只留首屏块 —— 剩余空间不够整列三态时三态自己降一档到紧凑档(插画 72),
+/// 连紧凑档都放不下的极端视口则由三态自己滚(**首屏块永远整块露出**,这是 #632 的底线)。
+/// 卡组 / 骨架仍按 [_deckReservedHeight] 算,与本单无关,一像素不动。
+double _topBlockLimit(
+  BuildContext context, {
+  required double viewport,
+  required bool stateColumn,
+  required bool dailyShown,
+  required bool botRow,
+}) {
+  if (!stateColumn) return viewport - _deckReservedHeight;
+  final firstScreen = _firstScreenBlockHeight(context, botRow: botRow);
+  final daily = dailyShown ? DailyStrip.blockHeight : 0.0;
+  final budget = viewport - _stateColumnBudget;
+  if (budget >= firstScreen + daily) return budget;
+  // 首屏块优先(它一裁就是「藏入口」),今日精选整块让到折叠线以下;
+  // 三态这边剩下的空间不够整列就自己降到紧凑档,连紧凑档都不够时才轮到它滚 ——
+  // 滚的是内边距/装饰,主按钮仍在可见区内(见 [_CenteredScrollable])。
+  return firstScreen;
+}
+
 /// 遇见(发现)页(「余烬 Ember」§9.1 主轴 + E-5.2 page spec §1 / §3)。
 ///
 /// 本单只换视觉与动效,业务逻辑零改动:`discoveryProvider` / `likeQuotaProvider` /
@@ -115,24 +170,36 @@ class DiscoveryPage extends ConsumerWidget {
     // 卡组 / 骨架与整列三态的预算不同(见 [_showsStateColumn]):顶部区块的上限按
     // 「下面那块要多少」反推,而不是钉死一个卡组下限。
     final deck = ref.watch(discoveryProvider);
-    final reservedHeight =
-        _showsStateColumn(profile, deck) ? _stateColumnBudget : _deckReservedHeight;
+    final stateColumn = _showsStateColumn(profile, deck);
+    // 今日精选是否真的会画出来(空数组 / 失败时它整块不渲染),限高要靠这个判断
+    // 「能不能把这一整块露出来」。
+    final dailyShown = profile.value?.isComplete == true &&
+        (ref.watch(dailyProvider).value?.candidates.isNotEmpty ?? false);
+    // bot 入口卡整行不渲染的那一格(`40303` 一个原型都没种,见 `BotEntryCard`):首屏块矮一截,
+    // 限高要跟着矮,否则今日精选会被裁成半张卡。
+    final botError = ref.watch(botCardProvider).error;
+    final botRow = !(botError is ApiException && botError.code == botDisabledCode);
     return Scaffold(
       body: SafeArea(
         bottom: false,
         // 顶部区块(标题 / bot 入口卡 / 两个入口 / 筛选 / 今日精选)在矮屏上会占掉
         // 大半个屏幕:它既会把卡组挤到 `RenderFlex overflowed`(360×600 + 今日精选
         // 实测溢出 50px),也会把空态的主按钮挤到视口外(#630)。这里按下面这块的预算
-        // 给顶部区块限高,超出部分自己滚动;正常屏上顶部区块本来就矮,限制不生效,
-        // 页面不会多出一条滚动。
+        // 给顶部区块限高(见 [_topBlockLimit]:限高只落在块边界上,不裁半截元素),
+        // 超出部分自己滚动;正常屏上顶部区块本来就矮,限制不生效,页面不会多出一条滚动。
         child: LayoutBuilder(
           builder: (context, constraints) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: (constraints.maxHeight - reservedHeight)
-                      .clamp(0.0, constraints.maxHeight),
+                  maxHeight: _topBlockLimit(
+                    context,
+                    viewport: constraints.maxHeight,
+                    stateColumn: stateColumn,
+                    dailyShown: dailyShown,
+                    botRow: botRow,
+                  ).clamp(0.0, constraints.maxHeight),
                 ),
                 child: SingleChildScrollView(
                   child: Column(
@@ -240,10 +307,10 @@ class _ErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _CenteredScrollable(
-      child: EmberEmpty(
-        illustration: const DiscoveryIllustration(
-          DiscoveryIllustrationKind.loadFailed,
-        ),
+      builder: (context, compact) => _stateEmpty(
+        context,
+        compact: compact,
+        illustration: DiscoveryIllustrationKind.loadFailed,
         title: '没能拉到人',
         description: message,
         actionLabel: '重试',
@@ -254,35 +321,82 @@ class _ErrorView extends StatelessWidget {
   }
 }
 
-/// 空 / 错 / 引导三态的**矮屏包装**:放得下就居中,放不下就能滚。
+/// 三态的 [EmberEmpty]:常规档插画 96、紧凑档 72(§8.3「插画 72–96」的两端)。
+///
+/// 一处收口,三个调用点不用各自记「紧凑档该改哪两个参数」:
+/// `size` 管插画自己画多大,`illustrationExtent` 管**插画槽**多高 —— 后者才是整列高度的
+/// 决定者(`EmberEmpty` 里的 `Center` 会把槽撑到上限)。
+Widget _stateEmpty(
+  BuildContext context, {
+  required bool compact,
+  required DiscoveryIllustrationKind illustration,
+  required String title,
+  String? description,
+  required String actionLabel,
+  required Key actionKey,
+  required VoidCallback onAction,
+}) {
+  final extent = compact
+      ? EmberComponentSizes.illustrationMin
+      : EmberComponentSizes.illustrationMax;
+  return EmberEmpty(
+    illustration: DiscoveryIllustration(illustration, size: extent),
+    illustrationExtent: extent,
+    title: title,
+    description: description,
+    actionLabel: actionLabel,
+    actionKey: actionKey,
+    onAction: onAction,
+  );
+}
+
+/// 空 / 错 / 引导三态的**矮屏包装**:放得下就居中;不够就自己降一档(紧凑);再不够才滚。
 ///
 /// 为什么需要:顶部有标题行 + 「今日精选」区块之后,卡组区在矮屏(600dp 上下)只剩
-/// 两百多像素,而空态是「插画 96 + 标题 + 说明 + 主按钮」一整列 —— 直接 `Center`
+/// 两百多像素,而空态是「插画 + 标题 + 说明 + 主按钮」一整列 —— 直接 `Center`
 /// 会抛 `RenderFlex overflowed`(紫黑条)。这是布局兜底,不是视觉的一部分。
 ///
 /// 内边距本身承担两件事:上下留白,以及**下内边距同时就是主按钮与底栏之间的安全间距**
 /// (底栏是浮在页面之上的胶囊,页面正文到它上沿就结束了)。所以常规情况下
 /// 不该走到滚动:`DiscoveryPage` 按 [_stateColumnBudget] 把这一列的整列高度从顶部区块
 /// 手里预留出来,只有「文案换行变多 / 多出一个撤销按钮」这种超预算的情况才会滚。
+///
+/// 给的空间小于整列预算([_stateColumnBudget])时(矮屏上首屏块要整块露出,见
+/// [_topBlockLimit])就切**紧凑档**:上内边距 `space24 → space8`、插画 `96 → 72`
+/// (§8.3 的下沿,见 [_stateEmpty]),整列高度约 290 → 250dp。下内边距(安全间距)
+/// **任何档位都不动**。
+///
+/// 极端视口(360×600dp 的机器,正文约 502dp)连紧凑档都差 17dp:「首屏块 269 + 紧凑三态
+/// 250」放不下,那时三态再滚 17dp —— 滚掉的是它自己的内边距,**主按钮仍在可见区内、
+/// 筛选也没被裁**,这是两害相权后选的那一害。
 class _CenteredScrollable extends StatelessWidget {
-  const _CenteredScrollable({required this.child});
+  const _CenteredScrollable({required this.builder});
 
-  final Widget child;
+  /// 建内容;`compact` = 该不该走紧凑档(插画与上内边距一起收)。
+  final Widget Function(BuildContext context, bool compact) builder;
 
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
-      builder: (context, constraints) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: constraints.maxHeight),
-          child: Center(
-            child: Padding(
-              padding: EdgeInsets.all(tokens.space24),
-              child: child,
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < _stateColumnBudget;
+        return SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  tokens.space24,
+                  compact ? tokens.space8 : tokens.space24,
+                  tokens.space24,
+                  tokens.space24,
+                ),
+                child: builder(context, compact),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
@@ -296,10 +410,10 @@ class _IncompleteView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _CenteredScrollable(
-      child: EmberEmpty(
-        illustration: const DiscoveryIllustration(
-          DiscoveryIllustrationKind.profileIncomplete,
-        ),
+      builder: (context, compact) => _stateEmpty(
+        context,
+        compact: compact,
+        illustration: DiscoveryIllustrationKind.profileIncomplete,
         title: '完善资料后就能开始滑卡',
         description: '还差:${profile.missingFields.map(missingFieldLabel).join('、')}',
         actionLabel: '去完善',
@@ -446,13 +560,13 @@ class _EmptyView extends StatelessWidget {
   Widget build(BuildContext context) {
     final undo = undoAction;
     return _CenteredScrollable(
-      child: Column(
+      builder: (context, compact) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          EmberEmpty(
-            illustration: const DiscoveryIllustration(
-              DiscoveryIllustrationKind.emptyNearby,
-            ),
+          _stateEmpty(
+            context,
+            compact: compact,
+            illustration: DiscoveryIllustrationKind.emptyNearby,
             title: '附近暂时没有新的人了',
             description: '过会儿再来看看吧',
             actionLabel: '刷新',
