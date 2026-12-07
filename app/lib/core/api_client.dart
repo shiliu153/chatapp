@@ -21,9 +21,11 @@ class ApiClient {
   Future<dynamic> patch(String path, {Object? data}) =>
       _guard(() => _dio.patch<dynamic>(path, data: data));
 
-  /// [data] 用于 DELETE 带请求体(注销账号要带手机号做二次确认)。
-  Future<dynamic> delete(String path, {Object? data}) =>
-      _guard(() => _dio.delete<dynamic>(path, data: data));
+  /// [data] 用于 DELETE 带请求体(注销账号要带手机号做二次确认);
+  /// [query] 用于 DELETE 带查询参数(`DELETE /bots/bind?purge=1`)——
+  /// 拼进 [path] 会让路径里出现 `?`,日志与路由断言都读不到干净的路径。
+  Future<dynamic> delete(String path, {Object? data, Map<String, dynamic>? query}) =>
+      _guard(() => _dio.delete<dynamic>(path, data: data, queryParameters: query));
 
   /// 拉全量:响应带 `next_cursor`(游标分页)就顺着游标翻,否则退回 limit/offset。
   ///

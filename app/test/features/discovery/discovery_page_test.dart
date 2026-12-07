@@ -102,6 +102,11 @@ void main() {
             ? jsonError(500, '服务器开小差了')
             : ok([candidateJson(userId: 9, nickname: '小红')]);
       },
+      // 顶部 bot 卡片自己也有一个「重试」(页面规范 §3.3 的卡片内错误态)。这里让
+      // 推荐接口回 `40303`(原型没种 → 整行不渲染):既不和本用例的「重试」撞名,
+      // 也不用给卡片铺在线点(那是循环动画,`pumpAndSettle` 会一直等)。
+      'GET /bots/recommended': (options) =>
+          jsonErrorWithHeaders(403, code: 40303, message: '还没有可推荐的人'),
     });
     await pumpApp(tester, adapter, prefs: _loggedIn);
     await tester.pumpAndSettle();
