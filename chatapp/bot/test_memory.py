@@ -37,9 +37,9 @@ from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
+from accounts.tokens import SessionRefreshToken
 from config import metrics
 
 from . import crypto, llm, memory, services, tasks
@@ -663,7 +663,7 @@ class MemoryApiTests(APITestCase):
         self.user = User.objects.create_user(phone="13900001008")
         self.binding = _binding(self.user)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         now = timezone.now()
         self.first = self._point("她叫林夏,在杭州做设计", now - timedelta(minutes=5), pinned=True)
         self.second = self._point("她养了一只猫叫豆豆", now - timedelta(minutes=1))

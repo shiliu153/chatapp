@@ -11,7 +11,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from config import cache_utils
 from discovery import services
@@ -31,7 +31,7 @@ class _Base(APITestCase):
         cache.clear()   # 版本号是全局 Redis 键,用例之间必须清
         self.me = self._make_user("13800138000", gender="male")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female", complete=True):
         """造一个资料完善的用户(带一张已过审照片)。

@@ -26,7 +26,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match, Swipe, SwipeAction
 from feed.models import Follow, Post, PostLike
@@ -173,7 +173,7 @@ class StatsApiTests(APITestCase):
         self.me = _make_user("13400134000")
         self.peers = [_make_user(f"1340013400{index}") for index in range(1, 5)]
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _seed(self, inside: datetime, outside: datetime) -> None:
         """在两个时刻各造一套「七项指标各 1」的数据,并混入不该计入的干扰行。

@@ -27,7 +27,7 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from notifications.backends import ConsoleSmsBackend
 from notifications.internal import INTERNAL_PATH, signature_for
@@ -124,7 +124,7 @@ class PushDeviceApiTests(APITestCase):
         self.me = User.objects.create_user(phone="13800138000")
         self.other = User.objects.create_user(phone="13900139000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _register(self, rid="rid-1", platform="android", version="1.0.0"):
         """上报一台设备。
@@ -243,7 +243,7 @@ class PushPreferenceApiTests(APITestCase):
     def setUp(self):
         self.me = User.objects.create_user(phone="13800138000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def test_get_returns_defaults(self):
         resp = self.client.get("/api/v1/push/preferences")

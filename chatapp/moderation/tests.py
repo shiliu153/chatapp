@@ -21,7 +21,7 @@ from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
@@ -90,7 +90,7 @@ class IsNotHeavyBannedTests(APITestCase):
                                city="上海", bio="你好", status=ProfileStatus.COMPLETE)
         Photo.objects.create(user=self.me, file="photos/x.png", status=PhotoStatus.APPROVED)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _ban(self, status):
         """把当前用户资料直接改成指定状态,模拟已被封禁。
@@ -322,7 +322,7 @@ class ReportApiTests(APITestCase):
         self.me = User.objects.create_user(phone="13800138000")
         self.target = User.objects.create_user(phone="13900139000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def report(self, target_id=None, type_="harassment", detail=""):
         """提交一次举报。
@@ -423,7 +423,7 @@ class BlockApiTests(APITestCase):
                                status=ProfileStatus.COMPLETE)
         Photo.objects.create(user=self.target, file="photos/x.png", status=PhotoStatus.APPROVED)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def test_block_creates_row_and_syncs_im(self):
         with patch("im.tasks.blacklist_add.delay") as delay:
@@ -522,7 +522,7 @@ class BlockVisibilityTests(APITestCase):
         self.me = self._make_user("13800138000")
         self.other = self._make_user("13900139000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone):
         """造一个资料完善、带已过审照片的用户。

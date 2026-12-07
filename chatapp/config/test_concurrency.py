@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match, Swipe, SwipeAction
 from feed.models import Post, PostLike
@@ -53,7 +53,7 @@ class ConcurrentWriteTests(TransactionTestCase):
         self.me = _make_user("13800138000")
         self.other = _make_user("13900139000")
         self.post = Post.objects.create(author=self.other, text="并发测试")
-        self.token = str(RefreshToken.for_user(self.me).access_token)
+        self.token = str(SessionRefreshToken.for_user(self.me).access_token)
 
     def _client(self) -> APIClient:
         """返回一个带当前用户令牌的客户端(每个线程一个实例)。

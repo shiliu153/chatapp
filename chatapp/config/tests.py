@@ -607,6 +607,43 @@ class CommentCoverageLogicTests(SimpleTestCase):
             self.assertEqual(find_problems(root=Path(tmp)), [])
 
 
+class TokenFixtureTests(SimpleTestCase):
+    """测试夹具必须按生产路径签令牌(#636)。
+
+    为什么需要这道判定:裸签(``RefreshToken.for_user`` / ``AccessToken.for_user``)
+    签出来的令牌没有 ``session_version`` / ``ct`` claim,鉴权侧
+    ``legacy_token_version`` 会把它们当成「硬化前的老令牌」按版本 1 处理。只要该账号
+    在该端的会话版本不是 1(多端在线下很常见),已认证请求就会被拒成
+    ``401 + 40101`` —— 全量测试里表现为「某条毫不相关的用例偶发 401,每次挂的还不
+    一样」。生产令牌一律由 ``SessionRefreshToken`` / ``SessionAccessToken`` 签发、
+    必带这两个 claim,所以这是**夹具**问题;这里把它钉成机械判定,防止下一个用例
+    又回到裸签靠回落碰运气。
+    """
+
+    #: 允许裸签的模块:显式模拟「硬化前的老令牌」语义,只有这一处。
+    ALLOWED = {"accounts/test_device_session.py"}
+
+    def test_fixtures_sign_tokens_like_production(self):
+        """除白名单外,任何测试模块都不许裸签令牌。"""
+        base = Path(settings.BASE_DIR)
+        offenders = []
+        for path in sorted(base.rglob("*.py")):
+            if not (path.name == "tests.py" or path.name.startswith("test_")):
+                continue
+            rel = path.relative_to(base).as_posix()
+            if rel in self.ALLOWED:
+                continue
+            text = path.read_text(encoding="utf-8")
+            # 拼出来而不是直接写字面量:否则本文件自己也会被这条判定命中
+            for name in ("RefreshToken", "AccessToken"):
+                pattern = name + ".for_user("
+                if re.search(r"(?<![A-Za-z])" + re.escape(pattern), text):
+                    offenders.append(f"{rel}: {pattern}")
+        self.assertEqual(
+            offenders, [],
+            "测试夹具必须用 SessionRefreshToken / SessionAccessToken 签令牌(见 #636)")
+
+
 class QueryParamTests(SimpleTestCase):
     """查询参数校验:非法整数 400,越界收敛,可选 id 非法返回 None。"""
 
@@ -1030,7 +1067,7 @@ class BusinessMetricTests(APITestCase):
 
     def test_swipe_and_match_are_counted(self):
         """双方互喜:滑卡各记一次 ``like``,配对只涨 1。"""
-        from rest_framework_simplejwt.tokens import RefreshToken
+        from accounts.tokens import SessionRefreshToken
 
         me = self._make_user("13800138000", gender="male")
         target = self._make_user("13900139000")
@@ -1038,12 +1075,12 @@ class BusinessMetricTests(APITestCase):
         before_match = metric_value("matches_total")
 
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(me).access_token}")
         self.client.post("/api/v1/discovery/swipe",
                          {"target_user_id": target.id, "action": "like"}, format="json")
 
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(target).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(target).access_token}")
         resp = self.client.post("/api/v1/discovery/swipe",
                                 {"target_user_id": me.id, "action": "like"}, format="json")
         self.assertEqual({"matched": True, "shared_tags": []}, resp.json())

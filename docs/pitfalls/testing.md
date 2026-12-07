@@ -17,6 +17,8 @@
 - ⚠️ **测试里 Celery 任务只入队、不执行**(无 worker):断言「入队了什么」用 `patch("im.tasks.ban_notice.delay")` / `patch("im.tasks.sync_profile.delay")` 之类;要测任务体直接 `task.run(...)`,此时 mock `im.client.*`,腾讯 REST 一次都不能真打。
 - ⚠️ **凡会触发 IM 调用的用例都要 mock**:漏 mock 会真打腾讯云(用例仍绿,因为业务函数吞异常——靠跑测试时日志里有没有 `IM ... 返回错误` 发现),且变慢、依赖网络。
 - ⚠️ 限流用例要 `cache.clear()`:计数在 Redis,跨用例残留会导致偶发 429(DB15 与开发 DB0 隔离,clear 不误伤)。
+- ⚠️ **夹具签令牌必须走生产同一条路径**(`accounts.tokens.SessionRefreshToken` / `SessionAccessToken`,#636):裸签 `RefreshToken.for_user(user)` 的令牌**没有 `session_version` / `ct` claim**,鉴权侧 `accounts.device_session.legacy_token_version()` 会把它们当成「硬化前的老令牌」按**版本 1** 处理;只要该账号在该端的 `DeviceSession.version` 不是 1,已认证请求就被拒成 **401 + `40101`**。全量里的表现是「某条毫不相关的用例偶发 401,每次挂的还不一样」(2026-12-07 定位:`users` / `discovery` / `feed` / `accounts` 四个互不相关的用例同形)。`config/tests.py::TokenFixtureTests` 已把这条钉成机械判定,白名单只有 `accounts/test_device_session.py` 那条「老令牌」用例。
+  **为什么会「偶发」**:单进程隔离跑不会中——每个用例都是全新账号、MySQL 不回退自增(实测 insert→rollback→insert 拿到的是新 id)、也没有用例去抬别人账号的版本。它需要测试库里**残留一条 `version >= 2` 的 `DeviceSession` 行**、而新账号又正好落到那个 user id 上:两个测试进程共用一个 `test_chatapp_dev` 时,一方的 `TransactionTestCase` 会 `TRUNCATE`(自增重置),另一方已提交的行却还在,于是后者新建的账号撞上前者留下的旧会话行。所以**别让两套测试共用一个 MySQL**(上一段的并发坑就是这条的另一副面孔);工单目录里跑 `scripts/verify.sh backend`(每个目录自己的容器与槽位)天然不会撞。
 
 ## 在 WSL / Linux 本地跑验证(`scripts/verify.sh`)
 

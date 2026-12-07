@@ -77,10 +77,10 @@ class ClientErrorReportTests(TestCase):
     def test_authenticated_report_carries_user_id(self):
         """带令牌上报时日志里带上 user_id,便于按用户聚合。"""
         from django.contrib.auth import get_user_model
-        from rest_framework_simplejwt.tokens import RefreshToken
+        from accounts.tokens import SessionRefreshToken
 
         user = get_user_model().objects.create_user(phone="13600136000")
-        token = RefreshToken.for_user(user).access_token
+        token = SessionRefreshToken.for_user(user).access_token
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
         with self.assertLogs("chatapp.client_error", level="WARNING") as logs:

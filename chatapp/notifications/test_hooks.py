@@ -13,7 +13,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match, Swipe, SwipeAction
 from feed.models import Post, PostComment
@@ -60,7 +60,7 @@ class PostLikeNotificationTests(APITestCase):
         self.other = make_user("13900139000", "小明")
         self.post = Post.objects.create(author=self.author, text="今天天气不错")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.other).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.other).access_token}")
 
     def _like(self):
         """点赞(执行提交回调)。
@@ -102,7 +102,7 @@ class PostLikeNotificationTests(APITestCase):
 
     def test_self_like_is_silent(self):
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.author).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.author).access_token}")
         self._like()
         self.assertFalse(InAppNotification.objects.exists())
 
@@ -121,7 +121,7 @@ class CommentNotificationTests(APITestCase):
         self.replier = make_user("13700137000", "小红")
         self.post = Post.objects.create(author=self.author, text="今天天气不错")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.commenter).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.commenter).access_token}")
 
     def _comment(self, text, parent_id=None):
         """发表评论或回复(执行提交回调)。
@@ -167,7 +167,7 @@ class CommentNotificationTests(APITestCase):
 
     def test_self_comment_is_silent(self):
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.author).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.author).access_token}")
         self._comment("自己夸自己")
         self.assertFalse(InAppNotification.objects.exists())
         self.commented.assert_not_called()
@@ -176,7 +176,7 @@ class CommentNotificationTests(APITestCase):
         top_id = self._comment("写得好")
         InAppNotification.objects.all().delete()
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.replier).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.replier).access_token}")
         reply_id = self._comment("我也觉得", parent_id=top_id)
         notification = InAppNotification.objects.get()
         self.assertEqual(notification.user_id, self.commenter.id)
@@ -207,7 +207,7 @@ class MatchNotificationTests(APITestCase):
         self.me = make_user("13800138000", "我", complete=True)
         self.peer = make_user("13900139000", "对方", complete=True)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _mutual_like(self):
         """造「对方先喜欢我」,再由我点赞形成配对。"""

@@ -56,9 +56,9 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts import sms_codes
+from accounts.tokens import SessionRefreshToken
 from config import idempotency, storage, transcode_gate
 from discovery.models import Match, Swipe
 from feed.models import Follow, Post, PostComment, PostImage
@@ -138,10 +138,14 @@ class AuthMixin:
             ``self.login(self.user)``(见 ``users/tests.py`` 的 ``PhotoTests.setUp``)
 
         备注信息:
-            只写 ``Authorization`` 头,不落 session;令牌由 ``RefreshToken.for_user`` 直接签发,
-            不经过短信登录链路。
+            只写 ``Authorization`` 头,不落 session;不经过短信登录链路。
+            **必须走生产同一条签发路径**(``SessionRefreshToken.for_user``):令牌带
+            ``session_version`` / ``ct`` 两个 claim,版本取自库内当前值。裸签
+            (``RefreshToken.for_user``)会让令牌永久声称「版本 1」,一旦该账号在该端的
+            会话版本不是 1(多端在线下很常见),已认证请求就被拒成 ``401 + 40101`` ——
+            这正是 #636 里「毫不相关的用例偶发 401」的形状。
         """
-        refresh = RefreshToken.for_user(user)
+        refresh = SessionRefreshToken.for_user(user)
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {refresh.access_token}")
 
 

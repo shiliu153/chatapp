@@ -4,9 +4,9 @@ from unittest.mock import patch
 
 from django.core.cache import cache
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
+from accounts.tokens import SessionRefreshToken
 from users.models import Profile, ProfileStatus
 
 from .models import Feedback, FeedbackStatus
@@ -21,7 +21,7 @@ class FeedbackCreateTests(APITestCase):
         cache.clear()   # 限流计数在缓存里,用例之间必须清
         self.user = self._make_user("13800138000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
 
     def _make_user(self, phone, status=ProfileStatus.COMPLETE):
         """造一个带资料的用户。

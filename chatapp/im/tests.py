@@ -45,7 +45,7 @@ from django.utils import timezone
 from django_redis import get_redis_connection
 from PIL import Image
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from config import idempotency, transcode_gate
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
@@ -281,7 +281,7 @@ class UserSigApiTests(APITestCase):
         cache.clear()   # 清 im:imported 标记,否则第二次跑测试时 ensure_account 不会被调用
         self.addCleanup(cache.clear)
         self.user = User.objects.create_user(phone="13800138000")
-        token = RefreshToken.for_user(self.user).access_token
+        token = SessionRefreshToken.for_user(self.user).access_token
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
     def test_returns_token_for_current_user(self):
@@ -807,7 +807,7 @@ class ChatImageUploadTests(APITestCase):
         cache.clear()   # 限流计数按用户缓存在 Redis,用例间必须清
         self.user = User.objects.create_user(phone="13900139002")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         self.url = "/api/v1/im/images"
 
     def upload(self, name="a.png", content=PNG_1PX, content_type="image/png"):
@@ -1300,7 +1300,7 @@ class ChatVoiceUploadTests(APITestCase):
         cache.clear()
         self.user = User.objects.create_user(phone="13900139009")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         self.url = "/api/v1/im/voices"
 
     def upload(self, content=b"fake-m4a", content_type="audio/mp4", duration_ms=12500):
@@ -1442,7 +1442,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         cache.clear()
         self.user = User.objects.create_user(phone="13900139010")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         self.url = "/api/v1/im/voices"
 
     def upload(self, content=b"fake-m4a", content_type="audio/mp4", duration_ms=12500):
@@ -1625,7 +1625,7 @@ class UploadIdempotencyTests(APITestCase):
         cache.clear()   # 限流计数与幂等映射都在 Redis,用例之间必须清
         self.user = User.objects.create_user(phone="13900139011")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         self.image_url = "/api/v1/im/images"
         self.voice_url = "/api/v1/im/voices"
 
@@ -1877,7 +1877,7 @@ class ChatVoiceStatusTests(APITestCase):
             每次调用都覆盖 Authorization 头,不会累积。
         """
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(user).access_token}")
 
     def test_ready_voice_returns_signed_url(self):
         """``ready`` 的语音返回签名 url、实测时长与字节数,``code`` / ``message`` 为 null。"""
