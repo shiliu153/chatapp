@@ -124,6 +124,12 @@ void main() {
         ),
       );
 
+  /// 顶栏标题那一行(`_ChatHeader` 的昵称 Text)。
+  Finder titleText(String text) => find.descendant(
+        of: find.byKey(const Key('chat.title')),
+        matching: find.text(text),
+      );
+
   testWidgets('绑定态还在加载 → 不挂「已解除配对」横幅,输入框可输入', (tester) async {
     // 永不完成的 future = 冷启动时「推荐接口还没回来」那一帧
     await pumpChat(tester, binding: Completer<BotInstance?>().future);
@@ -162,5 +168,38 @@ void main() {
 
     expect(find.byKey(const Key('chat.unmatchedBanner')), findsOneWidget);
     expect(input(tester).enabled, isFalse);
+  });
+
+  // ---- issue #629:标题 / 头像降级链里插了一级「bot 的名字」 ----
+  //
+  // 0 条消息的 bot 会话:不在 `/matches` 缓存里、IM 会话行也还没建,插这一级之前
+  // 顶栏显示的是 `u37`(头像首字是 `u`)。下面三条把「绑定态到位 / 加载中 / 真人」
+  // 三种时序摆明;降级级次本身还有 `match_cache_test.dart` 那条单测钉着。
+
+  testWidgets('bot 会话 0 条消息 + 绑定态到位 → 标题是昵称,不是 u<id>', (tester) async {
+    await pumpChat(tester, binding: Future.value(_boundBot));
+
+    expect(titleText('林夏'), findsOneWidget);
+    expect(find.text('u37'), findsNothing);
+    // 头像也从「u」的首字占位换成昵称首字(_boundBot 没有头像地址)
+    expect(find.text('林'), findsOneWidget);
+    expect(find.text('u'), findsNothing);
+  });
+
+  testWidgets('bot 会话 0 条消息 + 绑定态加载中 → 先空着,不闪 u<id>', (tester) async {
+    await pumpChat(tester, binding: Completer<BotInstance?>().future);
+
+    // 宁可晚一点、宁可不显示:这一刻有可能正在等 bot 的名字
+    expect(find.text('u37'), findsNothing);
+    // 也不能瞎猜成别的名字
+    expect(find.text('林夏'), findsNothing);
+  });
+
+  testWidgets('真人会话:标题照旧退回原链(自定义昵称 > IM 名 > 原始 id)', (tester) async {
+    // u9 不在配对缓存、也没聊过 → 老行为就是露出 id,加了 bot 一级也不许变
+    await pumpChat(tester, binding: Future.value(_boundBot), peerId: 'u9');
+
+    expect(titleText('u9'), findsOneWidget);
+    expect(find.text('林夏'), findsNothing);
   });
 }

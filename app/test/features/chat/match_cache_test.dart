@@ -73,4 +73,26 @@ void main() {
     expect(avatarUrlFor(cache, 'u8', imFaceUrl: 'http://im'), 'http://im');
     expect(avatarUrlFor(cache, 'u7'), isNull);
   });
+
+  /// issue #629:bot 那一级插在「IM 会话名」之前、缓存之后。
+  ///
+  /// bot 会话在 0 条消息时既不在 `/matches` 缓存、也没有 IM 会话行,只靠这一级才不露出
+  /// `u37`;真人会话传 `null`,链逐字不变(上面那条用例就是它的证据)。
+  test('bot 一级:排在 IM 名之前;加载中不退回原始 id', () {
+    const cache = {
+      'u9': MatchEntry(userId: 9, imUserId: 'u9', nickname: '小红'),
+    };
+    // bot 名字比 IM 名优先,bot 头像比 IM 头像优先
+    expect(displayNameFor(cache, 'u37', botName: '林夏', imName: 'IM名'), '林夏');
+    expect(displayNameFor(cache, 'u37', botName: '林夏'), '林夏');
+    expect(avatarUrlFor(cache, 'u37', botFaceUrl: 'http://bot'), 'http://bot');
+    // 缓存仍然压过 bot 一级(bot 本来就不在 /matches 里,这里只是钉住级次)
+    expect(displayNameFor(cache, 'u9', botName: '林夏'), '小红');
+    // 空串 / null 一级直接跳过,别把空名字当成答案
+    expect(displayNameFor(cache, 'u37', botName: '', imName: 'IM名'), 'IM名');
+    expect(avatarUrlFor(cache, 'u37', botFaceUrl: '', imFaceUrl: 'http://im'),
+        'http://im');
+    // 绑定态加载中(allowIdFallback: false):宁可不显示,也不先闪 `u37`
+    expect(displayNameFor(cache, 'u37', allowIdFallback: false), '');
+  });
 }

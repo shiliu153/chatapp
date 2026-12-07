@@ -490,7 +490,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return null;
   }
 
-  /// 标题降级链的第三级:IM 会话名(昵称已由后端同步到 IM 资料)。
+  /// 标题降级链的第四级:IM 会话名(昵称已由后端同步到 IM 资料)。
+  ///
+  /// 完整的链在 [displayNameFor]:系统通知特判 > `GET /matches` 缓存 > bot 名字
+  /// (#629) > 这一级 > 原始 `u<id>`。
   String? _imNameOf(WidgetRef ref) {
     final conversations = ref.watch(conversationsProvider).value;
     if (conversations == null) return null;
@@ -500,7 +503,9 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     return null;
   }
 
-  /// 头像降级链的第三级:IM 会话头像(同样来自后端同步的 IM 资料)。
+  /// 头像降级链的第四级:IM 会话头像(同样来自后端同步的 IM 资料)。
+  ///
+  /// 完整链在 [avatarUrlFor]:`GET /matches` 缓存 > bot 头像(#629) > 这一级 > 首字占位。
   String? _imFaceUrlOf(WidgetRef ref) {
     final conversations = ref.watch(conversationsProvider).value;
     if (conversations == null) return null;
@@ -741,9 +746,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final quoteTarget = ref.watch(chatQuoteTargetProvider(widget.peerId));
     final cache = ref.watch(matchCacheProvider).value ?? const <String, MatchEntry>{};
     final selfAvatarUrl = ref.watch(profileProvider).value?.avatar?.url;
-    final peerName = displayNameFor(cache, widget.peerId, imName: _imNameOf(ref));
-    final peerAvatarUrl =
-        avatarUrlFor(cache, widget.peerId, imFaceUrl: _imFaceUrlOf(ref));
     final presenceById = ref.watch(presenceProvider);
     final peerUserId = userIdFromImId(widget.peerId);
     if (peerUserId != null) {
@@ -765,6 +767,28 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // —— 第一帧挂横幅 + 禁输入,等推荐接口回来才恢复,闪一下(2026-12-06 评审实测)。
     // 宁可晚一点、宁可不显示,也不要先挂一个错的再撤。
     final botBindingPending = botBinding.isLoading && !botBinding.hasValue;
+    // 标题 / 头像降级链里「bot」那一级(issue #629):
+    // 0 条消息的 bot 会话既不在 `/matches` 缓存里、也还没有 IM 会话行,前几级全空,
+    // 于是顶栏露出 `u10` 这种原始 id(头像则是首字占位 `u`)。
+    // 数据 #595 早就有了 —— 只认「对端就是当前绑定的那位 bot」([botPeer]),
+    // 真人会话这两个名/图恒为 null,降级链与从前逐字一致。
+    final botName = botPeer ? botInstance.name : null;
+    final botFaceUrl = botPeer ? botInstance.avatarUrl : null;
+    final peerName = displayNameFor(
+      cache,
+      widget.peerId,
+      botName: botName,
+      imName: _imNameOf(ref),
+      // 绑定态**还没解析出来**时不许退到原始 id:这一刻有可能正在等 bot 的名字,
+      // 先闪一个 `u37` 再改口比晚一点更糟(与上面 `botBindingPending` 同一个思路)。
+      allowIdFallback: !botBindingPending,
+    );
+    final peerAvatarUrl = avatarUrlFor(
+      cache,
+      widget.peerId,
+      botFaceUrl: botFaceUrl,
+      imFaceUrl: _imFaceUrlOf(ref),
+    );
     // 可评价轮次映射(issue #626):点赞 / 点踩入口的**唯一**数据来源。
     // 真人会话里它是空的、而且一次请求都不发(见 `BotTurnsController.build`);
     // 拉取失败也只是空映射 —— 入口不出现,聊天页照常可用。
