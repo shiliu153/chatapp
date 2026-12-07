@@ -14,10 +14,26 @@ const botSkipMax = 32;
 /// 发现页拿到它要**整行不渲染**(不显示空卡片),而不是摆一个错误条。
 const botDisabledCode = 40303;
 
-/// 「还没建立会话」的业务码(`403` + `40304`):没绑定却访问记忆 / 状态。
+/// 「还没建立会话」的业务码(`403` + `40304`):没绑定却访问记忆 / 状态 / 反馈。
 const botNotBoundCode = 40304;
 
-/// 感情 bot 的六类接口(`docs/api/bot.md`):推荐 / 绑定 / 解绑 / 开关 / 记忆三件套。
+/// 「轮次不存在」的业务码(`404` + `40404`):不存在与不属于我后端**不区分**(防信息泄漏)。
+const botTurnNotFoundCode = 40404;
+
+/// 「这一轮还不能评价」的业务码(`422` + `42201`):`rating` 非法,或那一轮还没回复完。
+const botInvalidRatingCode = 42201;
+
+/// 可评价轮次的每页条数(`GET /bots/turns` 默认 50,上限 200)。
+///
+/// 聊天页**只拉一页**:能评价的本来就是最近几轮,更早的轮次拿不到 `turn_id` 就不给
+/// 入口 —— 这是「绝不猜」的另一半(见 `docs/api/bot.md` §6.1)。
+const botTurnPageSize = 50;
+
+/// 点踩原因的字符上限(契约 `reason` max_length=200,见 `docs/api/bot.md` §5.1)。
+const botReasonMaxLength = 200;
+
+/// 感情 bot 的八类接口(`docs/api/bot.md`):推荐 / 绑定 / 解绑 / 开关 / 记忆三件套 /
+/// 质量反馈两件套(轮次映射 + 点赞点踩)。
 ///
 /// 全部**不带 bot id**(一个用户同时只有一个进行中的 bot),所以这里的路径都是固定串。
 /// 聊天不走 HTTP(消息一律走 IM WS),所以这里没有「发消息」那种方法 —— 见 `docs/api/bot.md` §5。
@@ -101,6 +117,60 @@ class BotRepository {
 
   /// 清空当前会话的全部长期记忆(不可恢复)。
   Future<void> clearMemories() => _api.delete('/bots/memories');
+
+  /// 可评价轮次列表(`GET /bots/turns`):把 IM 消息 id 映射到轮次 id。
+  ///
+  /// 参数说明:
+  /// - [limit] 每页条数,默认 [botTurnPageSize](50);聊天页只拉一页,不收 `next_cursor`。
+  ///
+  /// 返回参数:
+  /// - [BotTurnPage],`items[]` 里每条的 `bot_msg_id` 就是气泡上找的那把钥匙。
+  ///
+  /// 备注信息:
+  /// 后端**只回可评价的轮次**(`bot_msg_id` 非空且状态是 `sent` / `skipped`),前端不再
+  /// 过滤状态;没有进行中的绑定时回 `403` + `40304` —— 调用方按「拿不到映射」处理
+  /// (不渲染入口),不报错。
+  Future<BotTurnPage> fetchTurns({int limit = botTurnPageSize}) async {
+    final data = await _api.get(
+      '/bots/turns',
+      query: {'limit': limit},
+    ) as Map<String, dynamic>;
+    return BotTurnPage.fromJson(data);
+  }
+
+  /// 对某一轮 bot 回复点赞 / 点踩(`POST /bots/feedback`)。
+  ///
+  /// 参数说明:
+  /// - [turnId] 轮次 id(只从 [fetchTurns] 的映射里取,**绝不猜**)。
+  /// - [rating] `up` / `down`。
+  /// - [reason] 可选原因,≤[botReasonMaxLength] 字;空 / `null` 时**不带这个字段**
+  ///   (不是发空串 —— 空串会被当成「用户写了一个空原因」落库)。
+  ///
+  /// 返回参数:
+  /// - 服务端**落库后**的评价,调用方拿它覆盖映射里的那一条(后端是覆盖语义)。
+  ///
+  /// 备注信息:
+  /// 幂等键是「轮次 + 用户」:同一轮重复提交是**更新**,新建与更新都回 200,所以调用方
+  /// 不需要「是不是第一次」的分支。错误口径:`403` + `40304` 没有绑定;
+  /// `404` + [botTurnNotFoundCode] 轮次不存在或不属于我;`422` + [botInvalidRatingCode]
+  /// 这一轮还不能评价。三种都由调用方翻成用户看得懂的一句话,**不许静默**。
+  Future<BotTurnRating> postFeedback({
+    required int turnId,
+    required BotTurnRating rating,
+    String? reason,
+  }) async {
+    final text = (reason ?? '').trim();
+    final data = await _api.post(
+      '/bots/feedback',
+      data: {
+        'turn_id': turnId,
+        'rating': rating.slug,
+        if (text.isNotEmpty) 'reason': text,
+      },
+    ) as Map<String, dynamic>;
+    // 响应里的 `rating` 是落库后的真值;认不出来就退回请求里的那一档(不比本地状态更差)
+    return BotTurnRating.fromSlug(data['rating'] as String?) ?? rating;
+  }
 }
 
 final botRepositoryProvider = Provider<BotRepository>(

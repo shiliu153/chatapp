@@ -46,6 +46,7 @@ class MessageBubble extends StatelessWidget {
     this.highlight = false,
     this.isRead = false,
     this.readReceiptEnabled = false,
+    this.feedbackBar,
   });
 
   /// 这条消息。
@@ -105,6 +106,14 @@ class MessageBubble extends StatelessWidget {
 
   /// 是否支持已读回执(不支持时宁可不显示,也不要假状态)。
   final bool readReceiptEnabled;
+
+  /// bot 回复下方的评价钮(issue #626);`null` = 这条不参与评价。
+  ///
+  /// 「哪条能评价」由页面判(四道闸都在 `ChatPage._feedbackTurn`),气泡只负责把这一块
+  /// 挂在**气泡左下方**:与对方气泡正文左边缘对齐、不新增整行行距。
+  /// 它必须留在气泡那句读屏文案的 `Semantics(excludeSemantics: true)` **之外** ——
+  /// 否则两颗钮的标签会被「对方,内容,时间」一起吞掉,读屏用户点不到。
+  final Widget? feedbackBar;
 
   /// 居中灰条里「互相喜欢」的兜底文案。
   static const noticeFallback = '你们已互相喜欢,开始聊天吧';
@@ -270,11 +279,20 @@ class MessageBubble extends StatelessWidget {
             // 读屏一句话(§8.4):方向 + 内容 + 时间 + 发送状态。
             // 用 `excludeSemantics` 是为了**只念这一句**,不让里面的正文再念一遍;
             // 头像与重发按钮留在外面,各自带自己的语义。
-            Semantics(
-              container: true,
-              label: _semanticLabel(),
-              excludeSemantics: true,
-              child: bubble,
+            Column(
+              // 评价钮挂在气泡正下方:同一个 Column 才能保证「与气泡左边缘对齐」
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment:
+                  isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                Semantics(
+                  container: true,
+                  label: _semanticLabel(),
+                  excludeSemantics: true,
+                  child: bubble,
+                ),
+                ?feedbackBar,
+              ],
             ),
             if (isSelf) ...[SizedBox(width: tokens.space8), avatar],
           ],

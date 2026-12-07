@@ -20,6 +20,8 @@ import '../../im/im_manager.dart';
 import '../../im/im_repository.dart';
 import '../../im/voice_recorder.dart';
 import '../bot/bot_card_controller.dart';
+import '../bot/bot_feedback_controller.dart';
+import '../bot/models.dart';
 import '../presence/models.dart';
 import '../presence/presence_controller.dart';
 import '../profile/profile_controller.dart';
@@ -31,6 +33,8 @@ import 'match_cache.dart';
 import 'quote.dart';
 import 'recall.dart';
 import 'voice_record_controller.dart';
+import 'widgets/bot_feedback_bar.dart';
+import 'widgets/bot_feedback_dialog.dart';
 import 'widgets/chat_confirm_dialog.dart';
 import 'widgets/chat_illustration.dart';
 import 'widgets/chat_skeleton.dart';
@@ -633,6 +637,92 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     Navigator.of(context).maybePop();
   }
 
+  /// 这一条消息能不能评价、对应哪一轮(issue #626;与 Web 半边 `feedbackFor` 同口径)。
+  ///
+  /// 四道闸,任何一道不过就**不渲染入口**:
+  /// 1. 对面得是当前绑定的那位 bot([botPeer])—— 真人会话一个像素都不变;
+  /// 2. 得是 bot 发来的(自己的消息没有可评价的轮次),且不是撤回 / 发送中 / 发送失败;
+  /// 3. 系统灰条(配对 / 封禁通知)不参与评价;
+  /// 4. **映射里得有这一轮**([turns]):拿不到 `turn_id` 就不显示 —— 绝不猜 id
+  ///    (按「第几条」「时间最近」猜出来的 id 要么 404、要么评到别人那轮上)。
+  ///
+  /// Args:
+  ///   message: 这一条消息。
+  ///   botPeer: 对面是不是当前绑定的那位 bot(由 `botBindingProvider` 判定)。
+  ///   turns: 本会话的可评价轮次映射;加载中 / 失败都是 `null`。
+  ///
+  /// Returns:
+  ///   映射里的轮次;四道闸任一不过都是 `null`。
+  BotTurn? _feedbackTurn(
+    ChatMessage message, {
+    required bool botPeer,
+    required BotTurnsState? turns,
+  }) {
+    if (!botPeer) return null;
+    if (message.isSelf ||
+        message.isPending ||
+        message.isFailed ||
+        message.isRevoked) {
+      return null;
+    }
+    if (message.kind == ChatMessageKind.matchNotice ||
+        message.kind == ChatMessageKind.banNotice) {
+      return null;
+    }
+    return turns?.turnFor(message.msgId);
+  }
+
+  /// 评价钮的唯一入口:点赞直接提交,点踩先开一个**可选**原因框。
+  ///
+  /// Args:
+  ///   message: 这条 bot 回复。
+  ///   rating: 点了哪一档。
+  ///   botName: bot 的名字(原因框里那句「Ta 不会看到这条评价」)。
+  void _onFeedback(ChatMessage message, BotTurnRating rating, String botName) {
+    if (rating == BotTurnRating.up) {
+      unawaited(_submitFeedback(message, BotTurnRating.up));
+      return;
+    }
+    // 点踩才问原因,而且可以不写:空原因也能提交(见 `BotFeedbackReasonDialog`)
+    unawaited(
+      showBotFeedbackReasonDialog(
+        context,
+        botName: botName,
+        onSubmit: (reason) =>
+            _rate(message, BotTurnRating.down, reason: reason),
+      ),
+    );
+  }
+
+  /// 点赞的提交路径:失败**必须说出来**(弹一句 Toast),一条失败路径都不许静默。
+  ///
+  /// Args:
+  ///   message: 这条 bot 回复。
+  ///   rating: 要提交的评价([BotTurnRating.up] 走这条)。
+  Future<void> _submitFeedback(ChatMessage message, BotTurnRating rating) async {
+    try {
+      await _rate(message, rating);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      EmberToast.show(context, botFeedbackErrorText(error));
+    }
+  }
+
+  /// 把评价交给控制器(幂等键是「轮次 + 用户」,重复提交是覆盖);失败原样抛出,
+  /// 由上面两条路径各自翻成一句话(点踩时是弹层里的红字 + Toast,框不关)。
+  ///
+  /// Args:
+  ///   message: 这条 bot 回复(只取 `msgId` 当映射的键)。
+  ///   rating: `up` / `down`。
+  ///   reason: 可选原因,≤200 字;空串 = 不带这个字段。
+  Future<void> _rate(
+    ChatMessage message,
+    BotTurnRating rating, {
+    String reason = '',
+  }) => ref
+      .read(botTurnsProvider(widget.peerId).notifier)
+      .rate(message.msgId, rating, reason: reason);
+
   @override
   Widget build(BuildContext context) {
     final colors = context.ember;
@@ -675,6 +765,10 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     // —— 第一帧挂横幅 + 禁输入,等推荐接口回来才恢复,闪一下(2026-12-06 评审实测)。
     // 宁可晚一点、宁可不显示,也不要先挂一个错的再撤。
     final botBindingPending = botBinding.isLoading && !botBinding.hasValue;
+    // 可评价轮次映射(issue #626):点赞 / 点踩入口的**唯一**数据来源。
+    // 真人会话里它是空的、而且一次请求都不发(见 `BotTurnsController.build`);
+    // 拉取失败也只是空映射 —— 入口不出现,聊天页照常可用。
+    final feedback = ref.watch(botTurnsProvider(widget.peerId)).value;
     final unmatched = cacheReady &&
         widget.peerId != systemNoticePeerId &&
         !botPeer &&
@@ -752,39 +846,62 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                         // 渲染对象(长按菜单要定位到气泡)
                         ChatMessageItem(:final message) => Builder(
                             key: _itemKeys.putIfAbsent(message.msgId, GlobalKey.new),
-                            builder: (itemContext) => MessageBubble(
-                              message: message,
-                              peerName: peerName,
-                              peerAvatarUrl: peerAvatarUrl,
-                              selfAvatarUrl: selfAvatarUrl,
-                              highlight: message.msgId == _highlightMsgId,
-                              readReceiptEnabled: readReceiptEnabled,
-                              // 我方消息 seq <= 对端已读位置 → 已读。seq=0 是本地乐观消息
-                              // (还没拿到服务端序号),不能算已读。
-                              isRead: message.seq > 0 && message.seq <= peerReadSeq,
-                              // 多选模式(批次 T-2):点本体=切换选中,长按菜单失效;
-                              // 入场时机体动作全部让给勾选(见 MessageBubble.selectionMode)。
-                              selectionMode: _selectMode,
-                              selectable: _canSelect(message),
-                              selected: _selected.contains(message.msgId),
-                              onToggleSelect: () => _toggleSelect(message),
-                              onLongPress: () => _showMessageMenu(itemContext, message),
-                              // 气泡头像 → 对方资料页(E-5.4 Hero 三条入口之一):
-                              // 每条消息一个 tag,避免同一个人同屏多次时 tag 撞车。
-                              avatarHeroTag: 'avatar-msg-${message.msgId}',
-                              onTapAvatar: () => _openProfile(
-                                itemContext,
-                                ref.read(matchCacheProvider).value ??
-                                    const <String, MatchEntry>{},
-                                heroTag: 'avatar-msg-${message.msgId}',
-                              ),
-                              onTapImage: () => _openImage(message),
-                              // 点引用块跳回原消息(批次 L-2)
-                              onTapQuote: message.ref == null
+                            builder: (itemContext) {
+                              // 这一条能不能评价、对应哪一轮(issue #626);
+                              // 多选模式下不给评价钮:此刻机体动作只该是「勾选」
+                              final turn = _selectMode
                                   ? null
-                                  : () => _jumpToQuote('${message.ref!.msgId}'),
-                              onRetry: () => _retryMessage(message),
-                            ),
+                                  : _feedbackTurn(
+                                      message,
+                                      botPeer: botPeer,
+                                      turns: feedback,
+                                    );
+                              return MessageBubble(
+                                message: message,
+                                peerName: peerName,
+                                peerAvatarUrl: peerAvatarUrl,
+                                selfAvatarUrl: selfAvatarUrl,
+                                highlight: message.msgId == _highlightMsgId,
+                                readReceiptEnabled: readReceiptEnabled,
+                                // 我方消息 seq <= 对端已读位置 → 已读。seq=0 是本地乐观消息
+                                // (还没拿到服务端序号),不能算已读。
+                                isRead: message.seq > 0 && message.seq <= peerReadSeq,
+                                // 多选模式(批次 T-2):点本体=切换选中,长按菜单失效;
+                                // 入场时机体动作全部让给勾选(见 MessageBubble.selectionMode)。
+                                selectionMode: _selectMode,
+                                selectable: _canSelect(message),
+                                selected: _selected.contains(message.msgId),
+                                onToggleSelect: () => _toggleSelect(message),
+                                onLongPress: () => _showMessageMenu(itemContext, message),
+                                // 气泡头像 → 对方资料页(E-5.4 Hero 三条入口之一):
+                                // 每条消息一个 tag,避免同一个人同屏多次时 tag 撞车。
+                                avatarHeroTag: 'avatar-msg-${message.msgId}',
+                                onTapAvatar: () => _openProfile(
+                                  itemContext,
+                                  ref.read(matchCacheProvider).value ??
+                                      const <String, MatchEntry>{},
+                                  heroTag: 'avatar-msg-${message.msgId}',
+                                ),
+                                onTapImage: () => _openImage(message),
+                                // 点引用块跳回原消息(批次 L-2)
+                                onTapQuote: message.ref == null
+                                    ? null
+                                    : () => _jumpToQuote('${message.ref!.msgId}'),
+                                onRetry: () => _retryMessage(message),
+                                // bot 回复下方的一对评价钮(issue #626):四道闸都在
+                                // `_feedbackTurn` 里,拿不到 turn 就是 `null`(整块不渲染)
+                                feedbackBar: turn == null
+                                    ? null
+                                    : BotFeedbackBar(
+                                        msgId: message.msgId,
+                                        rating: turn.rating,
+                                        busy: feedback?.busy ?? false,
+                                        busyRating: feedback?.busyRating,
+                                        onRate: (rating) =>
+                                            _onFeedback(message, rating, peerName),
+                                    ),
+                              );
+                            },
                           ),
                       };
                     },

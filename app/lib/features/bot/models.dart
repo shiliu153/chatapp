@@ -242,3 +242,102 @@ class BotBindingState {
   /// 是否允许主动消息(本期 App 侧不展示)。
   final bool proactiveEnabled;
 }
+
+/// 评价两档:`up`(有用)/ `down`(没用),接口只认这两个值(`docs/api/bot.md` §5.1)。
+///
+/// 为什么做成枚举而不是 `String`:`rating` 在两个方向上都用(读回来的 `BotTurn.rating`、
+/// 发出去的 `POST /bots/feedback`),拼错一个字母后端就回 `422` + `42201`;
+/// 枚举把这件事提前到编译期。不认识的取值一律当「没评过」([fromSlug] 返回 `null`)——
+/// 宁可显示未选中,也不要让一个脏值把两个钮同时点亮(与 Web 半边同口径)。
+enum BotTurnRating {
+  /// 有用。
+  up('up'),
+
+  /// 没用。
+  down('down');
+
+  const BotTurnRating(this.slug);
+
+  /// 接口里的字面值(`up` / `down`)。
+  final String slug;
+
+  /// 按接口字面值取枚举;`null` / 不认识的一律回 `null`(= 没评过)。
+  ///
+  /// 参数说明:
+  /// - [slug] 接口返回的 `rating`(可能为 `null`)。
+  ///
+  /// 返回参数:
+  /// - 认识的字面值对应的枚举;其余一律 `null`。
+  static BotTurnRating? fromSlug(String? slug) {
+    for (final value in values) {
+      if (value.slug == slug) return value;
+    }
+    return null;
+  }
+}
+
+/// `GET /bots/turns` 的一条:bot 消息 → 轮次(`docs/api/bot.md` §6.1)。
+///
+/// **只有 id 与状态,没有消息内容**:原文已经在 IM 历史里,接口再给一份等于多开一条
+/// 隐私出口。这里的唯一职责是「这条气泡对应哪一轮」。
+class BotTurn {
+  const BotTurn({
+    required this.turnId,
+    required this.botMsgId,
+    required this.rating,
+    required this.status,
+  });
+
+  factory BotTurn.fromJson(Map<String, dynamic> json) => BotTurn(
+    turnId: (json['turn_id'] ?? 0) as int,
+    botMsgId: (json['bot_msg_id'] ?? 0) as int,
+    rating: BotTurnRating.fromSlug(json['rating'] as String?),
+    status: (json['status'] ?? '') as String,
+  );
+
+  /// 轮次 id,原样传给 `POST /bots/feedback`。
+  final int turnId;
+
+  /// bot 那条 IM 消息的 id(数字形态)。
+  final int botMsgId;
+
+  /// 当前用户对这一轮的评价;没评过为 `null`。
+  final BotTurnRating? rating;
+
+  /// 轮次状态:`sent` / `skipped`(后端只回这两种,前端不再过滤)。
+  final String status;
+
+  /// 映射的键:`ChatMessage.msgId` 是 IM 消息 id 的**字符串**形态,这里同口径转一次。
+  String get msgId => '$botMsgId';
+
+  /// 换一条只改了 [rating] 的副本(后端是覆盖语义,提交成功后用它替换映射里的那一条)。
+  ///
+  /// 参数说明:
+  /// - [next] 服务端落库后回来的评价。
+  ///
+  /// 返回参数:
+  /// - 新的 [BotTurn](其余字段原样)。
+  BotTurn withRating(BotTurnRating next) =>
+      BotTurn(turnId: turnId, botMsgId: botMsgId, rating: next, status: status);
+}
+
+/// `GET /bots/turns` 的一页(游标分页)。
+class BotTurnPage {
+  const BotTurnPage({required this.items, this.nextCursor});
+
+  factory BotTurnPage.fromJson(Map<String, dynamic> json) => BotTurnPage(
+    items: ((json['items'] ?? const []) as List<dynamic>)
+        .map((item) => BotTurn.fromJson(item as Map<String, dynamic>))
+        .toList(),
+    nextCursor: json['next_cursor'] as String?,
+  );
+
+  /// 可评价轮次(按创建时间倒序)。
+  final List<BotTurn> items;
+
+  /// 下一页游标;`null` 表示没有更多。
+  ///
+  /// 聊天页**只拉一页**:能评价的是最近几轮,更早的轮次拿不到 id 就不给入口 ——
+  /// 这就是「绝不猜」的另一半(见 `docs/api/bot.md` §6.1)。
+  final String? nextCursor;
+}
