@@ -40,6 +40,55 @@ const likeQuotaExhaustedHint = '今日喜欢次数已用完,明天再来';
 /// 直接来源。给卡组钉一个下限、顶部区块超出就滚动,矮屏上至少不会崩版。
 const _deckReservedHeight = SwipeDeck.actionRowHeight + tokens.space20;
 
+/// 空 / 错 / 引导三态的**整列**高度预算(逐段量自 [EmberEmpty] 的 build)。
+///
+/// | 段 | 取值 | 来源 |
+/// |---|---|---|
+/// | 上 / 下内边距 | 24 + 24 | [_CenteredScrollable];下内边距同时是「与底栏的安全间距」 |
+/// | 插画 | 96 | `EmberComponentSizes.illustrationMax`(§8.3「插画 72–96」,预算按上沿算) |
+/// | 插画 → 标题 | 20 | `tokens.space20` |
+/// | 标题一行 | 17 × 1.35 | `fontSizeSubtitle × fontLineHeightSubtitle` |
+/// | 标题 → 说明 | 8 | `tokens.space8` |
+/// | 说明一行 | 13 × 1.45 | `fontSizeCaption × fontLineHeightCaption` |
+/// | 说明 → 主按钮 | 24 | `tokens.space24` |
+/// | 主按钮 | 52 | `tokens.sizeControlHeight` |
+///
+/// 合计约 290dp。**它是版面预算的一半**(另一半是顶部区块的 `maxHeight`),所以随视口
+/// 一起缩放:360×640、360×600、411×914 都由同一套加减算出来。
+///
+/// 为什么必须由父层算:三态与卡组共用同一个 `Expanded`,顶部区块的上限 = 视口 −
+/// 本预算。预算给小了(比如只按卡组的 [_deckReservedHeight]),360×640 + 今日精选下
+/// 三态只剩 108dp,`_CenteredScrollable` 只能滚 —— 「刷新」整块滚出视口、被底栏压住
+/// (#630)。预算是「量出来的」而不是「把按钮往上挪几个 px」:挪 px 只会把坏点从
+/// 640 搬到 600。
+const _stateColumnBudget = tokens.space24 + // 上内边距
+    EmberComponentSizes.illustrationMax + // 插画
+    tokens.space20 + // 插画 → 标题
+    tokens.fontSizeSubtitle * tokens.fontLineHeightSubtitle + // 标题一行
+    tokens.space8 + // 标题 → 说明
+    tokens.fontSizeCaption * tokens.fontLineHeightCaption + // 说明一行
+    tokens.space24 + // 说明 → 主按钮
+    tokens.sizeControlHeight + // 主按钮
+    tokens.space24; // 下内边距 + 与底栏的安全间距
+
+/// `Expanded` 里当前放的是**整列三态**(空 / 错 / 资料不全),还是卡组 / 骨架?
+///
+/// 版面预算按它分档:卡组与骨架只要操作行([_deckReservedHeight]),三态要整列
+/// ([_stateColumnBudget])。判据与下面的 `profile.when` / `deck.when` 一一对应,
+/// 别在这里另立一套状态机。
+bool _showsStateColumn(
+  AsyncValue<Profile> profile,
+  AsyncValue<List<Candidate>> deck,
+) {
+  if (profile.hasError) return true; // → `_ErrorView`
+  final me = profile.value;
+  if (me == null) return false; // 资料还在路上 → `DeckSkeleton`,与卡组同档
+  if (!me.isComplete) return true; // → `_IncompleteView`
+  if (deck.hasError) return true; // → `_ErrorView`
+  final candidates = deck.value;
+  return candidates != null && candidates.isEmpty; // → `_EmptyView`
+}
+
 /// 遇见(发现)页(「余烬 Ember」§9.1 主轴 + E-5.2 page spec §1 / §3)。
 ///
 /// 本单只换视觉与动效,业务逻辑零改动:`discoveryProvider` / `likeQuotaProvider` /
@@ -63,20 +112,26 @@ class DiscoveryPage extends ConsumerWidget {
     final remaining = profile.value?.isComplete == true
         ? ref.watch(likeQuotaProvider).likesRemaining
         : null;
+    // 卡组 / 骨架与整列三态的预算不同(见 [_showsStateColumn]):顶部区块的上限按
+    // 「下面那块要多少」反推,而不是钉死一个卡组下限。
+    final deck = ref.watch(discoveryProvider);
+    final reservedHeight =
+        _showsStateColumn(profile, deck) ? _stateColumnBudget : _deckReservedHeight;
     return Scaffold(
       body: SafeArea(
         bottom: false,
         // 顶部区块(标题 / bot 入口卡 / 两个入口 / 筛选 / 今日精选)在矮屏上会占掉
-        // 大半个屏幕,把卡组挤到 `RenderFlex overflowed`(360×600 + 今日精选实测
-        // 溢出 50px)。这里给卡组留出 [_deckReservedHeight],顶部区块超出就自己滚动;
-        // 正常屏上顶部区块本来就矮,限制不生效,页面不会多出一条滚动。
+        // 大半个屏幕:它既会把卡组挤到 `RenderFlex overflowed`(360×600 + 今日精选
+        // 实测溢出 50px),也会把空态的主按钮挤到视口外(#630)。这里按下面这块的预算
+        // 给顶部区块限高,超出部分自己滚动;正常屏上顶部区块本来就矮,限制不生效,
+        // 页面不会多出一条滚动。
         child: LayoutBuilder(
           builder: (context, constraints) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: (constraints.maxHeight - _deckReservedHeight)
+                  maxHeight: (constraints.maxHeight - reservedHeight)
                       .clamp(0.0, constraints.maxHeight),
                 ),
                 child: SingleChildScrollView(
@@ -204,6 +259,11 @@ class _ErrorView extends StatelessWidget {
 /// 为什么需要:顶部有标题行 + 「今日精选」区块之后,卡组区在矮屏(600dp 上下)只剩
 /// 两百多像素,而空态是「插画 96 + 标题 + 说明 + 主按钮」一整列 —— 直接 `Center`
 /// 会抛 `RenderFlex overflowed`(紫黑条)。这是布局兜底,不是视觉的一部分。
+///
+/// 内边距本身承担两件事:上下留白,以及**下内边距同时就是主按钮与底栏之间的安全间距**
+/// (底栏是浮在页面之上的胶囊,页面正文到它上沿就结束了)。所以常规情况下
+/// 不该走到滚动:`DiscoveryPage` 按 [_stateColumnBudget] 把这一列的整列高度从顶部区块
+/// 手里预留出来,只有「文案换行变多 / 多出一个撤销按钮」这种超预算的情况才会滚。
 class _CenteredScrollable extends StatelessWidget {
   const _CenteredScrollable({required this.child});
 
