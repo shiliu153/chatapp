@@ -134,5 +134,78 @@ else
 fi
 assert "fetch 失败时在同步提示里说明依据" 0 "依据本地记录的 origin/master"
 
+
+# ── I:assignment 还在跑的工单,即使分支已合并也不许删它的 worktree
+# 2026-12-07 实测:合并 PR #627 后立刻 closeout --apply,prune 把 worker 正在用的目录抽走,
+# assignment 报 `working-directory: directory does not exist` 后重建重跑(白烧一轮)。
+#
+# 夹具要点:分支上那条提交的**补丁**与 origin/master 上某条相同(= 判 merged=yes),
+# 但对象不同(committer 日期被固定成旧时间,hash 才不同),于是 ahead=1 且 cherry 无 `+` ——
+# 正是 squash 合并后的真实形态。这样「目录被保住」只可能是编排器那层护栏干的。
+#
+# 直接跑 prune(而不是 closeout):closeout 只把 prune 汇总成 `prune=ok(n)`,看不到跳过原因。
+setup
+upstream_commit nine
+git -C "$T/mother" fetch -q origin master
+busy=app-busy-abcdefabcdef
+git -C "$T/mother" worktree add -q -b "agent/$busy" "$T/work/$busy" origin/master~1 >/dev/null 2>&1
+git -C "$T/work/$busy" config user.email t@t
+git -C "$T/work/$busy" config user.name t
+GIT_COMMITTER_DATE='2020-01-01T00:00:00 +0000' \
+  git -C "$T/work/$busy" cherry-pick "$(git -C "$T/mother" rev-parse origin/master)" >/dev/null 2>&1 || true
+git -C "$T/work/$busy" reset -q --hard >/dev/null 2>&1 || true
+
+mkdir_db() { # mkdir_db <路径> <state>
+  python3 - "$1" "$2" <<'PY_ORCH'
+import json, sqlite3, sys
+path, state = sys.argv[1], sys.argv[2]
+con = sqlite3.connect(path)
+con.execute("create table if not exists ticket(id text primary key, value text)")
+con.execute("delete from ticket")
+con.execute("insert into ticket values(?, ?)", (
+    "abcdefabcdef00000000000000000000",
+    json.dumps({"id": "abcdefabcdef00000000000000000000",
+                "assignments": [{"id": "a1", "state": state}]}),
+))
+con.commit()
+con.close()
+PY_ORCH
+}
+
+run_prune() { # run_prune <orch_db>
+  OUT=$(ORCH_DB="$1" CLONE="$T/mother" WORKROOT="$T/work" GH_CLI= \
+        bash "$ROOT/scripts/superagent-prune.sh" --apply 2>&1)
+  RC=$?
+}
+
+mkdir_db "$T/orch-busy.sqlite" running
+run_prune "$T/orch-busy.sqlite"
+assert "分支已合并但 assignment 在跑:点名跳过" 0 "skip:assignment 在跑"
+if [ -d "$T/work/$busy" ]; then say "ok   在跑的工单 worktree 没被删"; else say "FAIL 在跑的工单 worktree 被删了"; fail=1; fi
+if git -C "$T/mother" rev-parse -q --verify "refs/heads/agent/$busy" >/dev/null 2>&1; then
+  say "ok   在跑的工单分支也没被删"
+else
+  say "FAIL 在跑的工单分支被删了"; fail=1
+fi
+
+# 反向:同一份 worktree,把库里的状态改成 ended → 护栏不该拦,该删还是删(证明它不是「一律不删」)
+mkdir_db "$T/orch-idle.sqlite" ended
+run_prune "$T/orch-idle.sqlite"
+if [ -d "$T/work/$busy" ]; then say "FAIL 已结束的工单没被清理(护栏过度拦截)"; fail=1; else say "ok   已结束的工单照常清理"; fi
+
+# 库不存在 → 退回旧行为(不能因为读不到库就一个都不清,这脚本也会在别人机器上跑)
+setup
+upstream_commit ten
+git -C "$T/mother" fetch -q origin master
+lonely=app-lonely-123412341234
+git -C "$T/mother" worktree add -q -b "agent/$lonely" "$T/work/$lonely" origin/master~1 >/dev/null 2>&1
+git -C "$T/work/$lonely" config user.email t@t
+git -C "$T/work/$lonely" config user.name t
+GIT_COMMITTER_DATE='2020-01-01T00:00:00 +0000' \
+  git -C "$T/work/$lonely" cherry-pick "$(git -C "$T/mother" rev-parse origin/master)" >/dev/null 2>&1 || true
+git -C "$T/work/$lonely" reset -q --hard >/dev/null 2>&1 || true
+run_prune "$T/nope.sqlite"
+if [ -d "$T/work/$lonely" ]; then say "FAIL 读不到库时也把可清理的目录留住了(应退回旧行为)"; fail=1; else say "ok   读不到库时退回旧行为(照常清理)"; fi
+
 [ "$fail" = 0 ] && say "全部通过" || say "有失败"
 exit "$fail"

@@ -126,6 +126,17 @@ pwsh -File scripts\superagent-start\ensure-running.ps1
    | `merged=no` | 两条都不成立(或网络不通、`GH_CLI` 不可用) | **不会**,只报告 |
    | `merged=empty` | 分支上**一个提交都没有**(`ahead=0`)—— 工单刚建 worktree / 正在写第一个文件 | **不会**,只报告(2026-11-08 补) |
    | `dirty≠0` | worktree 有未提交/未跟踪文件(常见:`app/macos/Flutter/` 这类生成物) | **不会**,先自己清干净 |
+   | `merged=…(skip:assignment 在跑)` | 分支合没合并都不重要:**编排器里这条工单还有 `running` / `pending` 的 assignment**,目录正在被用 | **不会**,等它结束再收(2026-12-07 补) |
+
+   **`skip:assignment 在跑` 是给「合并后立刻收尾」这条常规动作补的护栏(2026-12-07)**:
+   那天合并 PR #627 后马上跑 `closeout --apply`,prune 只看了「分支已合并 + 工作区干净」,
+   把 worker 正在用的 `app-bot-feedback-…` 目录抽走,assignment `9d6ece52` 随即报
+   `working-directory: directory does not exist` 后重建重跑,白烧一轮。现在 prune 会以
+   **只读**方式查 `~/.dsh/state/superagent/orchestrator.sqlite`,凡有 `running` / `pending`
+   assignment 的工单(目录名与分支名的后缀就是工单 id 的前 12 位)一律跳过;拿不到库
+   (不在 worker 宿主上 / 没装 `python3`)则**退回旧行为**并打一行说明 —— 这脚本也会在别人
+   机器上跑,不能因为读不到库就一个都不清。自测见 `scripts/test_superagent_closeout.sh` 的 I 段
+   (在跑 → 保留;同一目录把状态改成 `ended` → 照常清理;库不存在 → 照常清理)。
 
    **`merged=empty` 为什么必须单独一档**:空分支在 `git cherry` 下没有任何 `+` 行,
    旧版会因此判成 `merged=yes` —— 干净的空 worktree 会被 `worktree remove --force` 删掉,
