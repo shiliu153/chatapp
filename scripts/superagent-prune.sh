@@ -35,6 +35,9 @@ WORKROOT=${WORKROOT:-/root/.dsh/state/superagent/work}
 # 判「已合并」失败时的兜底:问 GitHub「这个 head 分支有没有已合并的 PR」。
 # 默认用 agent 身份(本机已登录),可用 GH_CLI 覆盖;置空字符串可关掉网络兜底。
 GH_CLI=${GH_CLI-/root/.local/bin/gh-agent}
+# 编排器状态库(只读):用来判「这个工单的 assignment 还在跑吗」。见 running_ticket_prefixes。
+# 置空(ORCH_DB=)可关掉这层护栏,退回「只看分支是否已合并」的旧行为。
+ORCH_DB=${ORCH_DB-/root/.dsh/state/superagent/orchestrator.sqlite}
 APPLY=0
 [ "${1:-}" = "--apply" ] && APPLY=1
 
@@ -80,6 +83,38 @@ list_worktrees() {
   done
 }
 
+
+# 打印「还有 assignment 在 running / pending 的工单 id 前 12 位」(每行一个)。
+#
+# 为什么需要:本脚本只看「分支已合并 + 工作区干净」,不看编排器里那条 assignment 是否还在跑。
+# 2026-12-07 实测踩到:合并 PR #627 后立刻 closeout --apply,prune 把 worker 正在用的目录
+# 抽走,assignment 9d6ece52 报 `working-directory: directory does not exist` 后重建重跑
+# (白烧一轮)。工单目录名与分支名的后缀正是工单 id 的前 12 位(如 app-bot-feedback-f481ced2a299)。
+#
+# 拿不到库(不在 worker 宿主上 / 没装 python3 / 库路径不对)时**退回旧行为**并打一行说明 ——
+# 本脚本也会在别人机器上跑,不能因为读不到库就一个都不清。
+running_ticket_prefixes() {
+  local db=${ORCH_DB:-}
+  [ -n "$db" ] && [ -r "$db" ] || return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  python3 - "$db" <<'PY_ORCH' 2>/dev/null || true
+
+import json, sqlite3, sys
+try:
+    con = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+    rows = list(con.execute("select id, value from ticket"))
+except Exception:
+    sys.exit(0)
+for tid, val in rows:
+    try:
+        d = json.loads(val)
+    except Exception:
+        continue
+    if {a.get("state") for a in (d.get("assignments") or [])} & {"running", "pending"}:
+        print(str(tid)[:12])
+PY_ORCH
+}
+
 WORKTREES=$(list_worktrees)
 if [ -z "$WORKTREES" ]; then
   # 只说不做:不 fetch、不 rev-parse、不删任何 ref。契约 1 的全部内容就是这一句 + exit 0。
@@ -111,6 +146,11 @@ done
 [ -n "$BASE_REF" ] || BASE_REF=main
 BASE=$(git -C "$CLONE" rev-parse "origin/$BASE_REF")
 
+RUNNING=$(running_ticket_prefixes)
+if [ -n "$RUNNING" ]; then
+  echo "编排器里有 assignment 还在跑($(printf '%s\n' "$RUNNING" | wc -l | tr -d ' ') 个工单),这些工单的 worktree 本次一律不删"
+fi
+
 KEPT=0
 # 用 herestring 而不是 `| while`:管道会让循环跑在子 shell 里,KEPT 传不出来。
 while IFS= read -r wt; do
@@ -137,6 +177,16 @@ while IFS= read -r wt; do
     elif [ "$(merged_by_pr "$br")" = yes ]; then
       merged=yes-pr
     fi
+  fi
+  # 编排器里这条 assignment 还在 running / pending:分支合没合并都不重要,目录正在被用。
+  # 放在「判 merged」之后打印,是为了让人一眼看到「它本来是 yes,但被这层护栏挡住了」。
+  suffix=${wt##*-}
+  if [ -n "$RUNNING" ] && printf '%s\n' "$RUNNING" | grep -qxF "$suffix"; then
+    printf '%-62s branch=%-46s dirty=%s ahead=%s merged=%s(skip:assignment 在跑)\n' \
+      "$wt" "$br" "$dirty" "$ahead" "$merged"
+    echo "  跳过:工单 ${suffix} 的 assignment 还在跑,不删目录也不删分支"
+    KEPT=$((KEPT + 1))
+    continue
   fi
   printf '%-62s branch=%-46s dirty=%s ahead=%s merged=%s\n' "$wt" "$br" "$dirty" "$ahead" "$merged"
   if [ "$APPLY" = 1 ] && [ "$dirty" = 0 ] && [ "${merged#yes}" != "$merged" ]; then
