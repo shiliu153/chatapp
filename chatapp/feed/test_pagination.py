@@ -11,7 +11,7 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from config.cursor import decode_cursor
 from feed.models import Post
@@ -118,7 +118,7 @@ class PostsApiShapeTests(APITestCase):
         for index in range(15):
             Post.objects.create(author=self.author, text=f"动态{index}")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.viewer).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.viewer).access_token}")
 
     def test_cursor_contract(self):
         """首屏给 next_cursor + has_more,末页把两者都收掉。"""

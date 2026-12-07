@@ -27,7 +27,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from moderation.models import Block
 from users.models import (Photo, PhotoStatus, Preference, Profile, ProfileStatus,
@@ -139,7 +139,8 @@ class CandidateTests(APITestCase):
 
     def setUp(self):
         self.me = self._make_user("13800138000", gender="male", birthday="2000-01-01", city="上海")
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female", birthday="2000-01-01", city="上海", complete=True):
         """造一个用户,可选地补齐资料并加一张已过审照片。
@@ -274,7 +275,7 @@ class CandidateShuffleTests(APITestCase):
     def setUp(self):
         self.me = self._make_user("13800138000", gender="male", city="上海")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female", city="上海"):
         """造一个资料完善、带一张已过审照片的用户。
@@ -358,7 +359,8 @@ class SwipeApiTests(APITestCase):
         self.addCleanup(cache.clear)
         self.me = self._make_user("13800138000", gender="male")
         self.target = self._make_user("13900139000", gender="female")
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female"):
         """造一个资料完善、带已过审照片的用户。
@@ -517,7 +519,8 @@ class MatchListTests(APITestCase):
 
     def setUp(self):
         self.me = self._make_user("13800138000")
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, nickname=None, with_photo=True):
         """造一个资料完善的用户,可选是否带已过审照片。
@@ -688,7 +691,7 @@ class LikesReceivedTests(APITestCase):
     def setUp(self):
         self.me = self._make_user("13800138000", gender="male")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female", birthday="2000-01-01",
                    city="上海", complete=True, photo=True, status=None):
@@ -898,7 +901,7 @@ class UnmatchApiTests(APITestCase):
         self.other = self._make_user("13900139000", "小红")
         self.match = Match.objects.create(**Match.pair_kwargs(self.me, self.other))
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, nickname):
         """造一个资料完善的用户(带一张已过审照片)。
@@ -983,7 +986,7 @@ class VisitsReceivedTests(APITestCase):
         self.addCleanup(cache.clear)
         self.me = self._make_user("13800138000", gender="male")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make_user(self, phone, gender="female", complete=True, photo=True, status=None):
         """造一个用户;默认资料完善并带一张已过审照片。
@@ -1194,7 +1197,7 @@ class VisitsReceivedTests(APITestCase):
         self.client.get(f"/api/v1/users/{a.id}")      # 我看他 → 他那边才该有记录
         self.assertEqual(self._ids(self.client.get(self.URL)), [])
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(a).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(a).access_token}")
         self.assertEqual(self._ids(self.client.get(self.URL)), [self.me.id])
 
 def _make_swipe_user(phone, gender="female"):
@@ -1235,7 +1238,7 @@ class SwipeUndoTests(APITestCase):
         self.target = _make_swipe_user("13900139000")
         self.other = _make_swipe_user("13900139001")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _swipe(self, target_id, action="like"):
         """提交一次滑卡。
@@ -1411,7 +1414,7 @@ class SwipeDailyLikeQuotaTests(APITestCase):
         self.me = _make_swipe_user("13800138000", gender="male")
         self.targets = [_make_swipe_user(f"1390013900{index}") for index in range(3)]
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _swipe(self, target_id, action="like"):
         """提交一次滑卡。
@@ -1537,7 +1540,7 @@ class SwipeQuotaDisabledTests(APITestCase):
         self.me = _make_swipe_user("13800138000", gender="male")
         self.targets = [_make_swipe_user(f"1390013900{index}") for index in range(3)]
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def test_unlimited_likes_when_limit_is_zero(self):
         statuses = [self.client.post(
@@ -1594,7 +1597,7 @@ class CandidateFilterTests(APITestCase):
         self.me = _make_swipe_user("13800138000", gender="male")
         Profile.objects.filter(user=self.me).update(city="上海")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make(self, phone, city="上海", birthday="2000-01-01", tags=()):
         """造一个候选用户,可附带标签。
@@ -1764,7 +1767,7 @@ class DailyPicksTests(APITestCase):
         self.me = _make_swipe_user("13800138000", gender="male")
         Profile.objects.filter(user=self.me).update(city="上海")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _make(self, phone, city="上海", tags=()):
         """造一个候选用户,可指定城市与标签。

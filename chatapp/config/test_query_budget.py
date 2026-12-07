@@ -17,7 +17,7 @@ from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match
 from discovery.services import likes_received_queryset, visits_received_queryset
@@ -99,7 +99,7 @@ class QueryBudgetTests(APITestCase):
                 Match.objects.create(**Match.pair_kwargs(self.me, other))
             Post.objects.create(author=other, text=f"动态{index}")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _count(self, url: str) -> int:
         """请求一个接口并返回执行的 SQL 条数。
@@ -265,7 +265,7 @@ class IndexAndExistsTests(APITestCase):
         self.me = _make_user("13700137000", gender="male")
         self.other = _make_user("13700137001")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _sql_of(self, queryset) -> str:
         """取查询集的 SQL 文本(参数已内联)。

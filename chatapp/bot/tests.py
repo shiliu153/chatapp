@@ -42,9 +42,9 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from notifications.internal import INTERNAL_PATH, signature_for
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import User
+from accounts.tokens import SessionRefreshToken
 from config import error_codes, metrics
 from users import presence
 
@@ -423,7 +423,8 @@ class BotRecommendedTests(APITestCase):
     def test_preview_is_stable_within_a_day(self):
         """同一天两次请求拿到同一个人(预览与绑定同源的基础)。"""
         _persona_row()
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         first = self.client.get("/api/v1/bots/recommended").json()
         second = self.client.get("/api/v1/bots/recommended").json()
         self.assertFalse(first["bound"])
@@ -433,7 +434,8 @@ class BotRecommendedTests(APITestCase):
         """带 skip 时换成另一个原型。"""
         _persona_row("xiaoman")
         _persona_row("ali")
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         first = self.client.get("/api/v1/bots/recommended").json()["preview"]["persona_slug"]
         other = self.client.get(f"/api/v1/bots/recommended?skip={first}").json()
         self.assertNotEqual(other["preview"]["persona_slug"], first)
@@ -446,13 +448,15 @@ class BotRecommendedTests(APITestCase):
         _persona_row("chenxu", gender="male", age=28)
         profile = Profile.objects.create(user=self.user, nickname="小明", gender="female")
         Preference.objects.create(profile=profile, target_gender="male", age_min=18, age_max=99)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         preview = self.client.get("/api/v1/bots/recommended").json()["preview"]
         self.assertEqual(preview["persona_slug"], "chenxu")
 
     def test_no_persona_returns_40303(self):
         """一个可用原型都没有时返回 403 + 40303。"""
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
         resp = self.client.get("/api/v1/bots/recommended")
         self.assertEqual(resp.status_code, 403)
         self.assertEqual(resp.json()["code"], error_codes.BOT_DISABLED)
@@ -465,7 +469,8 @@ class BotBindTests(APITestCase):
         cache.clear()
         self.user = User.objects.create_user(phone="13900000501")
         _persona_row("xiaoman")
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
 
     def test_bind_creates_everything(self):
         """绑定后:实例/绑定/会话都在,预览与绑定逐字段一致,bot:uids 里有它。"""
@@ -567,7 +572,7 @@ class BotBindingReadTests(APITestCase):
         cache.clear()
         self.user = User.objects.create_user(phone="13900000551")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
 
     def test_returns_switch_truth_and_status(self):
         """有绑定时返回两个开关的真值与 ``status=active``,字段集合固定。"""
@@ -639,7 +644,7 @@ class BotFeedbackTests(APITestCase):
         self.session = BotSession.objects.create(binding=self.binding, seq=1)
         self.turn = self._turn(BotTurn.Status.SENT, 910001)
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
 
     def _turn(self, status, user_msg_id, binding=None, session=None):
         """造一轮对话,返回 ``BotTurn``。
@@ -2205,7 +2210,7 @@ class BotTurnsTests(APITestCase):
         self.session = BotSession.objects.create(binding=self.binding, seq=1)
         self._user_msg_seq = 940000
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
 
     def _turn(self, status, bot_msg_id, *, binding=None, session=None):
         """造一轮对话,返回 ``BotTurn``。

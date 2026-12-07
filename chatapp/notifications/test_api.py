@@ -18,7 +18,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
+from accounts.tokens import SessionRefreshToken
 
 from notifications.models import (InAppNotification, NotificationKind, NotificationPreference,
                                   NotificationTarget)
@@ -64,7 +64,7 @@ class NotificationListApiTests(APITestCase):
         self.actor = User.objects.create_user(phone="13900139000")
         Profile.objects.create(user=self.actor, nickname="小明")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _get(self, path="/api/v1/notifications", **params):
         """发一次 GET。
@@ -186,7 +186,7 @@ class NotificationReadApiTests(APITestCase):
         self.me = User.objects.create_user(phone="13800138000")
         self.other = User.objects.create_user(phone="13900139000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def _read(self, body):
         """发一次标记已读。
@@ -252,7 +252,7 @@ class NotificationPreferenceApiTests(APITestCase):
     def setUp(self):
         self.me = User.objects.create_user(phone="13800138000")
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(self.me).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def test_social_defaults_on_and_can_be_turned_off(self):
         resp = self.client.get("/api/v1/push/preferences")

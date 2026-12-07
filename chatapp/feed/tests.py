@@ -33,8 +33,8 @@ from django.test import TestCase
 from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITestCase
-from rest_framework_simplejwt.tokens import RefreshToken
 
+from accounts.tokens import SessionRefreshToken
 from moderation.models import Block, ReportStatus, ReportType
 from notifications.models import InAppNotification
 from users.models import Profile, ProfileStatus
@@ -74,10 +74,11 @@ class FeedApiMixin:
 
         备注信息:
             一次调用覆盖测试客户端的 ``Authorization`` 头,对之后的所有请求生效;
-            令牌由 ``RefreshToken.for_user`` 现签,单个用例内不会过期。
+            令牌用 ``SessionRefreshToken.for_user`` 现签(与生产同一条路径,带
+            ``session_version`` / ``ct`` claim,见 #636),单个用例内不会过期。
         """
         self.client.credentials(
-            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(user).access_token}")
 
     def use_temp_media(self):
         """把 ``MEDIA_ROOT`` 临时指向新建目录,避免测试图片落进真实 media/。"""
