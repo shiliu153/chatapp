@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,6 +27,21 @@ class DailyStrip extends ConsumerWidget {
 
   /// 横向列表高度。
   static const cardHeight = 156.0;
+
+  /// 整块高度:小标题行 + 卡片行 + 尾部间距。
+  ///
+  /// 谁需要它:发现页在矮屏上要给顶部区块限高,而限高**只能落在块边界上** ——
+  /// 只露一条「今日精选」小标题行(或半张卡)比整块不露更糟:用户看不出那里还有东西,
+  /// 也不会想到去滚。所以页面得先知道「这一整块有多高」,再决定露不露它(#632)。
+  ///
+  /// 逐段:小标题行取图标 16 与 `subtitle` 一行的高者(行高 = `fontSize × lineHeight`,
+  /// 由 token 给,**不随字体文件漂移**)、行下 `space8`、卡片行、尾部 `space12`。
+  static double get blockHeight =>
+      math.max(
+          tokens.sizeIcon16, tokens.fontSizeSubtitle * tokens.fontLineHeightSubtitle) +
+      tokens.space8 +
+      cardHeight +
+      tokens.space12;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

@@ -21,6 +21,7 @@ class EmberEmpty extends StatelessWidget {
     this.actionLabel,
     this.onAction,
     this.actionKey,
+    this.illustrationExtent = EmberComponentSizes.illustrationMax,
   });
 
   /// 插画(尺寸建议落在 72–96 之间,由调用方按内容选)。
@@ -41,6 +42,13 @@ class EmberEmpty extends StatelessWidget {
   /// 主按钮的 [Key](页面测试与定点点击按它取);`null` 时按钮不带 key。
   final Key? actionKey;
 
+  /// 插画槽的**高度上限**(§8.3「插画 72–96」),默认取上沿 96。
+  ///
+  /// 为什么可调:插画槽的高度由这里定死(插画本身多高不影响布局),所以页面在矮屏上
+  /// 想「让插画让位」时,只能从这里收 —— 收紧到 72 也就是规范允许的下沿。默认值不变,
+  /// 其余页面一行不用改。
+  final double illustrationExtent;
+
   @override
   Widget build(BuildContext context) {
     final colors = context.ember;
@@ -54,11 +62,11 @@ class EmberEmpty extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           ConstrainedBox(
-            constraints: const BoxConstraints(
+            constraints: BoxConstraints(
               minWidth: EmberComponentSizes.illustrationMin,
               minHeight: EmberComponentSizes.illustrationMin,
-              maxWidth: EmberComponentSizes.illustrationMax,
-              maxHeight: EmberComponentSizes.illustrationMax,
+              maxWidth: illustrationExtent,
+              maxHeight: illustrationExtent,
             ),
             child: Center(child: illustration),
           ),
