@@ -94,3 +94,13 @@ docs/superpowers/archive/INDEX.md text eol=lf
 # 渲染区间。Windows 检出若带 CRLF,`--check` 会在本地与 WSL/CI 之间来回翻 —— 与 openapi.yml 同模式。
 docs/releases.yml text eol=lf
 docs/ops/release.md text eol=lf
+
+# 视觉 token 生成物固定 LF(2026-12-08):scripts/design_tokens.py 是**按字节**比对的
+# (read_bytes 而不是 read_text —— read_text 会把 CRLF 归一化成 LF,那样 CRLF 版本的
+# 生成物也能过关,门禁就形同虚设)。于是 Windows 检出带 CRLF 时,本地每次
+# `scripts/verify.sh contract` 都必红 3 条(tokens.g.dart / tokens.generated.css /
+# tokens.resolved.json),而同一个 commit 在 Linux 检出上 46/46 全绿 —— 那是环境不是代码。
+# 与 docs/api/openapi.yml / web/src/api/schema.d.ts 同模式:生成物在仓库里只有一种行尾。
+app/lib/core/theme/tokens.g.dart text eol=lf
+web/src/styles/tokens.generated.css text eol=lf
+design/tokens.resolved.json text eol=lf
