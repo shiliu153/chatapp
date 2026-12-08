@@ -53,3 +53,25 @@ export function conversationTimeOf(conversation: ImConversation, now: Date = new
   }
   return `${date.getMonth() + 1}-${date.getDate()}`
 }
+
+/**
+ * 聊天页顶栏的标题。
+ *
+ * 会话行(`im_conversation`)只有在**第一条消息发出去之后**才由 imserver 建出来,所以
+ * 「配对成功 → 点进聊天」这一瞬间会话列表里根本没有这个人。这时若只认会话行,标题会
+ * 落成裸 IM 账号(`u41`)—— 用户看到的是内部标识而不是人名。因此第三档兜底交给配对
+ * 列表里的昵称(`GET /discovery/matches` 的响应已经带着 `nickname`,不必再发一次请求)。
+ *
+ * Args:
+ *   peerId: 会话对端的 IM 账号。
+ *   conversationName: 会话行上的名字;没有会话行时是空串。
+ *   matchedName: 配对列表里的昵称;未配对或配对列表还没加载时是空串。
+ *
+ * Returns:
+ *   展示用标题。三档优先级:会话行名字 → 配对昵称 → 固定文案 / 裸 peerId。
+ */
+export function chatTitleOf(peerId: string, conversationName: string, matchedName: string): string {
+  if (conversationName) return conversationName
+  if (peerId === 'system_notice') return '系统通知'
+  return matchedName || peerId
+}
