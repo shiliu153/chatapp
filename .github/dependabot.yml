@@ -51,6 +51,10 @@ updates:
     # webidl.is.File 断言失败),nginx 大版本则要重验一遍反代/静态缓存与
     # deploy/ 下的配置口径。真要大版本,单独开一条 deploy 单本机验过再上,
     # 不要靠自动 PR 推着走。
+    #
+    # 补一句(2026-12-08,#657):**digest 重钉(同 tag 换 index digest)是允许并且要合的**,
+    # 它不在上面 ignore 的拦截范围内 —— 那是 L-3「钉死可复现基线」的正常维护动作
+    # (例:#654 重钉 web 镜像的 node base)。只有**版本号**跨大版本才拦。
     ignore:
       - dependency-name: "python"
         update-types: ["version-update:semver-major"]
@@ -69,9 +73,16 @@ updates:
       - imserver
     commit-message:
       prefix: "chore(deps)"
-    # 2026-12-08 拍板(原 #572):imserver 的构建基线与测试镜像都钉在 ubuntu 24.04。
-    # 24.04 → 26.04 换的是 C++ 工具链与 glibc,`imserver/docker-compose.test.yml`
-    # 那条 test 轨得先在本机跑绿才谈升级(2026-12-01 实测该 PR 的 test 轨红)。
+    # 2026-12-08 拍板(原 #572,收口 #657):imserver 的构建基线与测试镜像都钉在 ubuntu 24.04。
+    #
+    # **ubuntu 的「能不能动」不由 semver 决定,而由 LTS 与否决定** —— 24.10 / 25.04 这类 interim
+    # 版本支持期只有 9 个月,在 semver 里却只算 **minor**,于是 `semver-major` 一条挡不住它:
+    # 2026-12-08 当天就漏进来 PR #655(24.04 → 24.10,已关)。跨 LTS(24.04 → 26.04)换的是
+    # C++ 工具链与 glibc,`imserver/docker-compose.test.yml` 那条 test 轨得先在本机跑绿才谈
+    # 升级(2026-12-01 实测该 PR 的 test 轨红),而且要显式开 `deploy` / `flow` 单,不靠自动 PR。
+    #
+    # 所以这里的容忍度收到**只接受 digest 更新**(主/次都忽略):同 tag 换 index digest 属
+    # L-3 的正常维护动作,不在 `update-types` 的拦截范围内,照常来、照常合。
     ignore:
       - dependency-name: "ubuntu"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
