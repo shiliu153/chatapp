@@ -1,0 +1,91 @@
+name: Release APK 体检
+
+# 为什么要有这条轨(2026-12-08 加)
+# ---------------------------------
+# `scripts/check_release_apk.py` 体检三件「装上就用不了」的事:INTERNET 权限、内嵌
+# `API_BASE`、`versionName`。1.0.1–1.0.14 每一个 release 包都缺 INTERNET 权限(Flutter
+# 模板只把它写在 debug/profile 清单里),而这三件事**只能看产物**——源码门禁证明不了
+# 「这个 APK 里真的带上了」。所以此前它只出现在 `docs/ops/release.md` §3 的手工步骤里,
+# 靠人记得跑。
+#
+# 这条轨把「真跑一次」搬进 CI:构建真 release 包 → 体检。工件是判断依据,于是
+# `scripts/deploy_gate.py` 的「该 SHA 的 check 全绿」顺手把发版前的这一道也守住了。
+#
+# 为什么不进 `contract` 组:contract 每 PR 都跑,而这里要装 Flutter + 构建 APK(5–10 分钟)。
+# 本轨只在**动过 app/ 或体检脚本**时触发,不改这些的 PR 不受影响。
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'scripts/check_release_apk.py'
+      - 'scripts/test_check_release_apk.py'
+      - '.github/workflows/release-apk.yml'
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'scripts/check_release_apk.py'
+      - 'scripts/test_check_release_apk.py'
+      - '.github/workflows/release-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  audit:
+    name: release-apk-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 与 app.yml / app-ui.yml 钉同一个 Flutter 版本:三条轨若不一致,「本轨绿」就证明不了
+      # 「发出去的那个包」是怎么构建的。
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+
+      # 体检要 `aapt2`(读 uses-permission 与 versionName)。GitHub 的 ubuntu 镜像自带
+      # Android SDK 与若干 build-tools,`scripts/check_release_apk.py` 会自己扫
+      # `/usr/local/lib/android/sdk`;这里只把「到底有没有」摊开写进日志,缺了就现装一份,
+      # **绝不静默跳过** —— 缺 aapt2 时脚本本身退出码 2(fail-closed),这一步是为了让人
+      # 在日志里一眼看出「是环境没装」而不是「包有问题」。
+      - name: 确认 aapt2 可用(缺了现装 build-tools)
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID SDK = $SDK"
+          echo "现有 build-tools:"; ls "$SDK/build-tools" 2>/dev/null || echo "(无)"
+          if ! ls "$SDK"/build-tools/*/aapt2 >/dev/null 2>&1; then
+            echo "::warning title=缺 aapt2::runner 上没有 build-tools,现装一份"
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+          fi
+          ls "$SDK"/build-tools/*/aapt2
+
+      - name: 拉依赖
+        working-directory: app
+        run: flutter pub get
+
+      # 构建参数与 `docs/ops/release.md` §3 的打包步骤**逐字对齐**:`API_BASE` 必须显式注入
+      # (裸跑 `flutter build apk` 会落回 127.0.0.1),`ERROR_REPORTING=true` 是发版包的默认。
+      # runner 上没有 key.properties/keystore,`build.gradle.kts` 会回落到 debug 签名 ——
+      # 本轨验的是**清单与内嵌字符串**,不需要能上架的那种签名。
+      - name: 构建 release 包(注入生产 API_BASE)
+        working-directory: app
+        run: |
+          flutter build apk --release \
+            --dart-define=API_BASE=https://chat.shiliu153.cn/api/v1 \
+            --dart-define=ERROR_REPORTING=true
+
+      - name: 体检:权限 / 内嵌 URL / 版本号
+        run: python3 scripts/check_release_apk.py app/build/app/outputs/flutter-apk/app-release.apk
+
+      # 判红时产物要留下来:光看日志看不出「包里到底带没带 INTERNET」,人得能自己解包核对。
+      - name: 上传 APK(仅失败时,便于人工核对)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-apk-audit-failed
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: warn
