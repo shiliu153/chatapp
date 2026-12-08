@@ -636,6 +636,13 @@ release 附件全在那一组域上,直连一断就一起断。现在 GitHub 与
 让翻转永远是一次显式决定)。
 口径只有这一份,巡检侧靠 `worker_gh_env()` 与它对齐(§15)。
 
+> **2026-12-09 复测(别把它读成「直连 443 不通」)**:当天经 mihomo 读 GitHub **全 200**
+> (3 个 endpoint 各一次,单次 `gh api` **1.7–1.8 s**),「GitHub 走代理」这条口径仍然成立。
+> 但「直连不通」**不是常量**:2026-11-28 那天量到的直连是「`api.github.com` 5/5 `200` / 0.33–0.41 s、
+> `github.com` 首页 `000`、git 协议端点 `200` / 1.07 s」—— 不通过的只是**首页那条路**与 **git 长连接**
+> (所以 §12.9 给仓库挂 `http.proxy`),不是「WSL 到 GitHub 的 443 全不通」。两天的数字都写在
+> 各自日期下,别混用;要判断「今天走哪条腿」按 §12.0 的探针现量。
+
 ### 12.2 拓扑
 
 ```
@@ -697,13 +704,43 @@ DSH worker(WSL,继承 /root/start-superagent.sh 导出的环境)
   **别再照抄「必须 mirrored」**。NAT 下 `start-superagent.sh` 里「mihomo 不可用就回退宿主
   `${HOSTIP}:7897`」那一跳仍保留(宿主网关是 `172.26.240.1`),但同样别当成主路径依赖。
 
-- **重启后首轮轮询要 ~20 分钟**。`pollRound` 每轮要串行读完 67 个订阅 Thread(每个还要读评论/PR/CI),
-  首轮没有任何增量可省。这与代理无关:改造前后都是这个量级。**重启后不要以为「派单丢了」** ——
-  `work/` 空 + `github: starting` 时先等,别按 §4.1 去补发评论(会多开 worktree)。
-  稳态是增量轮询,`github: ready` 会一直保持。
-  2026-11-14 实测区间更宽:**一轮 15~25 分钟**(116 个 thread、每次 `gh api` 约 10s),
-  出网抖动会把这个耗时进一步放大(每多一次重试就多 10s)。所以「派单后 8 分钟还没回执」
-  在轮询途中是正常的,**判断丢单要看 §4.1 的三张表,不要看时间**。
+- **一轮轮询的成本 = 订阅 Thread 数 × 每 Thread 调用数 × 单次 `gh` 延迟 ÷ 并发数**(2026-12-09 改口径)。
+  旧版这里写的「重启后首轮要 ~20 分钟」与「稳态是增量轮询」**两句话都已作废**:
+  `pollThreads` **每一轮都全量扫订阅 Thread**(issue 读 2 次、PR 读 4 次),不会因为不是首轮就少读 ——
+  首轮和后续轮次的成本**相同**;这是本节最容易误判的一点。2026-11-14 记的「一轮 15~25 分钟」是
+  当时(116 个 thread、每次 `gh api` 约 10 s)的数字,同样只作历史证据。
+
+  **实测(2026-12-09,WSL,代理 `127.0.0.1:7890`)**:
+
+  | 项 | 数值 |
+  |---|---|
+  | 订阅 Thread 数(`orchestrator.sqlite` 的 `thread` 表) | **317** |
+  | 单次 `gh api` 经代理(3 个不同 endpoint 各测一次) | **1.7–1.8 s** |
+  | 每个 Thread 的调用数 | issue **2** 次(`issues/<n>` + `comments`)/ PR **4** 次(`pull` + 3 类评论) |
+  | 串行一轮(改前) | 317 × ~2.3 次 × 1.75 s ≈ **21 分钟起**;叠加代理抖动与重试就是旧文档里记的 **40+ 分钟** |
+  | 并发 6 一轮(改后) | `github` 健康位相邻两次 `ready` 的时间戳间隔 **3:07 → 3:23**(含 60 s 轮询间隔)⇒ 一轮约 **2 分钟** |
+
+  改的是 worker 自己的代码(`/root/dsh-superagent` 提交 `c0225c4`,**不在本仓库**):
+  ① `src/sources/poll.ts::pollThreads` 从逐个 `await` 改成每批 `THREAD_CONCURRENCY = 6` 并发
+  (`Promise.all`,`stopped()` 每批检查一次;单个 Thread 的失败仍记在它自己的 `pollError` 上);
+  ② `src/infra/commands.ts` 的 `gh` 读调用对瞬时网络错误(`unexpected EOF` / `connection reset` /
+  `TLS handshake timeout` 等)按 400 / 1200 / 3000 ms 退避重试,写调用(带 `-X` / `-f` / `--input`)
+  **不重试**(重发一条评论会变成两条)。单次调用本来就有 **90 s 超时**(`TIMEOUT_MS`),所以
+  「永久卡死」的准确说法是**「一轮可能长达几十分钟、期间看起来像断流」**。
+
+  **判据:`github` 长时间 `starting` 是否正常 —— 先算账,再怀疑网络**(2026-12-09 起):
+
+  1. **数订阅 Thread**:`python3 -c "import sqlite3;print(sqlite3.connect('file:/root/.dsh/state/superagent/orchestrator.sqlite?mode=ro',uri=True).execute('select count(*) from thread').fetchone()[0])"`
+     —— 这个数 × 每 Thread 调用数 × 单次延迟 ÷ 6 ≈ 一轮的量级(317 个 Thread 就是约 2 分钟)。
+  2. **量单次延迟**:`gh-agent api rate_limit` 经代理正常应当是 **1.7–1.8 s**。单次秒级 ⇒ 链路正常,
+     `starting` 只是**本轮还没跑完**(`ctx.report("github", …)` 只在一轮跑完时才写健康位,见 §15.1);
+     单次就 10 s+ 或大量 `000` ⇒ 出网真有问题,按 §12.7 / §12.9 分诊。
+  3. **对照实验**:同一时刻 `curl -s -o /dev/null -w "%{http_code} %{time_total}\n" -x http://127.0.0.1:7890 https://api.github.com/rate_limit`
+     返回 **200** 且 1~2 s,说明 GitHub 那条腿是好的 —— **健康位 `starting` 不等于「读不到」**。
+  4. **只有两种情况算异常**:一轮耗时远超第 1 步算出来的量级;或 `github` 已经 `ready` 过、又掉回
+     `starting` 且迟迟不回来。**重启后不要以为「派单丢了」**:`work/` 空 + `github: starting` 时先等
+     (现在是分钟级,不是二十分钟),别按 §4.1 去补发评论(会多开 worktree);判断丢单仍**只看
+     §4.1 的三张表,不看时间**。
 
 - **节点级瞬时失效是本机常态**(2026-11-15 复盘)。机场是共享出口,单节点会在几十秒尺度上
   抽风,而命中它的请求一律 `000`(连接建立后上游无响应),mihomo 的 journal 里**只留一行
@@ -965,8 +1002,10 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 
 ### 13.4 「能接单」的判据为什么不等 `github: ready`
 
-`github` 的首轮轮询要串行读完所有订阅 Thread(冷启动后约 20 分钟,见 §12.6)。
-如果守门脚本等它 ready,每次冷启动都要干等 20 分钟 —— 那就没人愿意用这个脚本了。
+`github` 的轮询要读完**订阅 Thread 全量**(每轮都全量,不是只有首轮,见 §12.6):按 2026-12-09 的实测口径
+是 **317 个 Thread / 并发 6 / 一轮约 2 分钟**(旧口径「首轮约 20 分钟」已作废)。
+守门脚本仍然不等 `ready`:等它没有意义(冷启动干等一整轮),而且 `github: starting` **本身就代表
+「已在轮询、游标会推进」**,用一个还没跑完的健康位当闸门只是把等待前移。
 
 所以判据是:**`status` 退出码 0**,或 **`health` 里除 `github` 外全部 `ready` 且 `github` 为 `starting`**。
 后者意味着 orchestrator 已在轮询,现在派单不会被漏掉(游标会推进),只是按 §4.1 核回执时
@@ -1089,7 +1128,8 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 (output `Get https://api.github.com/user: EOF`)、`runtime` 与 `github` 两个健康位都是 `paused`。
 `systemctl restart superagent-proxy` + 重启 worker 后 `setup=null`、游标立刻推进。
 所以判据是「先看 setup.code,再怀疑网络或轮询」,**这一项只在游标停摆时才跑**(游标正常时多花
-一次子进程没有意义,而且刚重启的几十秒里健康位本来就是 `starting` —— 判红只会制造噪音)。
+一次子进程没有意义,而且刚重启的头几分钟里健康位本来就是 `starting` —— 判红只会制造噪音)。
+(一轮约 2 分钟、317 个 Thread,见 §12.6;「`starting` 多久算正常」的算法也写在那里。)
 没有 worker 的机器(CI / Windows 检出)上读不到 status 就跳过,不判红;离线自测用
 `--status-file` 注入快照,单独关掉用 `--skip-setup`。
 
@@ -1101,7 +1141,9 @@ worker 拉不到通知,巡检全绿);反方向是机场抽风时误报红(同日
 当时把出网拆成「经代理 / 直连」两腿来治。
 
 后半段(同日):口径翻转成「GitHub 也走 mihomo」之后,**直连那条腿不再进报告** ——
-它不是 worker 的路径,而本机直连确实不通,当必检项就是永久假红(假红的下场是人把巡检关掉)。
+它不是 worker 的路径,而当天的直连对 worker 要用的那条路确实是死的(2026-11-28 实测:`github.com`
+首页 `000`、`git fetch` 连挂三次;注意 `api.github.com` 直连同日 5/5 `200`,别把「直连不通」读成全断,
+见 §12.1 的日期注),当必检项就是永久假红(假红的下场是人把巡检关掉)。
 函数 `check_egress_direct()` 保留,供人工排障时回答「直连那条路回来了没有」:
 
 ```bash
