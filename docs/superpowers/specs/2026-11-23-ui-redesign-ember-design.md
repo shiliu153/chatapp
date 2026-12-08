@@ -405,6 +405,16 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 空态 | default | 插画 72–96 + 标题 17/w600 + 说明 13 `text.secondary` + 可选主按钮；**禁止灰色图标占位** |
 | 骨架 | default | `surface.sunken`，透明度 .5↔1，1.2s 循环，形状按目标内容 |
 
+**空态插画复用口径(2026-12-08 拍板)**
+
+本节只规定空态的**构成**(插画 72–96 + 标题 + 说明),不要求每个页面都有一张专属插画。
+Web 二级页(通知 / 收藏 / 我的动态 / 点赞 / 喜欢我的人 / 谁看过我)自 W-5.6b 起按「最接近语义」
+复用现有 unDraw 导出物,**2026-12-08 拍板长期复用、不新增专属图**:插画是两端共用的实物
+(`app/assets/illustrations/` ↔ `web/public/illustrations/`,字节相同),多一对导出物就是两端
+各一份实物再加一次配色复核;而空态的识别度来自标题与说明的文案。逐页映射表维护在
+[`web/public/illustrations/README.md`](../../../web/public/illustrations/README.md) —— 那份是事实来源,
+这里不再抄第二份。新增场景仍走 §11.1 的设计变更流程。
+
 ### 8.4 交互与无障碍口径
 
 | 项 | 口径 |
