@@ -397,7 +397,7 @@ PW_SKIP_BUILD=1 npx playwright test tests/e2e/main-flow.spec.ts --reporter=list
 `/im` 反代)。该 PR 未合入时,后端这半边全绿也只能跑到第 4 步之前,**这不是后端问题**,别去改 IM 侧或放宽断言。
 
 第 4/5 步的气泡断言**按内容找(`.filter({ hasText })`),不要用 `.last()`**:配对灰条
-(`match_notice`)由 Celery 任务 `im.tasks.send_match_notice` 异步补写(IM 副作用只能走 `im/tasks.py`,
+(`match_notice`)由 Celery 任务 `im.tasks.send_match_notice_one`(一个方向一条)异步补写(IM 副作用只能走 `im/tasks.py`,
 是纪律),实测 `chatapp_im.im_message` 的落库顺序是「seq 1 文本 → seq 2 灰条 → seq 3 灰条」——
 晚到时 `.last()` 拿到的是灰条,用例会假红。第 5 步顺带钉住灰条确实送达
 (`.message-bubble--notice` 期望 2 条),别只放宽成「找得到文本」。
