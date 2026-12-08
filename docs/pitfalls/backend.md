@@ -201,3 +201,21 @@
 - **`bot_msg_id` 来自发送那一次的响应,多条气泡取最后一条**:`im/tasks.send_text_to_user_now_with_id` 把 imserver `/internal/send` 响应里的 `msg_id` 带回来,`_send_bubbles` 收集后由 `_last_msg_id` 取**最后一条**写进 `BotTurn.bot_msg_id`(用户眼里这段回复的落点是最后那句,`bot_text` 也是合并全文,两者要对齐)。两个容易踩的点:① **缺 id 不是失败** —— imserver 回了 `ok` 但没给 `msg_id` 时轮次照旧 `sent`、`bot_msg_id` 留空,把它当失败会让调用方重发、用户收到两条一样的消息;② **id 只能来自发送那一次**,绝不为了拿 id 再发一次。`send_text_to_user_now -> bool` 的签名保留(薄包装),别在别处另拼一条通道。发送幂等本身仍靠锁 + `user_msg_id` 唯一,不靠这个字段。
 - **失败分类靠回读库,不靠解析 40302**:im 侧的 helper 对外永不抛异常、也不透出状态码,所以发送三次都失败时回读一次 `BotBinding`:已结束(`closed`)→ 记 `skip_reason=unbound`、把绑定关掉、不再生成;还活着 → 记 `im`(IM 侧故障)。想靠「捕获 40302」实现这条,得先违反「`im/` 对外永不抛异常」。
 
+
+## 本地全栈的离线推送回调要 `Host: host.docker.internal`(2026-12-09,W-5.4b 真栈验收发现)
+
+按 `docs/standards/dev-commands.md` §5.2 起本地全栈时,imserver 容器会拿 `IM_PUSH_URL=http://host.docker.internal:8000/internal/push/new-message`
+回调宿主机的 Django。**如果宿主侧 `ALLOWED_HOSTS` 里没有 `host.docker.internal`**,这次回调会在 Django 这一层被
+`DisallowedHost` 打回 **400**(`DEBUG=1` 时响应体是技术页,约 98KB),imserver 侧只留一行
+`push_http_non_2xx status=400` —— 而**在线收发一切正常**,于是很容易被当成「推送功能本来就没做」。
+
+- 判据:`docker logs <imserver 容器> | grep push_http_non_2xx` 有 400,并且 Django 访问日志里那条
+  `POST /internal/push/new-message` 也是 400(不是 401:401 是 HMAC 签名/时间戳问题,别混);
+- 修法:宿主侧 `ALLOWED_HOSTS` 补 `host.docker.internal`(已写进 dev-commands §5.1 的示例);
+- 自查(实测有效):给一个**不在线**的账号发一条消息,应看到 `POST /internal/push/new-message -> 202`。
+  命令(本机全栈,`u33` / `u34` 换成库里存在且已配对的 im 账号):
+
+  ```
+  cd chatapp && python manage.py shell -c "from im import client; print(client.send_text('u33','u34','离线推送回调自查'))"
+  grep 'internal/push/new-message' /tmp/e2e-django.log | tail -3   # 期望 202
+  ```

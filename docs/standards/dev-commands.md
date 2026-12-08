@@ -277,7 +277,7 @@ export DB_NAME=chatapp_dev DB_USER=chatapp DB_PASSWORD=chatapp_ci \
        DB_HOST=127.0.0.1 DB_PORT=18306 DB_SSL_DISABLED=0
 export BROKER_URL=redis://127.0.0.1:16379/1 REDIS_URL=redis://127.0.0.1:16379/0
 export SMS_DEV_MODE=1 SMS_PHONE_WHITELIST= AUTO_APPROVE=1   # 固定验证码 123456 + 照片自动过审
-export ALLOWED_HOSTS=127.0.0.1,localhost
+export ALLOWED_HOSTS=127.0.0.1,localhost,host.docker.internal   # host.docker.internal 不能少:imserver 容器的离线推送回调用它当 Host
 export MEDIA_BASE_URL=http://127.0.0.1:8000
 
 # --- 自建 IM:Django 与 imserver 必须同值,自己生成,不要复用任何环境里的密钥 ---
@@ -361,7 +361,7 @@ docker run -d --name e2e-imserver -p 9100:9100 -p 9101:9101 \
 - `IM_INTERNAL_ALLOW=0.0.0.0/0` 只在这套一次性本地栈里放开:内部接口的调用方是**宿主机上**的 Django,
   容器视角看不见回环地址。生产是按可信网段收口的,别把这一行抄上去。
 - `IM_PUSH_URL` 指回宿主机 Django 的离线推送回调(`/internal/push/new-message`);不配只是收不到离线推送,
-  在线收发不受影响。
+  在线收发不受影响。**配了它就必须让宿主侧 `ALLOWED_HOSTS` 含 `host.docker.internal`**(见 5.1):容器发出的 `Host` 头就是这个域名,少这一项 Django 抛 `DisallowedHost` 返 400(DEBUG 下响应体是技术页,约 98KB),症状是 imserver 日志 `push_http_non_2xx status=400` 而在线收发**一切正常** —— 很容易被当成「推送功能没做」。
 - 容器启动会先跑自己的 schema 迁移(`IM_SKIP_MIGRATE=1` 可跳过),镜像 `chatapp-imserver:local` 的构建见 `imserver/`。
 
 **⑥ Web:build 一次,再用 preview 跑 Playwright**(cwd = `web/`)
