@@ -262,8 +262,8 @@ python manage.py im_send --from u2 --to u3 --text "你好"
 python manage.py dev_reset_pair --a u8 --b u9
 python manage.py seed_fake_users --count 20
 
-# Celery worker（P10 起用；Windows 只能 solo；改了任务代码必须重启）
-python -m celery -A config worker -l info --pool=solo
+# Celery worker（P10 起用；Windows 只能 solo；-Q 四个队列缺一不可，否则 IM 副作用不消费；改了任务代码必须重启）
+python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool=solo
 ```
 
 ---

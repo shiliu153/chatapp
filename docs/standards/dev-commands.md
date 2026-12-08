@@ -50,8 +50,16 @@ python manage.py runserver          # http://127.0.0.1:8000
 需要真实收发消息时,另起 Celery worker(Windows 仅支持 `solo` 池):
 
 ```bash
-python -m celery -A config worker -l info --pool=solo
+python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool=solo
 ```
+
+> **`-Q` 不能省。** `config/settings.py::CELERY_TASK_ROUTES` 把 IM 副作用拆到 `critical` / `notify` /
+> `bulk` 三个队列(例如 `im.tasks.pair_add` → `critical`),而 worker 不带 `-Q` 时**只订阅 `default`**。
+> 症状很好认:配对、评论通知这类任务静静躺在 Redis 里没人消费,登录/验证码那些「没有路由」的任务
+> 却照常跑 —— 于是 worker 看着活着,但 `chatapp_im.im_pair` 没有新行、发消息报 `40302`(网页端
+> 「发送失败,请重试」)。2026-12-08 在本地全栈 e2e 上就是这么卡住的;
+> 启动后看日志的 `[queues]` 段有没有四行,是最快的自查(生产侧同一口径见
+> [runbook §10](../ops/runbook.md))。
 
 > 开发期 `SMS_DEV_MODE=1`,验证码固定 `123456`,不接短信服务商;`AUTO_APPROVE=1` 时上传照片自动过审。
 > 生产环境二者必须关闭,准入由 `accounts.PhoneAllowlist`(运营入口 `/ops/allowlist/`)收口。
@@ -80,7 +88,7 @@ python manage.py allowlist_seed_import [--dry-run]         # 把 .env 的准入�
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d             # Redis 容器(redis:7, 6379);跑测试/接口前必须起
-python -m celery -A config worker -l info --pool=solo      # IM 副作用 worker(Windows 只能 solo);改了任务代码必须重启它
+python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool=solo  # IM 副作用 worker(Windows 只能 solo);-Q 四个队列缺一不可(见 §1);改了任务代码必须重启它
 ```
 
 **并发跑后端验证**(多个工单 / 多个 worktree 同时跑 `scripts/verify.sh backend`):
