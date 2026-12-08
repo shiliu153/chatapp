@@ -125,4 +125,25 @@ describe('devices store', () => {
     expect(onExpired).toHaveBeenCalledTimes(1)
     expect(store.devices.map((item) => item.clientType)).toEqual(['app'])
   })
+  it('一键全端下线:调 POST /auth/logout/all,清空列表并走「清凭证回登录页」通道', async () => {
+    let called = 0
+    server.use(
+      mswHttp.get('/api/v1/devices', () => listOf([appDevice(), webDevice()])),
+      mswHttp.post('/api/v1/auth/logout/all', () => {
+        called += 1
+        return HttpResponse.json({})
+      }),
+    )
+    const expired = vi.fn()
+    sessionEvents.onSessionExpired(expired)
+    const store = useDevicesStore()
+    await store.load()
+
+    await store.logoutAll()
+
+    expect(called).toBe(1)
+    expect(store.devices).toHaveLength(0)
+    // 当前端也被踢,所以必须走统一通道(而不是自己跳登录页)
+    expect(expired).toHaveBeenCalledTimes(1)
+  })
 })

@@ -380,3 +380,15 @@ export type BotFeedbackResult = components['schemas']['BotFeedbackResponse']
  */
 export type BotTurnItem = components['schemas']['BotTurnItem']
 export type BotTurnList = components['schemas']['BotTurnList']
+
+/**
+ * 启动配置(``GET /api/v1/app/config``):App 的版本护栏数据源。
+ *
+ * `min_app_version` 低于它直接拦住(网页端由后端 403 + `MIN_APP_VERSION` 兜),
+ * `latest_version` / `download_url` 用来做关于页的「检查更新」提示。
+ */
+export interface AppConfig {
+  min_app_version: string
+  latest_version: string
+  download_url: string
+}
