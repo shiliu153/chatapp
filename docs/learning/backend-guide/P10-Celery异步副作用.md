@@ -87,7 +87,7 @@ settings 第 155 行 `CELERY_TASK_ACKS_LATE = True`：任务**执行完才 ack**
 | 27–28 | `kick_pending_key(user_id)` | 标记 key 的唯一构造点（**视图与任务共用同一个函数**，避免两边拼错） |
 | 31–33 | `_require(ok, what)` | **把 bool 转异常的唯一入口**——这是"client 不抛 / tasks 抛"的分界实现 |
 | 36–37 | `_user(user_id)` | 任务内查库；查不到返回 None（任务体据此静默返回） |
-| 40–45 | `send_match_notice` | 配对灰条。**注意第 43–44 行：用户被删了就静默返回**——重试也没意义 |
+| 170–206 | `send_match_notice_one` | 配对灰条，**一个方向一个任务**。体内顺序：查两人 → `_match_notice_wanted`（配对仍有效且未互相拉黑，否则 warning 后放弃）→ 幂等补一次 `im_client.pair_add` → 发本方向那一条。**用户被删了就静默返回**——重试也没意义 |
 | 48–61 | `blacklist_add` / `blacklist_remove` | 拉黑同步（P11 调用） |
 | 64–74 | `ban_notice(user_id, level, reason)` | 封禁通知。**docstring 关键**：heavy 要"先发消息、再踢下线"，且**放在同一个任务内串行**——这样多 worker 也不会打乱顺序 |
 | 77–82 | `ban_lifted` | 解封通知 |
@@ -143,7 +143,7 @@ python -m celery -A config worker -l info --pool=solo
 [tasks]
   . config.celery.ping
   . im.tasks.ban_lifted / ban_notice / blacklist_add / blacklist_remove / import_account
-  . im.tasks.kick_pending / post_commented / report_handled / send_match_notice / sync_profile
+  . im.tasks.kick_pending / post_commented / report_handled / send_match_notice_one / sync_profile
   . notifications.tasks.send_sms_code
 ```
 **观察点**：①`transport` 就是 broker 地址（DB1）；②`results: disabled` 对应 `IGNORE_RESULT`；③任务清单证明 `autodiscover_tasks()` 生效。

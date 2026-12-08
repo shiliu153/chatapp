@@ -99,7 +99,7 @@ sig 前缀      : eJyrVgrxCdYrSy1SslJQMtIz
 | 57–61 | `_check(result, what)` | 腾讯 REST 即使 HTTP 200 也可能返回业务错误码 `ErrorCode != 0` → 记 warning 并返回 False。**"两层错误"（HTTP 层 / 业务层）必须都判** |
 | 64–71 | `import_account` | 标准 try/except → `_check` 的模板 |
 | 74–92 | `send_custom_elem` | 自定义消息（灰条/通知的载体）。**第 86–87 行注释是关键坑**：REST 的 `identifier` 必须是应用管理员账号（否则腾讯报 60010），而消息的发送方由 body 里的 `From_Account` 决定 |
-| 95–100 | `send_match_notice` | **双向各发一条**（这样两个人的会话列表里都会出现这个会话） |
+| 123–145 | `send_match_notice_one` | **只发一个方向**（两个方向由两条独立任务各发一条，这样两个人的会话列表里都会出现这个会话；拆开是为了「一条失败只重试自己」） |
 | 103–119 | 黑名单 add/delete + `_black_list` | 第 112 行注释：identifier 语义与 60010 同类问题，**必须用真凭据实测** |
 | 122–129 | `kick_user` | 踢在线会话；docstring 说明重封禁必须踢（否则旧的 userSig 最长 7 天还能聊） |
 | 132–142 | `ensure_account` | **幂等建号**：已存在（ErrorCode 7015）视为成功。这就是 `/im/user_sig` 敢"每次调用都试一次"的底气 |
