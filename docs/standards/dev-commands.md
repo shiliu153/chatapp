@@ -388,13 +388,19 @@ PW_SKIP_BUILD=1 npx playwright test tests/e2e/main-flow.spec.ts --reporter=list
 3. **`bot` 队列什么时候才需要**:情绪 bot 的任务(`bot.tasks.*`)路由到 `bot` 队列,只有要跑 bot 时
    才在 `-Q` 里带上 `bot`;主流程 e2e 用不到它,多带一个队列只是让 worker 多轮询一次空队列。
 
-### 5.4 已知前置:第 4 步的标题断言依赖 Web 侧改动
+### 5.4 已知前置:第 4 步的标题断言、第 5 步的气泡断言
 
 `main-flow` 第 4 步断言聊天页标题是配对昵称(`.chat__title` 期望「小雨」)。在 `origin/main` 上,
 会话行要等第一条消息落库才由 imserver 建出来,所以「刚配对就点聊一聊」这一瞬间标题会落成裸 IM 账号
 (`u14` 这类),该步会红 —— 修法在 `web/`(PR
 [#647](https://github.com/shiliu153/chatapp/pull/647):标题第三档用配对昵称兜底 + 本地 dev/preview 补
 `/im` 反代)。该 PR 未合入时,后端这半边全绿也只能跑到第 4 步之前,**这不是后端问题**,别去改 IM 侧或放宽断言。
+
+第 4/5 步的气泡断言**按内容找(`.filter({ hasText })`),不要用 `.last()`**:配对灰条
+(`match_notice`)由 Celery 任务 `im.tasks.send_match_notice` 异步补写(IM 副作用只能走 `im/tasks.py`,
+是纪律),实测 `chatapp_im.im_message` 的落库顺序是「seq 1 文本 → seq 2 灰条 → seq 3 灰条」——
+晚到时 `.last()` 拿到的是灰条,用例会假红。第 5 步顺带钉住灰条确实送达
+(`.message-bubble--notice` 期望 2 条),别只放宽成「找得到文本」。
 
 ### 5.5 拆栈
 
