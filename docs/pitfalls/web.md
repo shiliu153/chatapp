@@ -68,6 +68,15 @@
 16. **首启协议弹窗会盖住登录表单**:每个新 context 都是干净 localStorage,必然出现;
     不先关掉,`fill` 会一直等不到可交互的元素。它还是**挂载时**读 localStorage 的 ——
     测试里清完 localStorage 必须重新加载才看得到。
+18. **全量 vitest 在「同时跑别的重活」时会假红,根因是超时而不是断言**(2026-12-09 定位):
+    症状是每次换一条不同的 spec 报 `Test timed out in 5000ms`(实测撞到 `banned-guard` / `routes-resolve`,
+    历史上还撞过 `preference-page` / `feedback-page` / `chat-page` 的撑回用例)。**复现方式**:`--maxWorkers=20`
+    再压满 CPU(24 个死循环),三次里两次红、红的 spec 每次不同 —— 就是「整页 jsdom 挂载 + primevue 组件」
+    这类重用例抢不到 CPU。CI 一直跑 4 个 worker(2 核 runner),所以那边从不复现,别按「CI 绿=本地也该绿」
+    去猜;更不要为了让本地变绿去放宽断言。**修法**:`package.json` 的 `test:run` / `test:coverage` 固定
+    `--maxWorkers=4`,本地与 CI 同口径;改完在同样压力下连跑两次 137/137 绿。判回归的口径不变:
+    **同一套栈上 `main` 是否同样红**。
+
 17. **Playwright 定位器要防 strict mode**:`getByText('心跳')` 会同时命中标题与首启弹窗的
     「欢迎来到心跳」→ 用 `getByRole('heading', { name: '心跳', exact: true })`。
 
