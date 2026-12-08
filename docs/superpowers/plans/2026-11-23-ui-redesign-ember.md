@@ -270,3 +270,15 @@ worker 只交付待审 PR，不声称 ready。App 侧口径不变（UI 可见改
   ⑤ **「旧别名清零」的判据是 `var(--旧别名)` 使用处为空**，不是字面 grep 为空：Tailwind v4 的
   `@theme` 键必须叫 `--text-<档>` / `--shadow-elevation-*` 才能生成工具类，那是 Ember 的**新**名字。
   已写进 W-5.6 spec §7 第 2 条。
+- 2026-12-09：**W-5.4b 聊天页真栈验收补齐**(遗留项 494a8b3c)。栈:MySQL `13306` + Redis `16379` +
+  Django `:8000` + Celery(`-Q critical,default,notify,bulk`)+ imserver 容器 `:9100/:9101` +
+  `vite preview :4173`;两个浏览器上下文各登录一个账号、互滑配对后逐项截图(证据在
+  `screenshots/w54b-verify` 分支)。结论:气泡三态(发送中 / 已发送 / 失败 `status.danger` 三角 + `重发`)、
+  配对灰条居中、图片气泡 `radius.md` + 最大宽 72%、输入栏(图标 + 自动增高 textarea + 主按钮/空态禁用)、
+  深色(对方气泡走 `surface.card`、分层靠描边不是阴影)、`对方正在输入…`(1.2s 内出现、空闲 13s 后消失)
+  全部符合 §3.4 / §4。
+  **本轮唯一踩坑不在页面里**:本地 `chatapp/.env` 的 `MEDIA_BASE_URL=http://10.0.2.2:8000`(模拟器口径)会让
+  网页端把上传后的图片与头像解析成浏览器打不开的地址,图片气泡直接落进失败态;而且 **Django 与 Celery 两处都要
+  同口径**(worker 是长跑进程,换口径必须重启)。判据与改法已写进
+  `docs/pitfalls/web.md`「本地全栈跑网页端时 `MEDIA_BASE_URL` 必须是回环地址」;失败态那张截图就是被这个错
+  地址真实拍到的,不是构造的。

@@ -242,3 +242,26 @@ W-5.1(PR [#545](https://github.com/shiliu153/chatapp/pull/545))把准入页挂�
 协议闸门那个必须勾选的方框就是这么漏过去的:单测、类型检查、门窗禁全绿,只有真浏览器截图能看出来。
 落点:`web/src/styles/ember-components.css` 的 `.ember-checkbox__box`,由
 `tests/component/ember-checkbox.spec.ts` 钉住。
+
+## 本地全栈跑网页端时 MEDIA_BASE_URL 必须是回环地址(2026-12-09,W-5.4b 真栈验收发现)
+
+`chatapp/.env` 里的 `MEDIA_BASE_URL` 常被临时改成 `http://10.0.2.2:8000`(Android 模拟器访问宿主机回环的别名),
+方便跑 App 手测。**同一个值会让网页端整片裂图**,而症状长得很像「图片上传/消息发送坏了」:
+
+- 上传成功后服务端返回的 `url` / `thumb_url` 是 `http://10.0.2.2:8000/media/photos/...` —— 那是模拟器专用别名,
+  PC 浏览器里不可达;
+- 表现:聊天里图片气泡停在**失败态**(`status.danger` 三角 + `重发` 按钮),头像位置显示裂图图标,浏览器控制台一条
+  `502`,而 Django 访问日志里**没有**这次请求(它压根没打到后端);
+- 判据:`docker exec <mysql> mysql -uroot -proot chatapp_im -e "SELECT user_id, avatar_url FROM im_user ORDER BY updated_at DESC LIMIT 3"`
+  —— `avatar_url` 若是 `10.0.2.2` 就是这个坑(imserver 的头像与网页端气泡头像取自同一份 URL)。
+
+**两处必须同口径,少一处照样裂:**
+
+1. **Django**:进程要有 `MEDIA_BASE_URL=http://127.0.0.1:8000`。`.env` 里写的值优先,临时覆盖用
+   `env MEDIA_BASE_URL=http://127.0.0.1:8000 python manage.py runserver ...`(实测进程 env 能盖住 `.env`,
+   且要用 `/proc/<pid>/environ` 核实——只看「服务起来了」不算验过);
+2. **Celery worker**:资料同步任务(`im.tasks.sync_profile`)在 worker 进程里拼头像 URL。worker 是长跑进程,
+   **换口径后必须重启 worker**,否则新用户的 `im_user.avatar_url` 继续写 `10.0.2.2`。
+
+跑 App 模拟器手测时把这个值换回 `10.0.2.2`,收尾再换回来 —— 这一条比看起来更容易忘:App 手测与网页端真栈验收
+经常是同一天交替做的。
