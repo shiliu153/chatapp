@@ -246,7 +246,169 @@ npm run type-check && npm run lint   # 必须零错误 / 零告警
 npm run build        # 产物 web/dist
 ```
 
-## 5. 出签名包
+## 5. 本地全栈 e2e(网页端 `main-flow`:Django + Celery + imserver + preview)
+
+> **为什么单列一节**:`npm run e2e`(§4)只负责 Playwright + preview,后端那半边 —— Redis、Celery、
+> `chatapp_im` 库、IM 三个密钥两边一致 —— 它一样也不管。凑不齐时的表现是「页面点得动、气泡不出来、
+> 提示发送失败」,而根因散在四五个进程里。2026-12-08 排查
+> [#650](https://github.com/shiliu153/chatapp/issues/650)(本地全栈里配对了却发不出消息)时整理了这一节。
+
+### 5.1 端口与环境变量
+
+端口刻意避开 3306 / 6379,也避开 `scripts/verify.sh backend` 那套的 `13306`:Windows 宿主会动态保留
+一段端口给 Hyper-V(**这台机器上实测是 13042–13341,`13306` 正好落在里面**),docker 往保留段发布端口
+会直接报 `forwards/expose 500`,容器起不来。所以本地全栈固定用 MySQL `18306` / Redis `16379`。
+保留段是**按机器随机分配**的,换机器先看一眼再定端口:
+
+```bash
+netsh interface ipv4 show excludedportrange protocol=tcp   # Windows 管理员终端
+```
+
+`COMPOSE_PROJECT_NAME` 必须给:容器名与网络名由它派生,两个工单目录同时起栈时不给就会撞名。
+
+```bash
+export COMPOSE_PROJECT_NAME=chatapp-e2e-local     # 任意唯一名;决定容器名(如 ${COMPOSE_PROJECT_NAME}-mysql)
+export MYSQL_PORT=18306 REDIS_PORT=16379
+
+# --- Django ---
+export DEBUG=1
+export SECRET_KEY=e2e-only-not-a-real-secret       # 本地假值;别把生产密钥抄进来
+export DB_NAME=chatapp_dev DB_USER=chatapp DB_PASSWORD=chatapp_ci \
+       DB_HOST=127.0.0.1 DB_PORT=18306 DB_SSL_DISABLED=0
+export BROKER_URL=redis://127.0.0.1:16379/1 REDIS_URL=redis://127.0.0.1:16379/0
+export SMS_DEV_MODE=1 SMS_PHONE_WHITELIST= AUTO_APPROVE=1   # 固定验证码 123456 + 照片自动过审
+export ALLOWED_HOSTS=127.0.0.1,localhost
+export MEDIA_BASE_URL=http://127.0.0.1:8000
+
+# --- 自建 IM:Django 与 imserver 必须同值,自己生成,不要复用任何环境里的密钥 ---
+export IM_SELF_SECRET=$(python -c 'import secrets;print(secrets.token_urlsafe(50))')
+export IM_SELF_INTERNAL_SECRET=$(python -c 'import secrets;print(secrets.token_urlsafe(50))')
+export IM_MEDIA_SIGN_SECRET=$(python -c 'import secrets;print(secrets.token_urlsafe(50))')
+export IM_SELF_URL=http://127.0.0.1:9101
+export IM_SELF_WS_URL=ws://127.0.0.1:9100/im/ws
+export IM_SELF_HTTP_URL=http://127.0.0.1:9101/im/api
+export IM_MEDIA_SIGN_TTL=3600
+export IM_MYSQL_DSN=mysql://imserver:imserver@127.0.0.1:18306/chatapp_im
+```
+
+三个 `secrets.token_urlsafe(50)` 是**每次开新 shell 现生成**的一次性值:只要 Django 与 imserver 拿到的是
+同一份,就能互认;重新 source 一次等于换密钥,记得两边一起重启。
+
+### 5.2 起栈六步(cwd = 仓库根)
+
+**① 依赖容器(MySQL + Redis)**
+
+```bash
+chmod a+r chatapp/db_setup_ci.sql     # 见 5.3 第 1 条:600 权限会让 mysql initdb 直接失败
+docker compose -f docker-compose.ci.yml up -d --wait
+```
+
+**② 建 `chatapp_im` 库与 imserver 账号**(imserver 有自己的一套库,不是 Django 那个)
+
+```bash
+docker exec "${COMPOSE_PROJECT_NAME}-mysql" mysql -uroot -proot -e "
+CREATE DATABASE IF NOT EXISTS chatapp_im CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'imserver'@'%' IDENTIFIED WITH mysql_native_password BY 'imserver';
+ALTER USER 'imserver'@'%' IDENTIFIED WITH mysql_native_password BY 'imserver';
+GRANT ALL PRIVILEGES ON chatapp_im.* TO 'imserver'@'%';
+FLUSH PRIVILEGES;"
+```
+
+**③ Django**
+
+```bash
+cd chatapp && python manage.py migrate --noinput
+nohup python manage.py runserver 127.0.0.1:8000 --noreload >/tmp/e2e-django.log 2>&1 &
+curl -sf http://127.0.0.1:8000/api/v1/readyz && echo ready    # 等到这句再往下
+```
+
+可选:要「系统通知」灰条(评论 / 配对通知的发送方)时跑一次 `python manage.py im_setup_system_account`(幂等)。
+
+**④ Celery worker —— `-Q` 四队列缺一不可**
+
+```bash
+nohup celery -A config worker -l info -Q critical,default,notify,bulk \
+      --concurrency=2 >/tmp/e2e-celery.log 2>&1 &
+grep -A6 '\[queues\]' /tmp/e2e-celery.log    # 验收:四行 .> bulk / critical / default / notify
+```
+
+不带 `-Q` 会怎样、为什么「worker 看着活着却什么都不做」,判据与症状见 §1,这里不重复。
+本节的验收动作只有两条:**启动日志 `[queues]` 段四行**,以及
+`redis-cli -n 1 llen <队列名>` 在操作后落回 0。
+
+**⑤ imserver 容器(WS :9100 / HTTP :9101)**
+
+```bash
+docker rm -f e2e-imserver
+docker run -d --name e2e-imserver -p 9100:9100 -p 9101:9101 \
+  --add-host=host.docker.internal:host-gateway \
+  -e IM_LISTEN_WS=0.0.0.0:9100 -e IM_LISTEN_HTTP=0.0.0.0:9101 -e IM_ALLOW_PUBLIC_BIND=1 \
+  -e IM_MYSQL_DSN="mysql://imserver:imserver@host.docker.internal:${MYSQL_PORT}/chatapp_im" \
+  -e IM_REDIS_URL="redis://host.docker.internal:${REDIS_PORT}/2" \
+  -e IM_JWT_SECRET="$IM_SELF_SECRET" -e IM_INTERNAL_SECRET="$IM_SELF_INTERNAL_SECRET" \
+  -e IM_ALLOWED_ORIGINS="http://127.0.0.1:4173,http://localhost:4173,http://127.0.0.1:8000" \
+  -e IM_MEDIA_PREFIX="http://127.0.0.1:8000/media/chat/" \
+  -e IM_MEDIA_SIGN_SECRET="$IM_MEDIA_SIGN_SECRET" -e IM_MEDIA_SIGN_TTL=3600 \
+  -e IM_INTERNAL_ALLOW=0.0.0.0/0 \
+  -e IM_PUSH_URL="http://host.docker.internal:8000/internal/push/new-message" \
+  chatapp-imserver:local
+```
+
+- 三个密钥(`IM_JWT_SECRET` / `IM_INTERNAL_SECRET` / `IM_MEDIA_SIGN_SECRET`)必须与 Django 侧**同值**,
+  否则 WS 握手 `40101`、内部调用全 403,表现成「连上了但发不出去」。
+- `IM_MEDIA_PREFIX` = Django 的 `MEDIA_BASE_URL + /media/chat/`,缺失时容器直接起不来。
+- `host.docker.internal` 在 Docker Desktop 上是自带的;纯 Linux 引擎靠 `--add-host` 那一行补上。
+- `IM_INTERNAL_ALLOW=0.0.0.0/0` 只在这套一次性本地栈里放开:内部接口的调用方是**宿主机上**的 Django,
+  容器视角看不见回环地址。生产是按可信网段收口的,别把这一行抄上去。
+- `IM_PUSH_URL` 指回宿主机 Django 的离线推送回调(`/internal/push/new-message`);不配只是收不到离线推送,
+  在线收发不受影响。
+- 容器启动会先跑自己的 schema 迁移(`IM_SKIP_MIGRATE=1` 可跳过),镜像 `chatapp-imserver:local` 的构建见 `imserver/`。
+
+**⑥ Web:build 一次,再用 preview 跑 Playwright**(cwd = `web/`)
+
+```bash
+npm ci
+npm run build                                        # 先手动构建,失败看得清
+PW_SKIP_BUILD=1 npx playwright test tests/e2e/main-flow.spec.ts --reporter=list
+# 4173 落在宿主保留段(报 EACCES)时换端口:
+# PLAYWRIGHT_PORT=5000 PW_SKIP_BUILD=1 npx playwright test tests/e2e/main-flow.spec.ts
+```
+
+`PW_SKIP_BUILD=1` 让 `webServer` 只起 `vite preview`、不再重复构建;`npm run e2e` 跑的是全量用例。
+
+### 5.3 三个容易再踩的点
+
+1. **`chatapp/db_setup_ci.sql` 权限 600 → mysql 容器起不来**。它被挂进 `/docker-entrypoint-initdb.d/`,
+   initdb 阶段以 `mysql` 用户读这个文件;权限不够就是一行 `Permission denied`,随后容器 `exited (1)`,
+   compose 只报 `container … exited (1)`,看不出原因(`docker logs <容器>` 才看得到)。`chmod a+r` 即可 ——
+   某些检出方式(工单 worktree)下文件不是 644,别怀疑是仓库问题。
+2. **别把 `python manage.py im_sync_pairs` 当修法**。它只补「当下这几对」,下一次配对照样不同步,
+   现象会原样回来(而且会让人误判成「配对逻辑好了」)。正确自查是 5.2 第 ④ 步那两条:
+   `[queues]` 四行 + `llen` 落 0。
+3. **`bot` 队列什么时候才需要**:情绪 bot 的任务(`bot.tasks.*`)路由到 `bot` 队列,只有要跑 bot 时
+   才在 `-Q` 里带上 `bot`;主流程 e2e 用不到它,多带一个队列只是让 worker 多轮询一次空队列。
+
+### 5.4 已知前置:第 4 步的标题断言依赖 Web 侧改动
+
+`main-flow` 第 4 步断言聊天页标题是配对昵称(`.chat__title` 期望「小雨」)。在 `origin/main` 上,
+会话行要等第一条消息落库才由 imserver 建出来,所以「刚配对就点聊一聊」这一瞬间标题会落成裸 IM 账号
+(`u14` 这类),该步会红 —— 修法在 `web/`(PR
+[#647](https://github.com/shiliu153/chatapp/pull/647):标题第三档用配对昵称兜底 + 本地 dev/preview 补
+`/im` 反代)。该 PR 未合入时,后端这半边全绿也只能跑到第 4 步之前,**这不是后端问题**,别去改 IM 侧或放宽断言。
+
+### 5.5 拆栈
+
+```bash
+pkill -f 'celery -A config worker'
+pkill -f 'manage.py runserver'
+docker rm -f e2e-imserver
+docker compose -f docker-compose.ci.yml down -v     # -v:连库一起删,下次是干净库
+```
+
+`pkill -f` 的模式会连「你正在敲它的那条命令行」一起匹配,写成脚本文件跑更稳;拆完用
+`ss -lntp | grep -E ':(8000|9100|9101|18306|16379)\b'` 确认端口真的释放了。
+
+## 6. 出签名包
 
 keystore `C:\Users\you\chatapp-release.jks`,口令在 `app/android/key.properties`;
 两个文件都不入库,务必备份。
@@ -287,7 +449,7 @@ python scripts/check_release_apk.py app/build/app/outputs/flutter-apk/app-releas
 [`docs/ops/release.md`](../ops/release.md)(发版记录 owner 是
 [`docs/releases.yml`](../releases.yml))。
 
-## 6. 服务器
+## 7. 服务器
 
 `ssh root@<SERVER_IP>`(免密);部署形态与更新流程见
 [`docs/ops/runbook.md`](../ops/runbook.md) §10「部署形态与更新流程」。
