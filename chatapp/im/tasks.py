@@ -12,7 +12,10 @@
     3. 统一套用 ``RETRY_POLICY``(指数退避 + 抖动,最多 5 次);**语音转码的两个任务例外**,
        它们不重试 —— 坏文件重试多少次都是坏的,失败原因落到行上由客户端轮询;
     4. 多端在线后「踢谁」要分清:按端踢(同类互顶 / 登录)带 ``client_type``,
-       踢全部端(封禁 / 注销 / 退出所有设备)不带它。
+       踢全部端(封禁 / 注销 / 退出所有设备)不带它;
+    5. 配对灰条**一个方向一个任务**(``send_match_notice_one``),且任务体内先幂等同步一次
+       聊天权限再发 —— 两条灰条不能互相拖累重发,也不能跑在 ``pair_add`` 前面,原因见
+       ``send_match_notice_one`` 的备注。
 
 关联文档:
     - 踩坑记录:docs/pitfalls/im.md
@@ -27,10 +30,13 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.base import ContentFile
+from django.db.models import Q
 
 from accounts import device_session
 from accounts.device_session import CLIENT_APP, CLIENT_TYPES
 from config import error_codes, storage, transcode_gate
+from discovery.models import Match
+from moderation.models import Block
 from users.models import PhotoStatus
 
 from . import client as im_client
@@ -109,6 +115,36 @@ def _user(user_id: int):
     return get_user_model().objects.filter(id=user_id).first()
 
 
+def _match_notice_wanted(user_a_id: int, user_b_id: int) -> bool:
+    """配对灰条还该不该发:配对仍有效,且双方没有互相拉黑。
+
+    参数说明:
+        user_a_id: 配对一方账号 id。
+        user_b_id: 配对另一方账号 id。
+
+    返回参数:
+        配对 ``unmatched_at`` 为空且两个方向都没有拉黑记录时返回 ``True``。
+
+    使用示例:
+        ``if not _match_notice_wanted(from_user_id, to_user_id): return``
+        (见本模块 ``send_match_notice_one``)
+
+    备注信息:
+        imserver 对「未配对」与「任一方拉黑对方」都回 40302,而 ``im/client.py`` 对外只给
+        ``True`` / ``False``、不透出状态码(见 ``docs/pitfalls/backend.md`` 的「失败分类靠回读
+        库」),所以这里用回读库区分「可预期竞态」与「IM 真的坏了」。配对已失效时发灰条没有
+        意义(用户看不到那个会话),重试更会把刚被解除的聊天权限又补回去。
+        ``Match`` 恒按 id 升序存储,查询前先排序;拉黑要查两个方向,拉黑只删不软删。
+    """
+    low, high = min(user_a_id, user_b_id), max(user_a_id, user_b_id)
+    if not Match.objects.filter(user_a_id=low, user_b_id=high,
+                                unmatched_at__isnull=True).exists():
+        return False
+    return not Block.objects.filter(
+        Q(blocker_id=user_a_id, blocked_id=user_b_id)
+        | Q(blocker_id=user_b_id, blocked_id=user_a_id)).exists()
+
+
 def _notice_rate_limit():
     """notify 类任务的消费速率上限。
 
@@ -131,28 +167,45 @@ def _notice_rate_limit():
 
 
 @shared_task(rate_limit=_notice_rate_limit(), **RETRY_POLICY)
-def send_match_notice(user_a_id: int, user_b_id: int) -> None:
-    """配对成功:给双方各发一条灰条消息。
+def send_match_notice_one(from_user_id: int, to_user_id: int) -> None:
+    """配对成功:按**一个方向**发灰条(``from`` 发给 ``to``)。
 
     参数说明:
-        user_a_id: 配对中 id 较小的一方。
-        user_b_id: 配对中 id 较大的一方。
+        from_user_id: 灰条发送方账号 id。
+        to_user_id: 灰条接收方账号 id;反方向由另一次独立入队负责。
 
     返回参数:
         无返回值。
 
     使用示例:
-        ``send_match_notice.delay(a_id, b_id)``(见 ``discovery/services.py`` 的 ``notify_match``)
+        ``send_match_notice_one.delay(a_id, b_id)``(见 ``discovery/services.py`` 的 ``notify_match``)
 
     备注信息:
-        任一方账号已不存在则静默跳过(不重试)。任务参数是任务相关的 id,任务体内
-        自己查库;入队方负责 ``transaction.on_commit``,配对真正落库后才发灰条。
-        限速由 ``_notice_rate_limit()`` 决定,发送失败按 ``RETRY_POLICY`` 重试。
+        为什么一个方向一个任务:灰条要出现在双方会话里就得发两次,但两次放在同一个任务里时
+        「任一条失败 → 整任务重试 → 已发出的那条被重发」,用户会看到重复灰条。拆开后失败
+        只重试自己那一条。
+        为什么任务体内还要再同步一次 ``pair_add``:``pair_add`` 任务与灰条任务之间没有顺序
+        保证,灰条先到 imserver 会因「未配对」被拒(40302 → HTTP 400 → 整任务重试)。imserver
+        的 ``/internal/pair`` 是覆盖写 ``(user_a, user_b)`` 这一对,重复调用幂等,所以这里每次
+        发送前补一次是安全的,代价只有一次内部 HTTP 调用。
+        为什么失败还要回读库:40302 属可预期竞态(配对刚被解除 / 刚被拉黑),不是网络故障;
+        配对已失效时记 warning 后放弃,把重试留给「配对仍在但 IM 出错」的真故障。
+        限速由 ``_notice_rate_limit()`` 决定;任一方账号已不存在则静默跳过(不重试)。
+        RuntimeError: 配对仍有效时的发送失败,交给 ``RETRY_POLICY`` 重试。
     """
-    a, b = _user(user_a_id), _user(user_b_id)
-    if a is None or b is None:
+    sender, receiver = _user(from_user_id), _user(to_user_id)
+    if sender is None or receiver is None:
         return
-    _require(im_client.send_match_notice(a.im_user_id, b.im_user_id), "send_match_notice")
+    if not _match_notice_wanted(from_user_id, to_user_id):
+        logger.warning("跳过配对灰条:配对已解除或已拉黑 from=%s to=%s", from_user_id, to_user_id)
+        return
+    _require(im_client.pair_add(sender.im_user_id, receiver.im_user_id), "pair_add")
+    ok = im_client.send_match_notice_one(sender.im_user_id, receiver.im_user_id)
+    if not ok and not _match_notice_wanted(from_user_id, to_user_id):
+        logger.warning("配对灰条未发出且配对已失效,不再重试 from=%s to=%s",
+                       from_user_id, to_user_id)
+        return
+    _require(ok, "send_match_notice_one")
 
 
 @shared_task(**RETRY_POLICY)

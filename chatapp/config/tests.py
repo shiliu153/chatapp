@@ -174,7 +174,7 @@ class CeleryQueueTests(SimpleTestCase):
         """封禁/踢人走 critical,通知走 notify,资料同步走 bulk。"""
         routes = settings.CELERY_TASK_ROUTES
         self.assertEqual(routes["im.tasks.ban_notice"]["queue"], "critical")
-        self.assertEqual(routes["im.tasks.send_match_notice"]["queue"], "notify")
+        self.assertEqual(routes["im.tasks.send_match_notice_one"]["queue"], "notify")
         self.assertEqual(routes["im.tasks.sync_profile"]["queue"], "bulk")
 
     def test_notify_tasks_are_rate_limited(self):
@@ -182,7 +182,7 @@ class CeleryQueueTests(SimpleTestCase):
         from im import tasks
 
         expected = f"{settings.IM_NOTICE_RATE_PER_SEC}/s"
-        self.assertEqual(tasks.send_match_notice.rate_limit, expected)
+        self.assertEqual(tasks.send_match_notice_one.rate_limit, expected)
         self.assertEqual(tasks.post_commented.rate_limit, expected)
         self.assertIsNone(tasks.ban_notice.rate_limit)
 

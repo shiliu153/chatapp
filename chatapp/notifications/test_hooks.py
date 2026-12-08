@@ -8,7 +8,7 @@
     - 偏好关闭后四类事件都不落库。
 """
 
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -212,14 +212,16 @@ class MatchNotificationTests(APITestCase):
     def _mutual_like(self):
         """造「对方先喜欢我」,再由我点赞形成配对。"""
         Swipe.objects.create(swiper=self.peer, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay") as notice:
+        with patch("im.tasks.send_match_notice_one.delay") as notice, \
+                patch("im.tasks.pair_add.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post("/api/v1/discovery/swipe",
                                         {"target_user_id": self.peer.id, "action": "like"},
                                         format="json")
         self.assertEqual(resp.status_code, 200, resp.content[:200])
         self.assertEqual(resp.data["matched"], True)
-        notice.assert_called_once_with(self.me.id, self.peer.id)
+        self.assertEqual(notice.call_args_list,
+                         [call(self.me.id, self.peer.id), call(self.peer.id, self.me.id)])
 
     def test_both_sides_get_one_notification(self):
         self._mutual_like()

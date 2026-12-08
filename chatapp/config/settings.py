@@ -257,7 +257,7 @@ CELERY_TASK_ROUTES = {
     "im.tasks.unmatch_blacklist": {"queue": "critical"},
     "im.tasks.blacklist_add": {"queue": "critical"},
     "im.tasks.blacklist_remove": {"queue": "critical"},
-    "im.tasks.send_match_notice": {"queue": "notify"},
+    "im.tasks.send_match_notice_one": {"queue": "notify"},
     "im.tasks.post_commented": {"queue": "notify"},
     "im.tasks.post_replied": {"queue": "notify"},
     "im.tasks.report_handled": {"queue": "notify"},

@@ -4,7 +4,7 @@
     - 模型约束:同一对用户只能滑一次(反向是另一条)、配对按 id 升序且拒绝重复与逆序;
     - 候选池:排除自己/未完善/无过审照片/已划过/已配对,按偏好过滤,年龄边界含端点,
       只返回已过审照片,``limit`` 默认值与上限,未登录 401;
-    - 滑卡:幂等、互喜只建一条配对且只发一次灰条、pass 不配对、入队失败不影响结果、
+    - 滑卡:幂等、互喜只建一条配对且灰条按两个方向各入队一条、pass 不配对、入队失败不影响结果、
       不能划自己、目标不存在/未完善/被轻封禁的处理、非法动作、限流;
     - 配对列表:双向都能列出、无过审照片时头像为 null、只列自己的、分页、
       共同标签只返回交集且整页一次批量求交(条数翻倍不增加 SQL);
@@ -16,7 +16,7 @@
 
 from datetime import date, timedelta
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
@@ -430,22 +430,42 @@ class SwipeApiTests(APITestCase):
 
     def test_mutual_like_creates_one_match(self):
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay") as notice:
+        with patch("im.tasks.send_match_notice_one.delay") as notice, \
+                patch("im.tasks.pair_add.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.json(), {"matched": True, "shared_tags": []})
         self.assertEqual(Match.objects.count(), 1)
         self.assertEqual(Match.objects.first().user_a, self.me)
-        notice.assert_called_once_with(self.me.id, self.target.id)
+        # 两个方向各一条独立任务:任一条失败只重试自己,不会把另一条重发(#661)
+        self.assertEqual(notice.call_args_list,
+                         [call(self.me.id, self.target.id), call(self.target.id, self.me.id)])
+
+    def test_mutual_like_enqueues_pair_then_one_notice_per_direction(self):
+        """先入队聊天权限,再给两个方向各入队一条灰条任务(#661 的入队顺序)。"""
+        Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
+        order = []
+        with patch("im.tasks.pair_add.delay",
+                   side_effect=lambda *args: order.append(("pair_add", args))), \
+                patch("im.tasks.send_match_notice_one.delay",
+                      side_effect=lambda *args: order.append(("notice", args))):
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.swipe(self.target.id)
+        self.assertEqual(resp.json()["matched"], True)
+        self.assertEqual(order, [
+            ("pair_add", (self.me.id, self.target.id)),
+            ("notice", (self.me.id, self.target.id)),
+            ("notice", (self.target.id, self.me.id)),
+        ])
 
     def test_mutual_like_after_match_does_not_resend_notice(self):
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay") as notice:
+        with patch("im.tasks.send_match_notice_one.delay") as notice:
             with self.captureOnCommitCallbacks(execute=True):
                 self.swipe(self.target.id)
                 again = self.swipe(self.target.id)
         self.assertEqual(again.json(), {"matched": True, "shared_tags": []})
-        self.assertEqual(notice.call_count, 1)
+        self.assertEqual(notice.call_count, 2)   # 只有一次配对:两条 = 两个方向各一条
 
     def test_pass_never_matches(self):
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
@@ -459,7 +479,7 @@ class SwipeApiTests(APITestCase):
         self.me.profile.tags.set([tags[0], tags[1]])
         self.target.profile.tags.set([tags[1], tags[2]])
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay"):
+        with patch("im.tasks.send_match_notice_one.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.json()["matched"], True)
@@ -471,14 +491,14 @@ class SwipeApiTests(APITestCase):
         self.me.profile.tags.set([tags[0]])
         self.target.profile.tags.set([tags[1]])
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay"):
+        with patch("im.tasks.send_match_notice_one.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.json()["shared_tags"], [])
 
     def test_enqueue_failure_does_not_break_swipe(self):
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay", side_effect=Exception("broker down")):
+        with patch("im.tasks.send_match_notice_one.delay", side_effect=Exception("broker down")):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.status_code, 200)   # robust=True 兜住,配对结果不受影响
@@ -1331,7 +1351,7 @@ class SwipeUndoTests(APITestCase):
     def test_undo_rejected_when_swipe_produced_match(self):
         """已产生配对的滑卡不撤销:Match 保留,Swipe 行也在。"""
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay"):
+        with patch("im.tasks.send_match_notice_one.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 self.assertEqual(self._swipe(self.target.id).json()["matched"], True)
         resp = self._undo()
@@ -1343,7 +1363,7 @@ class SwipeUndoTests(APITestCase):
     def test_undo_rejected_after_unmatch(self):
         """已解除的配对同样拒绝:灰条与 IM 拉黑都发生过,撤销它是另一码事。"""
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
-        with patch("im.tasks.send_match_notice.delay"):
+        with patch("im.tasks.send_match_notice_one.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 self._swipe(self.target.id)
         Match.objects.update(unmatched_at=timezone.now())

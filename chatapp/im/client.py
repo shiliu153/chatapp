@@ -120,28 +120,29 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
     return self_client.send_custom_elem(from_identifier, to_identifier, data, desc)
 
 
-def send_match_notice(identifier_a: str, identifier_b: str) -> bool:
-    """双方各发一条自定义消息:两个人的会话列表都会出现这个会话(渲染成居中灰条)。
+def send_match_notice_one(identifier_from: str, identifier_to: str) -> bool:
+    """按**一个方向**发一条配对灰条(渲染成会话里的居中灰条)。
 
     参数说明:
-        identifier_a: 配对一方 IM 账号。
-        identifier_b: 配对另一方 IM 账号。
+        identifier_from: 发送方 IM 账号。
+        identifier_to: 接收方 IM 账号。
 
     返回参数:
-        两条消息都成功才返回 ``True``;任一条失败返回 ``False``。
+        这一条发出返回 ``True``;失败返回 ``False``。
 
     使用示例:
-        ``im_client.send_match_notice(a.im_user_id, b.im_user_id)``
-        (见 ``im/tasks.py`` 的 ``send_match_notice``)
+        ``im_client.send_match_notice_one(a.im_user_id, b.im_user_id)``
+        (见 ``im/tasks.py`` 的 ``send_match_notice_one``)
 
     备注信息:
-        双向各发一条,两个调用都执行完才汇总结果(单方失败不影响另一条);消息体固定为
-        ``{"type": "match_notice"}``,摘要固定为 ``MATCH_NOTICE_TEXT``。
+        两个方向各一条灰条,两条都发才能让双方会话里都出现它;但**方向之间不聚合**:调用方
+        按方向各入队一个独立任务,一条失败只重试它自己。历史实现把两次 ``/internal/send``
+        放在同一个函数里、由一个任务调用,任一条失败就整任务重试,已成功的那条被重发,
+        用户看到重复灰条。消息体固定为 ``{"type": "match_notice"}``,摘要固定为
+        ``MATCH_NOTICE_TEXT``;失败只记日志,不抛异常。
     """
-    data = {"type": "match_notice"}
-    ok_a = send_custom_elem(identifier_a, identifier_b, data, MATCH_NOTICE_TEXT)
-    ok_b = send_custom_elem(identifier_b, identifier_a, data, MATCH_NOTICE_TEXT)
-    return ok_a and ok_b
+    return send_custom_elem(identifier_from, identifier_to,
+                            {"type": "match_notice"}, MATCH_NOTICE_TEXT)
 
 
 def black_list_add(owner_identifier: str, other_identifier: str) -> bool:
