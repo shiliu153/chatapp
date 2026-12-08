@@ -40,6 +40,7 @@ import MessageBubble from './MessageBubble.vue'
 import MessageMenu from './MessageMenu.vue'
 import UnmatchDialog from './UnmatchDialog.vue'
 import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
+import { chatTitleOf } from './conversation'
 import { clearDraft, readDraft, saveDraft } from './draft'
 import { canQuote, quoteSummaryOf } from './quote'
 import { canSelectMessage } from './select'
@@ -203,9 +204,32 @@ const messages = computed(() => store.messagesOf(props.peerId))
 const conversation = computed(() =>
   store.conversations.find((item) => item.peerId === props.peerId),
 )
-const peerName = computed(() => conversation.value?.showName ?? '')
-const peerAvatar = computed(() => conversation.value?.faceUrl ?? null)
-const title = computed(() => peerName.value || (props.peerId === 'system_notice' ? '系统通知' : props.peerId))
+// 会话行要等「第一条消息发出去」才由 imserver 建出来,所以刚配对完点进来时这里是空的 ——
+// 用配对列表里的昵称与头像兜底,标题才不会落成裸 IM 账号(口径见 `chatTitleOf`)。
+const matchedPeer = computed(() =>
+  discovery.matches.find((item) => item.im_user_id === props.peerId),
+)
+const peerName = computed(() => conversation.value?.showName || matchedPeer.value?.nickname || '')
+const peerAvatar = computed(
+  () => conversation.value?.faceUrl || matchedPeer.value?.avatar_url || null,
+)
+const title = computed(() =>
+  chatTitleOf(props.peerId, conversation.value?.showName ?? '', matchedPeer.value?.nickname ?? ''),
+)
+
+/**
+ * 配对列表里还没有这个会话对端时就重拉一次。
+ *
+ * 刚在遇见页配对成功、立刻点「聊一聊」进来的这一瞬间,`matches` 还是**上一次**拉取的快照
+ * (里面没有新配对)。而「已被解除」的判定与标题/头像的兜底都指着这份数据 —— 不重拉,标题
+ * 就会落成裸 IM 账号(`u41`),e2e 的 main-flow 第 4 步也会红。`system_notice` 不是真人,
+ * 不在配对列表里,直接跳过以免每次进系统通知都白拉一次。
+ */
+async function ensureMatchedPeer(): Promise<void> {
+  if (props.peerId === 'system_notice') return
+  if (discovery.matches.some((item) => item.im_user_id === props.peerId)) return
+  await discovery.loadMatches(true).catch(() => {})
+}
 
 // --- 多选删除(批次 T)---
 
@@ -600,8 +624,9 @@ onMounted(async () => {
   document.addEventListener('keydown', onEscape)
   // 深链直接进聊天页时,IM 可能还没连(connect 幂等,已在连/已连会直接返回)
   await store.connect().catch(() => {})
-  // 配对列表没加载过就拉一次:否则「已被解除」永远发现不了
-  if (!discovery.matchesLoaded) await discovery.loadMatches(true).catch(() => {})
+  // 配对列表没加载过、或者里面还没有这个人,都拉一次:否则「已被解除」发现不了,
+  // 标题/头像也没有兜底(见 `ensureMatchedPeer`)
+  await ensureMatchedPeer()
   // 会话列表里没有这个人(例如从配对列表点进来)→ 先拉一次,免得标题只剩 u41
   if (!conversation.value) await store.loadConversations().catch(() => {})
   await store.openConversation(props.peerId).catch(() => {})
@@ -633,6 +658,7 @@ watch(
     draft.value = readDraft(props.peerId)
     // 多选是当前会话的临时状态:换人必须退出,否则会拿着 A 的勾选去删 B 的消息
     exitMulti()
+    await ensureMatchedPeer()
     if (!conversation.value) await store.loadConversations().catch(() => {})
     await store.openConversation(props.peerId).catch(() => {})
     await scrollToBottom()
