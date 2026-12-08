@@ -239,8 +239,8 @@ flutter pub get
 ```bash
 npm ci
 npm run dev          # 开发(代理到 :8000)
-npm run test:run     # 单元/组件测试(vitest)
-npm run test:coverage # 带覆盖率门槛(70/60/70/70)
+npm run test:run     # 单元/组件测试(vitest;脚本里固定 --maxWorkers=4,与 CI 同口径,见 pitfalls/web.md #18)
+npm run test:coverage # 带覆盖率门槛(70/60/70/70;同样固定 4 个 worker)
 npm run e2e          # 端到端(Playwright;自建 build + preview)
 npm run type-check && npm run lint   # 必须零错误 / 零告警
 npm run build        # 产物 web/dist

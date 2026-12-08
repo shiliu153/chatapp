@@ -11,8 +11,8 @@
     "lint": "eslint . --max-warnings 0",
     "lint:styles": "stylelint \"src/**/*.{vue,css}\" --max-warnings 0 --report-needless-disables --report-descriptionless-disables --report-invalid-scope-disables",
     "test": "vitest",
-    "test:run": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test:run": "vitest run --maxWorkers=4",
+    "test:coverage": "vitest run --coverage --maxWorkers=4",
     "e2e": "playwright test",
     "e2e:smoke": "playwright test tests/e2e/ci-smoke.spec.ts",
     "gen:api": "python3 ../scripts/gen_web_schema.py"
