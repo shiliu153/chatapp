@@ -1,10 +1,15 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { parseApiError } from '@/api/error'
+import { fetchAppConfig } from '@/api/settings'
+import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { APP_ICP, APP_NAME, APP_VERSION } from './appInfo'
+import { isNewerVersion } from './version'
 
 /**
  * 关于(W-5.5b page spec §3.4「关于页」):`.ember-card` + 版本号 `caption`
@@ -14,11 +19,46 @@ import { APP_ICP, APP_NAME, APP_VERSION } from './appInfo'
  * 品牌标记从旧设计体系的渐变方块换成 `surface.sunken` 圆底 + 朱砂填心:规范禁用装饰性
  * 渐变(§3.5 / §18.2)。那套渐变变量已随兼容层在 W-5.6c 一并删除,本页不引用任何旧别名。
  *
- * page spec 里的「检查更新」**没有做**:Web 没有更新检查链路(版本护栏走
- * `/auth/version` 的 `MIN_APP_VERSION`),凭空点一个按钮什么都不会发生 —— 记进遗留。
+ * 「检查更新」(spec §3.4 要求、W-5.5b 遗留 2;2026-12-08 拍板本期做):读既有的公开接口
+ * `GET /api/v1/app/config`(App 的版本护栏数据源),拿 `latest_version` 与当前网页端版本
+ * 比:`^`1.0.16` > `1.0.15` ⇒ 提示有新版本并给下载链接,一致则提示「已是最新版本」。
+ * **不新增后端链路** —— 原先「凭空点一个按钮什么都不会发生」的判断在接口已经有了之后
+ * 不再成立,缺的只是这一处调用。
  */
 const router = useRouter()
 const scrolled = usePageScrolled()
+const checking = ref(false)
+const updateText = ref('')
+const updateFailed = ref(false)
+const updateUrl = ref('')
+
+/**
+ * 检查更新:问一次服务端的最新版本,和当前页面版本比一比。
+ *
+ * 三态都要说清楚:检查中(按钮 loading)、已是最新、有新版本(附下载链接)。
+ * 失败时把后端文案原样摆出来(`parseApiError`)—— 静默失败等于让人反复点。
+ */
+async function checkUpdate(): Promise<void> {
+  if (checking.value) return
+  checking.value = true
+  updateText.value = ''
+  updateFailed.value = false
+  updateUrl.value = ''
+  try {
+    const config = await fetchAppConfig()
+    if (isNewerVersion(config.latest_version, APP_VERSION)) {
+      updateText.value = `发现新版本 ${config.latest_version}(当前 ${APP_VERSION})`
+      updateUrl.value = config.download_url
+    } else {
+      updateText.value = `已是最新版本(${APP_VERSION})`
+    }
+  } catch (e) {
+    updateFailed.value = true
+    updateText.value = parseApiError(e).message
+  } finally {
+    checking.value = false
+  }
+}
 
 /** 二级页返回:直接打开链接时没有上一页,退回设置。 */
 function goBack(): void {
@@ -50,6 +90,27 @@ function goBack(): void {
           </span>
           <span class="about__name">{{ APP_NAME }}</span>
           <span class="about__version">版本 {{ APP_VERSION }}</span>
+        </div>
+
+        <div class="about__update">
+          <EmberButton
+            class="about__check-update"
+            variant="secondary"
+            size="md"
+            :loading="checking"
+            @click="checkUpdate"
+          >
+            检查更新
+          </EmberButton>
+          <p
+            v-if="updateText"
+            class="about__update-text"
+            :class="{ 'about__update-text--failed': updateFailed }"
+            data-test="about-update-text"
+          >
+            {{ updateText }}
+            <a v-if="updateUrl" class="about__update-link" :href="updateUrl">去下载</a>
+          </p>
         </div>
 
         <nav class="about__links" aria-label="协议与政策">
@@ -125,6 +186,28 @@ function goBack(): void {
   color: var(--color-text-tertiary);
   font-size: var(--font-size-caption);
   line-height: var(--font-line-height-caption);
+}
+.about__update {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 0 var(--space-20) var(--space-8);
+}
+.about__update-text {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+  text-align: center;
+}
+/* 失败用状态色 + 文案(颜色不是唯一线索:句子本身已经说明是失败) */
+.about__update-text--failed {
+  color: var(--color-status-danger);
+}
+.about__update-link {
+  color: var(--color-brand-default);
+  text-decoration: underline;
 }
 .about__links {
   display: flex;

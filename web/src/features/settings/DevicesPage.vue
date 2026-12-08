@@ -34,6 +34,7 @@ const toast = useToast()
 const scrolled = usePageScrolled()
 const error = ref('')
 const busyType = ref<string | null>(null)
+const logoutAllBusy = ref(false)
 
 /** 错误态插画:与 App 侧同一批 unDraw 导出物(见 public/illustrations/README.md) */
 const ERROR_ART = {
@@ -58,6 +59,27 @@ async function load(): Promise<void> {
 function goBack(): void {
   if (window.history.length > 1) void router.back()
   else void router.push({ name: 'settings' })
+}
+
+/**
+ * 一键全端下线:两端会话版本各 +1、所有在线 IM 会话被踢,**当前端也会立刻失效**。
+ *
+ * 二次确认的文案要说清「包括你现在这一端」—— 单向操作没有撤销入口,含糊的确认框
+ * 等于让人误以为只踢别人。成功后 store 走 `sessionEvents` 回登录页,这里不再跳转。
+ */
+async function onLogoutAll(): Promise<void> {
+  if (!window.confirm('一键全端下线会让所有设备(App 与网页端)立即退出登录,包括你现在这一端。确定继续?')) {
+    return
+  }
+  error.value = ''
+  logoutAllBusy.value = true
+  try {
+    await store.logoutAll()
+  } catch (e) {
+    error.value = parseApiError(e).message
+  } finally {
+    logoutAllBusy.value = false
+  }
 }
 
 /**
@@ -149,6 +171,22 @@ async function onLogout(row: DeviceRow) {
 
         <!-- 极少见:列表为空(spec §5 的纯文案变体) -->
         <EmberEmpty v-else title="只有一个设备在线" description="别的设备登录后会出现在这里" />
+
+        <!-- 危险区:一键全端下线(spec §3.4 要求、W-5.5b 遗留 1;2026-12-08 拍板本期做) -->
+        <section class="devices__danger">
+          <p class="devices__danger-desc">
+            一键全端下线会立即让所有端(App 与网页端)退出登录,包括你现在这一端。
+          </p>
+          <EmberButton
+            class="devices__logout-all"
+            variant="danger"
+            size="md"
+            :loading="logoutAllBusy"
+            @click="onLogoutAll"
+          >
+            一键全端下线
+          </EmberButton>
+        </section>
       </template>
     </div>
 
@@ -205,5 +243,21 @@ async function onLogout(row: DeviceRow) {
 }
 .devices__current {
   margin-left: var(--space-8);
+}
+/* 危险区:与上面的列表拉开一档,文字先用 status.danger 的说明色,按钮再强调一次 */
+.devices__danger {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-top: var(--space-8);
+}
+.devices__danger-desc {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.devices__logout-all {
+  align-self: flex-start;
 }
 </style>

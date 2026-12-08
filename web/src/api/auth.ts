@@ -23,3 +23,19 @@ export async function verify(phone: string, code: string): Promise<LoginResult> 
 export async function logout(): Promise<void> {
   await http.post('/auth/logout', {})
 }
+
+/**
+ * 退出**所有**登录设备(两端会话版本各 +1,并踢掉全部在线 IM 会话)。
+ *
+ * 参数说明:无。
+ *
+ * 返回参数:无返回值;成功即生效,后续任何端都要重新登录。
+ *
+ * 使用示例:``await logoutAll()``(见 ``stores/devices.ts`` 的 ``logoutAll``)。
+ *
+ * 备注信息:这是不可恢复操作(当前端也会被踢),调用点必须先二次确认;
+ * 当前端的踢出走既有的 ``sessionEvents``「清凭证回登录页」通道,不在这里处理。
+ */
+export async function logoutAll(): Promise<void> {
+  await http.post('/auth/logout/all', {})
+}

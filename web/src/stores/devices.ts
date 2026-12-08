@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import * as authApi from '@/api/auth'
 import * as devicesApi from '@/api/devices'
 import { sessionEvents } from '@/api/session-events'
 import type { LoginDevice } from '@/api/types'
@@ -89,5 +90,24 @@ export const useDevicesStore = defineStore('devices', () => {
     if (target?.current) sessionEvents.emitSessionExpired()
   }
 
-  return { devices, loading, current, load, logout }
+  /**
+   * 一键全端下线(``POST /auth/logout/all``)。
+   *
+   * 参数说明:无。
+   *
+   * 返回参数:无返回值。
+   *
+   * 使用示例:``await store.logoutAll()``(见 ``DevicesPage.vue`` 的危险区)。
+   *
+   * 备注信息:**当前端也会被踢**,所以列表清空之后统一走 ``sessionEvents`` 的
+   * 「清凭证回登录页」通道 —— 与单端下线踢到当前端时同一条路径,不在这里碰 tokenStore
+   * 或路由。调用点必须二次确认(服务端没有撤销按钮)。
+   */
+  async function logoutAll(): Promise<void> {
+    await authApi.logoutAll()
+    devices.value = []
+    sessionEvents.emitSessionExpired()
+  }
+
+  return { devices, loading, current, load, logout, logoutAll }
 })
