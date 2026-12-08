@@ -906,6 +906,8 @@ class CursorReportTests(unittest.TestCase):
             [
                 "--db", db, "--skip-egress", "--skip-enqueue",
                 "--notifications-file", notes, "--workdir", "/nonexistent",
+                # 单测不碰真实的 worker 状态:第七项由 SetupStatusTests 用文件注入覆盖。
+                "--skip-setup",
             ]
         )
         return healthcheck.build_report(args, now=self.NOW)
@@ -922,6 +924,176 @@ class CursorReportTests(unittest.TestCase):
     def test_fresh_cursor_stays_green(self) -> None:
         report = self._report(*self._setup(cursor_minutes_ago=3, unread_minutes_ago=1))
         self.assertEqual(report.exit_code(), 0, report.anomalies)
+
+
+class SetupStatusTests(unittest.TestCase):
+    """第七项:worker 卡在启动门禁(`setup.code` / 健康位 paused)。
+
+    判错的代价很具体:2026-12-07 现场是「游标停在 13:55Z、三次重启都不读新评论」,
+    巡检只报游标落后,把人引去查网络与轮询;真正的原因是 `setup.code=agentCliSignedOut`。
+    所以两个方向都要钉:卡住时必须把 `setup.code` 与修法写进告警,健康时不许凭空报红。
+    """
+
+    NOW = datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)
+
+    def _write(self, payload: object, name: str = "status.json") -> str:
+        """把状态快照写进临时文件,返回路径(注入用,不启动任何进程)。"""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        return path
+
+    def _db(self, cursor_minutes_ago: int) -> str:
+        """造临时库,写一条落后 `cursor_minutes_ago` 分钟的 `github-cursor`。"""
+        tmp = tempfile.mkdtemp()
+        conn = make_db(tmp)
+        when = (self.NOW - timedelta(minutes=cursor_minutes_ago)).isoformat().replace("+00:00", "Z")
+        conn.execute("insert into kv values ('github-cursor:405', ?)", (json.dumps(when),))
+        conn.commit()
+        conn.close()
+        return os.path.join(tmp, "orchestrator.sqlite")
+
+    def _notes(self, unread: bool) -> str:
+        """造注入用的未读通知文件(空列表 = 闲置时段)。"""
+        tmp = tempfile.mkdtemp()
+        path = os.path.join(tmp, "notifications.json")
+        items = []
+        if unread:
+            items.append(
+                {
+                    "unread": True,
+                    "updated_at": (self.NOW - timedelta(minutes=3))
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                    "subject": {"title": "派工评论", "url": "https://api.github.com/repos/o/r/issues/405"},
+                }
+            )
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(items, handle)
+        return path
+
+    def _report(self, *, cursor_minutes_ago: int, unread: bool, status: object, extra=()):
+        """离线跑一整轮,返回报告。"""
+        args = healthcheck.build_parser().parse_args(
+            [
+                "--db", self._db(cursor_minutes_ago),
+                "--skip-egress", "--skip-enqueue",
+                "--notifications-file", self._notes(unread),
+                "--status-file", self._write(status),
+                "--workdir", "/nonexistent",
+                *extra,
+            ]
+        )
+        return healthcheck.build_report(args, now=self.NOW)
+
+    @staticmethod
+    def _by_name(report, name: str):
+        """按检查项名字取结果;没有这一项时返回 None。"""
+        for check in report.checks:
+            if check.name == name:
+                return check
+        return None
+
+    def test_setup_code_is_bad_and_carries_the_fix(self) -> None:
+        check = healthcheck.check_setup_status(
+            {
+                "pids": [],
+                "setup": {
+                    "code": "agentCliSignedOut",
+                    "output": "Get https://api.github.com/user: EOF",
+                },
+                "health": {"runtime": "paused", "github": "paused"},
+            },
+            None,
+        )
+        self.assertEqual(check.state, healthcheck.BAD, check.detail)
+        self.assertIn("agentCliSignedOut", check.detail)
+        self.assertIn("api.github.com/user: EOF", check.detail)
+        # 修法必须写在正文里:只报现象等于把人再引去查一遍网络。
+        self.assertIn("superagent-proxy", check.detail)
+        self.assertIn("start-superagent.sh restart", check.detail)
+
+    def test_healthy_status_is_ok(self) -> None:
+        check = healthcheck.check_setup_status(
+            {"pids": [4242], "setup": None, "health": {"runtime": "ready", "github": "ready"}},
+            None,
+        )
+        self.assertEqual(check.state, healthcheck.OK, check.detail)
+
+    def test_starting_is_not_treated_as_stuck(self) -> None:
+        """刚重启的几十秒里健康位就是 starting —— 判红只会制造噪音。"""
+        check = healthcheck.check_setup_status(
+            {"pids": [4242], "setup": None, "health": {"runtime": "starting", "github": "starting"}},
+            None,
+        )
+        self.assertEqual(check.state, healthcheck.OK, check.detail)
+
+    def test_paused_health_without_setup_code_is_bad(self) -> None:
+        check = healthcheck.check_setup_status(
+            {"pids": [4242], "setup": None, "health": {"runtime": "ready", "github": "paused"}},
+            None,
+        )
+        self.assertEqual(check.state, healthcheck.BAD, check.detail)
+        self.assertIn("github=paused", check.detail)
+
+    def test_worker_not_running_is_bad_with_start_hint(self) -> None:
+        check = healthcheck.check_setup_status(
+            {"pids": [], "setup": None, "health": None}, None
+        )
+        self.assertEqual(check.state, healthcheck.BAD, check.detail)
+        self.assertIn("start-superagent.sh start", check.detail)
+
+    def test_unreadable_status_skips_instead_of_red(self) -> None:
+        """没有 worker 的机器(CI / Windows)上这一项只能跳过,不能把巡检打成异常。"""
+        check = healthcheck.check_setup_status(None, "OSError: 找不到脚本")
+        self.assertEqual(check.state, healthcheck.OK, check.detail)
+        self.assertIn("跳过", check.detail)
+
+    def test_status_payload_tolerates_preamble_noise(self) -> None:
+        payload, error = healthcheck.parse_status_payload(
+            '出口代理:mihomo → http://127.0.0.1:7890\n{"pids": [], "setup": null}\n'
+        )
+        self.assertIsNone(error)
+        self.assertEqual(payload, {"pids": [], "setup": None})
+
+    def test_status_payload_without_json_is_an_error(self) -> None:
+        payload, error = healthcheck.parse_status_payload("bash: /root/start-superagent.sh: not found")
+        self.assertIsNone(payload)
+        self.assertTrue(error)
+
+    def test_stalled_cursor_reports_setup_not_only_cursor(self) -> None:
+        report = self._report(
+            cursor_minutes_ago=52,
+            unread=True,
+            status={"pids": [], "setup": {"code": "agentCliSignedOut"}, "health": {"github": "paused"}},
+        )
+        self.assertIn(healthcheck.CURSOR_CHECK, report.anomalies)
+        self.assertIn(healthcheck.SETUP_CHECK, report.anomalies)
+        setup = self._by_name(report, healthcheck.SETUP_CHECK)
+        self.assertIsNotNone(setup)
+        self.assertIn("agentCliSignedOut", setup.detail)
+        self.assertEqual(report.exit_code(), 1)
+
+    def test_fresh_cursor_does_not_probe_status(self) -> None:
+        """游标正常时连 status 都不读 —— 否则每轮巡检多一次子进程,且刚重启时会假红。"""
+        report = self._report(
+            cursor_minutes_ago=3,
+            unread=True,
+            status={"pids": [], "setup": {"code": "agentCliSignedOut"}, "health": {"github": "paused"}},
+        )
+        self.assertIsNone(self._by_name(report, healthcheck.SETUP_CHECK))
+        self.assertEqual(report.exit_code(), 0, report.anomalies)
+
+    def test_skip_setup_switch(self) -> None:
+        report = self._report(
+            cursor_minutes_ago=52,
+            unread=True,
+            status={"pids": [], "setup": {"code": "agentCliSignedOut"}, "health": {}},
+            extra=("--skip-setup",),
+        )
+        self.assertIn(healthcheck.CURSOR_CHECK, report.anomalies)
+        self.assertIsNone(self._by_name(report, healthcheck.SETUP_CHECK))
 
 
 class AutohealTests(unittest.TestCase):
@@ -998,6 +1170,10 @@ class AutohealTests(unittest.TestCase):
                 "--notifications-file", self.notes, "--workdir", self.workdir,
                 "--autoreheal", autoreheal,
                 "--autoreheal-state-dir", self.state_dir,
+                # 本类只测「安全自愈」四道闸。第七项(runtime 启动门禁)在游标停摆时
+                # 会去真跑一次 `bash /root/start-superagent.sh status`,那既不该进单测,
+                # 也会让 anomalies 多一项而把闸门断言搅浑。
+                "--skip-setup",
                 *extra,
             ]
         )

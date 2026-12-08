@@ -35,6 +35,7 @@ systemd timer,**每 15 分钟一轮**,开机 3 分钟后先补一轮(`OnBootSec`
 | 入队三连 | `thread` / `trigger_thread` / `ticket` 三张表都要有该 issue | 评论没进队列(§4.1 的静默丢单) |
 | 僵尸 assignment | `state ∈ {running, pending}` 且超过 45 分钟没结束 | 工单跑死了(模型流超时那类) |
 | 游标新鲜度 | `kv` 里 `github-cursor:*` 的最新时间落后超过 10 分钟(`SUPERAGENT_CURSOR_STALE_MINUTES`),**且** GitHub 通知里有「未读且 `updated_at` 晚于游标」的条目 | 通知轮询停摆:有活要干却没人读,派工评论不会进队列 |
+| runtime 启动门禁(2026-12-07 起) | **只在游标已判成停摆时**才跑一次 `bash /root/start-superagent.sh status`:`setup.code` 非空 / 健康位出现 `paused`·`failed` / `pids` 为空且 `health` 为 null ⇒ 红,并把修法写进正文 | worker 卡在启动门禁(`setup.code=agentCliSignedOut` 那类):游标不动、重启也不读评论,而面板与出网都「正常」 |
 | CI 红轨(默认关) | 默认分支上每条 workflow 的最新一次 push run 都不是红的(`scripts/l4_intake.py::red_runs` 判据) | 合并后的红没人管(2026-11-11 那条红挂了 20 小时) |
 | worktrees | `work/` 下的目录清单 | 仅供核对,不告警 |
 
@@ -42,6 +43,15 @@ systemd timer,**每 15 分钟一轮**,开机 3 分钟后先补一轮(`OnBootSec`
 当然不动,只看时间会天天误报 —— 误报把人训成不看告警,比没有告警更糟。所以先看游标是否落后
 阈值,再取 `gh api notifications` 判断「有没有比游标更新的未读」:有 → 异常(告警里打印游标
 时间、落后分钟数、未读条数与前 3 条标题);没有 → 闲置,跳过。游标新鲜时**根本不联网**。
+
+**runtime 启动门禁(第七项)只在游标停摆时才跑**(2026-12-07 现场):那天游标停在 13:55Z、
+三次重启都不读新评论,而巡检只报「游标落后」—— 人会顺着去查网络与轮询,真正的原因是
+`setup.code=agentCliSignedOut`(output `Get https://api.github.com/user: EOF`)、`runtime` 与
+`github` 两个健康位都是 `paused`;`systemctl restart superagent-proxy` + 重启 worker 后
+`setup=null`、游标立刻推进。判据的顺序因此改成「**先看 setup.code,再怀疑网络或轮询**」。
+游标正常时**连 status 都不读**(多一次子进程没有意义,而且刚重启的几十秒里健康位本来就是
+`starting`);读不到 status(CI / Windows 检出没有这个脚本)时这一项跳过、不判红。离线自测用
+`--status-file` 注入状态快照,单独关掉用 `--skip-setup`。
 
 **出网为什么先拆两条腿、又把直连那条收回**(2026-11-28 同一天两次):前半段 —— worker 的
 出口口径当时是「GitHub 各域 + `wb.shiliu153.me` 走**直连**,其余走 mihomo」,这份 `no_proxy`
@@ -157,6 +167,11 @@ python3 /root/src/chatapp/scripts/superagent_health.py --json    # 机器可读
 # 反证 / 离线复现:阈值设 0(任何游标都算落后)+ 用本地 JSON 冒充未读通知
 python3 /root/src/chatapp/scripts/superagent_health.py --cursor-stale-minutes 0 \
   --notifications-file /tmp/notifications.json
+# 「runtime 启动门禁」那一项造红(不启动任何进程):注入一份带 setup.code 的状态快照
+python3 /root/src/chatapp/scripts/superagent_health.py --cursor-stale-minutes 0 \
+  --notifications-file /tmp/notifications.json --status-file /tmp/status.json
+# 真机上看一次 worker 到底卡在哪一步(第七项读的就是它)
+bash /root/start-superagent.sh status | tail -20
 systemctl list-timers superagent-health.timer
 journalctl -u superagent-health -n 50 --no-pager
 cat /root/.dsh/state/superagent-health/last-alert.md   # 最近一条告警原文(第一行就是主题)

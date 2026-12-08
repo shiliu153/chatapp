@@ -134,6 +134,15 @@ GH_CLI_CANDIDATES = ("/root/.dsh/bin/gh-agent", "/root/.local/bin/gh-agent")
 DEFAULT_AUTOREHEAL_MIN_MINUTES = 20
 DEFAULT_AUTOREHEAL_STATE_DIR = "/root/.dsh/state/superagent-health"
 DEFAULT_RESTART_SCRIPT = "/root/start-superagent.sh"
+DEFAULT_STATUS_TIMEOUT = 15.0
+#: worker `status` 里健康位取这些值时算「没在正常工作」。`starting` 故意不算 ——
+#: 刚重启的几十秒内它本来就是 starting,判红只会制造噪音。
+BAD_HEALTH_STATES = ("paused", "failed", "error", "crashed", "stopped")
+#: `setup.code` 命中时给的修法。2026-12-07 实测这条当场恢复(setup=null、游标立刻推进),
+#: 所以它必须写在告警正文里 —— 只报「游标落后」会把人引去查网络与轮询。
+SETUP_FIX_HINT = (
+    "先 systemctl restart superagent-proxy,再 bash /root/start-superagent.sh restart"
+)
 AUTOREHEAL_LOG = "autoreheal.log"
 AUTOREHEAL_STAMP = "last-autoreheal"
 TRUTHY = ("1", "on", "true", "yes", "y")
@@ -142,6 +151,7 @@ OK = "ok"
 BAD = "bad"
 
 CURSOR_CHECK = "游标新鲜度"
+SETUP_CHECK = "runtime 启动门禁"
 AUTOREHEAL_CHECK = "安全自愈"
 CI_RED_CHECK = "CI 红轨"
 PROXY_INHERIT_CHECK = "WSL 继承代理"
@@ -1383,6 +1393,160 @@ def maybe_autoreheal(
     )
 
 
+def parse_status_payload(text: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """从 `start-superagent.sh status` 的输出里取出那段 JSON。
+
+    Args:
+        text: 子进程 stdout。正常情况就是一段 JSON;启动脚本的选路 / 探针提示都走 stderr,
+            但混进来的日志不该让本项判不出来,所以按「第一个 `{` 到最后一个 `}`」兜底。
+
+    Returns:
+        `(状态字典, 失败原因)`。失败原因非空时字典为 None。
+    """
+    body = (text or "").strip()
+    if not body:
+        return None, "status 没有任何输出"
+    start, end = body.find("{"), body.rfind("}")
+    if start < 0 or end <= start:
+        return None, "status 输出里找不到 JSON"
+    try:
+        payload = json.loads(body[start : end + 1])
+    except ValueError as exc:
+        return None, f"status 输出不是合法 JSON:{exc}"
+    if not isinstance(payload, dict):
+        return None, "status 输出不是对象"
+    return payload, None
+
+
+def read_worker_status(
+    script: str, timeout: float = DEFAULT_STATUS_TIMEOUT
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """跑一次 `bash <启动脚本> status` 拿 worker 的运行时状态。
+
+    Args:
+        script: 启动脚本路径(与重启回调共用 `--restart-script`,默认
+            `/root/start-superagent.sh`)。
+        timeout: 子进程超时秒数。status 只是读进程与健康位,给 15 秒足够宽。
+
+    Returns:
+        `(状态字典, 失败原因)`。脚本不存在、跑不起来、超时都只算「读不到」——
+        本项是**诊断**用,不能让它在没有 worker 的机器上把巡检打成异常。
+
+    使用示例:
+        在 WSL 里手工看一次::
+
+            python3 -c "from scripts import superagent_health as h; print(h.read_worker_status('/root/start-superagent.sh'))"
+    """
+    try:
+        done = subprocess.run(
+            ["bash", script, "status"],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    payload, error = parse_status_payload(done.stdout)
+    if payload is None and done.returncode != 0:
+        tail = (done.stderr or "").strip().splitlines()
+        return None, f"status 退出码 {done.returncode}:{tail[-1] if tail else error}"
+    return payload, error
+
+
+def load_status_file(path: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """从本地 JSON 文件读 worker 状态 —— 自测与「反证」用,完全不启动任何进程。
+
+    Args:
+        path: JSON 文件路径,内容形如 `status` 的输出。
+
+    Returns:
+        `(状态字典, 失败原因)`。
+    """
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError) as exc:
+        return None, f"读不了状态文件 {path}:{type(exc).__name__}: {exc}"
+    if not isinstance(payload, dict):
+        return None, f"状态文件 {path} 不是对象"
+    return payload, None
+
+
+def check_setup_status(
+    status: Optional[Dict[str, Any]], error: Optional[str]
+) -> Check:
+    """第七项巡检:worker 是不是卡在启动门禁上(`setup.code` / 健康位 paused)。
+
+    Args:
+        status: `read_worker_status` / `load_status_file` 拿到的状态字典。
+        error: 读状态时的失败原因;非空表示这一项无从判断。
+
+    Returns:
+        一条检查结果。**只在游标已经判成停摆时才调用**(见 `build_report`)——
+        游标正常时多跑一次 status 纯属浪费,而且健康位在刚重启时会短暂 starting。
+
+    为什么需要这一项(2026-12-07 现场):游标停在 13:55Z 不动,三次重启都不读新评论,
+    而巡检只报「游标新鲜度落后」,把人引去查网络与轮询;实际是 `setup.code=agentCliSignedOut`
+    (output `Get https://api.github.com/user: EOF`),runtime/github 两个健康位都是 paused。
+    `systemctl restart superagent-proxy` + 重启 worker 后 setup=null、游标立刻推进。
+    """
+    if error or status is None:
+        return Check(SETUP_CHECK, OK, f"读不到 worker status({error or '空状态'}),本项跳过")
+
+    setup = status.get("setup")
+    if isinstance(setup, dict) and setup.get("code"):
+        output = str(setup.get("output") or "").strip().splitlines()
+        tail = f";output={output[-1][:120]}" if output else ""
+        return Check(
+            SETUP_CHECK,
+            BAD,
+            f"卡在启动门禁:setup.code={setup['code']}{tail} → {SETUP_FIX_HINT}",
+        )
+
+    health = status.get("health")
+    if isinstance(health, dict):
+        stuck = sorted(
+            f"{name}={value}"
+            for name, value in health.items()
+            if str(value).lower() in BAD_HEALTH_STATES
+        )
+        if stuck:
+            return Check(
+                SETUP_CHECK,
+                BAD,
+                f"健康位不正常({'、'.join(stuck)}) → {SETUP_FIX_HINT}",
+            )
+    elif health is None and not status.get("pids"):
+        # health 为 null 且没有进程:worker 根本没在跑,与「卡在门禁」是两种修法,
+        # 但都意味着「游标不会自己恢复」,所以同样判红并把启动命令写进正文。
+        return Check(
+            SETUP_CHECK,
+            BAD,
+            "worker 没在跑(pids 为空、health 为 null)→ bash /root/start-superagent.sh start",
+        )
+    return Check(SETUP_CHECK, OK, "runtime 健康位正常,setup 已过")
+
+
+def _status_loader(
+    args: argparse.Namespace,
+) -> Callable[[], Tuple[Optional[Dict[str, Any]], Optional[str]]]:
+    """按命令行参数给出「取 worker 状态」的函数(文件注入优先,否则真跑 status)。
+
+    Args:
+        args: 已解析的命令行参数。
+
+    Returns:
+        一个无参函数,返回 `(状态字典, 失败原因)`。文件注入让自测与反证完全离线。
+    """
+    if getattr(args, "status_file", None):
+        path = args.status_file
+        return lambda: load_status_file(path)
+    timeout = getattr(args, "status_timeout", DEFAULT_STATUS_TIMEOUT)
+    script = getattr(args, "restart_script", DEFAULT_RESTART_SCRIPT)
+    return lambda: read_worker_status(script, timeout)
+
+
 def build_report(
     args: argparse.Namespace,
     now: Optional[datetime] = None,
@@ -1434,6 +1598,11 @@ def build_report(
                 conn, now, args.cursor_stale_minutes, _notification_loader(args)
             )
             report.add(check)
+            if check.state != OK and not args.skip_setup:
+                # 游标已判成停摆,才值得再花一次子进程去问 worker「你卡在哪一步」。
+                # 顺序固定:先报停摆(事实),再报门禁(原因与修法)。
+                status, status_error = _status_loader(args)()
+                report.add(check_setup_status(status, status_error))
             if unknown:
                 report.unknown.append(unknown)
             elif check.state != OK and _autoreheal_enabled(args):
@@ -1652,6 +1821,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="用本地 JSON 冒充未读通知(自测 / 反证,不联网)",
     )
     parser.add_argument("--skip-cursor", action="store_true", help="跳过游标新鲜度检查")
+    parser.add_argument(
+        "--status-file",
+        default=os.environ.get("SUPERAGENT_HEALTH_STATUS_FILE") or None,
+        help="用本地 JSON 冒充 worker status(自测 / 反证,不启动任何进程)",
+    )
+    parser.add_argument(
+        "--status-timeout",
+        type=float,
+        default=DEFAULT_STATUS_TIMEOUT,
+        help=f"第七项跑一次 `status` 的超时秒数(默认 {DEFAULT_STATUS_TIMEOUT:g})",
+    )
+    parser.add_argument(
+        "--skip-setup",
+        action="store_true",
+        help="跳过第七项(runtime 启动门禁);它只在游标判成停摆时才跑",
+    )
     parser.add_argument(
         "--ignore",
         action="append",
