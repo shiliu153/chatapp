@@ -1,6 +1,16 @@
 {
-  "version": 1,
-  "note": "原型 → 头像文件。当前是程序生成的占位图（纯色 + 字母 + 文字，明显不是照片），换真图时只改这里的 source/license 与 assets/avatars/ 下的文件，代码不用动。",
+  "version": 2,
+  "note": "原型 → 头像文件。当前用的是 SFHQ 数据集官方样板拼图里切出的**合成人脸**（非真人照片，数据集声明无隐私/肖像权问题，MIT）。1024×1024 由样板的原生边长（约 455px）放大 + 轻锐化得到。换图只改这里的来源字段与 assets/avatars/ 下的文件，代码不用动。",
+  "sources": {
+    "sfhq": {
+      "name": "Synthetic Faces High Quality (SFHQ) dataset — official sample mosaic",
+      "url": "https://github.com/SelfishGene/SFHQ-dataset",
+      "mosaic": "images/SFHQ_sample_4x8.jpg（另有 3x6 / 2x4 与 variability_* 样板，同一组件）",
+      "license": "MIT (Copyright (c) 2022 David Beniaguev)",
+      "license_url": "https://github.com/SelfishGene/SFHQ-dataset/blob/main/LICENSE",
+      "note": "合成人脸；README「Privacy」一节声明：全部为合成生成，无隐私与许可问题。"
+    }
+  },
   "entries": [
     {
       "slug": "ali",
@@ -8,8 +18,12 @@
         "ali-1.webp",
         "ali-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-061",
+        "face-062"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "aye",
@@ -17,8 +31,12 @@
         "aye-1.webp",
         "aye-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-065",
+        "face-181"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "chenxu",
@@ -26,8 +44,12 @@
         "chenxu-1.webp",
         "chenxu-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-101",
+        "face-102"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "guyan",
@@ -35,8 +57,12 @@
         "guyan-1.webp",
         "guyan-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-170",
+        "face-210"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "hechuan",
@@ -44,8 +70,12 @@
         "hechuan-1.webp",
         "hechuan-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-113",
+        "face-216"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "jiangwan",
@@ -53,8 +83,12 @@
         "jiangwan-1.webp",
         "jiangwan-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-158",
+        "face-160"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "laozhou",
@@ -62,8 +96,12 @@
         "laozhou-1.webp",
         "laozhou-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-174",
+        "face-177"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "linshen",
@@ -71,8 +109,12 @@
         "linshen-1.webp",
         "linshen-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-146",
+        "face-150"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "luchen",
@@ -80,8 +122,12 @@
         "luchen-1.webp",
         "luchen-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-192",
+        "face-203"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "qixi",
@@ -89,8 +135,12 @@
         "qixi-1.webp",
         "qixi-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-064",
+        "face-066"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "shenan",
@@ -98,8 +148,12 @@
         "shenan-1.webp",
         "shenan-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-083",
+        "face-208"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "sunian",
@@ -107,8 +161,12 @@
         "sunian-1.webp",
         "sunian-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-168",
+        "face-222"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "taotao",
@@ -116,8 +174,12 @@
         "taotao-1.webp",
         "taotao-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-223",
+        "face-230"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "xiaobei",
@@ -125,8 +187,12 @@
         "xiaobei-1.webp",
         "xiaobei-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-182",
+        "face-191"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "xiaoman",
@@ -134,8 +200,12 @@
         "xiaoman-1.webp",
         "xiaoman-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-140",
+        "face-141"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     },
     {
       "slug": "zhiwei",
@@ -143,8 +213,12 @@
         "zhiwei-1.webp",
         "zhiwei-2.webp"
       ],
-      "source": "placeholder",
-      "license": "internal"
+      "faces": [
+        "face-162",
+        "face-165"
+      ],
+      "source": "sfhq",
+      "license": "MIT"
     }
   ]
 }
