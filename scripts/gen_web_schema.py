@@ -215,6 +215,30 @@ def generator_command() -> list[str]:
     return [exe, *GENERATOR[1:]]
 
 
+def sweep_stale_temp(directory: Path) -> list[Path]:
+    """删掉上一版遗留在源码目录里的 `tmp*.d.ts`。
+
+    Args:
+        directory: 生成物所在目录(``web/src/api``)。
+
+    Returns:
+        被删掉的路径列表(空列表 = 本来就没有残留)。
+
+    为什么要有这一步:2026-12 之前临时文件是直接建在 ``web/src/api/`` 下的,进程被
+    SIGTERM 打断时不走 ``finally``,0 字节的 ``tmpXXXX.d.ts`` 就留在源码目录里,随后被
+    ``git add -A`` 带进提交(W-5.6b / PR #577 踩过)。临时文件已经挪走,这一步只是把
+    历史残留清掉 —— 按 `tmp*.d.ts` 精确匹配,不会碰到 ``schema.d.ts`` 本身。
+    """
+    removed: list[Path] = []
+    if not directory.is_dir():
+        return removed
+    for path in sorted(directory.glob("tmp*.d.ts")):
+        if path.is_file():
+            path.unlink(missing_ok=True)
+            removed.append(path)
+    return removed
+
+
 def generate(root: Path = ROOT) -> Path:
     """用 openapi-typescript 重新生成 schema.d.ts,并在第一行写入契约指纹。
 
@@ -233,10 +257,16 @@ def generate(root: Path = ROOT) -> Path:
     command = generator_command()
     target = root / SCHEMA
     target.parent.mkdir(parents=True, exist_ok=True)
-    # 临时文件放在目标同目录:openapi-typescript 的输出路径与最终文件同盘,
-    # 不跨盘复制;也避免半截文件被 `web-schema-artifact` 门禁读到。
+    for stale in sweep_stale_temp(target.parent):
+        print(f"清掉历史残留:{stale}", file=sys.stderr)
+    # 临时文件放在 `web/node_modules/.cache/` 下,而不是生成物同目录(2026-12-03 改):
+    # 那里被 `web/.gitignore` 的 `node_modules/` 忽略,所以即使进程被 SIGTERM 打断
+    # (不走 finally),残留也不会被 `git add -A` 带进提交;同时它与 `web/src/api/`
+    # 同盘,`os.replace` 仍是原子的 —— 半截文件不会出现在门禁读的那个路径上。
+    cache_dir = root / "web" / "node_modules" / ".cache" / "gen-web-schema"
+    cache_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
-        "w", suffix=".d.ts", dir=target.parent, delete=False, encoding="utf-8"
+        "w", suffix=".d.ts", dir=cache_dir, delete=False, encoding="utf-8"
     ) as handle:
         tmp_path = Path(handle.name)
     try:
@@ -250,10 +280,13 @@ def generate(root: Path = ROOT) -> Path:
             message = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip()
             raise CheckError(f"生成器失败:{message or completed.returncode}")
         body = tmp_path.read_text(encoding="utf-8")
+        stamp = f"{STAMP_PREFIX}{fingerprint(root)}\n"
+        # 先把指纹写进临时文件,再原子替换目标:中途被打断时目标仍是上一版完整内容,
+        # 不会留下半截的 schema.d.ts(那是 web 轨编译期才会发现的坏状态)。
+        tmp_path.write_text(stamp + body, encoding="utf-8", newline="\n")
+        os.replace(tmp_path, target)
     finally:
         tmp_path.unlink(missing_ok=True)
-    stamp = f"{STAMP_PREFIX}{fingerprint(root)}\n"
-    target.write_text(stamp + body, encoding="utf-8", newline="\n")
     return target
 
 

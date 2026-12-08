@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from scripts import gen_web_schema as gen
@@ -152,6 +154,77 @@ class CheckTests(unittest.TestCase):
         with TempRepo(openapi=None) as repo:
             with self.assertRaises(gen.CheckError):
                 gen.generate(repo.root)
+
+
+class TempFileHygieneTests(unittest.TestCase):
+    """生成过程中的临时文件不许落在源码目录里。
+
+    2026-12-03 现场:临时文件建在 ``web/src/api/`` 下,进程被 SIGTERM 打断时不走
+    ``finally``,0 字节的 ``tmpXXXX.d.ts`` 留在源码目录里,随后被 ``git add -A``
+    带进提交(W-5.6b / PR #577)。这里钉两件事:临时文件落在 ``node_modules/.cache``
+    下(被 ``web/.gitignore`` 忽略),以及历史残留会被清掉。
+    """
+
+    def test_sweep_removes_only_stale_temp_files(self):
+        """只删 ``tmp*.d.ts``,生成物本身不许动。"""
+        with TempRepo(stamp="deadbeef") as repo:
+            api_dir = (repo.root / gen.SCHEMA).parent
+            stale = api_dir / "tmpab12cd.d.ts"
+            stale.write_bytes(b"")
+            keep = repo.root / gen.SCHEMA
+            removed = gen.sweep_stale_temp(api_dir)
+            self.assertEqual([path.name for path in removed], ["tmpab12cd.d.ts"])
+            self.assertFalse(stale.exists())
+            self.assertTrue(keep.exists())
+
+    def test_sweep_on_missing_directory_is_a_noop(self):
+        """目录不存在时不许抛异常(生成路径不能因为清理而失败)。"""
+        missing = Path(tempfile.gettempdir()) / "chatapp-no-such-dir-3f9a"
+        self.assertEqual(gen.sweep_stale_temp(missing), [])
+
+    def test_generate_puts_temp_file_under_node_modules_cache(self):
+        """临时文件必须在 ``web/node_modules/.cache/gen-web-schema/`` 下,而不是 ``web/src/api/``。"""
+        with TempRepo() as repo:
+            seen: dict[str, Path] = {}
+
+            def fake_run(argv, **_kwargs):
+                """冒充 openapi-typescript:往 ``-o`` 指的位置写一份 body。"""
+                out = Path(argv[argv.index("-o") + 1])
+                seen["out"] = out
+                out.write_text("export interface paths {}\n", encoding="utf-8")
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            with unittest.mock.patch.object(
+                gen, "generator_command", return_value=["npx", "openapi-typescript"]
+            ), unittest.mock.patch.object(gen.subprocess, "run", fake_run):
+                target = gen.generate(repo.root)
+
+            expected_dir = repo.root / "web" / "node_modules" / ".cache" / "gen-web-schema"
+            self.assertEqual(seen["out"].parent, expected_dir)
+            # 生成物本身仍落在契约约定路径上,且第一行带指纹
+            self.assertEqual(target, repo.root / gen.SCHEMA)
+            self.assertTrue(target.read_text(encoding="utf-8").startswith(gen.STAMP_PREFIX))
+            # 源码目录里不许留下任何临时文件
+            self.assertEqual(list(target.parent.glob("tmp*.d.ts")), [])
+
+    def test_generate_clears_historical_residue(self):
+        """生成前清掉上一版留下的 ``tmp*.d.ts``,免得又被 ``git add -A`` 带进提交。"""
+        with TempRepo() as repo:
+            api_dir = (repo.root / gen.SCHEMA).parent
+            api_dir.mkdir(parents=True, exist_ok=True)
+            residue = api_dir / "tmp9f8e7d.d.ts"
+            residue.write_bytes(b"")
+
+            def fake_run(argv, **_kwargs):
+                """冒充生成器:只写 body,不碰其它文件。"""
+                Path(argv[argv.index("-o") + 1]).write_text("body\n", encoding="utf-8")
+                return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+            with unittest.mock.patch.object(
+                gen, "generator_command", return_value=["npx", "openapi-typescript"]
+            ), unittest.mock.patch.object(gen.subprocess, "run", fake_run):
+                gen.generate(repo.root)
+            self.assertFalse(residue.exists())
 
 
 class LiveRepoTests(unittest.TestCase):
