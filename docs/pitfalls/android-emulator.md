@@ -77,3 +77,32 @@ Google 源在国内不可直连,以下已就位(2026-09-10 `flutter build apk --
   - **绕开办法**:发送类功能的手测改用 **Web 端(Chrome)** 或 `curl`/脚本直连 WS(见
     `docs/ops/imserver.md` §17.4);模拟器只验「UI 渲染、面板、历史还原」这类不收发帧的路径。
 
+## App 手测时 `MEDIA_BASE_URL` 要切到 `10.0.2.2`,Django 与 Celery 两个进程都要重启(2026-12-09)
+
+`chatapp/.env` 里的 `MEDIA_BASE_URL` 是**两端互斥**的:网页端（以及 e2e）要 `http://127.0.0.1:8000`,
+Android 模拟器要 `http://10.0.2.2:8000`(模拟器访问宿主机回环的别名)。切错了不会报错,只会**图片/头像全裂**。
+
+- 症状(双向都成立):App 里对方头像、聊天图片、bot 头像全是占位/裂图;反过来网页端看到的是
+  `10.0.2.2` 的地址、浏览器打不开(见 `pitfalls/web.md` 那条镜像)。
+- **两处都要同口径,少一处照样裂**:
+  1. **Django**:`runserver` 进程的 env 里要有所需的那个值。`.env` 优先于默认值,临时覆盖用
+     `env MEDIA_BASE_URL=http://10.0.2.2:8000 python manage.py runserver 0.0.0.0:8000`;
+     **核实方式是看进程本身**:`tr "\0" "\n" < /proc/<pid>/environ | grep MEDIA_BASE_URL` ——
+     「服务起来了」不等于「口径对了」。
+  2. **Celery worker**:资料同步任务(`im.tasks.sync_profile`)在 worker 进程里拼头像 URL,而 worker 是**长跑进程**,
+     换口径后不重启会继续把旧地址写进 `im_user.avatar_url`(判据:`SELECT user_id, avatar_url FROM im_user ORDER BY updated_at DESC LIMIT 3`)。
+- 切换动作固定成一条链:改 Django 的 env → 重启 Django → 重启 Celery → **重启 App**(`am force-stop` 再起)。
+  偷懒只做第一步时,看到的现象会是「新用户头像对了、老用户还是裂的」或者反过来。
+
+## 点模拟器别用截图里的像素坐标(2026-12-09)
+
+- **坐标只认 `uiautomator dump` 的 `bounds`**:`adb shell uiautomator dump /sdcard/ui.xml` 之后按节点取
+  `bounds="[l,t][r,b]"`,中心点再 `input tap`。截图预览图常被缩放(`read_image` 会 downscale),
+  按肉眼量出来的坐标会**落在两个按钮之间的空隙里** —— 本轮实测:配对情感时刻的「去聊天」按截图估
+  `(375,1917)` 落空,而 dump 给的是 `[256,2159][502,2295]`(中心 `(379,2227)`),点第二下才进去。
+- **`adb shell input text` 只吃 ASCII**:中文会变成乱码或直接失败。要输中文只有两条路:
+  ① 手测用英文/数字代替(聊天内容不影响 UI 验收);② 走 `adb shell ime` 装输入法或用 `uiautomator`
+  配合 `UiObject.setText`(复杂且不稳,**不值得**为一次手测去做)。
+- 顺带两条同源经验:拿不到元素时先 `dump` 找 `content-desc`(Flutter 的语义树会带上文本);
+  某个 `content-desc` 存在但 `clickable="false"`,先看是不是**业务上有意的禁用**(例:bot 离线时
+  入口卡就是不可点的),别急着当成 bug 上报。
