@@ -58,7 +58,7 @@ eval 模式 `observe`、允许清单只有 `shiliu153`。
 
 | 现象 | 处置 |
 |---|---|
-| **派单后一直没动静**(面板 Overview 无 Working、`work/` 下没有新目录) | **先确认「是否入队」**,不要先怀疑 worker / Docker / 模型 —— 见 §4 的「入队三连」。`status` 全绿也不能证明评论已进队列。**再先看游标新鲜度(巡检第四项,§15)**:`github-cursor:*` 落在几小时前而通知里躺着未读 ⇒ 是通知轮询停摆,不是评论没发出来 |
+| **派单后一直没动静**(面板 Overview 无 Working、`work/` 下没有新目录) | **先看 `setup.code`**(2026-12-07 起):`bash /root/start-superagent.sh status` 里 `setup` 非 null(`setup.code=agentCliSignedOut`,output 形如 `Get https://api.github.com/user: EOF`)时 worker 一个评论都不读,**修法是 `systemctl restart superagent-proxy` + 重启 worker**,不要去查网络或轮询。巡检第七项会自动把这一条报出来(§15)。**再确认「是否入队」**,不要先怀疑 worker / Docker / 模型 —— 见 §4 的「入队三连」。`status` 全绿也不能证明评论已进队列。**最后看游标新鲜度(巡检第四项,§15)**:`github-cursor:*` 落在几小时前而通知里躺着未读 ⇒ 是通知轮询停摆,不是评论没发出来 |
 | `person / blocked`、`person / failed` | 在面板上直接回一句让它继续;或 **Retry**(新 Assignment,同 Session / 同目录 / 同分支) |
 | `person / delivery` | Input 没送达,重试是唯一解法,**不要**删工单 |
 | `The prepare command failed` | 输出里写着原因(克隆路径、代理、ref 冲突)。修好后 Retry |
@@ -1058,7 +1058,7 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 - **自动单不会自己进队列。** 正文里刻意不含任何 `@`,派工仍要人在评论里做(§4.1)。
 - **首次启用是人的动作。** `L4_INTAKE` 默认 `off`:机制上线不等于开始开单,开不开由人决定。
 
-## 15. worker 健康巡检(superagent-health,2026-11-13 起;第四项 / 第五项 2026-11-16 补;第六项 2026-11-17 补)
+## 15. worker 健康巡检(superagent-health,2026-11-13 起;第四项 / 第五项 2026-11-16 补;第六项 2026-11-17 补;第七项 2026-12-07 补)
 
 **它补的是「绿着但不动」这一类故障** —— 面板每个健康位都 `ready`、其实早就不干活。三次实测:
 
@@ -1072,7 +1072,7 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 这台机器会关机,关机期间没有 worker 也就没有可巡检的对象,恢复开机后第一轮立刻告诉你
 「现在能不能干活」。
 
-查六项(第六项 2026-11-17 补;出网 2026-11-28 拆成代理 / 直连两条腿):
+查七项(第六项 2026-11-17 补;第七项 2026-12-07 补;出网 2026-11-28 拆成代理 / 直连两条腿):
 
 | 检查 | 判据 |
 |---|---|
@@ -1082,6 +1082,16 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 | 游标新鲜度 | `kv` 里 `github-cursor:*` 的最新时间落后超过 10 分钟(`SUPERAGENT_CURSOR_STALE_MINUTES`),**且** GitHub 通知里有「未读且 `updated_at` 晚于游标」的条目 |
 | CI 红轨(**默认关**) | 默认分支上每条 workflow 的**最新一次 push run** 都不能是红的(`SUPERAGENT_HEALTH_CI_RED=1` 才查;判据 = `scripts/l4_intake.py::red_runs`) |
 | WSL 继承代理(第六项) | 进程环境里的 `http(s)_proxy` 排除 worker 自 export 的 `--proxy` 之后,对剩下的值做一次 3 秒 TCP 建连;**不通才算红** |
+| runtime 启动门禁(第七项,2026-12-07 补) | **只在游标已判成停摆时**才跑一次 `bash /root/start-superagent.sh status`:`setup.code` 非空、健康位出现 `paused`/`failed`、或 `pids` 为空且 `health` 为 null(worker 没在跑)⇒ 红,并把修法写进正文 |
+
+**第七项为什么要有(2026-12-07 现场)**:游标停在 13:55Z,三次重启都不读新评论,而巡检只报
+「游标新鲜度落后」—— 人会顺着去查网络与轮询,实际是 `setup.code=agentCliSignedOut`
+(output `Get https://api.github.com/user: EOF`)、`runtime` 与 `github` 两个健康位都是 `paused`。
+`systemctl restart superagent-proxy` + 重启 worker 后 `setup=null`、游标立刻推进。
+所以判据是「先看 setup.code,再怀疑网络或轮询」,**这一项只在游标停摆时才跑**(游标正常时多花
+一次子进程没有意义,而且刚重启的几十秒里健康位本来就是 `starting` —— 判红只会制造噪音)。
+没有 worker 的机器(CI / Windows 检出)上读不到 status 就跳过,不判红;离线自测用
+`--status-file` 注入快照,单独关掉用 `--skip-setup`。
 
 **出网这一项为什么只剩代理一条腿(2026-11-28,同一天改了两次)**:先说前半段 ——
 worker 的出口口径当时是「GitHub 各域走**直连**,其余走 mihomo」,而 `urllib` 的
