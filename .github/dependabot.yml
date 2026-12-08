@@ -45,6 +45,19 @@ updates:
       - deploy
     commit-message:
       prefix: "chore(deps)"
+    # 2026-12-08 拍板(原 #573 / #574 / #575):只认**同一大版本内的补丁/小版本**。
+    # 大版本要跨过的是运行时基线,不是"顺手升级":仓库与 CI 钉的是 Python 3.11、
+    # Node 22(pitfalls/web.md:Node 24 会让 profile-store 的上传照片用例报
+    # webidl.is.File 断言失败),nginx 大版本则要重验一遍反代/静态缓存与
+    # deploy/ 下的配置口径。真要大版本,单独开一条 deploy 单本机验过再上,
+    # 不要靠自动 PR 推着走。
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginxinc/nginx-unprivileged"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker
     directory: /imserver
@@ -56,3 +69,9 @@ updates:
       - imserver
     commit-message:
       prefix: "chore(deps)"
+    # 2026-12-08 拍板(原 #572):imserver 的构建基线与测试镜像都钉在 ubuntu 24.04。
+    # 24.04 → 26.04 换的是 C++ 工具链与 glibc,`imserver/docker-compose.test.yml`
+    # 那条 test 轨得先在本机跑绿才谈升级(2026-12-01 实测该 PR 的 test 轨红)。
+    ignore:
+      - dependency-name: "ubuntu"
+        update-types: ["version-update:semver-major"]
