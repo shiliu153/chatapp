@@ -2,7 +2,7 @@
 
 覆盖场景:
     - 客户端门面(``im/client.py``):每个业务函数只转调 ``self_client``,
-      配对灰条双向发、系统通知用 ``system_notice`` 身份;
+      配对灰条按单方向发、系统通知用 ``system_notice`` 身份;
     - 发文本带 id(``send_text_with_id`` / ``send_text_to_user_now_with_id``):
       解析 imserver 的 ``msg_id``、缺 id 仍算成功、老签名 ``send_text -> bool`` 不变;
     - 动态评论通知:任务侧收件人、自己评自己不发送、评论已删则静默;
@@ -52,14 +52,16 @@ from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 from users.services import get_profile
 
 from discovery.models import Match
+from moderation.models import Block
 
 from feed.models import Post, PostComment
 
 from . import media_sign, voice
-from .client import (black_list_add, black_list_delete, delete_account,
+from .client import (MATCH_NOTICE_TEXT,
+                     black_list_add, black_list_delete, delete_account,
                      ensure_account, import_account, kick_user, pair_add,
                      send_ban_lifted, send_ban_notice, send_custom_elem,
-                     send_match_notice, send_post_commented, send_post_replied,
+                     send_match_notice_one, send_post_commented, send_post_replied,
                      send_report_handled, send_text, set_profile_avatar,
                      set_profile_nick, set_session_version)
 from . import self_client, transcode_queue
@@ -75,7 +77,7 @@ from .tasks import (ban_lifted, ban_notice, blacklist_add, blacklist_remove,
                     transcode_chat_voice, unmatch_blacklist)
 from .tasks import mark_read_now, typing_now
 from .tasks import send_text_to_user_now, send_text_to_user_now_with_id
-from .tasks import send_match_notice as send_match_notice_task
+from .tasks import send_match_notice_one as send_match_notice_one_task
 
 User = get_user_model()
 
@@ -95,13 +97,11 @@ class ClientFacadeTests(SimpleTestCase):
             self.assertTrue(send_custom_elem("u1", "u2", {"type": "x"}, "hi"))
         send.assert_called_once_with("u1", "u2", {"type": "x"}, "hi")
 
-    def test_match_notice_sends_both_directions(self):
-        """配对灰条要双向各发一条,任一条失败整体失败。"""
+    def test_match_notice_sends_one_direction_per_call(self):
+        """配对灰条的客户端原语只发**一个方向**:两个方向由两个独立任务各发一次。"""
         with patch("im.client.self_client.send_custom_elem", return_value=True) as send:
-            self.assertTrue(send_match_notice("u1", "u2"))
-        self.assertEqual(send.call_count, 2)
-        self.assertEqual(send.call_args_list[0][0][:2], ("u1", "u2"))
-        self.assertEqual(send.call_args_list[1][0][:2], ("u2", "u1"))
+            self.assertTrue(send_match_notice_one("u1", "u2"))
+        send.assert_called_once_with("u1", "u2", {"type": "match_notice"}, MATCH_NOTICE_TEXT)
 
     def test_import_account_is_idempotent_ensure(self):
         """``import_account`` 收敛到幂等建号(自建没有独立「导入」概念)。"""
@@ -539,11 +539,75 @@ class ImSideEffectTaskTests(TestCase):
         self.a = User.objects.create_user(phone="13800138000")
         self.b = User.objects.create_user(phone="13900139000")
         Profile.objects.create(user=self.b, nickname="小红")
+        self.match = Match.objects.create(**Match.pair_kwargs(self.a, self.b))
 
-    def test_send_match_notice_task(self):
-        with patch("im.client.send_match_notice", return_value=True) as send:
-            send_match_notice_task.run(self.a.id, self.b.id)
+    def _unmatch(self):
+        """把这一对标记成已解除(软删除),模拟「配对在灰条任务执行期间被解除」。
+
+        备注信息:
+            只改 ``unmatched_at``,与 ``discovery/views.py::unmatch`` 写的是同一列;
+            行保留(与生产一致),所以任务里的「配对是否仍有效」判据应当随之翻成假。
+        """
+        Match.objects.filter(pk=self.match.pk).update(unmatched_at=timezone.now())
+
+    def test_send_match_notice_task_syncs_pair_then_sends_one_direction(self):
+        """灰条只在聊天权限同步到 imserver 之后发:任务体内先 pair_add,再发本方向的灰条。"""
+        calls = []
+        with patch("im.client.pair_add",
+                   side_effect=lambda *args: calls.append(("pair_add", args)) or True), \
+                patch("im.client.send_match_notice_one",
+                      side_effect=lambda *args: calls.append(("notice", args)) or True):
+            send_match_notice_one_task.run(self.a.id, self.b.id)
+        self.assertEqual(calls, [
+            ("pair_add", (self.a.im_user_id, self.b.im_user_id)),
+            ("notice", (self.a.im_user_id, self.b.im_user_id)),
+        ])
+
+    def test_send_match_notice_task_sends_only_its_own_direction(self):
+        """一个任务只发一个方向:反方向是另一个任务,一次失败不会连带重发。"""
+        with patch("im.client.pair_add", return_value=True), \
+                patch("im.client.send_match_notice_one", return_value=True) as send:
+            send_match_notice_one_task.run(self.b.id, self.a.id)
+        send.assert_called_once_with(self.b.im_user_id, self.a.im_user_id)
+
+    def test_send_match_notice_failure_retries_only_that_direction(self):
+        """发送失败抛错让 Celery 重试,且只重试失败的那一条(另一方向不在本任务里)。"""
+        with patch("im.client.pair_add", return_value=True), \
+                patch("im.client.send_match_notice_one", return_value=False) as send:
+            with self.assertRaises(RuntimeError):
+                send_match_notice_one_task.run(self.a.id, self.b.id)
         send.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+
+    def test_send_match_notice_after_unmatch_is_not_retried(self):
+        """40302 属可预期竞态(配对刚被解除):记 warning 后放弃,不抛错触发重试。"""
+        def _unmatch_then_fail(*args):
+            self._unmatch()
+            return False
+
+        with patch("im.client.pair_add", return_value=True), \
+                patch("im.client.send_match_notice_one",
+                      side_effect=_unmatch_then_fail) as send:
+            with self.assertLogs("im.tasks", level="WARNING"):
+                send_match_notice_one_task.run(self.a.id, self.b.id)   # 不抛异常 = 不重试
+        send.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+
+    def test_send_match_notice_skips_unmatched_pair(self):
+        """配对已解除就别再补:连 pair_add 都不调,否则会把刚撤销的聊天权限写回去。"""
+        self._unmatch()
+        with patch("im.client.pair_add") as pair, \
+                patch("im.client.send_match_notice_one") as send:
+            send_match_notice_one_task.run(self.a.id, self.b.id)
+        pair.assert_not_called()
+        send.assert_not_called()
+
+    def test_send_match_notice_skips_blocked_pair(self):
+        """任一方拉黑后 imserver 同样回 40302:不必补权限也不必发灰条。"""
+        Block.objects.create(blocker=self.b, blocked=self.a)
+        with patch("im.client.pair_add") as pair, \
+                patch("im.client.send_match_notice_one") as send:
+            send_match_notice_one_task.run(self.a.id, self.b.id)
+        pair.assert_not_called()
+        send.assert_not_called()
 
     def test_blacklist_add_and_remove(self):
         with patch("im.client.black_list_add", return_value=True) as add:
@@ -630,7 +694,7 @@ class ImSideEffectTaskTests(TestCase):
         report_handled_task.run(999999)   # 不抛异常、不调用
 
     def test_missing_user_is_noop(self):
-        send_match_notice_task.run(self.a.id, 999999)   # 不抛异常
+        send_match_notice_one_task.run(self.a.id, 999999)   # 不抛异常
         sync_profile.run(999999, "nick")
 
 

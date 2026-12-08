@@ -357,10 +357,18 @@ def notify_match(match):
         on_commit:配对真正落库后才入队;robust=True:broker 抖动不影响配对结果。
         站内通知与灰条并存,不互相替代;文案不带昵称 —— 通知项里已经有 ``actor`` 摘要,
         再查一次对方昵称只是多打一条 SQL。
+        灰条**一个方向一个任务**入队:两条放在同一个任务里时,任一条失败会让整任务重试、
+        已发出的那条被重发,用户看到重复灰条。两者之间的先后顺序不靠队列(入队顺序不等于
+        执行顺序),由 ``im/tasks.py::send_match_notice_one`` 在发送前幂等补一次 ``pair_add``
+        兜住;``pair_add`` 仍然单独入队(critical 队列),让聊天权限不必等通知队列的限速。
     """
     a_id, b_id = match.user_a_id, match.user_b_id
     transaction.on_commit(lambda: im_tasks.pair_add.delay(a_id, b_id), robust=True)
-    transaction.on_commit(lambda: im_tasks.send_match_notice.delay(a_id, b_id), robust=True)
+    for from_id, to_id in ((a_id, b_id), (b_id, a_id)):
+        transaction.on_commit(
+            lambda from_id=from_id, to_id=to_id: im_tasks.send_match_notice_one.delay(
+                from_id, to_id),
+            robust=True)
     for receiver_id, peer_id in ((a_id, b_id), (b_id, a_id)):
         notify_on_commit(
             receiver_id, NotificationKind.MATCH, actor_id=peer_id,
