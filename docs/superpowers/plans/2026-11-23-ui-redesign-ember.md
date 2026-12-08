@@ -300,3 +300,14 @@ worker 只交付待审 PR，不声称 ready。App 侧口径不变（UI 可见改
   另记一条环境口径：跑 App 手测时 Django 与 Celery 的 `MEDIA_BASE_URL` 都要切到 `http://10.0.2.2:8000`
   （模拟器访问宿主机的别名），否则 App 里的头像/图片全是裂图 —— 与 `docs/pitfalls/web.md` 那条网页端口径
   正好互为镜像，切换时**两个进程都要重启**。
+- 2026-12-09：**bot 头像换图后的落地验收**（承接 #667：32 张占位图 → SFHQ 合成人脸）。做法与结论：
+  1. `python manage.py bot_seed`（带 `MEDIA_BASE_URL=http://10.0.2.2:8000`）→ `原型:新建 16 / 头像同步 32 个文件`；
+     `MEDIA_ROOT/bot/avatars/` 下 32 个文件确实被新图覆盖（8.2KB 占位图 → 24–48KB、1024×1024 WEBP）；
+  2. `GET /api/v1/bots/recommended` 返回 `200`，`preview.avatar_url = http://10.0.2.2:8000/media/bot/avatars/guyan-1.webp`，
+     直接 fetch 该地址 `200 / 28KB`（说明清单 → 媒体 → 接口这条链是通的）；
+  3. App（Pixel_7 / `emulator-5554`，当前 `main` 的 debug 包）**遇见页确实长出 bot 入口卡**：头像就是新换的 `guyan-1`
+     （韩闻笛 /「说话慢，但听得进去」）。截图见 `screenshots/bot-seed-verify` 分支。
+  顺带确认一个**既有行为**（不是本轮引入的）:bot 探测不到模型时卡片显示「Ta 现在不在」且 `clickable=false` ——
+  本地没有 LLM key，所以绑定→首轮问候这条链在本地走不通（绑定会被离线态拦住），这一步仍需带凭据的环境验。
+  另外记一条操作顺序:换图后**先 seed 再进 App**，App 侧 `bots/recommended` 的 403/旧图会被页面状态缓存，
+  重进页面不会自己刷新，杀进程重启即可看到新卡（本轮实测过一次）。
