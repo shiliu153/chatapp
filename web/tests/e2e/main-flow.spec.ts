@@ -49,13 +49,23 @@ test('主干流程:注册 → 配对 → 聊天 → 广场 → 拉黑', async ({
   await expect(pageA.locator('.chat__title')).toHaveText('小雨', { timeout: 15_000 })
   await pageA.getByPlaceholder('说点什么…').fill('你好呀')
   await pageA.locator('.chat__send').click()
-  await expect(pageA.locator('.message-bubble').last()).toContainText('你好呀')
+  // 气泡断言**按内容找,不要用 `.last()`**:配对灰条(`match_notice`)由 Celery 任务
+  // `im.tasks.send_match_notice` 异步补写(IM 副作用只能走 Celery,见 AGENTS.md §四),
+  // 实测落库顺序是「文本 → 灰条 → 灰条」,晚到时 `.last()` 拿到的是灰条而不是这句文本。
+  await expect(
+    pageA.locator('.message-bubble').filter({ hasText: '你好呀' }),
+  ).toHaveCount(1, { timeout: 15_000 })
 
   // 5) B 在消息页看到会话,点进去能收到
   await pageB.goto('/home/chats')
   await expect(pageB.locator('.chats__name').first()).toHaveText('阿泽', { timeout: 15_000 })
   await pageB.locator('.chats__row').first().click()
-  await expect(pageB.locator('.message-bubble').last()).toContainText('你好呀', { timeout: 15_000 })
+  // 同第 4 步:按内容找气泡(灰条可能晚于首条文本到达),并顺手钉住「配对灰条确实送达」——
+  // 双方各一条 `match_notice`,共 2 条;别只放宽成「找得到文本」,把灰条送达这件事丢掉。
+  await expect(
+    pageB.locator('.message-bubble').filter({ hasText: '你好呀' }),
+  ).toHaveCount(1, { timeout: 15_000 })
+  await expect(pageB.locator('.message-bubble--notice')).toHaveCount(2, { timeout: 15_000 })
 
   // 6) 发图片(走 IM 上传,慢一点)
   await pageB.locator('.chat__picker').setInputFiles(fixturePhoto())
