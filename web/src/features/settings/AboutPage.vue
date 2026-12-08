@@ -8,8 +8,8 @@ import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
+import { isNewerVersion } from '@/features/app/version'
 import { APP_ICP, APP_NAME, APP_VERSION } from './appInfo'
-import { isNewerVersion } from './version'
 
 /**
  * 关于(W-5.5b page spec §3.4「关于页」):`.ember-card` + 版本号 `caption`
