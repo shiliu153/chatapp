@@ -1754,3 +1754,71 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 | `read_seq` 一直是 `null` | 双方还没有 `im_conversation` 行(从未聊过 / 未配对):先发一条消息 |
 | 整个接口 404 + 40401 | 新路径没进 `http_api.cpp` 的 `internal_route` 分发;或部署的还是旧镜像 |
 | 401 + 40101 | `IM_INTERNAL_SECRET` 两边不一致,或本机时钟偏差超过 60 秒 |
+
+## 23. 内部接口 `POST /internal/send` 的 `client_msg_id` 幂等去重(2026-12-09,#672)
+
+### 23.1 为什么
+
+`#662` 只修了「同一任务里两条灰条一起重试 → 已发出的那条被重发」那一半。imserver 的
+`POST /internal/send` 原先把 `client_msg_id` **写死成 `sys-<随机 uuid>`**,调用方传什么
+都不看、每次都是新行 —— 于是调用方(Django 灰条任务)重试同一条逻辑消息时会多插一行
+(实测同一会话出现过 3 条 `match_notice`)。本单让服务端接受**可选**的稳定
+`client_msg_id`,按它做**并发安全幂等去重**,重试天然只落一行。
+
+### 23.2 请求字段
+
+在原有 `from` / `to` / `kind` / `text` / `custom` 之外,`/internal/send` 新增一个**可选**
+字段 `client_msg_id`:
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `client_msg_id` | 否 | 调用方给的**稳定**幂等 id。规则同 WS 上行帧:长度 1~64、只含字母 / 数字 / `_` / `-`(对应落库列 `im_message.client_msg_id VARCHAR(64)`)。不传或传空串 = 保持旧的 `sys-<随机 uuid>` 行为。 |
+
+示例(同一 `client_msg_id` 发两次,第二次是重试):
+
+```json
+{"from": 0, "to": 9, "kind": "custom", "client_msg_id": "match-notice-1-9",
+ "custom": {"type": "match_notice", "desc": "你们已互相喜欢", "data": {}}}
+```
+
+### 23.3 去重语义(并发安全)
+
+- 去重键:`(from_id, client_msg_id)`。`im_message` 上早有唯一键
+  `uk_from_client(from_id, client_msg_id)`(`migrations/001_init.sql`),它比
+  `(conv_id, from_id, client_msg_id)` 更严 —— 每个发送方的 `client_msg_id` 全局唯一,
+  天然覆盖「同一会话」情形,且无需改表。
+- 实现走**唯一键 + 重复键回查**,不是「先查再插」:`MessageService::send` 先照常
+  `INSERT`,撞 `1062` 就回滚并按 `find_by_client(from_id, client_msg_id)` 取回**已存在
+  的那一行**(见 `service/message_service.cpp`)。并发下只有一个请求真正插成功,其余全部
+  命中已有行,不会出现两行。
+- 响应:
+
+  | 情况 | 响应 |
+  |---|---|
+  | 首次插入 | `200 {"ok": true, "msg_id": "...", "seq": N}` |
+  | 命中已有行(重试) | `200 {"ok": true, "msg_id": "<原 msg_id>", "seq": <原 seq>, "deduped": true}` |
+
+  即命中时返回**原行的 `msg_id` / `seq`**,并带 `"deduped": true`;首次插入省略该键。
+- **命中已有行时不再下行、也不再离线推送**:那一行在上一次成功时已经推给对端,再推一次
+  只会让对端屏幕上多出一条一模一样的灰条。只有真正新插的行才 `registry_.send_to` +
+  离线补推。
+- 向后兼容:不传 `client_msg_id` 的老调用方(Django 未升级)行为完全不变 —— 每次
+  `sys-<uuid>` 都是新行。
+
+### 23.4 验证
+
+```bash
+# HTTP 集成:tests/integration/test_internal_send.py
+#   同 client_msg_id 连发两次 → 同 msg_id/seq 且第二次 deduped=true;
+#   不传 client_msg_id 连发两次 → 两个不同 msg_id(旧行为);
+#   8 线程并发同一 client_msg_id → 只落一行(msg_id 全相同)。
+docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh
+```
+
+### 23.5 排查
+
+| 现象 | 先查 |
+|---|---|
+| 重试后还是多一行 | 调用方两次传的 `client_msg_id` 是否**完全一致**(带时间戳 / 随机后缀就等于没幂等);`from_id` 是否也一致(去重键含 `from_id`) |
+| 本该幂等却回了 `422 + 42201` | `client_msg_id` 超 64 或含非法字符(只允许字母 / 数字 / `_` / `-`);或同一 `from_id + client_msg_id` 重试时 `to` 变了(视为冲突) |
+| 老调用方多发了一条 | 正常:`client_msg_id` 缺省走 `sys-<uuid>`,不参与去重(旧行为),要幂等必须显式传稳定值 |

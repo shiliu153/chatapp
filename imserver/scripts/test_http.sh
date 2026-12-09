@@ -17,6 +17,8 @@ export IM_TEST_HTTP="http://127.0.0.1:19101/im/api"
 python3 /src/tests/integration/test_history.py
 python3 /src/tests/integration/test_sticker.py
 python3 /src/tests/integration/test_internal.py
+# /internal/send 按 client_msg_id 幂等去重(#672):同 key 只落一行 + deduped / 不带 key 每次新行 / 并发只落一行
+python3 /src/tests/integration/test_internal_send.py
 python3 /src/tests/integration/test_image.py
 python3 /src/tests/integration/test_search.py
 # 多端在线(K-2):两端并存 / 扇出 / 同类互顶 / 按端版本 / 按端踢 / 在线键

@@ -634,7 +634,16 @@ HttpApi::response_type HttpApi::internal_route(
       SendRequest request;
       request.from = body.at("from").get<uint64_t>();
       request.to = body.at("to").get<uint64_t>();
-      request.client_msg_id = "sys-" + random_uuid();
+      // 稳定 client_msg_id(#672,可选):调用方(如 Django 灰条任务)重试同一条逻辑
+      // 消息时传**同一个值**,服务端按 (from_id, client_msg_id) 唯一键并发安全去重
+      // (见 MessageService::send 的 1062 回查分支),重试天然幂等;不传(或传空串)
+      // 则保持 `sys-<随机 uuid>` 的一次性行为,向后兼容尚未升级的调用方。
+      std::string provided_client_id;
+      if (body.contains("client_msg_id") && body["client_msg_id"].is_string()) {
+        provided_client_id = body["client_msg_id"].get<std::string>();
+      }
+      request.client_msg_id =
+          provided_client_id.empty() ? "sys-" + random_uuid() : provided_client_id;
       const auto kind = body.value("kind", std::string("text"));
       if (kind == "text") {
         request.kind = 1;
@@ -645,22 +654,32 @@ HttpApi::response_type HttpApi::internal_route(
       }
       const auto result = messages_.send(request);
       if (const auto* ok = std::get_if<SendResult>(&result)) {
-        // 与 `/im/api/messages` 同一个构造函数(见 frames.h::message_json):
-        // 灰条也是消息,少一处就会有一端看不到它。
-        const bool delivered = registry_.send_to(
-            request.to,
-            build_message_frame(ok->row, messages_.users().get(ok->row.from_id),
-                                messages_.signer()));
-        // C-1:走内部 API 发出去的消息(im_send / Django 灰条)同样要照顾离线对端。
-        // kind=2(灰条/系统通知)由 PushNotifier 自己过滤掉。
-        if (!delivered) {
-          push_.notify_offline_message(request.to, request.from, ok->msg_id, request.kind,
-                                       request.text, ok->from_nickname);
+        // 幂等重放命中已有行(deduped)时**不再下行、也不再离线推送**:那一行在上
+        // 一次成功时已经推过,再推一次只会让对端屏幕上多出一条一模一样的灰条。
+        // 只有真正新插的行才走推送。
+        if (!ok->deduped) {
+          // 与 `/im/api/messages` 同一个构造函数(见 frames.h::message_json):
+          // 灰条也是消息,少一处就会有一端看不到它。
+          const bool delivered = registry_.send_to(
+              request.to,
+              build_message_frame(ok->row, messages_.users().get(ok->row.from_id),
+                                  messages_.signer()));
+          // C-1:走内部 API 发出去的消息(im_send / Django 灰条)同样要照顾离线对端。
+          // kind=2(灰条/系统通知)由 PushNotifier 自己过滤掉。
+          if (!delivered) {
+            push_.notify_offline_message(request.to, request.from, ok->msg_id, request.kind,
+                                         request.text, ok->from_nickname);
+          }
         }
-        return json_response(req, http::status::ok,
-                             {{"ok", true},
-                              {"msg_id", std::to_string(ok->msg_id)},
-                              {"seq", ok->seq}});
+        nlohmann::json response = {{"ok", true},
+                                   {"msg_id", std::to_string(ok->msg_id)},
+                                   {"seq", ok->seq}};
+        // 命中已有行才带 deduped:true(首次插入省略该键),便于调用方区分「首次成功」
+        // 与「重试命中」。
+        if (ok->deduped) {
+          response["deduped"] = true;
+        }
+        return json_response(req, http::status::ok, response);
       }
       return error_response(req, http::status::bad_request, std::get<int>(result),
                             "发送失败");

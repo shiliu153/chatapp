@@ -181,6 +181,10 @@ TEST(MessageServiceTest, SameClientMsgIdIsIdempotent) {
   ASSERT_TRUE(std::holds_alternative<SendResult>(b));
   EXPECT_EQ(std::get<SendResult>(a).msg_id, std::get<SendResult>(b).msg_id);
   EXPECT_EQ(svc.messages().count_pair(1, 2), 1u);
+  // #672:首次插入不是幂等重放,第二次命中已有行走 1062 回查并打上 deduped 标记
+  // (入口层据此跳过重复下行与推送),两次 msg_id 必须相同。
+  EXPECT_FALSE(std::get<SendResult>(a).deduped);
+  EXPECT_TRUE(std::get<SendResult>(b).deduped);
 }
 
 //-------------------------------------------------------------------------------------------------------------------
