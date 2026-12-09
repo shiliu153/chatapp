@@ -678,7 +678,12 @@ def locked_version(repo_root: Path, ecosystem: str, package: str) -> Optional[st
                 continue
             name, version = line.split("==", 1)
             if _normalize_pip_name(name) == wanted:
-                return version.strip()
+                # 行尾可能挂着续行符 `\`:2026-12-09 起 `chatapp/requirements.lock` 的每条
+                # 需求后面都跟 `--hash=sha256:…` 续行(#683 供应链完整性),于是
+                # `amqp==5.3.1 \` 的版本段读出来是 `5.3.1 \`。`\` 不属于版本号 ——
+                # 不剥掉的话 `parse_version` 解析失败,依赖信号对**每个**包都判成
+                # 「锁文件里判不出来」,等于把 pip 那条腿整体关掉。
+                return version.strip().rstrip("\\").strip()
         return None
 
     return None

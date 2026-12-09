@@ -208,6 +208,26 @@ class LockedVersionTests(unittest.TestCase):
         """pip:没有锁文件 → None。"""
         self.assertIsNone(l4_intake.locked_version(self.root, "pip", "django"))
 
+    def test_pip_lock_with_hashes_is_parsed(self):
+        """pip:带 `--hash` 续行的锁也要读出干净的版本号(#683 之后锁的形状)。
+
+        每条形如 `amqp==5.3.1 \\` + 若干 `--hash=sha256:…` 续行。行尾的 `\` 是续行符、
+        不是版本号的一部分 —— 剥不掉的话 `parse_version` 解析失败,依赖信号会对**每个**
+        包都判成「锁文件里判不出来」,pip 那条腿等于被整体关掉。
+        """
+        (self.root / "chatapp/requirements.lock").write_text(
+            "amqp==5.3.1 \\\n"
+            "    --hash=sha256:1111111111111111111111111111111111111111111111111111111111111111 \\\n"
+            "    --hash=sha256:2222222222222222222222222222222222222222222222222222222222222222\n"
+            "Django==5.2.9 \\\n"
+            "    --hash=sha256:3333333333333333333333333333333333333333333333333333333333333333\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(l4_intake.locked_version(self.root, "pip", "amqp"), "5.3.1")
+        self.assertEqual(l4_intake.locked_version(self.root, "pip", "django"), "5.2.9")
+        # 剥干净之后才判得动区间:否则 `5.3.1 \` 解析失败 → 永远「判不出来」
+        self.assertEqual(l4_intake.version_in_range("5.3.1", "<5.3.2"), True)
+
 
 class CiRedTests(unittest.TestCase):
     """ci-red 信号:默认分支上最新一次 push run 是红的,且该栈能自证。"""
