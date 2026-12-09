@@ -92,16 +92,40 @@ class ClientFacadeTests(SimpleTestCase):
     """``im/client.py`` 门面:每个业务函数都只转调 ``self_client``。"""
 
     def test_send_custom_elem_delegates(self):
-        """自定义消息(灰条/系统通知)直接转调自建客户端。"""
+        """自定义消息(灰条/系统通知)直接转调自建客户端;没给 ``client_msg_id`` 时传 ``None``。"""
         with patch("im.client.self_client.send_custom_elem", return_value=True) as send:
             self.assertTrue(send_custom_elem("u1", "u2", {"type": "x"}, "hi"))
-        send.assert_called_once_with("u1", "u2", {"type": "x"}, "hi")
+        send.assert_called_once_with("u1", "u2", {"type": "x"}, "hi", client_msg_id=None)
 
     def test_match_notice_sends_one_direction_per_call(self):
         """配对灰条的客户端原语只发**一个方向**:两个方向由两个独立任务各发一次。"""
         with patch("im.client.self_client.send_custom_elem", return_value=True) as send:
             self.assertTrue(send_match_notice_one("u1", "u2"))
-        send.assert_called_once_with("u1", "u2", {"type": "match_notice"}, MATCH_NOTICE_TEXT)
+        send.assert_called_once_with("u1", "u2", {"type": "match_notice"}, MATCH_NOTICE_TEXT,
+                                     client_msg_id="match-notice-1-2-1-2")
+
+    def test_match_notice_client_msg_id_is_stable_per_direction(self):
+        """同一方向重试恒用同一个 ``client_msg_id``(幂等前提),反方向天然不同。"""
+        with patch("im.client.self_client.send_custom_elem", return_value=True) as send:
+            self.assertTrue(send_match_notice_one("u9", "u7"))
+            self.assertTrue(send_match_notice_one("u9", "u7"))
+            self.assertTrue(send_match_notice_one("u7", "u9"))
+        first, retry, reverse = (call.kwargs["client_msg_id"]
+                                 for call in send.call_args_list)
+        self.assertEqual(first, "match-notice-7-9-9-7")
+        self.assertEqual(retry, first)                       # 同方向重试:同一个 key
+        self.assertEqual(reverse, "match-notice-7-9-7-9")    # 反方向:方向段互换
+        self.assertNotEqual(reverse, first)
+
+    def test_match_notice_client_msg_id_satisfies_imserver_rule(self):
+        """key 必须过 imserver ``valid_client_id``:``[A-Za-z0-9_-]``、长度 1~64。"""
+        with patch("im.client.self_client.send_custom_elem", return_value=True) as send:
+            self.assertTrue(send_match_notice_one("u1234567", "u7654321"))
+        key = send.call_args.kwargs["client_msg_id"]
+        self.assertRegex(key, r"^[A-Za-z0-9_-]{1,64}$")
+        self.assertLessEqual(len(key), 64)
+        # {a}/{b} 恒升序(与 Match.user_a_id/user_b_id 同口径),{from}/{to} 是本方向
+        self.assertEqual(key, "match-notice-1234567-7654321-1234567-7654321")
 
     def test_import_account_is_idempotent_ensure(self):
         """``import_account`` 收敛到幂等建号(自建没有独立「导入」概念)。"""
@@ -465,6 +489,50 @@ class ImBotSignalClientTests(SimpleTestCase):
             post.return_value.json.return_value = {"ok": True, "msg_id": "9001", "seq": 7}
             self.assertIs(self_client.send_text("u9", "u7", "我在"), True)
         self.assertEqual(post.call_count, 1)          # 只发一次,不为了拿 id 再发
+
+
+class SelfClientCustomElemPayloadTests(SimpleTestCase):
+    """``self_client.send_custom_elem`` 的请求体口径:``client_msg_id`` 非 ``None`` 才进 payload。"""
+
+    def _post_body(self, **kwargs):
+        """发一次自定义消息,返回 ``/internal/send`` 的 JSON 请求体。
+
+        参数说明:
+            **kwargs: 原样透传给 ``self_client.send_custom_elem`` 的关键字参数。
+
+        返回参数:
+            解析后的请求体字典。
+
+        使用示例:
+            ``body = self._post_body(client_msg_id="match-notice-1-2-1-2")``
+            (见本类的两个用例)
+        """
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True}
+            self.assertTrue(self_client.send_custom_elem(
+                "u1", "u2", {"type": "match_notice"}, MATCH_NOTICE_TEXT, **kwargs))
+        self.assertEqual(post.call_args.args[0], settings.IM_SELF_URL + "/internal/send")
+        return json.loads(post.call_args.kwargs["data"])
+
+    def test_payload_without_client_msg_id_keeps_old_shape(self):
+        """不传时请求体逐字不变(``im_send`` 等老调用方行为不受影响)。"""
+        body = self._post_body()
+        self.assertEqual(body, {
+            "from": 1,
+            "to": 2,
+            "kind": "custom",
+            "custom": {"type": "match_notice", "desc": MATCH_NOTICE_TEXT,
+                       "data": {"type": "match_notice"}},
+        })
+        self.assertNotIn("client_msg_id", body)
+
+    def test_payload_carries_client_msg_id_when_given(self):
+        """传了就原样放进请求体:imserver 才有 ``(from_id, client_msg_id)`` 去重键。"""
+        body = self._post_body(client_msg_id="match-notice-1-2-1-2")
+        self.assertEqual(body["client_msg_id"], "match-notice-1-2-1-2")
+        self.assertEqual(body["from"], 1)
+        self.assertEqual(body["to"], 2)
 
 
 class ImBotSignalHelperTests(TestCase):

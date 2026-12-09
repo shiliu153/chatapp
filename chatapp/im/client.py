@@ -98,7 +98,7 @@ def ensure_account(identifier: str, nickname: str = "") -> bool:
 
 
 def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
-                     desc: str = "") -> bool:
+                     desc: str = "", client_msg_id: str | None = None) -> bool:
     """发送一条自定义消息(灰条、系统通知都走它)。
 
     参数说明:
@@ -106,6 +106,8 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
         to_identifier: 接收方 IM 账号。
         data: 自定义消息体,会被序列化成 JSON。
         desc: 消息摘要;客户端在会话列表里用它做预览文案。
+        client_msg_id: 可选的**稳定**幂等 id,imserver 按 ``(from_id, client_msg_id)``
+            去重,重试同一条逻辑消息只会落一行;``None`` 表示不传,每次都是新消息。
 
     返回参数:
         成功返回 ``True``,失败返回 ``False``。
@@ -116,8 +118,41 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
 
     备注信息:
         本模块的灰条与系统通知文案都经它发出;失败只记日志,不抛异常。
+        需要重试幂等的调用方(如配对灰条)才传 ``client_msg_id``,其余保持 ``None``,
+        请求体逐字不变;合法值只许 ``[A-Za-z0-9_-]``、长度 1~64,否则 imserver 回 42201。
     """
-    return self_client.send_custom_elem(from_identifier, to_identifier, data, desc)
+    return self_client.send_custom_elem(from_identifier, to_identifier, data, desc,
+                                        client_msg_id=client_msg_id)
+
+
+def _match_notice_client_msg_id(identifier_from: str, identifier_to: str) -> str:
+    """拼配对灰条的稳定幂等 id(同配对同方向恒定,两个方向天然不同)。
+
+    参数说明:
+        identifier_from: 这一条灰条方向上的发送方 IM 账号。
+        identifier_to: 这一条灰条方向上的接收方 IM 账号。
+
+    返回参数:
+        形如 ``match-notice-{a}-{b}-{from}-{to}`` 的字符串;``{a}``/``{b}`` 是这一对账号
+        按 id 升序排列的结果(即 ``Match.user_a_id`` / ``Match.user_b_id``),
+        ``{from}``/``{to}`` 是本次方向上的发送方 / 接收方。
+
+    使用示例:
+        ``_match_notice_client_msg_id("u9", "u7")`` → ``"match-notice-7-9-9-7"``
+        (见本模块 ``send_match_notice_one``)
+
+    备注信息:
+        为什么带方向:imserver 的去重键是 ``(from_id, client_msg_id)``,**不含会话**;
+        同一个 ``from_id`` 拿同一个 key 发给不同的人会被判冲突回 42201,所以 ``{to}`` 必须进 key。
+        为什么 ``{a}``/``{b}`` 从这两个账号现算而不是查库:``Match`` 恒按 id 升序存储,
+        排序结果与 ``user_a_id``/``user_b_id`` 完全一致,省一次查询也不引入新的任务参数。
+        字符集只含字母、数字与 ``-``(长度最长 45),满足 imserver ``valid_client_id`` 的
+        ``[A-Za-z0-9_-]`` / 1~64 硬校验,别往里塞昵称或时间戳。
+    """
+    from_id = int(identifier_from.removeprefix("u"))
+    to_id = int(identifier_to.removeprefix("u"))
+    a_id, b_id = sorted((from_id, to_id))
+    return f"match-notice-{a_id}-{b_id}-{from_id}-{to_id}"
 
 
 def send_match_notice_one(identifier_from: str, identifier_to: str) -> bool:
@@ -140,9 +175,16 @@ def send_match_notice_one(identifier_from: str, identifier_to: str) -> bool:
         放在同一个函数里、由一个任务调用,任一条失败就整任务重试,已成功的那条被重发,
         用户看到重复灰条。消息体固定为 ``{"type": "match_notice"}``,摘要固定为
         ``MATCH_NOTICE_TEXT``;失败只记日志,不抛异常。
+        为什么还传 ``client_msg_id``(``match-notice-{a}-{b}-{from}-{to}``,见
+        ``_match_notice_client_msg_id``):任务重试时 imserver 按
+        ``(from_id, client_msg_id)`` 去重,命中已有行就回原 ``msg_id`` 且不再下行,
+        于是「配对已成功但任务因别的原因重试」也不会多出一条灰条;key 带方向是因为去重键
+        不含会话,同一发送方用同一个 key 发给不同的人会被判冲突。
     """
     return send_custom_elem(identifier_from, identifier_to,
-                            {"type": "match_notice"}, MATCH_NOTICE_TEXT)
+                            {"type": "match_notice"}, MATCH_NOTICE_TEXT,
+                            client_msg_id=_match_notice_client_msg_id(identifier_from,
+                                                                      identifier_to))
 
 
 def black_list_add(owner_identifier: str, other_identifier: str) -> bool:

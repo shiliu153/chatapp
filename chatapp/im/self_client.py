@@ -151,7 +151,7 @@ def set_profile_avatar(identifier: str, avatar_url: str) -> bool:
 
 
 def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
-                     desc: str = "") -> bool:
+                     desc: str = "", client_msg_id: str | None = None) -> bool:
     """发送自定义消息(灰条/系统通知)。
 
     参数说明:
@@ -159,19 +159,33 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
         to_identifier: 接收方 IM 账号。
         data: 自定义消息体,会被序列化成 JSON;``type`` 键缺省为 ``other``。
         desc: 消息摘要,客户端在会话列表里用它做预览文案。
+        client_msg_id: 可选的稳定幂等 id,非 ``None`` 时放进请求体,imserver 按
+            ``(from_id, client_msg_id)`` 并发安全去重(命中回原 ``msg_id``/``seq``
+            且不重复下行);``None`` 时请求体逐字不变,由 imserver 生成一次性的
+            ``sys-<uuid>``。
 
     返回参数:
         发送成功返回 ``True``;失败返回 ``False``。
+
+    使用示例:
+        ``send_custom_elem("u1", "u2", {"type": "match_notice"}, MATCH_NOTICE_TEXT,
+        client_msg_id="match-notice-1-2-1-2")``
+        (见 ``im/client.py`` 的 ``send_match_notice_one``)
+
+    备注信息:
+        ``client_msg_id`` 只做透传,不在这里校验:合法值由 imserver 的
+        ``valid_client_id`` 判定(长度 1~64、只含 ``[A-Za-z0-9_-]``),不合规回
+        ``422 + 42201``,本函数照旧按失败返回 ``False`` 交给 Celery 重试。
     """
-    return _post(
-        "/internal/send",
-        {
-            "from": _uid(from_identifier),
-            "to": _uid(to_identifier),
-            "kind": "custom",
-            "custom": {"type": data.get("type", "other"), "desc": desc, "data": data},
-        },
-    )
+    payload = {
+        "from": _uid(from_identifier),
+        "to": _uid(to_identifier),
+        "kind": "custom",
+        "custom": {"type": data.get("type", "other"), "desc": desc, "data": data},
+    }
+    if client_msg_id is not None:
+        payload["client_msg_id"] = client_msg_id
+    return _post("/internal/send", payload)
 
 
 def send_text_with_id(from_identifier: str, to_identifier: str,
