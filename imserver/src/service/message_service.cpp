@@ -136,11 +136,13 @@ bool valid_client_id(const std::string& value) {
 // 函数简介     由消息行组装下行结果并补发送者资料
 // 参数说明     row             已落库的消息行
 //              users           用户仓库 用来补昵称与头像
-// 返回参数     SendResult      含 msg_id seq ts 昵称头像与整行
-// 使用示例     return result_for(*existing, users_);
+//              deduped         是否幂等重放命中已有行 true 表示没有再插新行
+// 返回参数     SendResult      含 msg_id seq ts 昵称头像 整行与 deduped 标记
+// 使用示例     return result_for(*existing, users_, true);
 // 备注信息     1062 幂等重放也走这里 整行必须带出 下行帧才能与 /im/api/messages 共用同一序列化
+//              deduped 只做透传 由调用方决定命中已有行时是否跳过重复下行与推送
 //-------------------------------------------------------------------------------------------------------------------
-SendResult result_for(const MessageRow& row, UserRepo& users) {
+SendResult result_for(const MessageRow& row, UserRepo& users, bool deduped = false) {
   SendResult result;
   result.msg_id = row.msg_id;
   result.seq = row.seq;
@@ -151,6 +153,7 @@ SendResult result_for(const MessageRow& row, UserRepo& users) {
   }
   // 幂等重放(同一个 client_msg_id)也要带上整行:下行帧照样走 message_json。
   result.row = row;
+  result.deduped = deduped;
   return result;
 }
 
@@ -809,7 +812,7 @@ std::variant<SendResult, int> MessageService::send(const SendRequest& request) {
             return 42201;
           }
           metrics::sends_ok.fetch_add(1, std::memory_order_relaxed);
-          return result_for(*existing, users_);
+          return result_for(*existing, users_, /*deduped=*/true);
         }
         metrics::sends_failed.fetch_add(1, std::memory_order_relaxed);
         return 50001;

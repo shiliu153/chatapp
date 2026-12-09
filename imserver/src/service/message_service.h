@@ -64,6 +64,9 @@ struct SendResult {
   /// 序列化函数(`frames.h::message_json`),那份函数吃的是 `MessageRow`。
   /// 否则两个构造函数迟早有一边漏字段(引用就是这样漏的)。
   MessageRow row;
+  /// 幂等重放标记:同一个 (from_id, client_msg_id) 已经有行、本次走 1062 冲突回查
+  /// 直接返回原行时置 true —— 此时**没有插新行**,入口层据此跳过重复下行与推送。
+  bool deduped = false;
 };
 
 class MessageService {
