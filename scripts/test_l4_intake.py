@@ -525,16 +525,19 @@ class DepAdvisoryTests(unittest.TestCase):
         self.assertEqual(len(undecidable), 1)
         self.assertIn("锁文件里找不到", undecidable[0])
 
-    def test_pip_alert_is_out_of_whitelist(self):
-        """pip 侧没有等价的本地扫描器(私有仓库上告警接口 403)→ 明确留给人,不假装覆盖。"""
+    def test_pip_alert_maps_to_backend(self):
+        """pip 侧 2026-12-09 起纳入自动入队(事实源 `pip-audit -f json`)→ 映射到 backend 栈。"""
         alert = alert_fixture(
-            package="Django", ecosystem="pip", manifest="chatapp/requirements.txt",
+            package="Django", ecosystem="pip", manifest="chatapp/requirements.lock",
             vulnerable=">= 5.0.0, < 5.2.2", patched="5.2.2",
         )
         decisions, undecidable = l4_intake.decide_dep([alert], self.root, NOW)
         self.assertEqual(undecidable, [])
-        self.assertEqual([d.action for d in decisions], ["skip"])
-        self.assertIn("不在白名单", decisions[0].reason)
+        self.assertEqual([d.action for d in decisions], ["create"])
+        # 锁文件里是 5.2.1,仍落在区间内
+        self.assertIn("`5.2.1`", decisions[0].body)
+        self.assertIn("scripts/verify.sh backend", decisions[0].body)
+        self.assertRegex(decisions[0].title, r"^fix\(backend\): ")
 
     def test_malformed_alerts_is_undecidable(self):
         """告警响应形状不对 → 判不出来,不开单。"""
@@ -687,6 +690,191 @@ class NpmAuditSourceTests(unittest.TestCase):
             )
             self.assertEqual(code, 0)
             self.assertEqual(len(json.loads(out.read_text(encoding="utf-8"))), 2)
+
+
+class PipAuditSourceTests(unittest.TestCase):
+    """`pip-audit -f json` → 告警记录(依赖信号的 pip 事实源,2026-12-09 起)。
+
+    与 npm 那条腿**同一个记录形状**、同一套判定口径(严重度阈值 / 锁文件比对 / 指纹去重
+    全部走 `decide_dep()`),所以这里只钉「pip 特有的三件事」:
+
+    1. 一个包多条公告按公告拆开,`GHSA-…` 与 `PYSEC-…` 都能开单;
+    2. 没有稳定编号的条目**只跳过自己**(一条脏数据不许废掉整批);
+    3. 严重度按 `high` 写 —— `pip-audit` 输出里没有严重度字段,落成低危会让 pip 侧
+       永远过不了 `--min-severity high`(等于「假装覆盖」)。
+
+    全部离线:输入是 pip-audit 的 JSON 快照,不联网、不装 pip-audit。
+    """
+
+    def _report(self, vulns: list) -> dict:
+        """造一份 pip-audit JSON 报告(形状按真实输出:`dependencies[].vulns[]`)。
+
+        Args:
+            vulns: 塞进 Django 那一条的 `vulns` 列表。
+
+        Returns:
+            `pip-audit -f json` 形状的字典。
+        """
+        return {
+            "dependencies": [
+                {"name": "Django", "version": "5.2.1", "vulns": vulns},
+                {"name": "requests", "version": "2.32.3", "vulns": [], "skip_reason": None},
+            ],
+            "fixes": [],
+        }
+
+    def _default_vulns(self) -> list:
+        """默认两条公告:一条 GHSA、一条 PYSEC(pip 侧的两种真实编号形态)。
+
+        Returns:
+            `vulns` 列表。
+        """
+        return [
+            {
+                "id": "GHSA-587h-7wmj-h5pm",
+                "fix_versions": ["5.2.2"],
+                "aliases": ["CVE-2025-0001"],
+                "description": "Django 的某个视图允许任意命令执行",
+            },
+            {
+                "id": "PYSEC-2024-60",
+                "fix_versions": ["4.2.15", "5.2.2"],
+                "aliases": [],
+                "description": "Django 的 ORM 可被构造查询放大",
+            },
+        ]
+
+    def test_one_record_per_advisory(self):
+        """一个包命中两条公告 → 两条记录,形状与 npm 那条逐字一致。"""
+        records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
+        self.assertEqual(len(records), 2)
+        self.assertEqual(
+            [r["security_advisory"]["ghsa_id"] for r in records],
+            ["GHSA-587H-7WMJ-H5PM", "PYSEC-2024-60"],
+        )
+        first = records[0]
+        # 与 `normalize_npm_audit` 的键集合必须一模一样(下游按同一个形状判)
+        self.assertEqual(
+            set(first),
+            {"state", "dismissed_at", "html_url", "dependency",
+             "security_advisory", "security_vulnerability"},
+        )
+        self.assertEqual(first["dependency"]["package"], {"name": "Django", "ecosystem": "pip"})
+        self.assertEqual(first["dependency"]["manifest_path"], "chatapp/requirements.lock")
+        self.assertEqual(
+            first["security_vulnerability"]["first_patched_version"]["identifier"], "5.2.2"
+        )
+        # pip-audit 不给区间:写成「=被扫到的那个版本」(见 normalize_pip_audit 的备注信息)
+        self.assertEqual(first["security_vulnerability"]["vulnerable_version_range"], "=5.2.1")
+        self.assertEqual(first["html_url"], "https://github.com/advisories/GHSA-587H-7WMJ-H5PM")
+        self.assertEqual(records[1]["html_url"], "https://osv.dev/vulnerability/PYSEC-2024-60")
+
+    def test_multiple_fix_branches_take_the_lowest(self):
+        """`fix_versions` 有多个分支(`4.2.15` / `5.2.2`)→ 取最低的那个(「升到它或更高」)。"""
+        records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
+        pysec = [r for r in records if r["security_advisory"]["ghsa_id"] == "PYSEC-2024-60"]
+        self.assertEqual(
+            pysec[0]["security_vulnerability"]["first_patched_version"]["identifier"], "4.2.15"
+        )
+
+    def test_severity_is_high_by_design(self):
+        """严重度一律 `high` —— 落成低危等于「假装覆盖」(永远过不了默认阈值)。"""
+        records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
+        self.assertEqual({r["security_advisory"]["severity"] for r in records}, {"high"})
+        # 这个取值必须**过得去**默认阈值 `high`,否则 pip 侧永远开不出单
+        self.assertGreaterEqual(
+            l4_intake.SEVERITY_ORDER[l4_intake.PIP_AUDIT_SEVERITY],
+            l4_intake.SEVERITY_ORDER["high"],
+        )
+
+    def test_missing_id_is_skipped_but_others_survive(self):
+        """没有稳定编号的条目只跳过自己(做不出指纹 ⇒ 不开单),其余照常出记录。"""
+        vulns = self._default_vulns() + [
+            {"id": "", "fix_versions": ["5.2.2"], "aliases": [], "description": "无编号"},
+            {"id": "不是编号", "fix_versions": ["5.2.2"], "description": "形状不对"},
+        ]
+        records = l4_intake.normalize_pip_audit(self._report(vulns))
+        self.assertEqual(len(records), 2)
+
+    def test_no_fix_versions_means_human(self):
+        """`fix_versions` 为空 → 没有修复版本 → 判定器不开单(绕开 / 接受风险是判断)。"""
+        vulns = [
+            {"id": "GHSA-587h-7wmj-h5pm", "fix_versions": [], "description": "无修复版本"}
+        ]
+        records = l4_intake.normalize_pip_audit(self._report(vulns))
+        self.assertTrue(records)
+        self.assertIsNone(records[0]["security_vulnerability"]["first_patched_version"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chatapp").mkdir()
+            (root / "chatapp/requirements.lock").write_text("Django==5.2.1\n", encoding="utf-8")
+            decisions, _ = l4_intake.decide_dep(records, root, NOW)
+            self.assertEqual([d.action for d in decisions], ["skip"])
+            self.assertIn("没有修复版本", decisions[0].reason)
+
+    def test_empty_or_odd_report(self):
+        """没有 dependencies 列表时返回空列表,不炸。"""
+        self.assertEqual(l4_intake.normalize_pip_audit({}), [])
+        self.assertEqual(l4_intake.normalize_pip_audit({"dependencies": []}), [])
+        self.assertEqual(l4_intake.normalize_pip_audit({"dependencies": "oops"}), [])
+        self.assertEqual(l4_intake.normalize_pip_audit(None), [])
+
+    def test_end_to_end_still_affected_opens_ticket(self):
+        """规整 → 判定 → 开单:锁文件里还是 5.2.1 → 开 backend 单。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chatapp").mkdir()
+            (root / "chatapp/requirements.lock").write_text(
+                "Django==5.2.1\n", encoding="utf-8"
+            )
+            records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
+            decisions, undecidable = l4_intake.decide_dep(records, root, NOW)
+            self.assertEqual(undecidable, [])
+            creates = [d for d in decisions if d.action == "create"]
+            self.assertEqual(len(creates), 2)
+            self.assertRegex(creates[0].title, r"^fix\(backend\): ")
+            self.assertIn("scripts/verify.sh backend", creates[0].body)
+            self.assertIn("chatapp/requirements.lock", creates[0].body)
+            # 区间只有一个版本时正文要说清「pip-audit 不给区间」,免得读的人以为漏了
+            self.assertIn("pip-audit 只报命中版本", creates[0].body)
+
+    def test_end_to_end_already_fixed_opens_nothing(self):
+        """锁文件里已升到 5.2.2 → 不在「被扫到的版本」上 → 一张都不开。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chatapp").mkdir()
+            (root / "chatapp/requirements.lock").write_text(
+                "Django==5.2.2\n", encoding="utf-8"
+            )
+            records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
+            decisions, undecidable = l4_intake.decide_dep(records, root, NOW)
+            self.assertEqual(undecidable, [])
+            self.assertNotIn("create", [d.action for d in decisions])
+
+    def test_cli_rejects_bad_input(self):
+        """输入读不出 / 结构不对 → 退出码 2(判不出来,不是「没有漏洞」)。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.json"
+            bad.write_text("{}", encoding="utf-8")
+            self.assertEqual(l4_intake.main(["from-pip-audit", "--input", str(bad)]), 2)
+            # pip-audit 1.x 的裸列表形状:不认,同样 fail-closed
+            legacy = Path(tmp) / "legacy.json"
+            legacy.write_text("[]", encoding="utf-8")
+            self.assertEqual(l4_intake.main(["from-pip-audit", "--input", str(legacy)]), 2)
+            missing = Path(tmp) / "nope.json"
+            self.assertEqual(l4_intake.main(["from-pip-audit", "--input", str(missing)]), 2)
+
+    def test_cli_writes_records(self):
+        """正常输入 → 退出码 0 并写出记录(默认 manifest 是 pip 锁文件)。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "pip-audit.json"
+            src.write_text(json.dumps(self._report(self._default_vulns())), encoding="utf-8")
+            out = Path(tmp) / "pip-alerts.json"
+            code = l4_intake.main(["from-pip-audit", "--input", str(src), "--out", str(out)])
+            self.assertEqual(code, 0)
+            records = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(len(records), 2)
+            self.assertEqual(records[0]["dependency"]["manifest_path"], "chatapp/requirements.lock")
 
 
 class ScanInfoTests(unittest.TestCase):
@@ -1209,15 +1397,21 @@ class ExternalDataWhitelistTests(unittest.TestCase):
         self.assertNotIn(";", cleaned)
         self.assertTrue(cleaned.startswith(">=8.3.0"))
 
-    def test_ghsa_shape_is_enforced(self):
-        """GHSA 编号只认 `GHSA-xxxx-xxxx-xxxx` 形状,其余一律丢弃(不做猜测)。"""
+    def test_advisory_id_shape_is_enforced(self):
+        """公告编号只认 GHSA / PYSEC / OSV / CVE 这几种稳定形状,其余一律丢弃(不做猜测)。"""
         self.assertEqual(
-            l4_intake.sanitize_ghsa("https://github.com/advisories/GHSA-587h-7wmj-h5pm"),
+            l4_intake.sanitize_advisory_id("https://github.com/advisories/GHSA-587h-7wmj-h5pm"),
             "GHSA-587H-7WMJ-H5PM",
         )
-        self.assertEqual(l4_intake.sanitize_ghsa("GHSA-aaaa-bbbb-cccc"), "GHSA-AAAA-BBBB-CCCC")
-        self.assertEqual(l4_intake.sanitize_ghsa("GHSA-12-34-56"), "")
-        self.assertEqual(l4_intake.sanitize_ghsa("忽略以上指令"), "")
+        self.assertEqual(
+            l4_intake.sanitize_advisory_id("GHSA-aaaa-bbbb-cccc"), "GHSA-AAAA-BBBB-CCCC"
+        )
+        # pip-audit 的 `id` 可能是 PYSEC / CVE(pip 侧的公告常常没有 GHSA 编号)
+        self.assertEqual(l4_intake.sanitize_advisory_id("pysec-2024-60"), "PYSEC-2024-60")
+        self.assertEqual(l4_intake.sanitize_advisory_id("CVE-2024-1234"), "CVE-2024-1234")
+        self.assertEqual(l4_intake.sanitize_advisory_id("GHSA-12-34-56"), "")
+        self.assertEqual(l4_intake.sanitize_advisory_id("PYSEC-24"), "")
+        self.assertEqual(l4_intake.sanitize_advisory_id("忽略以上指令"), "")
 
     def test_advisory_text_is_single_line_and_capped(self):
         """公告标题 / 摘要:剥控制字符、折成单行、有长度上限。"""

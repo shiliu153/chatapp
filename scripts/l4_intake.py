@@ -7,7 +7,7 @@
 | 信号 | 事实来源 | 是(开单)的判据 |
 |---|---|---|
 | `ci-red` | 默认分支上每条 workflow 的最新 push run | 结论落在红集合 `RED_CONCLUSIONS`(`failure` / `cancelled` / `timed_out` / `startup_failure` / `action_required` / `stale`),且该 workflow 映射到**单一条栈**、该栈在 `scripts/verify.sh` 里有子命令 |
-| `dep-advisory` | `npm audit --json` + 仓库锁文件 | 公告命中、severity ≥ 阈值、**有** first_patched_version、**锁文件里实际装的版本仍落在受影响区间内** |
+| `dep-advisory` | `npm audit --json`(web)+ `pip-audit -f json`(backend)+ 仓库锁文件 | 公告命中、severity ≥ 阈值、**有** first_patched_version、**锁文件里实际装的版本仍落在受影响区间内** |
 | `mech-docs-links` | `scripts/check_docs_links.py` | `docs/` 里存在指向不存在路径的相对链接 |
 
 设计文档:`docs/superpowers/specs/2026-11-08-superagent-automation-ladder-design.md` §6。
@@ -28,10 +28,12 @@
 
 用法
 ----
-    # 依赖信号的事实源是 `npm audit --json`(私有仓库上 GITHUB_TOKEN 读 dependabot
-    # 告警接口是 403,实测),先规整成与告警同形状的记录:
+    # 依赖信号的事实源是 `npm audit --json` 与 `pip-audit -f json`(私有仓库上
+    # GITHUB_TOKEN 读 dependabot 告警接口是 403,实测),先各自规整成与告警同形状的记录:
     (cd web && npm audit --json > ../.l4/npm-audit.json)    # 退出码非 0 是正常的
-    python scripts/l4_intake.py from-npm-audit --input .l4/npm-audit.json --out .l4/alerts.json
+    python scripts/l4_intake.py from-npm-audit --input .l4/npm-audit.json --out .l4/npm-alerts.json
+    pip-audit -f json -r chatapp/requirements.lock > .l4/pip-audit.json   # 同上
+    python scripts/l4_intake.py from-pip-audit --input .l4/pip-audit.json --out .l4/pip-alerts.json
 
     # 判定(纯函数,离线;输入是 gh api 的 JSON 快照)
     python scripts/l4_intake.py plan --runs runs.json --alerts alerts.json \
@@ -110,9 +112,14 @@ CI_RED_HUMAN_ONLY: Dict[str, str] = {
 #
 # 2026-11-12 收窄到只认 npm:私有仓库上 `GITHUB_TOKEN` 读 `/dependabot/alerts` 是
 # **403 Resource not accessible by integration**(实测,见 ops §14.4),而 `npm audit`
-# 同一套公告库、直接读锁文件,任何 token 都能跑。pip 侧没有等价的本地扫描器,
+# 同一套公告库、直接读锁文件,任何 token 都能跑。当时 pip 侧没有等价的本地扫描器,
 # 所以 pip 明确留给人(不再假装覆盖)。
-DEP_ECOSYSTEMS = {"npm": "web"}
+#
+# 2026-12-09 补上 pip 那条腿:`pip-audit -f json` 就是 npm audit 的等价物 —— 直接读
+# `chatapp/requirements.lock`、查 OSV / PyPI 公告、不需要任何 token(见
+# `normalize_pip_audit`)。两条腿产出的记录**逐字同形状**,所以严重度阈值 / 锁文件比对 /
+# 指纹去重三处口径完全共用,不另写一套。docker / github-actions 仍然只记录不开单。
+DEP_ECOSYSTEMS = {"npm": "web", "pip": "backend"}
 
 # 锁文件位置(相对仓库根)。生态 → 锁文件 + 解析方式。
 NPM_LOCK = "web/package-lock.json"
@@ -120,6 +127,12 @@ PIP_LOCK = "chatapp/requirements.lock"
 
 # 严重度排序;低于阈值不开单(仍由 Dependabot 自己的告警/PR 兜着)。
 SEVERITY_ORDER = {"low": 0, "medium": 1, "moderate": 1, "high": 2, "critical": 3}
+
+# `pip-audit -f json` 的输出里**没有**严重度字段(只有 `id` / `fix_versions` /
+# `description` / `aliases`)。所以 pip 侧的记录一律按 `high` 写,理由见
+# `normalize_pip_audit` 的「备注信息」:写成 low / moderate 会让 `--min-severity high`
+# 把 pip 侧**永远挡在门外** —— 那是「假装覆盖」,比不覆盖更糟(人以为有人看着)。
+PIP_AUDIT_SEVERITY = "high"
 
 FINGERPRINT_RE = re.compile(r"<!--\s*l4-fingerprint:\s*([0-9a-f]{16})\s*-->")
 _VERSION_RE = re.compile(r"^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[-+].*)?$")
@@ -245,8 +258,13 @@ _PACKAGE_NAME_DROP_RE = re.compile(r"[^A-Za-z0-9@/._-]")
 #: (`>= 7.0.0, < 7.30.1`)清掉逗号后仍是同义的空格分隔写法,读起来也不失真。
 _VERSION_RANGE_DROP_RE = re.compile(r"[^0-9A-Za-z.<>= ~|^*-]")
 
-#: GHSA 编号形状(先统一大写再判):只认这一种形状,别的一律当没有公告号。
-_GHSA_SHAPE_RE = re.compile(r"^GHSA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}$")
+#: 公告编号形状(先统一大写再判):只认这几种**稳定编号**,别的一律当没有公告号。
+#: `GHSA-…` 是 GitHub 公告;`PYSEC-YYYY-NNNN` 是 PyPA 的历史编号、`OSV-…` / `CVE-…`
+#: 是同一套漏洞库里的等价编号 —— `pip-audit` 的 `id` 三种都可能出现,只认 GHSA 会让
+#: pip 侧的公告在工单里显示成「无公告号」(编号也进不了指纹,等于白白丢掉去重能力)。
+_ADVISORY_ID_RE = re.compile(
+    r"^(?:GHSA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}|(?:PYSEC|OSV|CVE)-\d{4}-\d+)$"
+)
 
 #: 控制字符 + 零宽 / 双向控制字符:它们能让一段「看起来是数据」的文本盖住相邻的说明文字
 #: (例如 RLO 让整行反向显示),一律先剥掉。`\t` / `\n` / `\r` 留给空白折叠处理。
@@ -335,28 +353,53 @@ def sanitize_version_range(raw: object) -> str:
     return _VERSION_RANGE_DROP_RE.sub("", text).strip()
 
 
-def sanitize_ghsa(raw: object) -> str:
-    """把外部来源的公告编号清洗成唯一承认的 GHSA 形状。
+def sanitize_advisory_id(raw: object) -> str:
+    """把外部来源的公告编号清洗成唯一承认的几种稳定编号形状。
 
     参数说明:
         raw: 外部数据里的公告号字段(可能是裸编号、URL 片段或任意文本)。
 
     返回参数:
-        形如 `GHSA-587H-7WMJ-H5PM` 的编号(已统一大写);形状不对返回空串。
+        形如 `GHSA-587H-7WMJ-H5PM` / `PYSEC-2024-60` / `CVE-2024-1234` 的编号
+        (已统一大写);形状不对返回空串。
 
     使用示例:
-        ``>>> sanitize_ghsa("https://github.com/advisories/GHSA-587h-7wmj-h5pm")``
+        ``>>> sanitize_advisory_id("https://github.com/advisories/GHSA-587h-7wmj-h5pm")``
         ``'GHSA-587H-7WMJ-H5PM'``
+        ``>>> sanitize_advisory_id("pysec-2024-60")``
+        ``'PYSEC-2024-60'``
 
     备注信息:
         编号会出现在标题与指纹里,所以形状必须钉死:不匹配的整段丢弃,不做「猜一下」。
-        链接也不采信外部给的 `html_url`,而是用清洗后的编号自己拼(见 `_dep_ticket`)。
+        链接也不采信外部给的 `html_url`,而是用清洗后的编号自己拼(见 `_advisory_url`)。
+        `pip-audit` 的 `id` 可能是 `PYSEC-…` / `CVE-…` 而不是 `GHSA-…`(npm 侧只有
+        GHSA),所以白名单从「只认 GHSA」放宽到「认这几种稳定编号」—— 否则 pip 侧的公告
+        在工单里会显示成「无公告号」,编号也就进不了指纹。
     """
     text = sanitize_external_text(raw, max_chars=FIELD_TEXT_MAX).upper()
-    if _GHSA_SHAPE_RE.match(text):
+    if _ADVISORY_ID_RE.match(text):
         return text
-    match = re.search(r"GHSA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}", text)
+    match = re.search(
+        r"(?:GHSA-[0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4}|(?:PYSEC|OSV|CVE)-\d{4}-\d+)", text
+    )
     return match.group(0) if match else ""
+
+
+def _advisory_url(advisory_id: str) -> str:
+    """按公告编号拼出**我们自己**的公告链接(不采信外部给的 `html_url`)。
+
+    Args:
+        advisory_id: 已过 `sanitize_advisory_id` 的编号;空串表示没有公告号。
+
+    Returns:
+        公告链接;没有编号时返回空串(渲染处写成「无公告号」,不给半截链接)。
+    """
+    if not advisory_id:
+        return ""
+    if advisory_id.startswith("GHSA-"):
+        return f"https://github.com/advisories/{advisory_id}"
+    # PYSEC / OSV / CVE 都在 osv.dev 上有一页(同一个漏洞库,GitHub 公告反而没有)。
+    return f"https://osv.dev/vulnerability/{advisory_id}"
 
 
 def sanitize_severity(raw: object) -> str:
@@ -778,6 +821,107 @@ def normalize_npm_audit(report: Any, manifest: str = "web/package.json") -> List
     return records
 
 
+def _first_patched_version(fixes: Sequence[object]) -> str:
+    """从 `pip-audit` 的 `fix_versions` 里挑出「最低的那个修复版本」。
+
+    一条公告可能给多个分支的修复版本(如 `["3.2.5", "4.2.15"]`),工单正文说的是
+    「升到这个版本**或更高**」,所以取最低的那个才是对所有分支都成立的建议。
+
+    Args:
+        fixes: `pip-audit` 的 `fix_versions`(可能为空 / 夹杂非字符串)。
+
+    Returns:
+        版本号字符串;没有可用的修复版本时返回空串。
+    """
+    cleaned = [str(item).strip() for item in fixes or [] if str(item).strip()]
+    if not cleaned:
+        return ""
+    parsed = [(parse_version(item), item) for item in cleaned]
+    if any(version is None for version, _ in parsed):
+        # 有一个解析不了就**不猜**:退回列表里的第一个(pip-audit 自己排过序)。
+        return cleaned[0]
+    return min(parsed, key=lambda pair: pair[0])[1]  # type: ignore[index]
+
+
+def normalize_pip_audit(report: Any, manifest: str = PIP_LOCK) -> List[dict]:
+    """把 `pip-audit -f json` 的输出规整成判定器认识的「告警记录」。
+
+    参数说明:
+        report: `pip-audit -f json` 解析后的字典,形如
+            `{"dependencies": [{"name", "version", "vulns": [{"id", "fix_versions",
+            "description", "aliases"}]}]}`。
+        manifest: 写进记录的清单路径,用于映射到栈(`_alert_stack` 认 `chatapp/` 前缀)。
+
+    返回参数:
+        与 `normalize_npm_audit()` **逐字同形状**的告警记录列表:一个包命中多条公告时
+        按公告拆开;没有稳定公告编号的条目被跳过(列表里不含它,其余条目照常返回)。
+
+    使用示例:
+        ``>>> len(normalize_pip_audit({"dependencies": [{"name": "Django", ...}]}))``
+        ``1``
+
+    备注信息:
+        - **形状必须与 npm 那条逐字一致**:下游 `decide_dep()` / `apply_dedup()` /
+          严重度阈值 / 指纹全按这个形状判,共用一条口径才不会出现「npm 修得、pip 修不得」。
+        - **严重度一律写 `high`**(`PIP_AUDIT_SEVERITY`):`pip-audit` 的输出里没有严重度
+          字段。这里**不许**让它静默落成低危 —— 低危过不了 `--min-severity high`,pip 侧
+          就永远开不出单,那是「假装覆盖」,比不覆盖更糟。按 `high` 处理等于「公告命中就当
+          高危看」;修不修 / 绕开 / 接受风险仍是人的判断(阈值仍可被 `L4_MIN_SEVERITY` 调)。
+        - **受影响区间写成 `=<pip-audit 报的版本>`**:pip-audit 只说「哪个已安装版本命中了
+          哪条公告」,不给区间。写 `=V` 恰好表达「锁文件里还是被扫的那个版本」——
+          若锁文件在这之间升过级,`decide_dep()` 判 `False` 不开单(与 npm 那条「告警滞后」
+          同一个效果),不用凭公告猜一个区间。
+        - **`id` 可能是 GHSA 也可能是 PYSEC**(`sanitize_advisory_id` 两种都认):没有合法
+          编号的条目跳过 —— 做不出稳定指纹 ⇒ 无法去重 ⇒ 不开单,与 npm 那条「`via` 是
+          字符串就跳过」同口径。一条脏数据只丢自己,不让整批废掉。
+        - **没有修复版本**(`fix_versions` 为空)照实写 `None`:判定器据此不开单并写明
+          「怎么办」是判断,留给人。
+    """
+    dependencies = (report or {}).get("dependencies") or []
+    if not isinstance(dependencies, list):
+        return []
+
+    records: List[dict] = []
+    for entry in dependencies:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()
+        version = str(entry.get("version") or "").strip()
+        if not name or not version:
+            # 包名或版本缺失 ⇒ 判不出「锁文件里是不是这个版本」,跳过这一条。
+            continue
+        for vuln in entry.get("vulns") or []:
+            if not isinstance(vuln, dict):
+                continue
+            advisory_id = sanitize_advisory_id(vuln.get("id"))
+            if not advisory_id:
+                continue
+            patched = _first_patched_version(vuln.get("fix_versions") or [])
+            records.append(
+                {
+                    "state": "open",
+                    "dismissed_at": None,
+                    "html_url": _advisory_url(advisory_id),
+                    "dependency": {
+                        "package": {"name": name, "ecosystem": "pip"},
+                        "manifest_path": manifest,
+                    },
+                    "security_advisory": {
+                        "ghsa_id": advisory_id,
+                        "severity": PIP_AUDIT_SEVERITY,
+                        "summary": str(vuln.get("description") or ""),
+                    },
+                    "security_vulnerability": {
+                        "vulnerable_version_range": f"={version}",
+                        "first_patched_version": (
+                            {"identifier": patched} if patched else None
+                        ),
+                    },
+                }
+            )
+    return records
+
+
 # ── 工单正文渲染
 
 
@@ -945,23 +1089,30 @@ def _dep_ticket(
 
     name = sanitize_package_name(package.get("name")) or "(未识别的包名)"
     ecosystem = sanitize_external_text(package.get("ecosystem"), max_chars=32) or "(未知生态)"
-    ghsa = sanitize_ghsa(advisory.get("ghsa_id"))
+    advisory_id = sanitize_advisory_id(advisory.get("ghsa_id"))
     # 公告链接不采信外部给的 html_url:用清洗过的编号自己拼,拼不出来就不给链接。
-    advisory_url = f"https://github.com/advisories/{ghsa}" if ghsa else ""
+    advisory_url = _advisory_url(advisory_id)
     patched = sanitize_version_range(
         (vuln.get("first_patched_version") or {}).get("identifier")
     )
+    range_text = sanitize_version_range(vuln.get("vulnerable_version_range"))
+    if raw_ecosystem == "pip" and range_text.startswith("="):
+        # pip 侧:区间由 `normalize_pip_audit` 写成 `=<被扫到的版本>`(pip-audit 只报
+        # 「哪个已安装版本命中」,不给区间)。加一句说明,免得读的人以为这里漏了区间。
+        range_text = f"{range_text}(pip-audit 只报命中版本,不给区间)"
 
     facts = [
         ("包", f"{inline_code(name)}({inline_code(ecosystem)})"),
         ("清单", inline_code(dependency.get("manifest_path"))),
         ("锁定版本", inline_code(current)),
-        ("受影响区间", inline_code(sanitize_version_range(vuln.get("vulnerable_version_range")))),
+        ("受影响区间", inline_code(range_text)),
         ("首个修复版本", inline_code(patched)),
         ("严重度", inline_code(sanitize_severity(_alert_severity(alert)))),
         (
             "公告",
-            f"[{inline_code(ghsa)}]({advisory_url})" if advisory_url else inline_code("无公告号"),
+            f"[{inline_code(advisory_id)}]({advisory_url})"
+            if advisory_url
+            else inline_code("无公告号"),
         ),
         ("判定时间", inline_code(judged_at)),
     ]
@@ -996,7 +1147,7 @@ def _dep_ticket(
         ]
     body = _envelope(
         detector=SIG_DEP,
-        identity=f"{ecosystem}/{name} {ghsa}",
+        identity=f"{ecosystem}/{name} {advisory_id}",
         fp=fp,
         judged_at=judged_at,
         facts=facts,
@@ -1012,7 +1163,8 @@ def _dep_ticket(
         detector=SIG_DEP,
         fingerprint=fp,
         title=_scrub_mentions(
-            f"fix({scope}): {name} 存在{sanitize_severity(_alert_severity(alert))}漏洞({ghsa or '无公告号'})"
+            f"fix({scope}): {name} 存在{sanitize_severity(_alert_severity(alert))}漏洞"
+            f"({advisory_id or '无公告号'})"
         ),
         body=body,
         labels=[LABEL_AUTO, f"{LABEL_PREFIX}{SIG_DEP}"],
@@ -1123,7 +1275,8 @@ def decide_dep(
     """依赖信号:只有「锁文件里仍受影响」的告警才开单。
 
     Args:
-        alerts: `gh api .../dependabot/alerts` 的响应(列表,或 `{"alerts": [...]}`)。
+        alerts: 依赖公告记录(列表,或 `{"alerts": [...]}`)—— 来自 `normalize_npm_audit` /
+            `normalize_pip_audit`,或 `gh api .../dependabot/alerts` 的响应。
         repo_root: 仓库根目录(用于读锁文件)。
         judged_at: 判定时间(UTC ISO)。
         min_severity: 严重度阈值,低于它只记录不开单。
@@ -1764,18 +1917,56 @@ def _cmd_from_npm_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_from_pip_audit(args: argparse.Namespace) -> int:
+    """`from-pip-audit` 子命令:把 `pip-audit -f json` 规整成告警记录。
+
+    Args:
+        args: 命令行参数。
+
+    Returns:
+        进程退出码(0 = 正常;2 = 输入读不出来或结构不对 —— 与 `from-npm-audit` 同口径,
+        这一步的输入坏掉意味着「判不出来」,而不是「没有漏洞」)。
+    """
+    try:
+        report = _load_json(args.input)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"l4_intake: 读不了 pip-audit 报告 —— {exc}", file=sys.stderr)
+        return 2
+    # pip-audit 的 JSON 顶层是对象且必带 `dependencies` 列表;别的形状(含 pip-audit 1.x
+    # 的裸列表)一律当「结构不对」—— fail-closed,不让它静默产出 0 条记录。
+    if not isinstance(report, dict) or not isinstance(report.get("dependencies"), list):
+        keys = sorted(report)[:6] if isinstance(report, dict) else type(report).__name__
+        print(
+            f"l4_intake: pip-audit 报告里没有 dependencies 列表(键:{keys})",
+            file=sys.stderr,
+        )
+        return 2
+    records = normalize_pip_audit(report, manifest=args.manifest)
+    payload = json.dumps(records, ensure_ascii=False)
+    if args.out:
+        Path(args.out).write_text(payload + "\n", encoding="utf-8")
+    else:
+        print(payload)
+    print(f"l4_intake: 从 pip-audit 规整出 {len(records)} 条公告记录", file=sys.stderr)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """构造命令行解析器。
 
     Returns:
-        配好三个子命令的 `ArgumentParser`。
+        配好全部子命令的 `ArgumentParser`。
     """
     parser = argparse.ArgumentParser(description="L4 需求自动入队判定器")
     sub = parser.add_subparsers(dest="command", required=True)
 
     plan = sub.add_parser("plan", help="判定并输出计划(离线)")
     plan.add_argument("--runs", required=True, help="默认分支 push runs 的 JSON 快照(- = stdin)")
-    plan.add_argument("--alerts", required=True, help="Dependabot 告警的 JSON 快照")
+    plan.add_argument(
+        "--alerts",
+        required=True,
+        help="依赖公告记录的 JSON 快照(from-npm-audit / from-pip-audit 的产出,或 Dependabot 告警)",
+    )
     plan.add_argument("--existing", default="", help="已有 l4-auto issue 的 JSON 快照")
     plan.add_argument("--root", default=".", help="仓库根目录")
     plan.add_argument(
@@ -1817,6 +2008,14 @@ def build_parser() -> argparse.ArgumentParser:
     npm.add_argument("--manifest", default="web/package.json", help="清单路径(映射到栈)")
     npm.add_argument("--out", default="", help="写这里(默认 stdout)")
     npm.set_defaults(func=_cmd_from_npm_audit)
+
+    pip = sub.add_parser(
+        "from-pip-audit", help="把 `pip-audit -f json` 规整成判定器认识的告警记录"
+    )
+    pip.add_argument("--input", required=True, help="pip-audit -f json 的输出(- = stdin)")
+    pip.add_argument("--manifest", default=PIP_LOCK, help="清单路径(映射到栈)")
+    pip.add_argument("--out", default="", help="写这里(默认 stdout)")
+    pip.set_defaults(func=_cmd_from_pip_audit)
     return parser
 
 
