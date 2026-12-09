@@ -2,7 +2,8 @@
 #
 # 装法:python -m pip install -r scripts/requirements-gates.txt
 # 谁装:本地 scripts/stacks/bootstrap.sh(建 venv 时一并装);CI 是 .github/workflows/contract.yml
-#       里「装外部工具」那一步的 pip 行 —— 与本地同一份文件,不各写各的版本。
+#       里「装外部工具」那一步的 pip 行,以及 .github/workflows/l4-intake.yml 的采集步骤
+#       —— 与本地同一份文件,不各写各的版本。
 #
 # 为什么单独一份、不并进 chatapp/requirements.lock
 # ------------------------------------------------
@@ -18,3 +19,17 @@
 # 真实 imserver/(`python scripts/check_cpp_comments.py --check`,零输出零退出)两处,绿了再合。
 tree-sitter==0.26.1
 tree-sitter-cpp==0.23.4
+
+# pip-audit:python 依赖漏洞公告的事实源(只服务 .github/workflows/l4-intake.yml 的
+# 「采集事实」步骤,不参与任何门禁判定)。
+#
+# 为什么需要它:pip 侧没有 `npm audit` 那样的内置扫描器,而私有仓库上 GITHUB_TOKEN 读
+# `/repos/{o}/{r}/dependabot/alerts` 是 403(实测,见 docs/ops/superagent.md §14.4)。
+# `pip-audit` 是 npm audit 的等价物:直接读 chatapp/requirements.lock、查 OSV / PyPI 公告、
+# 不需要任何 token。放在这份文件里是为了「外部工具版本只钉一处」——l4-intake.yml 与
+# contract 轨、本地 bootstrap 装的是同一份清单。
+#
+# 版本钉死:采集结果的形状(JSON 键名 `dependencies[].vulns[].id/fix_versions`)是
+# `scripts/l4_intake.py::normalize_pip_audit` 的输入契约,大版本升级可能换形状;升级时改这里
+# + 跑 `python -m unittest scripts.test_l4_intake -v`(全离线,不装 pip-audit 也能跑)绿了再合。
+pip-audit==2.10.1

@@ -7,9 +7,10 @@ name: L4 需求自动入队
 #
 #   1. ci-red        默认分支上某条 workflow 的最新 push run 是红的,且该栈能在
 #                    scripts/verify.sh 里自证(backend / web / imserver / app 四条)。
-#   2. dep-advisory  `npm audit --json` 命中 + 有修复版本 + **锁文件里实际装的版本
-#                    仍落在受影响区间内**(npm audit 本身就读锁文件,这一条是双保险)。
-#                    pip / docker / actions 侧**不在白名单**(见 spec §6.1 的「否」列)。
+#   2. dep-advisory  `npm audit --json`(web)/ `pip-audit -f json`(backend)命中 +
+#                    有修复版本 + **锁文件里实际装的版本仍落在受影响区间内**(两个扫描器
+#                    本身就读锁文件,这一条是双保险)。docker / actions 侧**不在白名单**
+#                    (见 spec §6.1 的「否」列)。
 #   3. mech-docs-links  docs/ 里的相对链接指向不存在的路径。
 #
 # 三条硬规矩:
@@ -60,7 +61,8 @@ jobs:
         with:
           node-version: '22'
 
-      # 判定器全是标准库,不装任何依赖(连 PyYAML 都不需要)。
+      # 判定器全是标准库,不装任何依赖(连 PyYAML 都不需要);唯一的外部工具是下面这一步的
+      # `pip-audit` —— 它只用于**采集事实**,判定逻辑一行都不依赖它(自测也全离线)。
       - name: 总闸
         id: gate
         env:
@@ -72,6 +74,18 @@ jobs:
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # pip 侧的事实源要 `pip-audit`(pip 没有 npm audit 那样的内置扫描器)。版本钉在
+      # `scripts/requirements-gates.txt` —— 与 contract 轨、本地 bootstrap 同一份文件,
+      # 不各写各的版本。装不上**不在这里红**:pip 那条腿随后会按 fail-closed 记成
+      # 「判不出来」,整轮 run 照样红,但日志能看出根因是装依赖而不是扫出漏洞。
+      - name: 装外部工具(pip-audit)
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -uo pipefail
+          if ! python -m pip install -r scripts/requirements-gates.txt; then
+            echo "::warning::装不上 scripts/requirements-gates.txt,pip 依赖信号会按 fail-closed 记成判不出来"
           fi
 
       # 事实采集:只取快照,**不做任何判断**。判断全在 scripts/l4_intake.py 里(可离线自测)。
@@ -92,9 +106,12 @@ jobs:
           mkdir -p .l4
 
           # 把「读不到」的原因原样写进判定器的输入,顺带打到日志上。
-          fail_json() { # fail_json <stderr 文件> <输出文件>
-            jq -cn --arg r "$(cat "$1" 2>/dev/null)" '{__error__: $r}' > "$2" 2>/dev/null \
+          fail_msg() { # fail_msg <原因> <输出文件>
+            jq -cn --arg r "$1" '{__error__: $r}' > "$2" 2>/dev/null \
               || echo '{"__error__":"连错误原因都写不出来"}' > "$2"
+          }
+          fail_json() { # fail_json <stderr 文件> <输出文件>
+            fail_msg "$(cat "$1" 2>/dev/null)" "$2"
           }
 
           # 同一个解析器(l4_intake.py ci-red-summary)也给 WSL 的 worker 巡检用
@@ -105,7 +122,7 @@ jobs:
             fail_json .l4/runs.err .l4/runs.json
           fi
 
-          # 依赖信号的事实源:`npm audit --json`。
+          # 依赖信号的事实源①:`npm audit --json`。
           #
           # 为什么**不是** dependabot 告警接口:私有仓库上 GITHUB_TOKEN 读
           # `/repos/{o}/{r}/dependabot/alerts` 返回 **403 Resource not accessible by
@@ -117,15 +134,47 @@ jobs:
             ( cd web && npm audit --json ) > .l4/npm-audit.json 2> .l4/npm-audit.err
             if jq -e '.vulnerabilities' .l4/npm-audit.json >/dev/null 2>&1; then
               python scripts/l4_intake.py from-npm-audit \
-                --input .l4/npm-audit.json --out .l4/alerts.json
+                --input .l4/npm-audit.json --out .l4/npm-records.json \
+                || fail_msg "npm audit 报告结构不对,from-npm-audit 判不出来" .l4/npm-records.json
             else
               echo "::warning::npm audit 没产出可用报告:$(head -c 400 .l4/npm-audit.err 2>/dev/null | tr '\n' ' ')"
-              fail_json .l4/npm-audit.err .l4/alerts.json
+              fail_json .l4/npm-audit.err .l4/npm-records.json
             fi
           else
             echo "::warning::没有 web/package-lock.json,依赖判据无从判定"
-            echo '{"__error__":"web/package-lock.json 不存在"}' > .l4/alerts.json
+            fail_msg "web/package-lock.json 不存在" .l4/npm-records.json
           fi
+
+          # 依赖信号的事实源②:`pip-audit -f json -r chatapp/requirements.lock`。
+          # 与 npm 那条同构、同源理由(pip 侧的公告也只能靠「读锁文件 + 公开公告库」,
+          # 不依赖任何 token)。`--no-deps` 是因为 requirements.lock 已经是完整闭包
+          # (全部精确 `==` 钉死),不必再解析一遍依赖树 —— 既快,也不会因 PyPI 抖动而失败。
+          # 有漏洞时 pip-audit 的退出码非 0,同样只看产出是不是合法 JSON。
+          if [ -f chatapp/requirements.lock ]; then
+            pip-audit -f json --no-deps -r chatapp/requirements.lock \
+              > .l4/pip-audit.json 2> .l4/pip-audit.err
+            if jq -e '.dependencies' .l4/pip-audit.json >/dev/null 2>&1; then
+              python scripts/l4_intake.py from-pip-audit \
+                --input .l4/pip-audit.json --out .l4/pip-records.json \
+                || fail_msg "pip-audit 报告结构不对,from-pip-audit 判不出来" .l4/pip-records.json
+            else
+              echo "::warning::pip-audit 没产出可用报告:$(head -c 400 .l4/pip-audit.err 2>/dev/null | tr '\n' ' ')"
+              fail_json .l4/pip-audit.err .l4/pip-records.json
+            fi
+          else
+            echo "::warning::没有 chatapp/requirements.lock,pip 依赖判据无从判定"
+            fail_msg "chatapp/requirements.lock 不存在" .l4/pip-records.json
+          fi
+
+          # 两条腿合成一个 alerts 输入。任一侧是 `{"__error__": …}` ⇒ 整条依赖信号按
+          # 「判不出来」处理(合并成那个错误对象):「一侧没扫」与「没有漏洞」在记录里长得
+          # 一模一样,只把另一侧当真就是「假装覆盖」。代价是某天 npm 侧网络抖动会让 pip 侧
+          # 的公告也推迟一天 —— 那是 fail-closed 该付的价,run 会红,有人来看。
+          jq -s '
+            if any(.[]; type == "object" and has("__error__")) then
+              (map(select(type == "object" and has("__error__")))[0])
+            else add end
+          ' .l4/npm-records.json .l4/pip-records.json > .l4/alerts.json
 
           # 去重靠 body 里的指纹;每天新建数靠 createdAt(UTC 日)。
           if ! gh issue list --repo "$REPO" --label l4-auto --state all --limit 100 \
