@@ -936,9 +936,11 @@ pwsh -File scripts\superagent-start\ensure-running.ps1
 # 退出码 0 = 可以派单;1 = 别派
 ```
 
-**必须用 `pwsh`(PowerShell 7),不要用 `powershell`(Windows PowerShell 5.1)**:该脚本是
-**UTF-8 无 BOM** 且正文含中文,5.1 会按 ANSI 解码,于是整片 `ParserError`(2026-11-11 实测;
-同一文件 `pwsh -File` 正常,退出 0)。给脚本本体加 BOM 属 `scripts/` 栈的另一单。
+**用 `pwsh`(PowerShell 7)**,与上面的调用一致。该脚本正文含中文,历史教训是:2026-11-11 时
+它还是 **UTF-8 无 BOM**,Windows PowerShell 5.1 按 ANSI 解码 → 整片 `ParserError`(同文件
+`pwsh -File` 正常,退出 0)。2026-12-09 起文件已存成 **UTF-8 with BOM**(#678),5.1 不会再
+解析失败;BOM 由门禁 `scripts/check_ps1_encoding.py`(`contract` 轨)钉住 —— 用别的编辑器
+「另存为 UTF-8」时别把它弄丢(丢了门禁就红)。
 
 它做三件事:探测 WSL(短超时)→ 冷状态就显式拉起 → 调 WSL 里的
 `/root/ensure-superagent.sh`(没跑就 `start`,并等到能接单),最后报告出口代理 /
