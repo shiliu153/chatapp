@@ -884,13 +884,21 @@ class DependencyLockTests(SimpleTestCase):
 
         备注信息:
             ``@staticmethod``,不依赖用例实例;包名归一才能让
-            ``PyJWT`` 与 ``pyjwt`` 这类写法互相比较。
+            ``PyJWT`` 与 ``pyjwt`` 这类写法互相比较。2026-12-09 起 lock 的每个包后面
+            还跟着 ``--hash=sha256:…`` 续行(#683 供应链完整性):续行是上一条需求的
+            选项、不是独立需求,行尾的 ``\`` 是续行符、不属于版本串 —— 两者都要在这里
+            剥掉,否则 ``test_lock_is_exactly_pinned`` 会把 ``--hash`` 行当成「非精确版本」。
         """
         entries = {}
         for line in path.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
+            # `--hash=…` 是上一条需求的续行选项,不是新的包名。
+            if line.startswith("--"):
+                continue
+            # 行尾续行符 `\` 不属于 `名字==版本` 本身。
+            line = line.rstrip("\\").strip()
             name = re.split(r"[<>=!~\[; ]", line, maxsplit=1)[0]
             entries[name.lower().replace("_", "-")] = line
         return entries
