@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
     派发工单前的守门:确认 WSL 与 superagent 在跑,没跑就拉起来。
@@ -28,9 +28,10 @@
 .EXAMPLE
     pwsh -File scripts\superagent-start\ensure-running.ps1
 
-    **必须用 `pwsh`(PowerShell 7),不要用 `powershell`(Windows PowerShell 5.1)**:
-    本文件是 UTF-8 **无 BOM**,正文含中文,5.1 会按 ANSI 解码 → 整片 ParserError
-    (2026-11-11 实测;同文件 `pwsh -File` 正常)。
+    用 `pwsh`(PowerShell 7),与 docs/ops/superagent.md §4 第 0 步的调用一致。
+    本文件是 UTF-8 **with BOM**(2026-12-09 起):正文含中文,5.1 拿到无 BOM 的 UTF-8 会按
+    ANSI 解码 → 整片 ParserError(2026-11-11 实测);带 BOM 才认得出是 UTF-8。改这个文件时
+    **别把 BOM 弄丢**(门禁:`python scripts/check_ps1_encoding.py`)。
 
 .NOTES
     退出码:0 = 可以派单;1 = 拉不起来或出网不通,别派。

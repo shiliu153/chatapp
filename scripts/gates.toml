@@ -327,6 +327,20 @@ command = "bash scripts/superagent-proxy/selftest.sh"
 reason = "出口代理渲染是「坏订阅」唯一防线:残配置写进 config.yaml 会让 mihomo 起不来 → worker 全断网"
 
 [[gate]]
+id = "contract-ps1-encoding"
+scope = "contract"
+kind = "python"
+command = "python scripts/check_ps1_encoding.py"
+reason = "ensure-running.ps1 是派单前的守门脚本、正文含中文:Windows PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码,整片 ParserError(2026-11-11 实测)。这条缺陷在 CI / Linux 上完全看不出来(字节一样、bash 也不读它),只有人在 Windows 上让 5.1 解释时才炸 —— 而那正是「要派单、先跑守门脚本」的时刻,所以 BOM 只能靠门禁钉住(#678);顺带判 .EXAMPLE 段别示范 powershell -File"
+
+[[gate]]
+id = "contract-ps1-encoding-selftest"
+scope = "contract"
+kind = "python"
+command = "python -m unittest scripts.test_check_ps1_encoding -v"
+reason = "编码门禁两个方向都会坏:漏报 = BOM 被编辑器剥掉、.EXAMPLE 又改回 powershell -File 却仍判绿(它存在的理由);误报 = 帮助块正文里解释「不要用 powershell」被判违例,人只能把门禁关掉。另钉住「目录里一个 .ps1 都没有不许伪装成绿」,并直接拿仓库真文件断言前三字节 ef bb bf"
+
+[[gate]]
 id = "contract-release-apk-check-selftest"
 scope = "contract"
 kind = "python"
