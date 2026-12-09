@@ -44,11 +44,41 @@ android {
         // 无条件创建会在 Gradle **配置阶段**把 null 强转成 String 而直接崩掉(连
         // `assembleDebug` 都过不去),于是任何没有这个文件的 checkout 都构建不出安卓包。
         if (keystorePropertiesFile.exists()) {
+            // 文件在 → 先显式校验四个键是否齐全(#682)。选**配置期硬停**、不选「缺键时
+            // 静默回落 debug 签名」:机器上既然有这个文件,意图就是出发布包;缺键说明文件
+            // 写错了(手抄漏行、从别处拷了半份、值被清空)。这时悄悄出个 debug 包比崩更糟
+            // —— 它会一路走到安装/分发才暴露,而这里当场就把根因点名。
+            // 也不能只把 `as String` 换成 `as? String`:null 会一路传进签名配置、更晚才炸,
+            // 报出来的仍是看不出根因的 NPE / ClassCastException。
+            val requiredSigningKeys = listOf("keyAlias", "keyPassword", "storeFile", "storePassword")
+            val missingSigningKeys =
+                requiredSigningKeys.filter { keystoreProperties.getProperty(it).isNullOrBlank() }
+            if (missingSigningKeys.isNotEmpty()) {
+                throw GradleException(
+                    """
+                    key.properties 存在,但缺少这些键:${missingSigningKeys.joinToString("、") { "`$it`" }}
+                    文件: ${keystorePropertiesFile.absolutePath}
+
+                    `key.properties` 是被 .gitignore 排除的本机文件(不在版本库里),只应该出现在
+                    「要出发布包的那台机器」上 —— CI runner、新机器、`git worktree` 里都不会有它。
+                    它需要且只需要这四个键(storeFile 指向 keystore 文件的路径):
+                        keyAlias / keyPassword / storeFile / storePassword
+
+                    怎么办:
+                      1) 要出发布包 → 把上面点名的键补进这个文件,再重新构建;
+                      2) 不想出发布包 → 把这个文件挪走或删掉,构建会按 #253 回落到 debug 签名,例如:
+                           mv app/android/key.properties app/android/key.properties.bak
+                         产物能构建、能跑,但它不是发布签名包,不可用于分发/上架。
+                    """.trimIndent()
+                )
+            }
+            // 四个键上面已逐一校验过存在且非空,所以 `!!` 不会真抛 —— 它只是把
+            // 「校验过了」这件事交给编译器,读起来仍与原来的 `as String` 等价。
             create("release") {
-                keyAlias = keystoreProperties["keyAlias"] as String
-                keyPassword = keystoreProperties["keyPassword"] as String
-                storeFile = file(keystoreProperties["storeFile"] as String)
-                storePassword = keystoreProperties["storePassword"] as String
+                keyAlias = keystoreProperties.getProperty("keyAlias")!!
+                keyPassword = keystoreProperties.getProperty("keyPassword")!!
+                storeFile = file(keystoreProperties.getProperty("storeFile")!!)
+                storePassword = keystoreProperties.getProperty("storePassword")!!
             }
         }
     }
