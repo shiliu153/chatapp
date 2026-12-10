@@ -47,11 +47,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// 「比当前版本新一档」的版本名(patch +1)。
+  ///
+  /// 用例里写死具体数字会在版本号涨到那个数字时变成「相等」而失败(1.0.16 就是这么红的),
+  /// 所以从 `appVersion` 推出来,升版本号不必回来改本文件。
+  String newerThanAppVersion() {
+    final parts = appVersion.split('.').map(int.parse).toList();
+    return '${parts[0]}.${parts[1]}.${parts[2] + 1}';
+  }
+
   /// `GET /app/config` 的响应;`latest` 决定「有没有新版本」。
   Responder configRoute({
     required String latest,
     String min = '1.0.0',
-    String download = 'https://chat.shiliu153.cn/chatapp-1.0.16.apk',
+    String download = 'https://chat.shiliu153.cn/chatapp-latest.apk',
   }) =>
       (options) => ok({
             'min_app_version': min,
@@ -101,9 +110,10 @@ void main() {
   });
 
   testWidgets('更新 → 提示目标版本号,并可按既有做法复制下载地址', (tester) async {
-    const download = 'https://chat.shiliu153.cn/chatapp-1.0.16.apk';
+    final newer = newerThanAppVersion();
+    final download = 'https://chat.shiliu153.cn/chatapp-$newer.apk';
     adapter.routes['GET /app/config'] =
-        configRoute(latest: '1.0.16', download: download);
+        configRoute(latest: newer, download: download);
     // 剪贴板走平台通道:单测里不铺假实现会抛 MissingPluginException
     final clipboard = <String>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -120,7 +130,7 @@ void main() {
     await pumpAbout(tester);
     await checkUpdate(tester);
 
-    expect(find.text('发现新版本 1.0.16(当前 $appVersion)'), findsOneWidget);
+    expect(find.text('发现新版本 $newer(当前 $appVersion)'), findsOneWidget);
     expect(find.byKey(const Key('about.copyDownload')), findsOneWidget);
 
     // 「打开 download_url」的 App 侧口径:复制到剪贴板(与启动页 splash.download 一致)
