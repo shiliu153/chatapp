@@ -232,3 +232,48 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
    单价为 0 时这条恒不触发。
 
 接线位置、阈值与通知渠道由主人定;本文只留口径。
+
+## 8. 2C2G 的内存与 swap(2026-12-10 实测)
+
+**先说结论**:swap 常年在 96% 不是「内存不够」,而是「页被挤进 swap 之后没人把它换回来」。
+治法是**不在生产机上编译**(根因) + 把 `vm.swappiness` 从 `0` 调到 `10`(让冷页能回收、热页能回来),
+**不需要**加 swap、也不需要迁观测栈。
+
+### 8.1 实测数字(2026-12-10 22:0x)
+
+| 项 | 实测 |
+|---|---|
+| Mem | total 1870 MB / used ~1180 MB / available ~690 MB |
+| Swap | `/www/swap` 1024 MB,已用 ~1000 MB(≈98%) |
+| 持续换页速率 | `vmstat 1 5` 的 `si` 只有几十 KB/s、`so` 0,`wa` 0–2%,load 0.17 → **不是持续 thrash** |
+| swap 大户 | `mysqld` 481 MB(而 RSS 只有 95 MB)、`python` 92 MB、两个 `celery` 各 72/81 MB、`gunicorn` 41 MB |
+| 观测栈 | 6+2 个容器**各自都带 `mem_limit`**(prometheus 160 MiB / grafana 96 / alertmanager 32 / node-exporter 24 / 两个 exporter 各 32 / qdrant 512),实测合计仅 ~215 MB |
+
+### 8.2 根因与判据
+
+1. **根因**:2026-12-10 在生产机上直接 `docker build` 编 imserver,`cc1plus` 被 OOM 杀掉,同时把大量匿名页
+   挤进了 `/www/swap`。**生产机只跑不建**,口径见 [imserver.md](imserver.md) §1.2。
+2. **为什么之后一直是 98%**:阿里云默认真把 `vm.swappiness` 设成 `0`
+   (`/etc/sysctl.d/50-aliyun.conf`)。`swappiness=0` 时内核几乎不主动把匿名页换回,
+   于是那批冷页一直躺在 swap 里 —— 计数器高,但**不代表在抖**。
+3. **判据**(别拿 `free` 的 swap 数字直接当故障):看 `vmstat` 的 `si/so` 与 `wa`,
+   再看 `Mem available`。available 还有 ~690 MB、`wa` 0–2% ⇒ 是冷页滞留,不是内存枯竭。
+
+### 8.3 已落地与待定
+
+- **已落地(2026-12-10)**:`/etc/sysctl.conf` 的 `vm.swappiness=0` 改成 `=10`(改前备份为
+  `/etc/sysctl.conf.bak.20261210`)。
+  **踩坑**:只在 `/etc/sysctl.d/` 里放 `99-*.conf` / `zz-*.conf` **都不生效** ——
+  systemd-sysctl 最后才读 `/etc/sysctl.conf`,它会把前面所有同名键盖掉。要改就改 `/etc/sysctl.conf`。
+- **swap 计数器不会自己回落**:冷页只有在被访问时才换回。要真正把它清零,只有两条路 ——
+  ① 择机重启一次;② 在 `Mem available ≥ 1.2 GB` 时受控 `swapoff -a && swapon -a`
+  (available 不够时做会把自己抖进 OOM,**不要**在 690 MB 这个水位上试)。
+- **没做的两条及理由**:① 再加 1 GB swapfile —— 要动 `/etc/fstab`,而且当前问题是「滞留」不是「不够」;
+  ② 迁走观测栈 —— 实测只占 ~215 MB,收益最小、成本最高。
+
+### 8.4 告警与验收
+
+- `MemoryPressure` / `ApiSlowP99` 的阈值在 [deploy/observability/alerts.yml](../../deploy/observability/alerts.yml),
+  保留不动:它们是「真的开始抖」的唯一机械信号。
+- 验收口径:连续 24 h 无 `MemoryPressure`;`vmstat` 的 `si` 不出现持续 >1 MB/s 的量级。
+  **不看**「swap 使用率必须低于某个百分比」—— 那个数字在 swappiness=0 的历史包袱下没有意义。
