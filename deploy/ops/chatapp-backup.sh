@@ -166,10 +166,49 @@ tar -czf "$CONF_OUT" -C / "${conf_files[@]}"
 sha256sum "$CONF_OUT" >"$CONF_OUT.sha256"
 publish_file "$CONF_OUT"; publish_file "$CONF_OUT.sha256"
 
+
+# ---- Qdrant 快照(感情 bot 的长期记忆) ----
+# 口径:docs/superpowers/specs/2026-12-03-emotion-bot-design.md §0.2 / §8.3
+# 「Qdrant 快照纳入现有备份」。记忆是**可降级**的:Qdrant 不可达时只记一行日志、
+# 不算备份失败 —— 否则一个可选组件会把 DB 备份的 cron 一起拖红。
+# 顺序:建全库快照 -> 下载到本机 -> 删服务端快照(否则快照会自己把盘吃满)。
+QDRANT_URL=${QDRANT_URL:-http://127.0.0.1:6333}
+backup_qdrant() {
+    local out="$DEST/qdrant/chatapp-qdrant-$STAMP.snapshot"
+    local resp name
+    mkdir -p "$DEST/qdrant"
+    publish_dir "$DEST/qdrant"
+    if ! curl -sf -m 5 "$QDRANT_URL/healthz" >/dev/null 2>&1; then
+        log "跳过 Qdrant($QDRANT_URL 不可达)"
+        return 0
+    fi
+    log "Qdrant 全库快照 -> $out"
+    if ! resp=$(curl -sf -m 180 -X POST "$QDRANT_URL/snapshots" 2>/dev/null); then
+        log "  跳过:创建快照失败(不影响其它备份)"
+        return 0
+    fi
+    name=$(printf '%s' "$resp" | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["name"])' 2>/dev/null || true)
+    if [ -z "$name" ]; then
+        log "  跳过:快照响应解析失败"
+        return 0
+    fi
+    if ! curl -sf -m 900 -o "$out" "$QDRANT_URL/snapshots/$name"; then
+        rm -f "$out"
+        log "  跳过:快照下载失败"
+        return 0
+    fi
+    curl -sf -m 30 -X DELETE "$QDRANT_URL/snapshots/$name" >/dev/null 2>&1 || true
+    [ -s "$out" ] || die "Qdrant 快照为空: $out"
+    sha256sum "$out" >"$out.sha256"
+    publish_file "$out"; publish_file "$out.sha256"
+    log "  ok $(du -h "$out" | cut -f1)"
+}
+backup_qdrant
+
 # 保留策略
 log "清理超过 ${KEEP_DAYS} 天的备份"
-find "$DEST/db" "$DEST/media" "$DEST/config" -maxdepth 1 -type f \
-    \( -name 'chatapp-*.sql.gz*' -o -name 'chatapp-*.tar.gz*' \) \
+find "$DEST/db" "$DEST/media" "$DEST/config" "$DEST/qdrant" -maxdepth 1 -type f \
+    \( -name 'chatapp-*.sql.gz*' -o -name 'chatapp-*.tar.gz*' -o -name 'chatapp-*.snapshot*' \) \
     -mtime +"$KEEP_DAYS" -print -delete | sed 's/^/  rm /'
 
-log "完成: db=$(du -sh "$DEST/db" | cut -f1) media=$(du -sh "$DEST/media" | cut -f1) config=$(du -sh "$DEST/config" | cut -f1) 磁盘剩余 $(df -h "$DEST" | awk 'NR==2 {print $4}')"
+log "完成: db=$(du -sh "$DEST/db" | cut -f1) media=$(du -sh "$DEST/media" | cut -f1) config=$(du -sh "$DEST/config" | cut -f1) qdrant=$(du -sh "$DEST/qdrant" 2>/dev/null | cut -f1) 磁盘剩余 $(df -h "$DEST" | awk 'NR==2 {print $4}')"
