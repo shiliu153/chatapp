@@ -63,6 +63,41 @@ scp imserver-image.tar.gz root@<SERVER_IP>:/tmp/
 > docker build -t imserver:<短 commit> .
 > ```
 >
+### 1.2.1 构建失败的处置(2026-12-10 固化)
+
+**镜像源、重试、缓存挂载现在都进仓库了**,不再需要「复制一份临时上下文再 sed」那套:
+`imserver/Dockerfile` 的两个 apt 步骤自带 **5 轮重试 + `--fix-missing` + BuildKit apt 缓存挂载**,
+源由 `--build-arg APT_MIRROR=<主机名>` 决定(留空 = 官方源)。可直接复制的构建命令:
+
+```bash
+# 本地仓库根目录;APT_MIRROR 只传主机名(http,别用 https —— 见下面第 2 条)
+docker build \
+  --build-arg APT_MIRROR=mirrors.aliyun.com \
+  --build-arg http_proxy= --build-arg https_proxy= \
+  --build-arg HTTP_PROXY= --build-arg HTTPS_PROXY= \
+  -t imserver:<短 commit> imserver
+```
+
+四条口径,每条都对应一次真实踩坑:
+
+1. **镜像源为什么要可换**:构建容器直连 `archive.ubuntu.com` 会 502 / 超时 —— 2026-11-21 连续四轮失败,
+   2026-12-10 又一次。国内可用 `mirrors.aliyun.com` 或 `mirrors.tuna.tsinghua.edu.cn`。
+2. **为什么只能走 http**:`https` 镜像站在 `ca-certificates` 装好之前会
+   `Certificate verification failed`;而 `ca-certificates` 正是要靠 apt 装。鸡生蛋,所以源统一写 `http://`。
+3. **为什么要缓存挂载**:`/var/cache/apt` 与 `/var/lib/apt` 挂在 BuildKit cache 上,
+   重试之间、改一行代码重建时都不必重下同一批 deb;它们**不会进镜像层**(所以最后仍 `rm -rf /var/lib/apt/lists/*`)。
+   要求 BuildKit(Docker 23+ 默认开启);老引擎请 `DOCKER_BUILDKIT=1`。
+4. **为什么重试失败必须真失败**:循环里只有 `apt-get update && apt-get install` 都成功才置 `ok=1`,
+   5 轮全败就 `exit 1`。**禁止**用 `|| true` / `echo` / `sleep` 把退出码吞掉 ——
+   那会得到一个「构建成功但缺依赖」的镜像,比直接红糟得多(运行期才报缺 `libmysqlclient`,更难查)。
+
+> **服务器 2C2G 只跑不建(硬口径)**:生产机**只允许 `docker load` 现成镜像,禁止 `docker build`**。
+> 2026-12-10 21:35 的实测教训:在生产机上直接构建 imserver 时,`cc1plus` 被内核 OOM 杀掉,
+> 同时把大量匿名页挤进 `/www/swap`(之后 swap 常年 98%,见
+> [capacity-and-reliability.md](capacity-and-reliability.md) §8),API p99 从 5 ms 冲到 2.6 s,
+> 连续两次触发 `ApiDown` / `ApiSlowP99` 告警邮件,还留下 1.36 GB dangling 镜像。
+> 构建一律在本机(Docker Desktop / WSL)做完,再按 §1.2 的 `docker save` → `scp` → `docker load` 上线。
+
 > 换的只是「从哪儿下 deb」,两个 stage 的 `FROM` 仍钉同一个 digest,产物等价(成品镜像 387 MB 左右)。
 > 另外:用 Docker Desktop 的引擎构建时,如果 Windows 侧系统代理(Clash 之类)已经坏了,构建容器会继承
 > 它并一起超时 —— 补四个空 `--build-arg http_proxy= https_proxy= HTTP_PROXY= HTTPS_PROXY=` 让构建直连。
