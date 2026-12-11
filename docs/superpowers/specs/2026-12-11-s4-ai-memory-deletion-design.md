@@ -2,7 +2,7 @@
 
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S4（P1）
 > **栈**：`backend`（`chatapp/bot/`、`chatapp/users/services.py`），一单即可
-> **状态**：待实现。本文定契约；实现单按 §4 的验收机械自证。
+> **状态**：#704 已实现(2026-12-11)。契约未变,验收口径同 §4。
 
 ## 1. 现状（代码确认，2026-12-11 复核）
 

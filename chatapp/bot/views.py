@@ -35,6 +35,7 @@
     2026-12-06        shiliu153          新增只读 GET /bots/binding(与 PATCH 同路径)
     2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback(幂等按 (turn, user))
     2026-12-06        shiliu153          新增只读 GET /bots/turns(bot 消息 → 轮次映射)
+    2026-12-11        shiliu153          清空记忆改走待办表;清空失败真的回 503(S4)
 """
 
 import logging
@@ -55,9 +56,10 @@ from config.params import int_param
 from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
-from . import memory, selection, services
+from . import memory, purge, selection, services
 from .constants import FEEDBACK_TURN_STATUSES
-from .models import BotBinding, BotFeedback, BotInstance, BotPersona, BotSession, BotTurn
+from .models import (BotBinding, BotFeedback, BotInstance, BotMemoryPurge, BotPersona, BotSession,
+                     BotTurn)
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
                           BotBindingPatchSerializer, BotBindingReadSerializer,
                           BotBindingStateSerializer, BotFeedbackPostSerializer,
@@ -329,16 +331,19 @@ def _unbind(request) -> Response:
         ``return _unbind(request)``(见 ``bind`` 的 DELETE 分支)
 
     备注信息:
-        ``purge=1`` 会真的清掉 Qdrant 里的记忆(设计稿 §8.1);记忆本来就为空、或 Qdrant
-        暂时不可用时不报错(解绑是用户的主诉求,不能被记忆清理拖住)。
+        ``purge=1`` 会真的清掉 Qdrant 里的记忆(设计稿 §8.1),走「先登记待办行再删」的
+        路径:待办行在**同一事务**里写(绑定行一删就查不到主键),提交后同步删一次,
+        删不掉就留给 ``bot_memory_purge`` 重试 —— 解绑是用户的主诉求,不能被记忆清理拖住,
+        所以两种情况都回 204(与用户侧「清空记忆」不同:那个必须让用户看到 503)。
         ``retire=1`` 会把实例标成退休,名字随后可被复用。
     """
     binding = _active_binding(request.user)
     if binding is None:
         return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
-    purge = str(request.query_params.get("purge", "")) in ("1", "true", "True")
+    purge_memory = str(request.query_params.get("purge", "")) in ("1", "true", "True")
     retire = str(request.query_params.get("retire", "")) in ("1", "true", "True")
 
+    purge_id = None
     with transaction.atomic():
         binding.status = BotBinding.Status.CLOSED
         binding.save(update_fields=["status", "updated_at"])
@@ -347,16 +352,21 @@ def _unbind(request) -> Response:
             instance.retired_at = timezone.now()
             instance.save(update_fields=["retired_at"])
         binding_id = binding.pk
+        if purge_memory:
+            # 与状态变更同一事务:绑定行还在,主键查得到,记忆清空这件事才留得下依据
+            purge_ids = purge.register([binding_id], BotMemoryPurge.Reason.UNBIND_PURGE,
+                                       user_id=request.user.pk)
+            purge_id = purge_ids[0] if purge_ids else None
         transaction.on_commit(lambda: _after_unbind(binding_id))
 
-    if purge:
-        # 解绑是主诉求:清记忆失败只记日志(用户之后还能在记忆页重新清一次)
+    if purge_id is not None:
+        # 解绑是主诉求:清记忆失败只记日志 + 交给任务重试(用户之后也能在记忆页再清一次)
         try:
-            removed = memory.clear(binding)
+            removed = purge.execute_id(purge_id)
+            logger.info("解绑并清空记忆 binding=%s removed=%s", binding_id, removed)
         except memory.MemoryUnavailable as exc:
             logger.warning("解绑清记忆失败 binding=%s:%s", binding_id, exc)
-            removed = 0
-        logger.info("解绑并清空记忆 binding=%s removed=%s", binding_id, removed)
+            purge.retry_later(purge_id)
     return Response(status=204)
 
 
@@ -502,8 +512,10 @@ def memories(request):
         return _error(403, "还没有建立会话", error_codes.BOT_NOT_BOUND)
     if request.method == "DELETE":
         try:
-            removed = memory.clear(binding)
+            removed, _row = purge.clear_now(
+                binding, BotMemoryPurge.Reason.USER_CLEAR, user_id=request.user.pk)
         except memory.MemoryUnavailable:
+            # 待办行已经落库(pending),后台任务会继续重试;这个用户现在必须知道「没删掉」
             return _memory_store_error()
         logger.info("用户清空记忆 user=%s binding=%s removed=%s",
                     request.user.pk, binding.pk, removed)

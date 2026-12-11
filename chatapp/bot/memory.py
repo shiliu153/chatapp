@@ -44,6 +44,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-06        shiliu153          感情 bot P1:Qdrant 文档库与字符检索
+    2026-12-11        shiliu153          clear 失败改为抛出;新增全集合 binding_id 扫描(孤儿对账)
 """
 
 import base64
@@ -403,12 +404,12 @@ def rank(points: list[dict], query_text: str, now: datetime,
 # --- 存储抽象:生产走 Qdrant,单测走内存假实现 ---
 
 class MemoryStore:
-    """记忆存储的接口(只有五个原语,读写路径都建在它们之上)。
+    """记忆存储的接口(五个原语,读写路径与清空对账都建在它们之上)。
 
     设计要点:
-        1. **原语尽量少**:``ensure`` / ``scroll`` / ``upsert`` / ``delete`` / ``count``
-           五个就够支撑读路径、写路径与裁剪 —— 抽象越小,内存假实现越不容易和
-           生产实现分叉;
+        1. **原语尽量少**:``ensure`` / ``scroll`` / ``upsert`` / ``delete`` /
+           ``binding_ids`` 五个就够支撑读路径、写路径、裁剪与孤儿对账 —— 抽象越小,
+           内存假实现越不容易和生产实现分叉;
         2. **失败一律抛 ``MemoryUnavailable``**:调用方据此降级,不需要辨认底层异常;
         3. 画像点不需要单独的原语:它就是 ``kind=card`` 的一个点,复用同一组读写。
     """
@@ -472,6 +473,27 @@ class MemoryStore:
 
         使用示例:
             ``store.delete(binding.pk)``(见 ``clear``)
+        """
+        raise NotImplementedError
+
+    def binding_ids(self, *, max_points: int | None = None) -> set[int]:
+        """扫全集合取出出现过的 ``binding_id``(只读;孤儿对账用)。
+
+        参数说明:
+            max_points: 最多扫多少个点;``None`` 时扫到底(受 ``SCROLL_HARD_LIMIT`` 的页大小
+                约束,页数不设上限)。
+
+        返回参数:
+            出现过的 ``binding_id`` 集合;点里没有该键时跳过。
+
+        使用示例:
+            ``seen = store.binding_ids()``(见 ``bot_memory_orphans`` 命令)
+
+        备注信息:
+            这是**唯一**一个不按 binding 过滤的读原语,只给「Qdrant 里有、库里没有」的差集
+            对账用;业务读路径永远按 binding 过滤,不会拿整个集合去打分。
+            集合大时它是一次全量 scroll(每页 ``SCROLL_HARD_LIMIT`` 条,只取 payload 的
+            ``binding_id`` 一列),所以它只出现在命令里,不进接口与任务。
         """
         raise NotImplementedError
 
@@ -660,6 +682,49 @@ class QdrantStore(MemoryStore):
                       json_body=body, params={"wait": "true"})
         return 1 if point_id is not None else 0
 
+    def binding_ids(self, *, max_points: int | None = None) -> set[int]:
+        """扫全集合取出出现过的 ``binding_id``(分页 scroll,只取 payload 的一列)。
+
+        参数说明:
+            max_points: 最多扫多少个点;``None`` 时扫到底。
+
+        返回参数:
+            出现过的 ``binding_id`` 集合;Qdrant 不可用时抛 ``MemoryUnavailable``。
+
+        使用示例:
+            ``seen = QdrantStore().binding_ids()``(见 ``bot_memory_orphans`` 命令)
+
+        备注信息:
+            用 ``next_page_offset`` 翻页而不是 facet 接口:后者要求较新的 Qdrant 版本,
+            而 scroll 分页在所有版本上语义一致。``with_payload`` 只要 ``binding_id`` 一列,
+            避免把记忆正文跟着取回来(对账不需要正文,也不需要为了它多传流量)。
+        """
+        page = SCROLL_HARD_LIMIT
+        found: set[int] = set()
+        scanned = 0
+        offset = None
+        while True:
+            body: dict = {"limit": page, "with_payload": ["binding_id"],
+                          "with_vector": False}
+            if offset is not None:
+                body["offset"] = offset
+            data = self._request("POST",
+                                 f"/collections/{self.collection}/points/scroll",
+                                 json_body=body)
+            result = data.get("result") or {}
+            points = result.get("points") or []
+            for point in points:
+                value = (point.get("payload") or {}).get("binding_id")
+                if value is not None:
+                    found.add(int(value))
+            scanned += len(points)
+            offset = result.get("next_page_offset")
+            if not points or offset is None:
+                break
+            if max_points is not None and scanned >= int(max_points):
+                break
+        return found
+
     def create_snapshot(self) -> str:
         """让 Qdrant 打一个集合快照(供备份脚本取走)。
 
@@ -756,6 +821,32 @@ class InMemoryStore(MemoryStore):
             先 ``dict()`` 拷贝:调用方常常在循环里复用同一个 payload 变量。
         """
         self.points[str(point_id)] = dict(payload)
+
+    def binding_ids(self, *, max_points: int | None = None) -> set[int]:
+        """内存版全集合扫描:与 Qdrant 实现同语义。
+
+        参数说明:
+            max_points: 最多扫多少个点;``None`` 时扫到底。
+
+        返回参数:
+            出现过的 ``binding_id`` 集合。
+
+        使用示例:
+            ``seen = InMemoryStore.binding_ids()``(见 ``bot_memory_orphans`` 的用例)
+
+        备注信息:
+            按点 id 升序扫,``max_points`` 截断在同一个位置,与生产实现的「先扫到的先算」
+            口径一致,用例的差集结果才可复现。
+        """
+        limit = int(max_points) if max_points is not None else len(self.points)
+        found: set[int] = set()
+        for index, (_point_id, payload) in enumerate(sorted(self.points.items())):
+            if index >= limit:
+                break
+            value = payload.get("binding_id")
+            if value is not None:
+                found.add(int(value))
+        return found
 
     def delete(self, binding_id: int, point_id: str | None = None) -> int:
         """内存版删除,返回真正删掉的条数。
@@ -1309,20 +1400,42 @@ def clear(binding) -> int:
         binding: ``BotBinding`` 实例。
 
     返回参数:
-        删掉的条数;失败时返回 0(调用方只做日志)。
+        删掉的条数;``0`` 只表示「确实一条都没有」。
 
     使用示例:
-        ``clear(binding)``(见 ``bot/views.py`` 的 ``memories`` 的 DELETE)
+        ``removed = clear(binding)``;生产路径按主键调 ``clear_binding(binding.pk)``
+        (见 ``bot/purge.py`` 的 ``execute``)
 
     备注信息:
         按 ``binding_id`` 过滤删除,不碰别人的点:一个用户同时只有一个 active binding,
         但历史 binding 的点可能还留着(解绑不自动清),用户清空只清当前这个。
+
+        **存储不可用时抛 ``MemoryUnavailable``,不再返回 0**:返回 0 表示「存储是好的、
+        本来就一条都没有」,两者混在一起会让接口把「清空失败」回成 204 —— 用户以为删干净了,
+        实际一条没删。调用方要么把它变成 503(用户侧接口),要么交给待办表重试(任务 /
+        命令),没有第三种处理方式。
     """
-    try:
-        removed = get_store().delete(binding.pk)
-    except MemoryUnavailable as exc:
-        logger.warning("清空记忆降级 binding=%s:%s", binding.pk, exc)
-        return 0
+    return clear_binding(int(binding.pk))
+
+
+def clear_binding(binding_id: int) -> int:
+    """按绑定主键清空记忆点与画像点(``clear`` 的按 id 版本)。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键。
+
+    返回参数:
+        删掉的条数;``0`` 只表示「确实一条都没有」。
+
+    使用示例:
+        ``removed = clear_binding(purge.binding_id)``(见 ``bot/purge.py`` 的 ``execute``)
+
+    备注信息:
+        注销 / 解绑 / 孤儿对账这几条路径**手上只有主键**(绑定行已经删了或本来就没有行),
+        拿不到 ``BotBinding`` 实例,所以真正的删除动作落在按 id 的这个函数上;
+        ``clear`` 只是它的对象版本,两者共用一份实现,不会出现「接口清得干净、任务清不干净」。
+    """
+    removed = get_store().delete(int(binding_id))
     metrics.BOT_MEMORY.labels(op="clear").inc()
     return int(removed)
 

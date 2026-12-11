@@ -74,6 +74,8 @@
 - **给 `@api_view` 加方法会让文档门禁立刻变红** —— `ApiDocsCoverageTests` 双向比对 URLconf 与 `docs/api/*.md` 的信息行,新增 `DELETE /api/v1/users/me` 必须在同一次改动内写进 `docs/api/users.md`(分册首段的「含 N 个接口」计数也要改)。
 - **DRF 的权限检查在方法分发之前**:给 `me` 加 DELETE 后,匿名请求拿 401、重封禁拿 403,都不会落到 405 —— 所以 `test_requires_auth` / 重封禁用例在实现前就是绿的,别被「实现前只有 7 例红」误导。
 - **测试里别断言 refresh token 的具体值**:App 启动 `bootstrap()` 会静默刷新一次令牌,存的 refresh 已经不是登录时那个了。要断言「凭证没被清」就用 `isNotNull`。
+- **Qdrant 里的记忆点不会随 `User` 级联消失** —— 记忆只存在 Qdrant,按 `BotBinding` 主键过滤;用户注销后绑定行没了,点就永久留在那里,谁都查不到。所以注销时必须**在删行的同一事务里**把该用户**所有状态**(含 `closed`)的绑定主键写进 `bot_memory_purge` 待办表,`User` 删成功后再逐个入队 `bot_memory_purge` 去删。待办表的 `binding_id` / `user_id`**故意不设外键**:设了就跟着级联删,待办表等于没写。
+- **`memory.clear()` 失败要抛,不能返回 0** —— 返回 0 的语义是「本来就一条都没有」,和「存储坏了」混在一起会让接口把失败回成 204,用户以为删干净了(这正是 S4 之前的实际行为)。现在抛 `MemoryUnavailable`:用户侧接口变 503,任务 / 命令交给待办表重试,没有第三条路。
 
 ## 安全加固(2026-10-28)
 

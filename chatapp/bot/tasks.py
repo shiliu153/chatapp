@@ -24,6 +24,7 @@
     2026-12-06        shiliu153          感情 bot P3:主动消息(扫描 / 生成 / 发送)
     2026-12-06        shiliu153          回填 BotTurn.bot_msg_id(发送响应里取消息 id)
     2026-12-06        shiliu153          对话原文保留期:过期打码(prune_turns)
+    2026-12-11        shiliu153          记忆清空待办任务(bot_memory_purge)
 """
 
 import logging
@@ -38,8 +39,9 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import llm, memory, prompt, safety, selection, services
-from .models import (BotBinding, BotCrisisEvent, BotModelConfig, BotSession, BotTurn)
+from . import llm, memory, prompt, purge, safety, selection, services
+from .models import (BotBinding, BotCrisisEvent, BotMemoryPurge, BotModelConfig, BotSession,
+                     BotTurn)
 
 logger = logging.getLogger(__name__)
 
@@ -1016,6 +1018,34 @@ def _existing_card_text(turn: BotTurn) -> str:
     if not card:
         return "(还没有画像)"
     return "\n".join(f"{key}:{value}" for key, value in card.items())
+
+
+@shared_task(**RETRY_POLICY)
+def bot_memory_purge(purge_id: int) -> str:
+    """执行一条记忆清空待办:删掉该绑定的 Qdrant 点,成功置 ``done``。
+
+    参数说明:
+        purge_id: ``BotMemoryPurge`` 主键(任务参数是 id,任务体内自己查库)。
+
+    返回参数:
+        ``done``(已清空或本来就完成了)/ ``missing``(待办行不存在)。
+
+    使用示例:
+        ``bot_memory_purge.delay(purge_id)``(见 ``bot/purge.py`` 的 ``retry_later``
+        与 ``users/services.py`` 的 ``delete_account``)
+
+    备注信息:
+        **失败一律抛出让 ``RETRY_POLICY`` 重试**:清空是对外部存储的副作用,静默失败会让
+        「用户以为删干净了」重演;重试三次仍失败就留在 ``pending``,由
+        ``bot_memory_purge_pending`` 命令兜底。
+        幂等:``store.delete`` 对已经不存在的点返回 0,不算失败;同一 ``(binding_id, reason)``
+        只有一行待办,重复执行只是再删一次(返回 0),不会堆出第二条。
+    """
+    row = BotMemoryPurge.objects.filter(pk=purge_id).first()
+    if row is None:
+        return "missing"
+    purge.execute(row)
+    return "done"
 
 
 @shared_task

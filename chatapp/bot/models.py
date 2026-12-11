@@ -1,4 +1,4 @@
-"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件与模型配置。
+"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件、模型配置与清空待办。
 
 设计要点:
     1. **bot 就是普通 ``User``**:``BotInstance`` 与 ``User`` 一对一(``related_name="bot_profile"``)
@@ -7,7 +7,8 @@
     2. **原型与实例分离**:``BotPersona`` 是 16 个原型模板(版本化,同一 slug 只有一个在用版本),
        ``BotInstance`` 才是「某个用户看到的那个人」—— 名字、城市、职业、头像在绑定那一刻实例化,
        所以每个用户看到的 bot 账号、资料都不同;
-    3. **记忆不在 MySQL**:长期记忆点与画像点存 Qdrant,本文件只留轮次、会话、用量、审计与配置;
+    3. **记忆不在 MySQL**:长期记忆点与画像点存 Qdrant,本文件只留轮次、会话、用量、审计与
+       配置,以及一张只存绑定主键的**清空待办表**(``BotMemoryPurge``,不含任何记忆内容);
     4. **条件唯一约束在 MySQL 上不生效**:Django 的 ``supports_partial_indexes`` 对 MySQL 为
        False,``condition=`` 的唯一约束不会真的建成索引。声明保留(换库自动生效),但
        「一个用户同时只有一个 active binding」「在用实例的昵称唯一」这两条**必须由
@@ -42,6 +43,7 @@
     2026-12-03        shiliu153          感情 bot P0:十张表
     2026-12-06        shiliu153          感情 bot P3:主动消息的扫描索引与空 user_msg_id 约定
     2026-12-06        shiliu153          BotFeedback 补 user 字段(幂等键 (turn, user))
+    2026-12-11        shiliu153          新增 BotMemoryPurge 清空待办表(注销/解绑/清空/孤儿对账)
 """
 
 from django.conf import settings
@@ -517,3 +519,72 @@ class BotModelConfig(models.Model):
             密钥是密文,绝不进可读表示;排障时只需要看模型与地址。
         """
         return f"{self.chat_model}({self.chat_base_url},{'启用' if self.enabled else '停用'})"
+
+
+class BotMemoryPurge(models.Model):
+    """要清空的 Qdrant 记忆点待办表(绑定行删掉之后,这里是唯一还记得的人)。
+
+    Attributes:
+        binding_id: 要按它过滤删除的 ``BotBinding`` 主键。**不是外键** —— 账号注销时绑定行
+            随 ``User`` 一起 CASCADE 消失,留外键就会把待办行一起删掉,待办表也就不存在了。
+        user_id: 发起方账号 id,只用于排查(同样不设外键,注销后这行用户已经不存在);
+            孤儿对账发起时为空。
+        reason: 谁发起的清空(``account_delete`` / ``unbind_purge`` / ``user_clear`` /
+            ``orphan_audit``),同一绑定不同原因各留一条。
+        state: ``pending`` 表示还没删成功,``done`` 表示 Qdrant 那边已经删过。
+
+    设计要点:
+        1. **意图先落库**:绑定行一删就再也查不到它的主键,所以「记住要删哪些点」必须在删行
+           的同一事务里完成,然后由任务异步执行 —— 顺序反过来就永久丢键;
+        2. **``unique(binding_id, reason)``**:同一次清空重入(用户点两次、任务重跑、
+           注销后人工再入队)只会有一行,不会长出重复待办;
+        3. **只有清空成功才置 ``done``**:失败保留 ``pending`` 并记 ``last_error``,交给
+           ``bot_memory_purge`` 重试与 ``bot_memory_purge_pending`` 兜底;
+        4. 这一行**不是**「记忆备份」:它只记主键,不含任何记忆内容 —— 待办表本身可以长期保留。
+    """
+
+    class Reason(models.TextChoices):
+        """清空的发起原因。"""
+
+        ACCOUNT_DELETE = "account_delete", "账号注销"
+        UNBIND_PURGE = "unbind_purge", "解绑并清空"
+        USER_CLEAR = "user_clear", "用户主动清空"
+        ORPHAN_AUDIT = "orphan_audit", "孤儿点对账"
+
+    class State(models.TextChoices):
+        """待办状态。"""
+
+        PENDING = "pending", "待清空"
+        DONE = "done", "已清空"
+
+    binding_id = models.PositiveBigIntegerField("绑定主键")
+    user_id = models.PositiveBigIntegerField("发起方账号 id", null=True, blank=True)
+    reason = models.CharField("原因", max_length=16, choices=Reason.choices)
+    state = models.CharField("状态", max_length=8, choices=State.choices,
+                             default=State.PENDING)
+    attempts = models.PositiveIntegerField("尝试次数", default=0)
+    last_error = models.CharField("最后一次失败原因", max_length=200, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    done_at = models.DateTimeField("清空时间", null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            # 兜底命令按「最早的 pending 先做」取一批,三列都由这一个索引承担
+            models.Index(fields=["state", "created_at"], name="bot_purge_state_created_idx"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["binding_id", "reason"],
+                                    name="uniq_bot_memory_purge_binding_reason"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``purge#主键(binding=绑定 id,原因,状态)``。
+
+        备注信息:
+            不含任何记忆内容:待办表里本来就只有主键与原因。
+        """
+        return f"purge#{self.pk}(binding={self.binding_id},{self.reason},{self.state})"

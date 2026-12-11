@@ -264,10 +264,15 @@ def delete_account(user) -> None:
         顺序有讲究,不可调换:
         1. 事务内先**收集**待删文件路径与 im_user_id(删行之后就取不到了,
            且 ``user.delete()`` 会把实例主键置为 ``None``);
-        2. 事务内删 User 行(CASCADE 清掉全部关联数据);
-        3. 事务提交后(on_commit)删磁盘文件、清 Redis、入队 IM 删号 ——
-           响应路径禁止外部调用,且入队必须晚于提交(否则事务回滚了 IM 号却没了)。
+        2. 事务内把该用户**所有状态**的 ``BotBinding`` 主键写进 ``bot_memory_purge``
+           待办表 —— 长期记忆只存在 Qdrant,绑定行随 CASCADE 一删就再也查不到,
+           这是唯一能记住「要清哪些点的」时刻;
+        3. 事务内删 User 行(CASCADE 清掉全部关联数据);
+        4. 事务提交后(on_commit)删磁盘文件、清 Redis、入队 IM 删号与记忆清空 ——
+           响应路径禁止外部调用,且入队必须晚于提交(否则事务回滚了 IM 号却没了,
+           记忆待办也会指向一个其实没注销的账号)。
     """
+    from bot import purge   # 延迟导入:bot 侧反过来要 import 本项目模型,避免加载顺序问题
     from feed.models import PostImage   # 延迟导入,避免 app 加载顺序问题(同 im/tasks.py)
     from im.models import ChatImage, ChatVoice
 
@@ -281,7 +286,10 @@ def delete_account(user) -> None:
     user_id = user.id
     im_user_id = user.im_user_id
 
-    user.delete()
+    with transaction.atomic():
+        # 必须在删行之前、同一事务里:绑定行一删,「这个人和哪些 bot 有记忆」就无从得知
+        purge_ids = purge.register_account_bindings(user_id)
+        user.delete()
 
     def _cleanup():
         for name in file_names:
@@ -294,5 +302,8 @@ def delete_account(user) -> None:
         for client_type in CLIENT_TYPES:
             cache.delete(im_tasks.kick_pending_key(user_id, client_type))
         im_tasks.delete_account.delay(im_user_id)
+        # 记忆点清空走待办表:逐个入队,失败由 bot_memory_purge_pending 兜底
+        for purge_id in purge_ids:
+            purge.retry_later(purge_id)
 
     transaction.on_commit(_cleanup, robust=True)

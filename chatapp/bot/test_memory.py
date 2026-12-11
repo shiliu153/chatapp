@@ -21,6 +21,7 @@
     修改记录
     2026-12-06        shiliu153          感情 bot P1:记忆层与接口用例
     2026-12-06        shiliu153          感情 bot P3:记忆效果抽检用例(六条红旗)
+    2026-12-11        shiliu153          S4 记忆删除:注销待办、清空失败可见、孤儿对账与重试
 """
 
 import copy
@@ -42,10 +43,12 @@ from accounts.models import User
 from accounts.tokens import SessionRefreshToken
 from config import metrics
 
-from . import crypto, llm, memory, services, tasks
+from users.services import delete_account
+
+from . import crypto, llm, memory, purge, services, tasks
 from .management.commands import bot_memory_audit
-from .models import (BotBinding, BotCrisisEvent, BotInstance, BotModelConfig, BotPersona,
-                     BotProbeEvent, BotSession, BotTurn)
+from .models import (BotBinding, BotCrisisEvent, BotInstance, BotMemoryPurge, BotModelConfig,
+                     BotPersona, BotProbeEvent, BotSession, BotTurn)
 
 SECRET = "unit-test-secret-key-0123456789abcdef"
 REPLY_JSON = '{"bubbles": ["嗯,我在"], "mood": 4}'
@@ -105,6 +108,20 @@ class FailingStore(memory.MemoryStore):
 
         备注信息:
             清空与单条删除共用这一个桩。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def binding_ids(self, *, max_points=None):
+        """直接失败。
+
+        参数说明:
+            max_points: 最多扫多少个点(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+
+        备注信息:
+            孤儿对账命令要能区分「没有孤儿」与「读不到」,所以全集合扫描也得有失败桩。
         """
         raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
 
@@ -362,7 +379,11 @@ class MemoryDegradeTests(MemoryStoreTestCase):
         """写路径返回 unavailable,不抛。"""
         self.assertEqual(memory.save_memory(self.binding, {"content": "她叫林夏"},
                                             now=self.now), "unavailable")
-        self.assertEqual(memory.clear(self.binding), 0)
+
+    def test_clear_raises_instead_of_returning_zero(self):
+        """清空**不降级**:存储坏了就抛,调用方才能回 503(返回 0 只表示「本来就 0 条」)。"""
+        with self.assertRaises(memory.MemoryUnavailable):
+            memory.clear(self.binding)
 
 
 @override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
@@ -1092,3 +1113,220 @@ class MemoryRecallMetricTests(MemoryStoreTestCase):
             "bot_memory_recalled_bucket", {"le": "2.0"}) or 0.0
         self.assertEqual(after - before, 1.0)
         self.assertEqual(after_bucket - before_bucket, 1.0)
+
+
+class MemoryPurgeTests(MemoryStoreTestCase):
+    """清空待办:注销登记全部绑定、重复入队幂等、孤儿对账与重试兜底。"""
+
+    def setUp(self):
+        """建一个用户:一条 active 绑定(两条记忆)与一条已解绑绑定(一条记忆)。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001021")
+        self.binding = _binding(self.user, tag="live")
+        self.seeded(self.binding, "她叫林夏", salience=5)
+        self.seeded(self.binding, "她养了一只猫", salience=3)
+        self.closed = _binding(self.user, tag="gone")
+        self.closed.status = BotBinding.Status.CLOSED
+        self.closed.save(update_fields=["status"])
+        self.seeded(self.closed, "解绑前记住的事", salience=4)
+
+    def _points_of(self, binding_id):
+        """从内存库里挑出属于某个绑定的点(用例断言「删干净了」)。"""
+        return [payload for payload in self.store.points.values()
+                if int(payload.get("binding_id") or 0) == int(binding_id)]
+
+    def test_account_delete_registers_every_binding_then_task_purges(self):
+        """注销:两种状态的绑定都进待办,任务执行后每行 done、每个 binding 恰好删一次。"""
+        user_id = self.user.id
+        with patch("im.tasks.delete_account.delay") as im_delay, \
+                patch("bot.tasks.bot_memory_purge.delay") as purge_delay, \
+                self.captureOnCommitCallbacks(execute=True):
+            delete_account(self.user)
+        self.assertEqual(im_delay.call_count, 1)
+        rows = list(BotMemoryPurge.objects
+                    .filter(reason=BotMemoryPurge.Reason.ACCOUNT_DELETE).order_by("pk"))
+        self.assertEqual({row.binding_id for row in rows},
+                         {self.binding.pk, self.closed.pk})
+        # 绑定行随 User 级联删掉了,待办行必须还在(这就是它不设外键的原因)
+        self.assertFalse(BotBinding.objects.filter(user_id=user_id).exists())
+        self.assertEqual(purge_delay.call_count, len(rows))
+
+        with patch.object(self.store, "delete", side_effect=self.store.delete) as deleted:
+            for row in rows:
+                purge.execute(row)
+        self.assertEqual({call.args[0] for call in deleted.call_args_list},
+                         {self.binding.pk, self.closed.pk})
+        self.assertEqual(self._points_of(self.binding.pk), [])
+        self.assertEqual(self._points_of(self.closed.pk), [])
+        self.assertEqual(BotMemoryPurge.objects
+                         .filter(state=BotMemoryPurge.State.PENDING).count(), 0)
+
+    def test_repeated_registration_keeps_one_row_and_rerun_is_harmless(self):
+        """同一 (binding, reason) 只有一行;任务重跑返回 0 也算成功。"""
+        first = purge.register([self.binding.pk, self.binding.pk],
+                               BotMemoryPurge.Reason.USER_CLEAR, user_id=self.user.pk)
+        again = purge.register([self.binding.pk], BotMemoryPurge.Reason.USER_CLEAR,
+                               user_id=self.user.pk)
+        self.assertEqual(first, again)
+        self.assertEqual(BotMemoryPurge.objects.count(), 1)
+
+        row = BotMemoryPurge.objects.get(pk=first[0])
+        self.assertEqual(purge.execute(row), 2)
+        row.refresh_from_db()
+        self.assertEqual(row.state, BotMemoryPurge.State.DONE)
+        self.assertIsNotNone(row.done_at)
+        self.assertEqual(row.attempts, 1)
+        # 重跑:删到 0 条也算成功,不报错(同一条待办复用,不新增行)
+        self.assertEqual(purge.execute(row), 0)
+        self.assertEqual(BotMemoryPurge.objects.count(), 1)
+        row.refresh_from_db()
+        self.assertEqual(row.state, BotMemoryPurge.State.DONE)
+
+    def test_done_row_clears_new_memories_on_second_request(self):
+        """``done`` 的行被复用:(binding, reason) 只有一条,但第二次请求的新记忆照样删掉。"""
+        row = BotMemoryPurge.objects.get(
+            pk=purge.register([self.binding.pk], BotMemoryPurge.Reason.UNBIND_PURGE)[0])
+        purge.execute(row)                        # 第一次:清空当时的 2 条
+        self.seeded(self.binding, "清空之后又聊的事", salience=4)
+        self.assertEqual(len(self._points_of(self.binding.pk)), 1)
+        again = purge.register([self.binding.pk], BotMemoryPurge.Reason.UNBIND_PURGE)
+        self.assertEqual(again, [row.pk])         # 复用同一行,不新增
+        self.assertEqual(purge.execute_id(again[0]), 1)
+        self.assertEqual(self._points_of(self.binding.pk), [])
+
+    def test_purge_missing_row_is_not_an_error(self):
+        """待办行被人工删掉后任务再跑一次:按已完成处理,不抛。"""
+        self.assertEqual(purge.execute_id(999999), 0)
+
+    def test_orphans_lists_without_deleting_then_apply_registers(self):
+        """孤儿点先看得见;``--apply`` 只登记待办,不直接删点。"""
+        orphan_point = memory._new_point_id()
+        self.store.upsert(orphan_point, {"binding_id": 999999, "kind": "fact",
+                                         "content": "没有归属的记忆", "tags": [],
+                                         "salience": 3, "pinned": False})
+        out = StringIO()
+        call_command("bot_memory_orphans", stdout=out)
+        self.assertIn("999999", out.getvalue())
+        self.assertEqual(BotMemoryPurge.objects.count(), 0)
+        self.assertIn(orphan_point, self.store.points)
+
+        with patch("bot.tasks.bot_memory_purge.delay") as queued:
+            call_command("bot_memory_orphans", "--apply", stdout=out)
+        row = BotMemoryPurge.objects.get(reason=BotMemoryPurge.Reason.ORPHAN_AUDIT)
+        self.assertEqual(row.binding_id, 999999)
+        self.assertEqual(row.state, BotMemoryPurge.State.PENDING)
+        self.assertEqual(queued.call_count, 1)
+        # --apply 只登记:点还在,等任务删
+        self.assertIn(orphan_point, self.store.points)
+
+        purge.execute(row)
+        self.assertNotIn(orphan_point, self.store.points)
+        self.assertEqual(len(self._points_of(self.binding.pk)), 2)
+
+    def test_orphans_command_fails_loudly_when_store_down(self):
+        """Qdrant 不可用时报错退出,不静默返回「0 个孤儿」。"""
+        memory.set_store(FailingStore())
+        with self.assertRaises(CommandError):
+            call_command("bot_memory_orphans", stdout=StringIO())
+
+    def test_purge_pending_picks_up_exhausted_retries(self):
+        """任务重试穷尽后待办仍是 pending,兜底命令能再删成。"""
+        purge_id = purge.register([self.binding.pk], BotMemoryPurge.Reason.ACCOUNT_DELETE)[0]
+        row = BotMemoryPurge.objects.get(pk=purge_id)
+        memory.set_store(FailingStore())
+        for _ in range(3):
+            with self.assertRaises(memory.MemoryUnavailable):
+                purge.execute(row)
+        row.refresh_from_db()
+        self.assertEqual(row.state, BotMemoryPurge.State.PENDING)
+        self.assertEqual(row.attempts, 3)
+        self.assertTrue(row.last_error)
+
+        memory.set_store(self.store)
+        out = StringIO()
+        call_command("bot_memory_purge_pending", "--limit", "10", stdout=out)
+        row.refresh_from_db()
+        self.assertEqual(row.state, BotMemoryPurge.State.DONE)
+        self.assertIsNotNone(row.done_at)
+        self.assertEqual(row.last_error, "")
+        self.assertEqual(self._points_of(self.binding.pk), [])
+
+    def test_purge_pending_reports_failure_with_nonzero_exit(self):
+        """兜底命令遇到存储不可用:非零退出,待办保持 pending。"""
+        purge_id = purge.register([self.binding.pk], BotMemoryPurge.Reason.ACCOUNT_DELETE)[0]
+        memory.set_store(FailingStore())
+        with self.assertRaises(CommandError):
+            call_command("bot_memory_purge_pending", stdout=StringIO())
+        self.assertEqual(BotMemoryPurge.objects.get(pk=purge_id).state,
+                         BotMemoryPurge.State.PENDING)
+
+
+class MemoryPurgeApiTests(APITestCase):
+    """用户侧清空记忆的失败口径:存储坏了 503(不再是 204),一条都没有仍然 204。"""
+
+    def setUp(self):
+        """建用户、绑定与一条记忆,并登录。"""
+        cache.clear()
+        self.store = memory.InMemoryStore()
+        memory.set_store(self.store)
+        self.addCleanup(memory.set_store, None)
+        self.user = User.objects.create_user(phone="13900001022")
+        self.binding = _binding(self.user, tag="api")
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
+
+    def _seed(self, content):
+        """塞一条记忆(绕过抽取)。"""
+        self.store.upsert(memory._new_point_id(), {
+            "binding_id": self.binding.pk, "kind": "fact", "content": content,
+            "content_hash": memory.content_hash(content), "tags": [], "salience": 3,
+            "pinned": False, "created_at": memory._iso(timezone.now()),
+            "expires_at": memory._iso(timezone.now() + timedelta(days=365)),
+        })
+
+    def test_clear_with_store_down_returns_503_and_keeps_pending(self):
+        """存储坏了:503(不再是「删了 0 条」的 204),留下待办行并排队重试。"""
+        self._seed("她叫林夏")
+        memory.set_store(FailingStore())
+        with patch("bot.tasks.bot_memory_purge.delay") as queued:
+            resp = self.client.delete("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 503)
+        row = BotMemoryPurge.objects.get(binding_id=self.binding.pk,
+                                         reason=BotMemoryPurge.Reason.USER_CLEAR)
+        self.assertEqual(row.state, BotMemoryPurge.State.PENDING)
+        self.assertTrue(row.last_error)
+        queued.assert_called_once_with(row.pk)
+
+    def test_clear_with_no_memories_is_204(self):
+        """一条都没有也算成功:204,待办行直接 done。"""
+        resp = self.client.delete("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 204)
+        row = BotMemoryPurge.objects.get(binding_id=self.binding.pk,
+                                         reason=BotMemoryPurge.Reason.USER_CLEAR)
+        self.assertEqual(row.state, BotMemoryPurge.State.DONE)
+
+    def test_unbind_with_purge_registers_and_clears(self):
+        """``?purge=1``:待办行入表并同步删掉,204(解绑本身不因清空失败而失败)。"""
+        self._seed("她叫林夏")
+        with patch("bot.views.close_binding.delay"), \
+                self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.delete("/api/v1/bots/bind?purge=1")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self.store.points, {})
+        row = BotMemoryPurge.objects.get(binding_id=self.binding.pk,
+                                         reason=BotMemoryPurge.Reason.UNBIND_PURGE)
+        self.assertEqual(row.state, BotMemoryPurge.State.DONE)
+
+    def test_unbind_with_purge_when_store_down_still_204_and_queues_retry(self):
+        """存储坏了也只记日志 + 排队重试:解绑是主诉求,照旧 204。"""
+        self._seed("她叫林夏")
+        memory.set_store(FailingStore())
+        with patch("bot.views.close_binding.delay"), \
+                patch("bot.tasks.bot_memory_purge.delay") as queued, \
+                self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.delete("/api/v1/bots/bind?purge=1")
+        self.assertEqual(resp.status_code, 204)
+        row = BotMemoryPurge.objects.get(binding_id=self.binding.pk,
+                                         reason=BotMemoryPurge.Reason.UNBIND_PURGE)
+        self.assertEqual(row.state, BotMemoryPurge.State.PENDING)
+        queued.assert_called_once_with(row.pk)

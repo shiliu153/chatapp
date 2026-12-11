@@ -611,6 +611,7 @@ score   = 0.55·lexical
 | `BotUsageDaily` | `date`、`instance`、`turns`、`prompt_tokens`、`completion_tokens`、`failures`、`cost_micros` | `unique(date, instance)`;成本看板与异常发现 |
 | `BotCrisisEvent` | `binding`、`turn`、`matched_terms`、`action`、`handled_by`、`handled_at` | 运营必看;不进 prompt |
 | `BotProbeEvent` | `binding`、`turn`、`matched_terms`、`action` | 防破甲命中记录(§5.7),运营抽检用 |
+| `BotMemoryPurge` | `binding_id`(裸整数,不设外键)、`user_id`(不设外键)、`reason`(account_delete/unbind_purge/user_clear/orphan_audit)、`state`(pending/done)、`attempts`、`last_error`、`created_at`、`done_at` | **记忆清空待办**(S4):绑定行删掉之后唯一还记得要清哪些 Qdrant 点的地方;`unique(binding_id, reason)` 保证重复入队幂等,只有删成功才置 `done` |
 
 ### 7.2 索引与约束
 
@@ -618,7 +619,7 @@ score   = 0.55·lexical
 - `BotInstance`: `display_name` 在 `retired_at IS NULL` 的范围内唯一(名字池抽样时先查重);`(persona, retired_at)` 便于统计。
 - `BotBinding`: `(user, status)`、`unique(user, instance)`,再加一条**部分唯一约束**:`UniqueConstraint(fields=["user"], condition=Q(status="active"), name="uniq_active_binding_per_user")`。
 - `BotUsageDaily`: `unique(date, instance)`。
-- 记忆点仍只在 Qdrant(§0.2),MySQL 不建记忆表。
+- 记忆点仍只在 Qdrant(§0.2),MySQL 不建记忆表;`BotMemoryPurge` 只存绑定主键(不含任何记忆内容),`unique(binding_id, reason)` + `(state, created_at)` 索引(兜底命令按「最早的 pending 先做」取批)。
 - `BotTurn.user_text` / `bot_text` 用 `TextField`;`msg_id` 用 `BigIntegerField`(imserver 是 `BIGINT UNSIGNED AUTO_INCREMENT`,当前量级远小于 2^63)。
 
 ### 7.3 Redis 键
@@ -734,7 +735,9 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | `bot_seed --slug xiaoman --name 小满 --avatar <url>` | 建/更新 bot 用户、资料、人设、IM 账号、`bot:uids` |
 | `bot_sync_pairs [--dry-run]` | `BotBinding(active)` → `im_pair`(幂等) |
 | `bot_close_idle_sessions` | 关超时会话并排摘要 |
-| `bot_prune_memory` | 删过期与超额记忆 |
+| `bot_prune_memory` | 删过期与超额记忆(只扫 active 绑定,管「增长」) |
+| `bot_memory_orphans [--apply] [--limit N]` | 孤儿点对账:Qdrant 里有点、库表里已无绑定;只读差集,`--apply` 才登记清空待办并入队 |
+| `bot_memory_purge_pending [--limit N]` | 重跑仍为 `pending` 的记忆清空待办(重试穷尽后的兜底、恢复演练后重放) |
 | `bot_retry_turn <turn_id>` | 人工重发某轮回复(发送失败时用) |
 | `bot_set_model --base-url <url> --model <id> --api-key <key>` | 加密写入 `BotModelConfig`;key 不进 `.env`、不回显 |
 | `bot_usage_report [--days 30] [--instance <id>] [--csv <path>]` | 打印 / 导出按天用量与成本(只读,口径同 `/ops/bots/usage/`) |
