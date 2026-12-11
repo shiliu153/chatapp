@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **105** 份 / **14** 个目录(不含本文件)。
+共 **106** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -176,7 +176,7 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 
-### `docs/superpowers/specs/`(23 份)
+### `docs/superpowers/specs/`(24 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -202,6 +202,7 @@ owner: scripts/docs_index.py
 | [2026-12-06-bot-pages-spec.md](superpowers/specs/2026-12-06-bot-pages-spec.md) | 感情 bot 的入口与记忆页（P2 页面规范） |
 | [2026-12-11-im-session-revocation-design.md](superpowers/specs/2026-12-11-im-session-revocation-design.md) | IM 会话撤销契约（S2 整改设计） |
 | [2026-12-11-s1-admission-credential-options.md](superpowers/specs/2026-12-11-s1-admission-credential-options.md) | S1 准入凭证方案（待拍板） |
+| [2026-12-11-s4-ai-memory-deletion-design.md](superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md) | S4 AI 记忆的删除与注销（设计） |
 | [2026-12-11-s7-merge-binding-design.md](superpowers/specs/2026-12-11-s7-merge-binding-design.md) | S7 合并与部署的提交绑定（设计） |
 
 ## 2. 归档
