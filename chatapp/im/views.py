@@ -7,8 +7,10 @@
 注意事项:
     踢旧会话必须发生在**签发新签名之前**,顺序不能反 —— 反了会把本机刚建立的会话
     一起踢掉,客户端收到 KickOffline 会误报「账号已在其他设备登录」(2026-09-12 手测回归)。
-    多端在线后「踢旧会话」只踢**本端**(``X-Client`` 决定的端类型),另一端的在线
-    会话必须留着 —— 否则一个网页登录就把手机踢下线了。
+    多端在线后「踢旧会话」只踢**本端**,端类型取**已验证 JWT 的 ``ct`` claim**(不看
+    ``X-Client`` 请求头),另一端的在线会话必须留着 —— 否则一个网页登录就把手机踢下线了。
+    请求头只在登录签发时判端,这里再判一次会让两边口径漂移
+    (``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §3)。
 
     聊天图片上传是**同步落盘 + 同步生成缩略图**:这条路径没有任何第三方调用,
     符合「响应路径禁止外部调用」纪律;文件名带随机 uuid,不可枚举。
@@ -75,8 +77,10 @@ def user_sig(request):
 
     重封禁用户由全局权限类 ``IsNotHeavyBanned`` 直接拦成 403,本函数不再重复检查。
 
-    端类型取请求头 ``X-Client``(缺省 ``app``):只踢**本端**旧会话、按**本端**版本
-    签发 token(``sv`` 是该端版本,``ct`` 是端类型),另一端的在线会话不受影响。
+    端类型取**已验证 JWT 的 ``ct`` claim**(缺 claim 的历史令牌按 ``app`` 兜底),
+    **不看请求头 ``X-Client``**:只踢**本端**旧会话、按**本端**版本签发 token
+    (``sv`` 是该端版本,``ct`` 是端类型),另一端的在线会话不受影响。
+    请求头只在登录签发时判端,这里再判一次会让两边口径漂移。
 
     参数说明:
         request: DRF 请求对象。
@@ -92,6 +96,8 @@ def user_sig(request):
         首次调用同步建号并在缓存置 30 天标记,建号失败不置标记,下次调用自动重试。
         踢旧会话必须发生在签发新凭证之前,顺序反了会把本机刚建立的会话一起踢掉。
         会话版本同步失败时不签发 token,直接返回 503。
+        「令牌 ``ct=web`` + 请求头 ``X-Client: app``」必须落到 web 那端 —— 这条口径
+        与鉴权同一份,不随请求头漂移。
     """
     # 重封禁由全局权限类 IsNotHeavyBanned 拦下,这里不再重复检查
     user = request.user
@@ -105,7 +111,9 @@ def user_sig(request):
     # 会话再发凭证,另一端的在线会话必须留着。
     # 顺序不能反:踢必须发生在新会话建立之前,否则会把本机刚建的会话一起踢掉,
     # 客户端收到 KickOffline 会误报「账号已在其他设备登录」(2026-09-12 手测回归)
-    client_type = device_session.client_type_of(request)
+    # 端类型只认令牌的 ct:与鉴权同一口径,读请求头会让「Web 漏带头」被当成 app,
+    # 把真 App 顶掉(S2 的漂移点,2026-12-11)。
+    client_type = device_session.client_type_of_token(request.auth or {})
     kick_flag = kick_pending_key(user.id, client_type)
     if cache.get(kick_flag) and kick_user(user.im_user_id, client_type=client_type):
         cache.delete(kick_flag)

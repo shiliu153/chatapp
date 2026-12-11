@@ -38,9 +38,10 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from accounts import sms_codes
-from accounts.device_session import CLIENT_APP, CLIENT_WEB
+from accounts.device_session import CLIENT_APP, CLIENT_WEB, version_of
 from accounts.models import DeviceSession, User
 from accounts.throttles import DevicesReadThrottle, DevicesWriteThrottle
+from im.tasks import kick_all_devices, kick_device
 
 
 class DeviceApiTestCase(APITestCase):
@@ -249,6 +250,26 @@ class DeviceLogoutTests(DeviceApiTestCase):
         self.assertEqual(web_after.status_code, 401)
         self.assertEqual(web_after.data["code"], 40101)
         self.assertEqual(self.get_me(access_app).status_code, 200)
+
+    def test_kick_task_carries_the_bumped_version(self):
+        """下线后任务体带上该端**刚递增后**的版本(撤销边界,不是只断言任务被调用)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            S2:连接被断之后旧 IM 令牌还能重新握手,直到下一次登录同步版本;把
+            ``version`` 一起发给 imserver(它先单调写版本再断连接)才真正关掉这个窗口。
+        """
+        access_app = self.login(CLIENT_APP).data["access"]
+        with patch("im.tasks.kick_device.delay"):
+            self.assertEqual(self.delete_device(access_app, CLIENT_WEB).status_code, 204)
+        version = version_of(self.user.id, CLIENT_WEB)
+        self.assertEqual(version, 2)   # 该端首次下线:建行 1 → 递增到 2
+        with patch("im.client.kick_user", return_value=True) as kick:
+            kick_device.run(self.user.id, CLIENT_WEB)
+        kick.assert_called_once_with(self.user.im_user_id, client_type=CLIENT_WEB,
+                                     version=version)
 
     def test_kick_current_client_is_allowed(self):
         """踢当前这一端等同注销本端:自己的 access 随即 401。
@@ -468,6 +489,36 @@ class DeviceLoggedOutTests(DeviceApiTestCase):
 
         access_app_new = self.login(CLIENT_APP).data["access"]
         self.assertEqual(self.listed_clients(access_app_new), [CLIENT_APP])
+
+    def test_logout_all_task_carries_both_client_versions(self):
+        """全端下线的任务带上**两端各自**刚递增后的版本(各踢一次、各带自己的)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            不能只发一个版本给两端:``DeviceSession.version`` 是**按端**独立递增的
+            (这里 app 端 3、web 端 2),同一个值写给两端会让被写高的那一端下次登录
+            签出对不上的 ``sv``,自己被 40101 挡住。
+        """
+        self.login(CLIENT_APP)                                # app 端到 2
+        access_app = self.login(CLIENT_APP).data["access"]    # app 端到 3,取这条有效令牌
+        self.login(CLIENT_WEB)                                # web 端到 2
+        with patch("im.tasks.kick_all_devices.delay"):
+            response = self.client.post("/api/v1/auth/logout/all",
+                                       HTTP_AUTHORIZATION=f"Bearer {access_app}")
+        self.assertEqual(response.status_code, 204)
+        app_version = version_of(self.user.id, CLIENT_APP)
+        web_version = version_of(self.user.id, CLIENT_WEB)
+        self.assertEqual((app_version, web_version), (4, 3))   # 两端各 +1 后再读
+        self.assertNotEqual(app_version, web_version)
+        with patch("im.client.kick_user", return_value=True) as kick:
+            kick_all_devices.run(self.user.id)
+        self.assertEqual(kick.call_count, 2)
+        kick.assert_any_call(self.user.im_user_id, client_type=CLIENT_APP,
+                             version=app_version)
+        kick.assert_any_call(self.user.im_user_id, client_type=CLIENT_WEB,
+                             version=web_version)
 
 
 class LastActiveTests(TestCase):

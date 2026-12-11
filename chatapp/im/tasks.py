@@ -11,8 +11,9 @@
        注销流程在用户行已删除之后入队,原因见该函数的说明;
     3. 统一套用 ``RETRY_POLICY``(指数退避 + 抖动,最多 5 次);**语音转码的两个任务例外**,
        它们不重试 —— 坏文件重试多少次都是坏的,失败原因落到行上由客户端轮询;
-    4. 多端在线后「踢谁」要分清:按端踢(同类互顶 / 登录)带 ``client_type``,
-       踢全部端(封禁 / 注销 / 退出所有设备)不带它;
+    4. 多端在线后「踢谁」要分清:按端踢(同类互顶 / 登录 / 设备页下线)带
+       ``client_type``,踢全部端(封禁 / 注销)不带它;「退出所有设备」两端都要踢,
+       但按端各踢一次 —— 因为每端要带**自己**的会话版本(见 ``kick_all_devices``);
     5. 配对灰条**一个方向一个任务**(``send_match_notice_one``),且任务体内先幂等同步一次
        聊天权限再发 —— 两条灰条不能互相拖累重发,也不能跑在 ``pair_add`` 前面,原因见
        ``send_match_notice_one`` 的备注。
@@ -87,7 +88,8 @@ def _require(ok: bool, what: str) -> None:
         无返回值;``ok`` 为真时直接返回。
 
     使用示例:
-        ``_require(im_client.kick_user(user.im_user_id), "kick_user")``(见本模块 ``kick_all_devices``)
+        ``_require(im_client.kick_user(user.im_user_id, client_type=client_type,
+        version=version), "kick_device")``(见本模块 ``kick_device``)
 
     备注信息:
         RuntimeError: ``ok`` 为 ``False`` 时抛出中文异常信息,由 ``RETRY_POLICY`` 接手重试。
@@ -530,10 +532,10 @@ def kick_pending(user_id: int, client_type: str = CLIENT_APP) -> None:
 
 @shared_task(**RETRY_POLICY)
 def kick_all_devices(user_id: int) -> None:
-    """把账号**所有端**的在线 IM 会话踢下线(退出所有设备 / 重封禁兜底)。
+    """把账号**所有端**的在线 IM 会话踢下线,并按端撤销旧令牌(退出所有设备)。
 
     参数说明:
-        user_id: 账号 id。
+        user_id: 账号 id(任务参数是任务相关的 id,任务内自己查库)。
 
     返回参数:
         无返回值。
@@ -542,19 +544,26 @@ def kick_all_devices(user_id: int) -> None:
         ``kick_all_devices.delay(user.id)``(见 ``accounts/views.py`` 的 ``logout_all``)
 
     备注信息:
-        不带 ``client_type``,语义是踢全部端(封禁 / 注销 / 退出所有设备);按端踢用
-        ``kick_device``。账号不存在则静默跳过。
-        RuntimeError: 踢下线失败,交给 ``RETRY_POLICY`` 重试。
+        两端各踢一次、各带该端刚递增后的版本:只用一次「``client_type=None`` +
+        单个 ``version``」会让 imserver 把**同一个**版本写给两端,而两端的
+        ``DeviceSession.version`` 各自独立递增、通常并不相等 —— 被写高的那一端下次
+        登录会签出对不上的 ``sv``,自己被 40101 挡住(见 ``im/client.py::kick_user``)。
+        版本在任务体里查(``device_session.version_of``),不放进任务参数。
+        账号不存在则静默跳过。
+        RuntimeError: 踢下线失败,交给 ``RETRY_POLICY`` 重试(版本写入单调,重跑无害)。
     """
     user = _user(user_id)
     if user is None:
         return
-    _require(im_client.kick_user(user.im_user_id), "kick_user")
+    for client_type in CLIENT_TYPES:
+        version = device_session.version_of(user.id, client_type)
+        _require(im_client.kick_user(user.im_user_id, client_type=client_type,
+                                     version=version), "kick_all_devices")
 
 
 @shared_task(**RETRY_POLICY)
 def kick_device(user_id: int, client_type: str) -> None:
-    """把账号**某一端**的在线 IM 会话踢下线(登录设备页「下线该设备」,批次 M)。
+    """把账号**某一端**的在线 IM 会话踢下线,并按端撤销该端旧令牌(设备页「下线该设备」)。
 
     参数说明:
         user_id: 账号 id(任务参数是任务相关的 id,任务内自己查库)。
@@ -569,13 +578,19 @@ def kick_device(user_id: int, client_type: str) -> None:
     备注信息:
         与 ``kick_all_devices`` 的区别只在踢的范围:这里带 ``client_type`` 只踢该端,
         另一端的 IM 连接必须留着 —— 用户点掉网页,手机上的 App 不能跟着掉线。
-        账号不存在则静默跳过。
+        带 ``version`` 是为了关掉「连接被踢、旧令牌还能重新握手」的窗口
+        (``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §1):
+        调用方已把该端版本 +1,任务体查出这个新值交给 imserver,旧令牌随即 40101。
+        账号不存在则静默跳过;该端没有会话行时 ``version`` 为 ``None``,退化成
+        「只断连接」,不写版本。
         RuntimeError: 踢下线失败,交给 ``RETRY_POLICY`` 重试。
     """
     user = _user(user_id)
     if user is None:
         return
-    _require(im_client.kick_user(user.im_user_id, client_type=client_type), "kick_device")
+    version = device_session.version_of(user.id, client_type)
+    _require(im_client.kick_user(user.im_user_id, client_type=client_type,
+                                 version=version), "kick_device")
 
 
 @shared_task(**RETRY_POLICY)
