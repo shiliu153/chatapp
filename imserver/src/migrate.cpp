@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          登记迁移 010 关系列举的 peer 侧索引
 ********************************************************************************************************************/
 
 #include "migrate.h"
@@ -128,6 +129,7 @@ constexpr Migration kMigrations[] = {
     {7, "007_conversation_flags.sql"},
     {8, "008_message_hidden.sql"},
     {9, "009_message_fulltext.sql"},
+    {10, "010_relation_peer_index.sql"},
 };
 
 }  // namespace

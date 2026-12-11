@@ -1908,3 +1908,77 @@ scripts/verify.sh imserver
 | 下线后旧设备还能重连 | Django 的踢人任务是否把 `version` 传进来了(本单只做 imserver 侧,任务侧是另一单);`im_device_session` 里该端版本是否真的推进了 |
 | 版本被写回去 | 写入是否走了单调 upsert(`IF(...)`);有别的路径用旧式无条件覆盖吗 |
 | 新 Django 调 `/internal/kick` 回 422 | 部署的是不是旧镜像(旧镜像不认新键也应按 `body.value` 忽略,422 只可能来自请求体其它字段缺失) |
+
+## 25. 关系列举的内部只读接口 `POST /internal/pair_list` / `POST /internal/blacklist_list`(2026-12-11,S3)
+
+**背景**:拉黑 / 配对的 IM 侧同步此前只发「动作」(add / remove),而丢投递、乱序、重复重试
+都会让 IM 侧停在**过时**状态,没有任何路径能按数据库真相把它收敛回来 —— 因为 IM 侧
+**枚举不出**自己有哪些关系。本单补的是这台「读数」的入口,契约见
+[`2026-12-11-s3-relation-sync-reconcile-design.md`](../superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md) §2。
+两个接口都是**只读**,不加任何写路径,旧调用方不受影响,可独立上线。
+
+### 25.1 请求与响应
+
+两个接口的请求体一样,只有响应字段名不同:
+
+| 接口 | 请求 | 响应 |
+|---|---|---|
+| `POST /internal/pair_list` | `{"uid": 42, "limit": 500, "cursor": 0}` | `{"ok": true, "peers": [7, 9], "next_cursor": 9}` |
+| `POST /internal/blacklist_list` | 同上 | `{"ok": true, "owners": [7], "next_cursor": 0}` |
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `uid` | 是 | 要列举的账号。**不存在 ⇒ 空列表 + `next_cursor=0`,不是报错**(对账会给「DB 里有、IM 从没聊过」的账号发) |
+| `limit` | 否 | 本页最多几条。缺省 500、上限 2000,**越界按上限**(不是报错);显式 `0` 按缺省处理 |
+| `cursor` | 否 | **上一页最后一个 id**(keyset 游标,不是 offset)。缺省 / `0` 表示从头翻;服务端只返回 id 严格大于它的对手 |
+
+响应里的 id 列表**升序**,`next_cursor` 是本页最后一个 id,**`0` 表示没有下一页**。
+只回 id,不回昵称 / 头像等资料 —— 对账只需要 id。
+
+### 25.2 两个接口的语义差别(最容易写反的地方)
+
+- `pair_list` 回 `peers`:与 `uid` **有聊天权限**的对手(不分方向,`im_pair` 本来就是无向对)。
+- `blacklist_list` 回 `owners`:**谁把 `uid` 拉黑了**,也就是 `im_blacklist` 里
+  `peer_id = uid` 的那些行的 `owner_id`。发送判定用的就是这个方向(「我能不能发给对方」
+  要先看对方有没有挡我),对账比对集合也是这一侧。**反过来取「uid 拉黑了谁」是另一个方向**,
+  写反了集合就整片对不上。
+
+### 25.3 实现要点
+
+- `im_pair` 只存 `(小, 大)` 有序对,所以 `uid` 可能落在 `user_a` 也可能落在 `user_b`:
+  两段各按自己的索引升序取 `limit+1` 条,合并后再截断。两段的值域天然不相交
+  (`user_a` 侧的对端恒大于 `uid`,`user_b` 侧恒小于 `uid`),所以不会重复;
+  全局第 `limit+1` 小的对端一定出现在它所在那一侧的前 `limit+1` 条里,所以不会漏。
+- 迁移 `010_relation_peer_index.sql` 给 `im_pair(user_b,user_a)` 与
+  `im_blacklist(peer_id,owner_id)` 各补一条复合索引:没有它,「我作为 `user_b` / `peer_id`」
+  这两条过滤会退化成全表扫描(与 `002_search_index.sql` 修 `im_conversation` 同一个坑)。
+  只加索引、不动数据,旧版本 imserver 可以继续跑;但**部署后要跑一次 `--migrate`**。
+- `limit+1` 的取法是「有没有下一页」的判据:拿到第 `limit+1` 条 ⇒ `has_more`,响应里
+  给出本页最后一个 id 当游标;否则 `next_cursor=0`。
+
+### 25.4 错误码
+
+| 情况 | 响应 |
+|---|---|
+| 来源网段不在 `IM_INTERNAL_ALLOW` | `403` + `40301` |
+| HMAC 缺失 / 时间戳超窗 / 签名错 | `401` + `40101` |
+| body 非 JSON、缺 `uid`、字段类型错 | `422` + `42201` |
+| 路径拼错 | `404` + `40401` |
+
+### 25.5 验证
+
+```bash
+# HTTP 集成:tests/integration/test_relation_list.py
+#   (分页不重不漏 / 两侧合并升序 / 拉黑方向 / 空 uid / limit 缺省 500 上限 2000)
+# store 层:tests/message_service_test.cpp 的 PairListPagesWithoutDupOrGap 等 5 条
+scripts/verify.sh imserver
+```
+
+### 25.6 排查
+
+| 现象 | 先查 |
+|---|---|
+| 调用方一直翻页停不下来 | `next_cursor` 是否等于本页最后一个 id;调用方有没有把游标原样带回来(用 offset 语义去加 `limit` 会漏项) |
+| 对账说「IM 多了一批黑名单」但库里没有 | 先确认调的是 `blacklist_list(被拉黑方)` 而不是 `blacklist_list(拉黑方)` —— 方向反了整批都会对不上 |
+| 两个接口都 `422` | 迁移 010 没跑时接口仍可用(查表不依赖索引),`422` 只会来自请求体;若是 MySQL 连接池挂了,`message_service_test` 的其它用例会一起红 |
+| 大账号翻页慢 | 确认迁移 010 已应用:`SHOW INDEX FROM im_pair` 应含 `idx_pair_user_b` |
