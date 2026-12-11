@@ -2,7 +2,7 @@
 
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S2（P1）
 > **涉及栈**：`imserver`（先）+ `backend`（后），两条栈各一单，合计两单
-> **状态**：待实现。**本设计不写代码**，只定契约、部署顺序与验收口径。
+> **状态**：**已实现**（imserver 侧 PR #701、backend 侧 PR #723，2026-12-11）。本文保留契约原文 + 实现期的一处修正（§3.4）。
 
 ## 1. 现状（代码确认，2026-12-11 复核）
 
@@ -52,7 +52,8 @@ ON DUPLICATE KEY UPDATE session_version = IF(VALUES(session_version) > session_v
 
 1. **签发端类型取自令牌，不取请求头**：`im/views.py` 的 `user_sig` 改用已验证 JWT 的 `ct` claim。请求头 `X-Client` 只在**登录签发**时判端（`accounts` 的既有口径），IM 令牌这条路径不再二次判断 —— 一处判端，避免两边口径漂移。
 2. **下线任务带版本**：`kick_device` / `kick_all_devices` 入队时由任务体自己查 `device_session.version_of(user.id, client_type)`（任务体内查库，符合 `im/tasks.py` 的既有约定），把 `version` 一起传给 `im_client.kick_user(..., version=...)`。
-3. `im_client.kick_user` / `self_client.kick_user` 增加可选 `version` 参数，序列化进请求体；`client_type=None` + `version` 的组合表示「全端撤销」，imserver 侧展开为两端各写一次。
+3. `im_client.kick_user` / `self_client.kick_user` 增加可选 `version` 参数，序列化进请求体。
+4. **全端下线按端各踢一次、各带该端自己的版本**（2026-12-11 实现期修正常见的一处误判）：`DeviceSession.version` 是**按端独立递增**的，两端通常不相等；若用「`client_type=None` + 单个 `version`」，imserver 会把同一个值写给两端，被写高的那一端下次登录签出对不上的 `sv`，自己被 `40101` 挡住。所以 `kick_all_devices` 循环两端、各自 `version_of(...)` 后各发一条。`client_type=None` 仍然保留给封禁与注销（它们不带 `version`）。
 
 ## 4. 验收口径
 
