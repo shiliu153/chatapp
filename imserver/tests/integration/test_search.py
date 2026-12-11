@@ -52,6 +52,30 @@ def search(uid: int, keyword: str, limit: int = 20, before_id: int = 0):
         return json.loads(response.read())
 
 
+def wait_until_searchable(uid: int, keyword: str, want: int = 2, timeout: float = 5.0):
+    """轮询到搜索结果至少 `want` 条，返回最后一次结果。
+
+    为什么需要:发消息只等 WS ack，而 ack 不等于「立刻可搜到」——机器负载高时
+    写入可见性有一个很短的窗口，直接断言会把「还没可见」误判成「排序坏了」
+    (2026-12-10 实测:整组跑 verify.sh imserver 时偶发红在排序断言，单跑就绿)。
+
+    参数说明:
+        uid: 用谁的令牌搜(调用方应传**不占关键限流桶**的账号，见 main 里的用法)。
+        keyword: 搜索关键词。
+        want: 期望至少几条。
+        timeout: 最长等多久，超时就返回最后一次结果(让断言去报真实差异)。
+
+    Returns:
+        搜索接口的 JSON。
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        result = search(uid, keyword)
+        if len(result["items"]) >= want or time.monotonic() >= deadline:
+            return result
+        time.sleep(0.2)
+
+
 def search_status(uid: int, keyword: str):
     """只关心状态码与业务码的搜索调用(用于错误分支)。
 
@@ -128,6 +152,8 @@ async def main():
         await send_text(ws, index, me, text)
 
     # 中文命中 + 新 → 旧 + 对端资料(me 的第 1 次搜索)
+    # 先用 peer 轮询到两条都能搜到:me 的桶只有 10 次/分钟、burst 5,不能拿它来轮询。
+    wait_until_searchable(peer, "火锅")
     result = search(me, "火锅")
     assert [item["text"] for item in result["items"]] == ["火锅店在楼下", "晚上吃火锅吗"]
     assert result["items"][0]["peer"]["id"] == f"u{peer}"
