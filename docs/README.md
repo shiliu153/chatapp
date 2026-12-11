@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **111** 份 / **14** 个目录(不含本文件)。
+共 **112** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -92,7 +92,7 @@ owner: scripts/docs_index.py
 | [P14-收尾横扫.md](learning/backend-guide/P14-收尾横扫.md) | P14 · 收尾横扫与文档门禁（约 272 行 + 全局对账） |
 | [README.md](learning/backend-guide/README.md) | 后端通读 · 自学指导书（索引） |
 
-### `docs/ops/`(12 份)
+### `docs/ops/`(13 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -107,6 +107,7 @@ owner: scripts/docs_index.py
 | [push.md](ops/push.md) | 推送(C-1):链路、开关与验证 |
 | [release.md](ops/release.md) | 发版与远端 Release |
 | [runbook.md](ops/runbook.md) | 运维手册:告警处置与故障恢复 |
+| [security-review-onsite-checklist.md](ops/security-review-onsite-checklist.md) | 安全审查的现场核验清单（给人执行，只读优先） |
 | [superagent.md](ops/superagent.md) | superagent 运维手册(WSL) |
 
 ### `docs/pitfalls/`(7 份)
