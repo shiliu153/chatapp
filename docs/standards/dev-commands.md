@@ -82,7 +82,14 @@ python manage.py voice_transcode_cleanup [--apply]         # 清语音转码残�
 python manage.py media_disk_report [--fail-over]           # 媒体磁盘报表;超告警线退出码 1
 python manage.py perf_tokens --count 50 --out ../perf/results/headers.jsonl  # 压测:签多账号令牌(写场景用;文件含活令牌,跑完删)
 python manage.py allowlist_seed_import [--dry-run]         # 把 .env 的准入名单种子导进库(幂等;不重新启用已停用的号)
+python manage.py bot_prune_memory [--dry-run] [--binding N]  # 裁 bot 长期记忆:过期点 + 超额低分点(只扫 active 绑定;置顶不参与)
+python manage.py bot_memory_orphans [--apply] [--limit N]    # bot 记忆孤儿点对账(只读差集;--apply 才登记清空待办并入队)
+python manage.py bot_memory_purge_pending [--limit N]        # 重跑仍为 pending 的记忆清空待办(重试穷尽后的兜底 / 恢复后重放)
 ```
+
+> 三个 bot 记忆命令分工不同,别互相替代:`bot_prune_memory` 管**增长**(只扫 active 绑定),
+> `bot_memory_orphans` 管**孤儿**(Qdrant 有、库表已无绑定 —— 注销/历史绑定留下的),
+> `bot_memory_purge_pending` 管**没删成的**(清空待办表里还 `pending` 的行)。
 
 **Redis / Celery**(验证码、限流、异步 IM 副作用都靠它们):
 

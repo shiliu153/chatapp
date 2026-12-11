@@ -4,6 +4,15 @@
 不会自动消失。没有裁剪的话,一个聊了半年的 binding 会攒下几千条只说过一次的话,
 每轮读路径都要把它们全取回来打分(单 binding 上限 2000 就是为这件事兜底的)。
 
+与另外两个命令的分工(不要互相替代):
+
+    - ``bot_prune_memory``(**本命令**):只扫 ``status=active`` 的绑定,语义是「控制增长」——
+      删过期点与超额的低分点,让在读的会话不越攒越多;
+    - ``bot_memory_orphans``:读差集,语义是「回收孤儿」—— Qdrant 里有、``BotBinding`` 表里
+      已经没有归属的点(注销 / 历史绑定留下的),它们不会被本命令扫到;
+    - ``bot_memory_purge_pending``:执行清空待办表里还 ``pending`` 的行,语义是「把没删成的
+      删成」—— 注销 / 解绑 / 用户清空走的那条路径。
+
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§6.5)
 
@@ -17,6 +26,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-06        shiliu153          感情 bot P1:记忆裁剪命令
+    2026-12-11        shiliu153          写清与孤儿对账 / 清空待办两个命令的分工
 """
 
 from django.conf import settings
@@ -67,7 +77,8 @@ class Command(BaseCommand):
 
         备注信息:
             只处理 ``active`` 绑定的记忆:解绑后记忆不自动清(用户还能回来接着聊),
-            但它不再增长,也就没必要每天扫一遍。Qdrant 不可用时直接报错退出,
+            但它不再增长,也就没必要每天扫一遍。注销 / 历史绑定留下的孤儿点不在本命令的
+            口径里(见 ``bot_memory_orphans``)。Qdrant 不可用时直接报错退出,
             不静默成功 —— 定时任务静默失败等于裁剪从来没有跑过。
         """
         dry_run = bool(options.get("dry_run"))

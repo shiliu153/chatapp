@@ -269,13 +269,18 @@ supervisorctl -c /etc/supervisor/supervisord.conf restart 'chatapp-web:*' 'chata
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1/api/v1/health
 ```
 
-**恢复后必做**:`python manage.py im_sync_pairs`(回填配对到 imserver)、确认准入名单表(`accounts_phoneallowlist`)有数据或 `.env` 里仍有 `SMS_PHONE_WHITELIST` 种子(两者都空时**生产会全拒登录**,见 §6.4)、确认 `IM_MEDIA_SIGN_SECRET` 与 imserver 侧一致 —— 否则「库恢复了但发不出消息/发不了图」。
+**恢复后必做**:`python manage.py im_sync_pairs`(回填配对到 imserver)、`python manage.py bot_memory_purge_pending`(把「已确认删除、但 Qdrant 快照里还有」的 bot 记忆重放掉,见下)、确认准入名单表(`accounts_phoneallowlist`)有数据或 `.env` 里仍有 `SMS_PHONE_WHITELIST` 种子(两者都空时**生产会全拒登录**,见 §6.4)、确认 `IM_MEDIA_SIGN_SECRET` 与 imserver 侧一致 —— 否则「库恢复了但发不出消息/发不了图」。
+
+> **为什么恢复后要跑 `bot_memory_purge_pending`**:bot 的长期记忆只存在 Qdrant,而「要删哪些点」记在
+> MySQL 的 `bot_memory_purge` 待办表里。备份里的 MySQL 可能比 Qdrant 快照新 —— 也就是说,恢复出来的
+> 库里记着「这些点已经删了」,Qdrant 快照里它们却还在。跑一次这个命令,把仍然 `pending` 的待办执行掉;
+> `done` 的行不会重跑,所以多跑几次是安全的。
 
 ### 5.4 恢复演练记录
 
 | 日期 | 场景 | 做法 | 结果 |
 |---|---|---|---|
-| 2026-11-03 | 生产备份 → **另一台机器**(本机 Docker `mysql:8.0`)恢复 | 拉最新 dump + `.sha256` 校验 → 建库 → 恢复两库 → `migrate --check` → 从恢复库挑已有账号走完整 `sms/send` + `sms/verify` 登录链路 | **通过**:行数与生产逐表一致(`accounts_user` 30 / `users_profile` 30 / `users_photo` 46 / `discovery_match` 3 / `discovery_swipe` 25 / `django_migrations` 55 / `feed_post` 8),`migrate --check` 退出 0,登录返回 `200` 且 `is_new_user=false`(**登进的是恢复出来的原账号**,不是新建号)。耗时:dump 1 秒、应用库恢复 6.5 秒、IM 库 0.4 秒 |
+| 2026-11-03 | 生产备份 → **另一台机器**(本机 Docker `mysql:8.0`)恢复 | 拉最新 dump + `.sha256` 校验 → 建库 → 恢复两库 → `migrate --check` → 从恢复库挑已有账号走完整 `sms/send` + `sms/verify` 登录链路(2026-12-11 起恢复清单另加 `bot_memory_purge_pending`,见 §5.3) | **通过**:行数与生产逐表一致(`accounts_user` 30 / `users_profile` 30 / `users_photo` 46 / `discovery_match` 3 / `discovery_swipe` 25 / `django_migrations` 55 / `feed_post` 8),`migrate --check` 退出 0,登录返回 `200` 且 `is_new_user=false`(**登进的是恢复出来的原账号**,不是新建号)。耗时:dump 1 秒、应用库恢复 6.5 秒、IM 库 0.4 秒 |
 
 **这次演练踩到的坑(别再踩)**:
 

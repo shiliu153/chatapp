@@ -31,6 +31,7 @@
     2026-12-03        shiliu153          感情 bot P0:模型配置运维页
     2026-12-06        shiliu153          感情 bot P1:记忆 / 危机 / 破甲三个页面
     2026-12-06        shiliu153          感情 bot P3:只读成本看板 /ops/bots/usage/
+    2026-12-11        shiliu153          运营清空记忆改走清空待办表(可重试)
 """
 
 import logging
@@ -396,16 +397,19 @@ def bot_memory_clear(request, binding_id: int):
     备注信息:
         清空是不可恢复的(记忆不进备份的 MySQL),所以必须写明原因 —— 审计日志里
         没有原因的清空,事后无法判断是用户要求还是运营误点。
+        走 ``bot/purge.py``:先登记待办行再删,存储不可用时待办留在 ``pending``,
+        交给 ``bot_memory_purge`` 重试(与用户侧「清空记忆」同一条路径、同一份口径)。
     """
-    from . import memory
-    from .models import BotBinding
+    from . import memory, purge
+    from .models import BotBinding, BotMemoryPurge
 
     binding = get_object_or_404(BotBinding, pk=binding_id)
     reason = str(request.POST.get("reason", "")).strip()[:200]
     try:
-        removed = memory.clear(binding)
+        removed, _row = purge.clear_now(binding, BotMemoryPurge.Reason.USER_CLEAR,
+                                        user_id=getattr(request.user, "pk", None))
     except memory.MemoryUnavailable:
-        messages.error(request, "记忆服务暂时不可用,清空未生效")
+        messages.error(request, "记忆服务暂时不可用,清空未生效(已登记待办,稍后自动重试)")
         return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
     logger.info("运营清空记忆 operator=%s binding=%s removed=%s reason=%s",
                 getattr(request.user, "pk", None), binding.pk, removed, reason or "-")
