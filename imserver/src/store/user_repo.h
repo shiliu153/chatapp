@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          会话撤销:set_session_version 改单调 upsert
 ********************************************************************************************************************/
 #pragma once
 #include <cstdint>
@@ -113,6 +114,9 @@ class UserRepo {
   std::optional<int64_t> session_version(uint64_t uid, std::string_view ct);
   /// 写某账号**某一端**的会话版本(upsert,同步任务可能早于端会话行存在)。
   ///
+  /// 单调:只在 `version` **更大**时生效,晚到的旧写不会把版本推回去
+  /// (撤销一旦回退,被撤销的旧令牌会静默复活)。
+  ///
   /// Args:
   ///   lease: 已借出的数据库连接。
   ///   uid: 账号 id。
@@ -126,7 +130,8 @@ class UserRepo {
 //              version          该端的新会话版本
 // 返回参数     void             无返回值
 // 使用示例     repo.set_session_version(lease, 42, "app", 7);
-// 备注信息     upsert 端会话行不存在时补一行 供 Django 同步任务调用 失败抛 MysqlError
+// 备注信息     upsert 端会话行不存在时补一行 供 Django 同步任务调用 且只在 version 更大时覆盖(单调)
+//              晚到的旧写不许把版本推回去 失败抛 MysqlError
 //-------------------------------------------------------------------------------------------------------------------
   void set_session_version(MysqlPool::Lease& lease, uint64_t uid, std::string_view ct,
                            int64_t version);

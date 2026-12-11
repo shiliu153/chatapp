@@ -5,6 +5,13 @@ cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build /src/build
 export IM_LISTEN_WS="127.0.0.1:19100"
 export IM_LISTEN_HTTP="127.0.0.1:19101"
+# e2e 用一个 imserver 进程跑完全部用例文件,几十条 WS 握手全部来自回环**同一个 IP**。
+# 生产口径的「每 IP 认证 1 次/秒、突发 60」是防暴力破解的 DoS 闸门,不是本套 e2e 的断言对象
+# (它的默认值与实现由 tests/config_test.cpp + tests/guard_test.cpp 单测钉住,生产继续用默认值)。
+# 不抬高这一组上限,整套用例会因为「认证过于频繁(42901)」在文件之间互相拖累而偶发红 ——
+# 2026-12-11 加入会话撤销用例后必现(test_quote 的握手被前面文件的桶吃光)。
+export IM_AUTH_RATE="${IM_AUTH_RATE:-1000}"
+export IM_AUTH_BURST="${IM_AUTH_BURST:-100000}"
 /src/build/imserver --migrate
 /src/build/imserver &
 PID=$!

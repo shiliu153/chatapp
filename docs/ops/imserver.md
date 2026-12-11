@@ -1857,3 +1857,54 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 | 重试后还是多一行 | 调用方两次传的 `client_msg_id` 是否**完全一致**(带时间戳 / 随机后缀就等于没幂等);`from_id` 是否也一致(去重键含 `from_id`) |
 | 本该幂等却回了 `422 + 42201` | `client_msg_id` 超 64 或含非法字符(只允许字母 / 数字 / `_` / `-`);或同一 `from_id + client_msg_id` 重试时 `to` 变了(视为冲突) |
 | 老调用方多发了一条 | 正常:`client_msg_id` 缺省走 `sys-<uuid>`,不参与去重(旧行为),要幂等必须显式传稳定值 |
+
+## 24. 内部接口 `POST /internal/kick` 的会话撤销(`version`,2026-12-11,审查报告 S2)
+
+**背景**:下线(单端 / 全端)以前只断连接、**不写** `im_device_session.session_version`,
+于是旧 IM 令牌在连接被踢之后仍能重新握手读历史 —— 窗口一直开到下次登录触发
+`/internal/session_version` 同步。契约见
+[`2026-12-11-im-session-revocation-design.md`](../superpowers/specs/2026-12-11-im-session-revocation-design.md) §2。
+
+### 24.1 请求字段
+
+`/internal/kick` 在原有 `uid` / `client_type` / `block` 之外,新增一个**可选**字段 `version`:
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `uid` | 是 | 账号 id |
+| `client_type` | 否 | `app` / `web`。给了就只驱逐该端;缺省驱逐全部端 |
+| `version` | 否 | **撤销边界**。给了就先把它单调写进 `im_device_session`,再驱逐连接;缺省时不写版本 —— 行为与旧版**完全一致**(封禁 / 注销 / 同端互顶都不带它) |
+| `block` | 否 | 仍是「封禁」标记(Redis `im:block:<uid>`,24 小时)。与 `version` 相互独立 |
+
+- `version` 给了、`client_type` 缺省 ⇒ **全端撤销**:`app` / `web` 两行各写一次(与
+  `/internal/session_version` 的既有兼容口径一致),再踢全部端。
+- 写入是**单调**的:只在新区间更大时生效(`session_version = IF(VALUES(session_version) >
+  session_version, VALUES(session_version), session_version)`)。晚到的旧写(Celery 重试、
+  两台设备同时下线)不会把版本推回去 —— 版本回退会让被撤销的旧令牌静默复活。
+
+### 24.2 顺序:先写版本、后断连接(固定)
+
+服务端固定**先写版本、再驱逐连接**。反过来的话,连接断开的那一瞬间旧令牌还能重新握手成功,
+撤销窗口就重新打开了。判断顺序是否生效的办法:撤销后**立刻**用旧令牌重连必须 `40101`。
+
+### 24.3 滚动升级
+
+- 不带 `version` 的调用方(尚未升级的 Django)行为不变,可以先上 imserver。
+- 请求体多一个未知字段返回 `200` 而不是 `422`:新 Django 打到旧 imserver 也不会因新键报错。
+- 部署顺序按契约 §5:imserver 镜像先上线,backend 随后;回退只需回退 backend 一家。
+
+### 24.4 验证
+
+```bash
+# HTTP 集成:tests/integration/test_multi_device.py(单端 / 全端撤销 + 向后兼容)
+# store 层:tests/store_test.cpp 的 SessionVersionIsMonotonic(写 5 再写 3 读回仍是 5)
+scripts/verify.sh imserver
+```
+
+### 24.5 排查
+
+| 现象 | 先查 |
+|---|---|
+| 下线后旧设备还能重连 | Django 的踢人任务是否把 `version` 传进来了(本单只做 imserver 侧,任务侧是另一单);`im_device_session` 里该端版本是否真的推进了 |
+| 版本被写回去 | 写入是否走了单调 upsert(`IF(...)`);有别的路径用旧式无条件覆盖吗 |
+| 新 Django 调 `/internal/kick` 回 422 | 部署的是不是旧镜像(旧镜像不认新键也应按 `body.value` 忽略,422 只可能来自请求体其它字段缺失) |
