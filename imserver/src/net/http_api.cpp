@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          /internal/kick 新增可选 version(先写版本后断连接)
 ********************************************************************************************************************/
 #include "net/http_api.h"
 
@@ -588,6 +589,7 @@ bool HttpApi::verify_internal(const http::request<http::string_body>& req) {
 //              其余十一个接口按 path 分发 accounts/ensure profile send blacklist kick unblock pair session_version delete_account typing read
 //              请求体非 JSON 或字段缺失回 422 + 42201 发送失败回 400 加消息服务业务码 未匹配回 404 + 40401
 //              typing 与 read 是给服务端(如 bot)用的「替某人打字 / 替某人标已读」 与 WS 同名上行帧同口径
+//              kick 的可选 version 是撤销边界 先单调写会话版本再断连接(S2,2026-12-11) 缺省时不写
 //-------------------------------------------------------------------------------------------------------------------
 HttpApi::response_type HttpApi::internal_route(
     const http::request<http::string_body>& req, const Target& target) {
@@ -699,6 +701,22 @@ HttpApi::response_type HttpApi::internal_route(
       // 多端(K-2):带 client_type 只踢该端 —— 这条只来自「同端换设备登录」(同类互顶),
       // 所以原因用 multi_device;缺省踢全部,保持封禁 / 注销的语义与原因(banned)不变。
       const auto client_type = body.value("client_type", std::string());
+      // 会话撤销(S2,2026-12-11):可选的 version 是撤销边界。给了就先把它单调写进
+      // im_device_session,再断连接 —— **顺序固定「先写版本、后断连接」**。反过来的话,
+      // 连接断开的那一瞬间旧令牌还能重新握手成功,撤销窗口重新打开。
+      // 缺省不带 version 时行为与旧版完全一致(封禁 block=true / 注销 / 踢全部端都不带它),
+      // 所以滚动升级期间新旧调用方可以并存:多余的键按 body.value 的取法自然被忽略。
+      if (body.contains("version")) {
+        const auto version = body.at("version").get<int64_t>();
+        // client_type 缺省 = 全端撤销:app / web 各写一次,与 /internal/session_version
+        // 的既有兼容口径一致(旧调用方只给一个 uid 和一个版本)。
+        if (client_type.empty()) {
+          messages_.users().set_session_version(uid, kClientApp, version);
+          messages_.users().set_session_version(uid, kClientWeb, version);
+        } else {
+          messages_.users().set_session_version(uid, normalize_client_type(client_type), version);
+        }
+      }
       if (client_type.empty()) {
         registry_.kick(uid, "banned");
       } else {

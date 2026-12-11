@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          新增会话版本单调性用例
 ********************************************************************************************************************/
 #include <gtest/gtest.h>
 
@@ -202,6 +203,52 @@ TEST(StoreTest, SessionVersionIsPerClient) {
   users.set_session_version(kUid, kClientWeb, 8);
   EXPECT_EQ(users.session_version(kUid, kClientApp), std::optional<int64_t>(5));
   EXPECT_EQ(users.session_version(kUid, kClientWeb), std::optional<int64_t>(8));
+
+  auto lease = pool.acquire();
+  users.remove(lease, kUid);
+  auto* cleanup = lease.query("DELETE FROM im_device_session WHERE user_id=" +
+                              std::to_string(kUid));
+  if (cleanup != nullptr) {
+    mysql_free_result(cleanup);
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证会话版本写入单调 晚到的旧写不会把版本推回去
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R SessionVersionIsMonotonic
+// 备注信息     写 5 后再写 3 读回仍是 5 相等与更大的写入照常生效 用后清理 im_device_session
+//-------------------------------------------------------------------------------------------------------------------
+TEST(StoreTest, SessionVersionIsMonotonic) {
+  // S2(2026-12-11):并发与重试会投递晚到的旧版本(两台设备同时下线、Celery 重试),
+  // upsert 必须只在更大时生效 —— 版本一旦回退,被撤销的旧令牌会重新可用,而且静默无报错。
+  const char* dsn = std::getenv("IM_TEST_MYSQL_DSN");
+  ASSERT_NE(dsn, nullptr);
+  MysqlPool pool(parse_mysql_dsn(dsn), 2);
+  UserRepo users(pool);
+  constexpr uint64_t kUid = 990000002ULL;
+  {
+    auto lease = pool.acquire();
+    users.ensure(lease, kUid, "T");
+    auto* cleanup = lease.query("DELETE FROM im_device_session WHERE user_id=" +
+                                std::to_string(kUid));
+    if (cleanup != nullptr) {
+      mysql_free_result(cleanup);
+    }
+  }
+
+  users.set_session_version(kUid, kClientApp, 5);
+  users.set_session_version(kUid, kClientApp, 3);  // 晚到的旧写:不许把版本推回去
+  EXPECT_EQ(users.session_version(kUid, kClientApp), std::optional<int64_t>(5));
+
+  // 相等同样不算「更大」:结果不变,也不能报错。
+  users.set_session_version(kUid, kClientApp, 5);
+  EXPECT_EQ(users.session_version(kUid, kClientApp), std::optional<int64_t>(5));
+
+  // 更大的写入照常生效(撤销本身就要靠它推进)。
+  users.set_session_version(kUid, kClientApp, 6);
+  EXPECT_EQ(users.session_version(kUid, kClientApp), std::optional<int64_t>(6));
 
   auto lease = pool.acquire();
   users.remove(lease, kUid);

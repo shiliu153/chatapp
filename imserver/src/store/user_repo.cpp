@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          会话撤销:set_session_version 改单调 upsert
 ********************************************************************************************************************/
 #include "store/user_repo.h"
 
@@ -251,14 +252,19 @@ std::optional<int64_t> UserRepo::session_version(uint64_t uid, std::string_view 
 //              version          该端的新会话版本
 // 返回参数     void             无返回值
 // 使用示例     repo.set_session_version(lease, 42, "app", 7);
-// 备注信息     预编译 upsert 端会话行不存在时补一行 失败抛 MysqlError
+// 备注信息     预编译 upsert 端会话行不存在时补一行 且只在 version 更大时才覆盖(单调)
+//              晚到的旧写不许把版本推回去 失败抛 MysqlError
 //-------------------------------------------------------------------------------------------------------------------
 void UserRepo::set_session_version(MysqlPool::Lease& lease, uint64_t uid, std::string_view ct,
                                    int64_t version) {
   // upsert:同步任务可能早于端会话行存在(该端还没登录过就收到同步),补一行。
+  // 单调写(S2,2026-12-11):只在**新值更大**时覆盖。版本一旦回退,被撤销的旧令牌会重新
+  // 可用 —— 这比「没撤销」更糟,因为它静默。并发与重试(Celery 重试、两台设备同时下线)
+  // 都会产生晚到的旧写,必须由这条 SQL 兜住,而不是指望调用方按顺序发送。
   Stmt stmt(lease.get(),
             "INSERT INTO im_device_session (user_id,client_type,session_version) "
-            "VALUES (?,?,?) ON DUPLICATE KEY UPDATE session_version=VALUES(session_version)");
+            "VALUES (?,?,?) ON DUPLICATE KEY UPDATE session_version="
+            "IF(VALUES(session_version)>session_version,VALUES(session_version),session_version)");
   stmt.bind_uint(0, uid);
   stmt.bind_string(1, std::string(ct));
   stmt.bind_uint(2, static_cast<uint64_t>(version));
