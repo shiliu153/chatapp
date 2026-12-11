@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **102** 份 / **14** 个目录(不含本文件)。
+共 **103** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -176,7 +176,7 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 
-### `docs/superpowers/specs/`(20 份)
+### `docs/superpowers/specs/`(21 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -200,6 +200,7 @@ owner: scripts/docs_index.py
 | [2026-11-30-w5-6-final-cleanup-page-spec.md](superpowers/specs/2026-11-30-w5-6-final-cleanup-page-spec.md) | W-5.6 页面规格：Web 收尾 —— 二级与公共页、Toast 补口、删掉兼容层 |
 | [2026-12-03-emotion-bot-design.md](superpowers/specs/2026-12-03-emotion-bot-design.md) | 感情 bot:接入外部大模型 —— 架构、对话 loop 与记忆系统设计 |
 | [2026-12-06-bot-pages-spec.md](superpowers/specs/2026-12-06-bot-pages-spec.md) | 感情 bot 的入口与记忆页（P2 页面规范） |
+| [2026-12-11-im-session-revocation-design.md](superpowers/specs/2026-12-11-im-session-revocation-design.md) | IM 会话撤销契约（S2 整改设计） |
 
 ## 2. 归档
 
