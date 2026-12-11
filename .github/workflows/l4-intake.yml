@@ -102,7 +102,14 @@ jobs:
           # 默认分支名从事件里取:2026-11-11 的 master→main 改名曾让写死 ref 的机制静默失效。
           BASE: ${{ github.event.repository.default_branch }}
         run: |
-          set -uo pipefail
+          # GitHub Actions 的默认 bash 已经带 `-e`(即 `bash --noprofile --norc -eo pipefail`),
+          # 光写 `set -uo pipefail` **关不掉**它。于是 `npm audit` / `pip-audit` 一旦
+          # 「有漏洞」返回非零(这是它们的正常输出口径),整步就会静默中止 ——
+          # 2026-12-01~09 连续红、日志停在「规整出 0 条公告记录」之后就是这个原因。
+          # 本步骤的设计意图是「读不到就降级,把原因原样写进判定器的输入」,
+          # 所以显式 `set +e`:失败由下面的 fail_msg / fail_json 兜底;
+          # 「判不出来」在「执行」步骤仍然会红(那是故意的,判定器坏了必须有人知道)。
+          set +e -u -o pipefail
           mkdir -p .l4
 
           # 把「读不到」的原因原样写进判定器的输入,顺带打到日志上。
@@ -131,7 +138,7 @@ jobs:
           # 而且「锁文件里到底装的什么」本来就是我们要的口径。
           # 有漏洞时 npm audit 的退出码非 0 —— 那是正常输出,只看产出是不是合法 JSON。
           if [ -f web/package-lock.json ]; then
-            ( cd web && npm audit --json ) > .l4/npm-audit.json 2> .l4/npm-audit.err
+            ( cd web && npm audit --json ) > .l4/npm-audit.json 2> .l4/npm-audit.err || true
             if jq -e '.vulnerabilities' .l4/npm-audit.json >/dev/null 2>&1; then
               python scripts/l4_intake.py from-npm-audit \
                 --input .l4/npm-audit.json --out .l4/npm-records.json \
@@ -152,7 +159,7 @@ jobs:
           # 有漏洞时 pip-audit 的退出码非 0,同样只看产出是不是合法 JSON。
           if [ -f chatapp/requirements.lock ]; then
             pip-audit -f json --no-deps -r chatapp/requirements.lock \
-              > .l4/pip-audit.json 2> .l4/pip-audit.err
+              > .l4/pip-audit.json 2> .l4/pip-audit.err || true
             if jq -e '.dependencies' .l4/pip-audit.json >/dev/null 2>&1; then
               python scripts/l4_intake.py from-pip-audit \
                 --input .l4/pip-audit.json --out .l4/pip-records.json \
