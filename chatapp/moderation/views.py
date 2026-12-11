@@ -12,7 +12,6 @@
 """
 
 from django.contrib.auth import get_user_model
-from django.db.models import Q
 from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.exceptions import ValidationError
@@ -22,7 +21,6 @@ from rest_framework.response import Response
 from config.pagination import DefaultLimitOffsetPagination
 from config.schema_helpers import offset_page, offset_params
 
-from discovery.models import Match
 from .models import Block, Report, ReportStatus
 from .serializers import (BlockCreateSerializer, BlockSerializer, ReportCreateSerializer,
                           ReportSerializer)
@@ -96,7 +94,9 @@ def blocks(request):
         (见同文件 ``BlockApiTests.test_block_creates_row_and_syncs_im``)
 
     备注信息:
-        POST 幂等(重复拉黑返回已有记录);仅在真正新建时才入队同步 IM 黑名单,并撤销聊天权限。
+        POST 幂等(重复拉黑返回已有记录)。**每次请求都发收敛信号**,不只在新建立关系时:
+        IM 侧若已经错掉(丢投递 / 旧任务乱序),再拉一次黑必须让它自愈,而信号本身幂等,
+        重复发送没有额外副作用。
         主动抛出 ``ValidationError``(拉黑自己,400)与 ``NotFound``(目标用户不存在,404)。
         限流只作用于 POST(见 ``BlockThrottle.allow_request``)。GET 列表带对方的昵称与头像,
         由 ``BlockSerializer`` 内联,前端不需要再逐条查资料。
@@ -109,10 +109,9 @@ def blocks(request):
             raise ValidationError("不能拉黑自己")
         target = get_object_or_404(User, id=target_id)
         block, created = Block.objects.get_or_create(blocker=request.user, blocked=target)
-        if created:
-            sync_im_blacklist(request.user, target, add=True)
-            # 拉黑即撤销聊天权限:即使两人之前配对过,也不能继续发消息
-            sync_im_pair(request.user.id, target.id, add=False)
+        # 拉黑即双向影响 IM:黑名单加一条,聊天权限按 DB 真相收敛(拉黑后应移除)
+        sync_im_blacklist(request.user, target)
+        sync_im_pair(request.user.id, target.id)
         return Response(BlockSerializer(block, context={"request": request}).data,
                         status=201 if created else 200)
 
@@ -142,20 +141,19 @@ def unblock(request, user_id):
         的 ``BlockApiTests.test_unblock_removes_and_syncs_im``)
 
     备注信息:
-        幂等:没有该条拉黑记录时直接返回 204,不报错。解除后若两人仍是有效配对
-        (``unmatched_at`` 为空)才恢复聊天权限,否则不恢复。限流走 ``UnblockThrottle``,
-        额度默认 60/小时(``UNBLOCK_RATE``)。
+        幂等:没有该条拉黑记录时直接返回 204,不报错。**每次请求都发收敛信号**,理由同
+        ``blocks``:重复拉黑后解除、或解除时那条拉黑记录早已不在,IM 侧都必须被重新收敛。
+        解除后是否恢复聊天权限由任务体按 DB 真相判断(两人仍是有效配对才恢复),本视图不再
+        自己查一次 ``Match`` —— 那个判断在请求内做会被并发变更绕过。限流走
+        ``UnblockThrottle``,额度默认 60/小时(``UNBLOCK_RATE``)。
     """
     block = Block.objects.filter(blocker=request.user, blocked_id=user_id).first()
     if block is not None:
-        target = block.blocked
         block.delete()
-        sync_im_blacklist(request.user, target, add=False)
-        # 解除拉黑后,如果两人仍是有效配对,恢复聊天权限;否则不恢复。
-        still_matched = Match.objects.filter(
-            Q(user_a=request.user, user_b=target) | Q(user_a=target, user_b=request.user),
-            unmatched_at__isnull=True,
-        ).exists()
-        if still_matched:
-            sync_im_pair(request.user.id, target.id, add=True)
+    target = User.objects.filter(id=user_id).first()
+    if target is None or target.id == request.user.id:
+        # 目标已注销 / 拉黑自己:没有可同步的关系,保持幂等的 204。
+        return Response(status=204)
+    sync_im_blacklist(request.user, target)
+    sync_im_pair(request.user.id, target.id)
     return Response(status=204)

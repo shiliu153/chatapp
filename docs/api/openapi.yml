@@ -274,7 +274,9 @@ paths:
             (见同文件 ``BlockApiTests.test_block_creates_row_and_syncs_im``)
 
         备注信息:
-            POST 幂等(重复拉黑返回已有记录);仅在真正新建时才入队同步 IM 黑名单,并撤销聊天权限。
+            POST 幂等(重复拉黑返回已有记录)。**每次请求都发收敛信号**,不只在新建立关系时:
+            IM 侧若已经错掉(丢投递 / 旧任务乱序),再拉一次黑必须让它自愈,而信号本身幂等,
+            重复发送没有额外副作用。
             主动抛出 ``ValidationError``(拉黑自己,400)与 ``NotFound``(目标用户不存在,404)。
             限流只作用于 POST(见 ``BlockThrottle.allow_request``)。GET 列表带对方的昵称与头像,
             由 ``BlockSerializer`` 内联,前端不需要再逐条查资料。
@@ -319,7 +321,9 @@ paths:
             (见同文件 ``BlockApiTests.test_block_creates_row_and_syncs_im``)
 
         备注信息:
-            POST 幂等(重复拉黑返回已有记录);仅在真正新建时才入队同步 IM 黑名单,并撤销聊天权限。
+            POST 幂等(重复拉黑返回已有记录)。**每次请求都发收敛信号**,不只在新建立关系时:
+            IM 侧若已经错掉(丢投递 / 旧任务乱序),再拉一次黑必须让它自愈,而信号本身幂等,
+            重复发送没有额外副作用。
             主动抛出 ``ValidationError``(拉黑自己,400)与 ``NotFound``(目标用户不存在,404)。
             限流只作用于 POST(见 ``BlockThrottle.allow_request``)。GET 列表带对方的昵称与头像,
             由 ``BlockSerializer`` 内联,前端不需要再逐条查资料。
@@ -370,9 +374,11 @@ paths:
             的 ``BlockApiTests.test_unblock_removes_and_syncs_im``)
 
         备注信息:
-            幂等:没有该条拉黑记录时直接返回 204,不报错。解除后若两人仍是有效配对
-            (``unmatched_at`` 为空)才恢复聊天权限,否则不恢复。限流走 ``UnblockThrottle``,
-            额度默认 60/小时(``UNBLOCK_RATE``)。
+            幂等:没有该条拉黑记录时直接返回 204,不报错。**每次请求都发收敛信号**,理由同
+            ``blocks``:重复拉黑后解除、或解除时那条拉黑记录早已不在,IM 侧都必须被重新收敛。
+            解除后是否恢复聊天权限由任务体按 DB 真相判断(两人仍是有效配对才恢复),本视图不再
+            自己查一次 ``Match`` —— 那个判断在请求内做会被并发变更绕过。限流走
+            ``UnblockThrottle``,额度默认 60/小时(``UNBLOCK_RATE``)。
       parameters:
       - in: path
         name: user_id
@@ -1714,8 +1720,10 @@ paths:
 
         备注信息:
             幂等:没有配对 / 已解除 / 解除自己都返回 204,与 ``DELETE /blocks/{user_id}``
-            保持一致。解除是软删除(``unmatched_at`` 落时间戳),并双向拉黑 IM,
-            之后双方既收不到、也发不出消息;IM 副作用在事务提交后入队。
+            保持一致。解除是软删除(``unmatched_at`` 落时间戳),之后双方既收不到、也发不出
+            消息:IM 侧靠两条收敛信号实现 —— 聊天权限按 DB 真相移除,双向黑名单按「配对已解除」
+            加上(``im/tasks.py::_blacklist_expected``)。**已经解除过的配对再调一次也照发信号**,
+            这样丢过投递的那一次能靠重试自愈。IM 副作用都在事务提交后入队。
       parameters:
       - in: path
         name: user_id

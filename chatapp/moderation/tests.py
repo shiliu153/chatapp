@@ -426,21 +426,26 @@ class BlockApiTests(APITestCase):
             HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.me).access_token}")
 
     def test_block_creates_row_and_syncs_im(self):
-        with patch("im.tasks.blacklist_add.delay") as delay:
+        with patch("im.tasks.im_sync_blacklist.delay") as blacklist, \
+                patch("im.tasks.im_sync_pair.delay") as pair:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post(self.URL, {"target_user_id": self.target.id}, format="json")
         self.assertEqual(resp.status_code, 201)
         self.assertTrue(Block.objects.filter(blocker=self.me, blocked=self.target).exists())
-        delay.assert_called_once_with(self.me.id, self.target.id)
+        blacklist.assert_called_once_with(self.me.id, self.target.id)
+        pair.assert_called_once_with(self.me.id, self.target.id)
 
-    def test_duplicate_block_idempotent_without_resync(self):
+    def test_duplicate_block_still_signals_im(self):
+        """重复拉黑必须照发信号:IM 侧已经错掉时,再拉一次黑要能自愈(核心修复)。"""
         Block.objects.create(blocker=self.me, blocked=self.target)
-        with patch("im.tasks.blacklist_add.delay") as delay:
+        with patch("im.tasks.im_sync_blacklist.delay") as blacklist, \
+                patch("im.tasks.im_sync_pair.delay") as pair:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post(self.URL, {"target_user_id": self.target.id}, format="json")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(Block.objects.count(), 1)
-        delay.assert_not_called()
+        blacklist.assert_called_once_with(self.me.id, self.target.id)
+        pair.assert_called_once_with(self.me.id, self.target.id)
 
     def test_cannot_block_self(self):
         resp = self.client.post(self.URL, {"target_user_id": self.me.id}, format="json")
@@ -455,7 +460,8 @@ class BlockApiTests(APITestCase):
         from .throttles import BlockThrottle
 
         cache.clear()
-        with patch("im.tasks.blacklist_add.delay"), \
+        with patch("im.tasks.im_sync_blacklist.delay"), \
+                patch("im.tasks.im_sync_pair.delay"), \
                 patch.object(BlockThrottle, "rate", "2/hour", create=True):
             self.assertEqual(self.client.post(
                 self.URL, {"target_user_id": self.target.id}, format="json").status_code, 201)
@@ -480,19 +486,31 @@ class BlockApiTests(APITestCase):
 
     def test_unblock_removes_and_syncs_im(self):
         Block.objects.create(blocker=self.me, blocked=self.target)
-        with patch("im.tasks.blacklist_remove.delay") as delay:
+        with patch("im.tasks.im_sync_blacklist.delay") as blacklist, \
+                patch("im.tasks.im_sync_pair.delay") as pair:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.delete(f"{self.URL}/{self.target.id}")
         self.assertEqual(resp.status_code, 204)
         self.assertFalse(Block.objects.exists())
-        delay.assert_called_once_with(self.me.id, self.target.id)
+        blacklist.assert_called_once_with(self.me.id, self.target.id)
+        pair.assert_called_once_with(self.me.id, self.target.id)
 
-    def test_unblock_missing_is_idempotent(self):
-        with patch("im.tasks.blacklist_remove.delay") as delay:
+    def test_unblock_without_row_still_signals_im(self):
+        """没有该条拉黑记录时也照发信号:IM 侧残留的黑名单要靠它收敛掉。"""
+        with patch("im.tasks.im_sync_blacklist.delay") as blacklist, \
+                patch("im.tasks.im_sync_pair.delay") as pair:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.delete(f"{self.URL}/{self.target.id}")
         self.assertEqual(resp.status_code, 204)
-        delay.assert_not_called()
+        blacklist.assert_called_once_with(self.me.id, self.target.id)
+        pair.assert_called_once_with(self.me.id, self.target.id)
+
+    def test_unblock_unknown_user_is_idempotent(self):
+        with patch("im.tasks.im_sync_blacklist.delay") as blacklist:
+            with self.captureOnCommitCallbacks(execute=True):
+                resp = self.client.delete(f"{self.URL}/999999")
+        self.assertEqual(resp.status_code, 204)
+        blacklist.assert_not_called()
 
     def test_unblock_write_throttled(self):
         """解除拉黑按用户限流:超额度返回 429,且不再进入视图逻辑。"""
@@ -500,7 +518,8 @@ class BlockApiTests(APITestCase):
 
         cache.clear()
         Block.objects.create(blocker=self.me, blocked=self.target)
-        with patch("im.tasks.blacklist_remove.delay") as delay, \
+        with patch("im.tasks.im_sync_blacklist.delay") as delay, \
+                patch("im.tasks.im_sync_pair.delay"), \
                 patch.object(UnblockThrottle, "rate", "1/hour", create=True):
             with self.captureOnCommitCallbacks(execute=True):
                 first = self.client.delete(f"{self.URL}/{self.target.id}")

@@ -253,16 +253,17 @@ CELERY_TASK_ROUTES = {
     "im.tasks.ban_lifted": {"queue": "critical"},
     "im.tasks.kick_pending": {"queue": "critical"},
     "im.tasks.delete_account": {"queue": "critical"},
-    "im.tasks.pair_add": {"queue": "critical"},
-    "im.tasks.unmatch_blacklist": {"queue": "critical"},
-    "im.tasks.blacklist_add": {"queue": "critical"},
-    "im.tasks.blacklist_remove": {"queue": "critical"},
+    # 关系收敛(配对 / 黑名单):请求路径上的「关系变了」信号,必须最快。
+    "im.tasks.im_sync_pair": {"queue": "critical"},
+    "im.tasks.im_sync_blacklist": {"queue": "critical"},
     "im.tasks.send_match_notice_one": {"queue": "notify"},
     "im.tasks.post_commented": {"queue": "notify"},
     "im.tasks.post_replied": {"queue": "notify"},
     "im.tasks.report_handled": {"queue": "notify"},
     "im.tasks.sync_profile": {"queue": "bulk"},
     "im.tasks.import_account": {"queue": "bulk"},
+    # 关系对账是夜间批处理(每个账号两次内部调用),不急,别和请求路径上的信号抢 critical。
+    "im.tasks.reconcile_relations": {"queue": "bulk"},
     # 语音异步转码(M-3):一次 0.2–0.5 秒,但可以等 —— 转码慢一点只是客户端多轮询一次,
     # 不该和封禁踢人抢同一个队列。
     "im.tasks.transcode_chat_voice": {"queue": "bulk"},
@@ -299,6 +300,13 @@ CELERY_BEAT_SCHEDULE = {
     "bot-proactive-checkin": {
         "task": "bot.tasks.proactive_checkin",
         "schedule": 1800.0,
+    },
+    # 关系对账(S3):IM 侧的配对 / 黑名单与库双向差集,补缺 + 删多余。每天一次,
+    # 差异会打 logger.warning(有差异 = 信号链漏过,需要人看)。
+    # (没起 beat 时用 ``manage.py im_reconcile`` 挂 cron,两者调同一个函数)
+    "im-reconcile-relations": {
+        "task": "im.tasks.reconcile_relations",
+        "schedule": 86400.0,
     },
 }
 

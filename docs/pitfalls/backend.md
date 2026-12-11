@@ -222,3 +222,20 @@
   cd chatapp && python manage.py shell -c "from im import client; print(client.send_text('u33','u34','离线推送回调自查'))"
   grep 'internal/push/new-message' /tmp/e2e-django.log | tail -3   # 期望 202
   ```
+
+## 关系同步与对账(2026-12-11,S3)
+
+- **关系类 IM 任务同步的是「最终状态」,不是「动作」**。`im/tasks.py` 的 `im_sync_pair` / `im_sync_blacklist`
+  在任务体里读库算「现在该不该有」再决定加还是删,所以幂等、乱序安全。**不要再加回 `pair_add` /
+  `blacklist_remove` 这类执行预设动作的任务**:队列丢投递、worker 停止消费、旧任务重试时,它们会把过时的
+  动作再执行一遍,这正是 S3 修掉的问题。契约见 `docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md` §3。
+- **投递点必须「关系变了就发」,不能只在 `created` 分支里发**。用户重复拉黑、重复解除配对时库里没有新行,
+  但 IM 侧可能已经错掉(上一次投递丢了),这两次请求必须照发信号才能自愈 —— 2026-12-11 之前正是
+  「只有新建关系才投」,所以已错状态永远不会被拉回来。信号本身幂等,多发没有副作用。
+- **解除配对的 IM 双向黑名单真相在 `Match.unmatched_at`,不在 `Block` 表**。`Block` 只记用户主动拉黑;
+  「解除配对 = 彻底断开」写的是双向 IM 黑名单,库里对应的是软删的 `Match` 行。`im/tasks.py::_blacklist_expected`
+  把两者合起来算,`im_reconcile` 也按同一口径;忘了这一条,对账会把解除配对写下的黑名单当成「IM 侧多余项」
+  删掉,那层保险就没了。
+- **`im_reconcile` 的规模是「账号数 × 2」次内部调用**。它只能按 DB 账号全集枚举才能发现「IM 有、DB 没有」
+  的关系,属于夜间批处理,别挂到请求路径或高峰期手动跑;列举接口失败时封装返回 `None`(不是空集合),
+  对账据此跳过该账号 —— 把失败当成「IM 侧为空」会让补缺把所有关系重推一遍。

@@ -431,7 +431,7 @@ class SwipeApiTests(APITestCase):
     def test_mutual_like_creates_one_match(self):
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
         with patch("im.tasks.send_match_notice_one.delay") as notice, \
-                patch("im.tasks.pair_add.delay"):
+                patch("im.tasks.im_sync_pair.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.json(), {"matched": True, "shared_tags": []})
@@ -445,15 +445,15 @@ class SwipeApiTests(APITestCase):
         """先入队聊天权限,再给两个方向各入队一条灰条任务(#661 的入队顺序)。"""
         Swipe.objects.create(swiper=self.target, target=self.me, action=SwipeAction.LIKE)
         order = []
-        with patch("im.tasks.pair_add.delay",
-                   side_effect=lambda *args: order.append(("pair_add", args))), \
+        with patch("im.tasks.im_sync_pair.delay",
+                   side_effect=lambda *args: order.append(("pair", args))), \
                 patch("im.tasks.send_match_notice_one.delay",
                       side_effect=lambda *args: order.append(("notice", args))):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.swipe(self.target.id)
         self.assertEqual(resp.json()["matched"], True)
         self.assertEqual(order, [
-            ("pair_add", (self.me.id, self.target.id)),
+            ("pair", (self.me.id, self.target.id)),
             ("notice", (self.me.id, self.target.id)),
             ("notice", (self.target.id, self.me.id)),
         ])
@@ -948,23 +948,30 @@ class UnmatchApiTests(APITestCase):
         return user
 
     def test_unmatch_marks_row_and_enqueues_im(self):
-        with patch("im.tasks.unmatch_blacklist.delay") as delay:
+        with patch("im.tasks.im_sync_pair.delay") as pair, \
+                patch("im.tasks.im_sync_blacklist.delay") as blacklist:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.delete(f"/api/v1/matches/{self.other.id}")
         self.assertEqual(resp.status_code, 204)
         self.match.refresh_from_db()
         self.assertIsNotNone(self.match.unmatched_at)
         self.assertEqual(self.match.unmatched_by, self.me)
-        delay.assert_called_once_with(self.me.id, self.other.id)
+        pair.assert_called_once_with(self.me.id, self.other.id)
+        # 「解除配对 = 彻底断开」:两个方向各一条黑名单收敛信号
+        self.assertEqual(blacklist.call_args_list,
+                         [call(self.me.id, self.other.id), call(self.other.id, self.me.id)])
 
-    def test_unmatch_is_idempotent(self):
+    def test_unmatch_is_idempotent_and_still_signals_im(self):
+        """重复解除也要照发信号:上一次投递丢了,再点一次要能补上(核心修复)。"""
         self.match.unmatched_at = timezone.now()
         self.match.save(update_fields=["unmatched_at"])
-        with patch("im.tasks.unmatch_blacklist.delay") as delay:
+        with patch("im.tasks.im_sync_pair.delay") as pair, \
+                patch("im.tasks.im_sync_blacklist.delay") as blacklist:
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.delete(f"/api/v1/matches/{self.other.id}")
         self.assertEqual(resp.status_code, 204)
-        delay.assert_not_called()
+        pair.assert_called_once_with(self.me.id, self.other.id)
+        self.assertEqual(blacklist.call_count, 2)
 
     def test_unmatch_without_match_is_204(self):
         stranger = self._make_user("13900139001", "路人")
