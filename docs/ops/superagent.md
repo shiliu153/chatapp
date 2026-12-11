@@ -65,6 +65,7 @@ eval 模式 `observe`、允许清单只有 `shiliu153`。
 | 工单跑到一半不动 | 先看面板 `load` 与 `worker` 健康位;进程在就 Retry,进程没了按 §1 重启 |
 | `verify.sh` 报「没有可用的 venv」 | 跑 `scripts/verify.sh bootstrap` |
 | 面板 `github` 亮红、报 `N consecutive failed polls … EOF` | 网络层断连(不是 token、不是限流),**新评论/派工不会被读到**。先按 §11 的探针确认,再重打补丁 |
+| **工单静默死掉**(issue 里没有回执、`work/` 里有半成品改动、却一直没 PR) | 先看工单记录:`sqlite3 -readonly /root/.dsh/state/superagent/orchestrator.sqlite "select value from ticket where id like '<前 12 位>%'"`,读 `assignments[-1].report`。若形如 `{"state":"failed","summary":"LlmError: Provider finish_reason: error"}` ⇒ **模型网关侧的瞬时错误**:worker 连续试三次就结束这一单,**并且不会在 issue 里留言**,于是看起来像「派了没动静」。修法是**在原 issue 里重新 `@` 派一次**(并要它丢掉上一轮的半成品旧 worktree),既不用重启 worker 也不用查代码。2026-12-11 在 #699 上实测过一次(第一次跑 6 分钟就死,LlmError 连击三次;重新派单后正常)。若同时 `github: error`,先按上一条处理网络 |
 
 ## 4. 一次工单的完整闭环(人工部分)
 
