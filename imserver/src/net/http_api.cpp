@@ -20,6 +20,7 @@
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
 * 2026-12-11        shiliu655          /internal/kick 新增可选 version(先写版本后断连接)
+* 2026-12-11        shiliu655          新增只读 /internal/pair_list 与 /internal/blacklist_list
 ********************************************************************************************************************/
 #include "net/http_api.h"
 
@@ -586,7 +587,9 @@ bool HttpApi::verify_internal(const http::request<http::string_body>& req) {
 // 返回参数     response_type     响应对象
 // 使用示例     return internal_route(req, target);
 // 备注信息     healthz readyz stats 三个只读探针不读请求体
-//              其余十一个接口按 path 分发 accounts/ensure profile send blacklist kick unblock pair session_version delete_account typing read
+//              其余十三个接口按 path 分发 accounts/ensure profile send blacklist kick unblock pair session_version
+//              delete_account typing read pair_list blacklist_list
+//              pair_list 与 blacklist_list 是只读列举(关系对账用) 只回 id 不回昵称等资料
 //              请求体非 JSON 或字段缺失回 422 + 42201 发送失败回 400 加消息服务业务码 未匹配回 404 + 40401
 //              typing 与 read 是给服务端(如 bot)用的「替某人打字 / 替某人标已读」 与 WS 同名上行帧同口径
 //              kick 的可选 version 是撤销边界 先单调写会话版本再断连接(S2,2026-12-11) 缺省时不写
@@ -743,6 +746,22 @@ HttpApi::response_type HttpApi::internal_route(
         messages_.pair_remove(a, b);
       }
       return json_response(req, http::status::ok, {{"ok", true}});
+    }
+    if (target.path == "/internal/pair_list" || target.path == "/internal/blacklist_list") {
+      const bool pairs = target.path == "/internal/pair_list";
+      const auto uid = body.at("uid").get<uint64_t>();
+      // cursor 是**上一页最后一个 id**(keyset 分页不是 offset):省略或 0 表示从头翻。
+      // limit 省略 / 0 / 超过上限的收敛由 MessageService 统一做(500 / 2000),
+      // 这里不重复判一遍 —— 否则两处边界迟早会不一致。
+      const auto cursor = body.value("cursor", 0ULL);
+      const auto limit = body.value("limit", 0ULL);
+      const auto page = pairs ? messages_.pair_list(uid, cursor, limit)
+                              : messages_.blacklist_list(uid, cursor, limit);
+      // 字段名刻意不同:pair_list 回 peers(对手),blacklist_list 回 owners(拉黑发起方)。
+      // 两者都是 id 升序,next_cursor=0 表示没有下一页(否则就是本页最后一个 id)。
+      nlohmann::json response = {{"ok", true}, {pairs ? "peers" : "owners", page.ids}};
+      response["next_cursor"] = page.has_more ? page.ids.back() : 0;
+      return json_response(req, http::status::ok, response);
     }
     if (target.path == "/internal/session_version") {
       const auto uid = body.at("uid").get<uint64_t>();

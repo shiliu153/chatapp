@@ -45,6 +45,9 @@ python3 /src/tests/integration/test_sensitive.py
 # 内部接口 typing / read(T12):让服务端(如 bot)也能驱动「正在输入」与「已读」
 # (typing 只发对端 / 对端离线仍 200 / read 回读实库 GREATEST / 无会话不广播 / 42201 / 401)
 python3 /src/tests/integration/test_internal_read_typing.py
+# 关系对账只读接口(S3):/internal/pair_list 与 /internal/blacklist_list
+# (分页不重不漏 / 两侧合并升序 / 拉黑方向 / 空 uid / limit 缺省 500 上限 2000)
+python3 /src/tests/integration/test_relation_list.py
 export IM_BASE_WS="ws://127.0.0.1:19100/im/ws"
 export IM_BASE_HTTP="http://127.0.0.1:19101/im/api"
 python3 /repo/tools/im_e2e.py

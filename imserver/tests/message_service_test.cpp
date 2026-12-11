@@ -22,6 +22,7 @@
 ********************************************************************************************************************/
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <optional>
@@ -852,4 +853,111 @@ TEST(MessageHiddenTest, DeleteAccountCleansHiddenRows) {
   ASSERT_TRUE(svc.delete_account(2));
   EXPECT_EQ(count_hidden(fixture().pool(), 2), 0u);
   EXPECT_EQ(count_hidden(fixture().pool(), 1), 0u);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证配对列举两侧都覆盖且按对手 id 升序
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R PairListCoversBothSidesAscending
+// 备注信息     reset 预置 (1,2) (1,3) (2,3):uid=2 的对端一半在 user_a 侧一半在 user_b 侧
+//              两侧合并后必须是 1 3 而不是「先 user_a 侧后 user_b 侧」的原始顺序
+//-------------------------------------------------------------------------------------------------------------------
+TEST(MessageServiceTest, PairListCoversBothSidesAscending) {
+  reset();
+  auto& svc = make_service();
+  EXPECT_EQ(svc.pair_list(2, 0, 100).ids, (std::vector<uint64_t>{1, 3}));
+  EXPECT_EQ(svc.pair_list(3, 0, 100).ids, (std::vector<uint64_t>{1, 2}));
+  EXPECT_FALSE(svc.pair_list(2, 0, 100).has_more);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证配对列举游标翻页不重不漏
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R PairListPagesWithoutDupOrGap
+// 备注信息     一条 INSERT 塞 2100 条配对(逐条 pair_add 会让这条用例跑成分钟级)
+//              按 limit=500 一路翻到 next_cursor 消失 断言总条数 2100 严格升序且无重复
+//              同时钉住 limit 缺省 500 与上限 2000:limit=0 回 500 条 limit=5000 回 2000 条
+//-------------------------------------------------------------------------------------------------------------------
+TEST(MessageServiceTest, PairListPagesWithoutDupOrGap) {
+  reset();
+  auto& svc = make_service();
+  const uint64_t uid = 10;
+  const uint64_t first_peer = 100000;
+  const uint64_t total = 2100;
+  {
+    auto lease = fixture().pool().acquire();
+    std::string values;
+    for (uint64_t peer = first_peer; peer < first_peer + total; ++peer) {
+      values += "(" + std::to_string(uid) + "," + std::to_string(peer) + ",0),";
+    }
+    values.pop_back();
+    lease.query("INSERT INTO im_pair (user_a,user_b,created_at) VALUES " + values);
+  }
+
+  std::vector<uint64_t> walked;
+  uint64_t cursor = 0;
+  for (int guard = 0; guard < 100; ++guard) {
+    const auto page = svc.pair_list(uid, cursor, 500);
+    ASSERT_FALSE(page.ids.empty());
+    walked.insert(walked.end(), page.ids.begin(), page.ids.end());
+    if (!page.has_more) {
+      break;
+    }
+    cursor = page.ids.back();
+  }
+  ASSERT_EQ(walked.size(), total);
+  EXPECT_TRUE(std::is_sorted(walked.begin(), walked.end()));
+  EXPECT_EQ(std::adjacent_find(walked.begin(), walked.end()), walked.end());
+  EXPECT_EQ(walked.front(), first_peer);
+  EXPECT_EQ(walked.back(), first_peer + total - 1);
+
+  // limit 越界:0 视为没给(缺省 500)、超大值按上限 2000 —— 两者都靠 has_more 区分「有没有截断」
+  const auto dflt = svc.pair_list(uid, 0, 0);
+  EXPECT_EQ(dflt.ids.size(), kRelationPageLimitDefault);
+  EXPECT_TRUE(dflt.has_more);
+  const auto capped = svc.pair_list(uid, 0, 5000);
+  EXPECT_EQ(capped.ids.size(), kRelationPageLimitMax);
+  EXPECT_TRUE(capped.has_more);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证 uid 不存在时列举回空页而不是报错
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R ListIsEmptyForUnknownUid
+// 备注信息     不查 im_user 也不需要建号:两个接口只读关系表 陌生 uid 天然是空集
+//              对账任务会给一个「DB 里有、IM 里没聊过」的账号 报错会把整轮对账打断
+//-------------------------------------------------------------------------------------------------------------------
+TEST(MessageServiceTest, ListIsEmptyForUnknownUid) {
+  reset();
+  auto& svc = make_service();
+  const auto pairs = svc.pair_list(987654321, 0, 100);
+  EXPECT_TRUE(pairs.ids.empty());
+  EXPECT_FALSE(pairs.has_more);
+  const auto owners = svc.blacklist_list(987654321, 0, 100);
+  EXPECT_TRUE(owners.ids.empty());
+  EXPECT_FALSE(owners.has_more);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证黑名单列举的方向是「谁把我拉黑了」
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R BlacklistListReportsOwnersNotTargets
+// 备注信息     7 拉黑 8 ⇒ blacklist_list(8) 有 7 而 blacklist_list(7) 没有 8
+//              方向写反了发送判定与对账都会拿错集合 这一条用例专门钉住它
+//-------------------------------------------------------------------------------------------------------------------
+TEST(MessageServiceTest, BlacklistListReportsOwnersNotTargets) {
+  reset();
+  auto& svc = make_service();
+  svc.blacklist_add(7, 8);
+  svc.blacklist_add(9, 8);
+  EXPECT_EQ(svc.blacklist_list(8, 0, 100).ids, (std::vector<uint64_t>{7, 9}));
+  EXPECT_TRUE(svc.blacklist_list(7, 0, 100).ids.empty());
+  EXPECT_TRUE(svc.blacklist_list(9, 0, 100).ids.empty());
+  // 游标语义:只回 id 更大的发起方(游标是上一页最后一个 id,不包含它自己)
+  EXPECT_EQ(svc.blacklist_list(8, 7, 100).ids, (std::vector<uint64_t>{9}));
+  EXPECT_TRUE(svc.blacklist_list(8, 9, 100).ids.empty());
 }

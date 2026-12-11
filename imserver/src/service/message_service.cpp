@@ -19,6 +19,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-11        shiliu655          新增 pair_list / blacklist_list 只读列举
 ********************************************************************************************************************/
 
 #include "service/message_service.h"
@@ -237,6 +238,43 @@ nlohmann::json build_ref_snapshot(const MessageRow& row) {
       break;
   }
   return snapshot;
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     把关系列举的 limit 收敛到契约区间
+// 参数说明     limit           调用方给的条数 0 表示没给
+// 返回参数     uint64_t        实际条数 没给按 500 超过上限按 2000
+// 使用示例     const uint64_t cap = clamp_page_limit(body.value("limit", 0ULL));
+// 备注信息     0 也算「没给」:keyset 分页下 limit=0 永远翻不动 只会让调用方死循环
+//              两个边界值都是对外契约 改这里要同改 docs/ops/imserver.md 的内部接口一节
+//-------------------------------------------------------------------------------------------------------------------
+uint64_t clamp_page_limit(uint64_t limit) {
+  if (limit == 0) {
+    return kRelationPageLimitDefault;
+  }
+  return std::min(limit, kRelationPageLimitMax);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     执行一条只回一列 id 的查询并把结果追加进输出
+// 参数说明     lease           借出的数据库连接 事务边界由调用方决定
+//              sql             形如 SELECT peer FROM ... ORDER BY peer LIMIT n 的语句
+//              ids             输出 按查询返回的顺序追加 不清空
+// 返回参数     void            无返回值
+// 使用示例     collect_ids(lease, sql, &page.ids);
+// 备注信息     SQL 由调用方按 uint64 字面量拼好 不存在注入面 查询报错由 Lease::query 抛 MysqlError
+//-------------------------------------------------------------------------------------------------------------------
+void collect_ids(MysqlPool::Lease& lease, const std::string& sql, std::vector<uint64_t>* ids) {
+  auto* result = lease.query(sql);
+  if (result == nullptr) {
+    return;
+  }
+  while (MYSQL_ROW values = mysql_fetch_row(result)) {
+    if (values[0] != nullptr) {
+      ids->push_back(std::stoull(values[0]));
+    }
+  }
+  mysql_free_result(result);
 }
 
 }  // namespace
@@ -636,6 +674,71 @@ void MessageService::pair_remove(uint64_t a, uint64_t b) {
   stmt.bind_uint(0, lo);
   stmt.bind_uint(1, hi);
   stmt.execute();
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     按对手 id 升序列举某账号的配对关系 一页一页翻
+// 参数说明     uid             要列举的账号 不存在时返回空页而不是报错
+//              cursor          上一页最后一个对手 id 第一页传 0
+//              limit           本页最多几条 0 按缺省 500 超过上限按 2000
+// 返回参数     PeerPage        ids 为本页对手 id 升序 has_more 表示还有下一页
+// 使用示例     const auto page = service.pair_list(42, 0, 100);
+// 备注信息     im_pair 只存 (小, 大) 有序对 所以 uid 可能落在任意一侧 两段都要查
+//              每段各自走复合索引取 fetch 条后合并排序 —— 全局第 fetch 小的对端必然出现在
+//              它所在那一侧的前 fetch 条里 所以「先截断再合并」不会漏项
+//              两段的值域天然不相交(user_a 侧的对端恒大于 uid user_b 侧恒小于 uid) 不会重复
+//-------------------------------------------------------------------------------------------------------------------
+PeerPage MessageService::pair_list(uint64_t uid, uint64_t cursor, uint64_t limit) {
+  const uint64_t cap = clamp_page_limit(limit);
+  // 多取一条:拿到 cap+1 条就说明本页之后还有下一页。
+  const uint64_t fetch = cap + 1;
+  auto lease = pool_.acquire();
+  PeerPage page;
+  collect_ids(lease,
+              "SELECT user_b FROM im_pair WHERE user_a=" + std::to_string(uid) +
+                  " AND user_b>" + std::to_string(cursor) + " ORDER BY user_b LIMIT " +
+                  std::to_string(fetch),
+              &page.ids);
+  std::vector<uint64_t> farther;
+  collect_ids(lease,
+              "SELECT user_a FROM im_pair WHERE user_b=" + std::to_string(uid) +
+                  " AND user_a>" + std::to_string(cursor) + " ORDER BY user_a LIMIT " +
+                  std::to_string(fetch),
+              &farther);
+  page.ids.insert(page.ids.end(), farther.begin(), farther.end());
+  std::sort(page.ids.begin(), page.ids.end());
+  if (page.ids.size() > cap) {
+    page.ids.resize(cap);
+    page.has_more = true;
+  }
+  return page;
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     按拉黑发起方 id 升序列举「谁把 uid 拉黑了」
+// 参数说明     uid             被拉黑的账号 不存在时返回空页而不是报错
+//              cursor          上一页最后一个发起方 id 第一页传 0
+//              limit           本页最多几条 0 按缺省 500 超过上限按 2000
+// 返回参数     PeerPage        ids 为拉黑发起方 id 升序 has_more 表示还有下一页
+// 使用示例     const auto page = service.blacklist_list(42, 0, 100);
+// 备注信息     方向固定 peer_id = uid 取 owner_id —— 发送判定用的就是这个方向
+//              反过来取「uid 拉黑了谁」是另一个方向 对账会比错集合 别写反
+//-------------------------------------------------------------------------------------------------------------------
+PeerPage MessageService::blacklist_list(uint64_t uid, uint64_t cursor, uint64_t limit) {
+  const uint64_t cap = clamp_page_limit(limit);
+  const uint64_t fetch = cap + 1;
+  auto lease = pool_.acquire();
+  PeerPage page;
+  collect_ids(lease,
+              "SELECT owner_id FROM im_blacklist WHERE peer_id=" + std::to_string(uid) +
+                  " AND owner_id>" + std::to_string(cursor) + " ORDER BY owner_id LIMIT " +
+                  std::to_string(fetch),
+              &page.ids);
+  if (page.ids.size() > cap) {
+    page.ids.resize(cap);
+    page.has_more = true;
+  }
+  return page;
 }
 
 //-------------------------------------------------------------------------------------------------------------------
