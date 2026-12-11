@@ -174,6 +174,7 @@ Alertmanager 告警与 `notify` 邮件记录,最后在 `$OUT_DIR/summary.txt` �
 | `chatapp_im` 库 | 全库 `mysqldump`(7 张表,约 16 KB) | 每天 03:20 | 同上,`chatapp-im-db-<时间>.sql.gz` | 14 天 |
 | 媒体目录 | `media/`(资料图/广场图/聊天图/语音,约 1.6 MB) | 每天 03:20 | `backups/media/chatapp-media-<时间>.tar.gz` | 14 天 |
 | 配置快照 | `.env`、imserver `imserver.env`、nginx vhost、两条 supervisor ini、`cron.d/mysql-watchdog` | 每天 03:20 | `backups/config/chatapp-config-<时间>.tar.gz` | 14 天 |
+| **Qdrant 快照**(感情 bot 的长期记忆,**可降级**) | 建全库快照 → 下载到本机 → 删服务端快照 | 每天 03:20 | `backups/qdrant/chatapp-qdrant-<时间>.snapshot` | 14 天 |
 | **宝塔原生备份**(独立第二份) | 只备 `chatapp` 库 | 每天 03:30 | `/www/backup/database/mysql/crontab_backup/chatapp/chatapp_<日期>_<时间>_mysql_data.sql.gz` | 7 份 |
 
 每个 dump 都带同名 `.sha256`;文件 `640 root:backup`,目录 `750 root:backup`(`umask 077` 起手再放行 `backup` 组)。
@@ -186,7 +187,10 @@ Alertmanager 告警与 `notify` 邮件记录,最后在 `$OUT_DIR/summary.txt` �
   20 3 * * * flock -xn /www/server/ops/chatapp-backup.lock \
     -c /www/server/ops/chatapp-backup.sh >> /www/wwwlogs/chatapp-backup.log 2>&1
   ```
-- **日志**:`/www/wwwlogs/chatapp-backup.log`,成功一行摘要(`db=/media=/config=/磁盘剩余`),失败非零退出并写「失败: 原因」。
+- **日志**:`/www/wwwlogs/chatapp-backup.log`,成功一行摘要(`db=/media=/config=/qdrant=/磁盘剩余`),失败非零退出并写「失败: 原因」。
+- **Qdrant 是可选腿**:Qdrant 不可达(或快照建/下载失败)时只记一行「跳过 Qdrant(…)」,**不算备份失败** ——
+  它是感情 bot 的记忆,丢了只降级体验,不该把 DB/媒体备份的 cron 一起拖红;`backend` 的会话体感不受影响。
+  口径来源 [感情 bot 设计 §0.2 / §8.3](../superpowers/specs/2026-12-03-emotion-bot-design.md)。
 - **看是否还在跑**:`tail -3 /www/wwwlogs/chatapp-backup.log` 与 `ls -lt /www/wwwroot/chatapp/backups/db | head -3`。**超过 36 小时没有新文件就是坏了**;每天 22:00 的服务器日报也会把两套备份分别核验。
 
 > **RPO 24 小时 / RTO 约 10 分钟**(实测:dump 1 秒、恢复 7 秒、起服务数分钟)。
