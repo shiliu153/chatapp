@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **109** 份 / **14** 个目录(不含本文件)。
+共 **110** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -176,7 +176,7 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 
-### `docs/superpowers/specs/`(27 份)
+### `docs/superpowers/specs/`(28 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -207,6 +207,7 @@ owner: scripts/docs_index.py
 | [2026-12-11-s4-ai-memory-deletion-design.md](superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md) | S4 AI 记忆的删除与注销（设计） |
 | [2026-12-11-s5-s6-voice-pipeline-design.md](superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md) | S5/S6 语音管线：暂存隔离与并发覆盖（设计） |
 | [2026-12-11-s7-merge-binding-design.md](superpowers/specs/2026-12-11-s7-merge-binding-design.md) | S7 合并与部署的提交绑定（设计） |
+| [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) | S8/S12 运营授权与网络出站 / 同步转码进程模型（设计） |
 
 ## 2. 归档
 
