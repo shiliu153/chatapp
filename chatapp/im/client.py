@@ -229,7 +229,8 @@ def black_list_delete(owner_identifier: str, other_identifier: str) -> bool:
 
 
 def kick_user(identifier: str, block: bool = False,
-              client_type: str | None = None) -> bool:
+              client_type: str | None = None,
+              version: int | None = None) -> bool:
     """把账号的在线 IM 会话踢下线(重封禁/同类端顶号/退出所有设备)。
 
     参数说明:
@@ -237,19 +238,26 @@ def kick_user(identifier: str, block: bool = False,
         block: 是否同时写封禁键(重封禁时为 True)。
         client_type: ``app`` / ``web`` 时只踢该端(同类互顶);``None`` = **踢全部**
             端,封禁与注销走这个语义,不要改成按端。
+        version: 可选的撤销边界(该端刚递增后的会话版本)。给定时 imserver 先单调
+            写入该版本再断连接,旧令牌重连会被 40101 拒绝;``None`` = 只断连接、
+            不碰版本(封禁 / 注销走这个语义)。
 
     返回参数:
         成功返回 ``True``,失败返回 ``False``。
 
     使用示例:
-        ``im_client.kick_user(user.im_user_id, client_type=client_type)``
+        ``im_client.kick_user(user.im_user_id, client_type=client_type, version=version)``
         (见 ``im/tasks.py`` 的 ``kick_device``)
 
     备注信息:
-        ``client_type=None`` 是「踢全部端」:封禁、注销、退出所有设备都走这个语义;
+        ``client_type=None`` 是「踢全部端」:封禁、注销都走这个语义;
         传端则只踢该端,另一端的在线会话必须留着。失败只记日志,不抛异常。
+        全端撤销不要用「``client_type=None`` + 单个 ``version``」:imserver 会把同一个
+        版本写给两端,而两端的 ``DeviceSession.version`` 各自独立递增、通常并不相等,
+        写高了会让那一端下次登录签出对不上的 ``sv``(自己被 40101 挡住)。所以
+        ``kick_all_devices`` 按端各踢一次、各带自己的版本。
     """
-    return self_client.kick_user(identifier, block, client_type)
+    return self_client.kick_user(identifier, block, client_type, version)
 
 
 def set_session_version(identifier: str, version: int,

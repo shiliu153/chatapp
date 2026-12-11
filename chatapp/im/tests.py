@@ -46,6 +46,7 @@ from django_redis import get_redis_connection
 from PIL import Image
 from rest_framework.test import APITestCase
 from accounts.tokens import SessionRefreshToken
+from accounts import device_session
 
 from config import idempotency, transcode_gate
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
@@ -70,8 +71,8 @@ from .throttles import ChatImageThrottle
 from .token import mint_im_token, verify_im_token
 from .tasks import (ban_lifted, ban_notice, blacklist_add, blacklist_remove,
                     delete_account as delete_account_task,
-                    import_account as import_account_task, kick_device,
-                    kick_pending, kick_pending_key,
+                    import_account as import_account_task, kick_all_devices,
+                    kick_device, kick_pending, kick_pending_key,
                     post_commented as post_commented_task,
                     report_handled as report_handled_task, sync_profile,
                     transcode_chat_voice, unmatch_blacklist)
@@ -149,7 +150,23 @@ class ClientFacadeTests(SimpleTestCase):
         avatar.assert_called_once_with("u9", "https://x/a.png")
         sync.assert_called_once_with("u9", 3, "web")
         pair.assert_called_once_with("u1", "u2")
-        kick.assert_called_once_with("u9", True, "app")
+        kick.assert_called_once_with("u9", True, "app", None)
+
+    def test_kick_user_serializes_version_only_when_given(self):
+        """``/internal/kick`` 的 ``version`` 只在给定时出现(缺省报文与旧版逐字一致)。
+
+        参数说明:
+            无。
+        """
+        with patch.object(self_client.requests, "post") as post:
+            post.return_value.raise_for_status.return_value = None
+            post.return_value.json.return_value = {"ok": True}
+            self.assertTrue(self_client.kick_user("u9", client_type="web", version=5))
+            self.assertTrue(self_client.kick_user("u9"))
+        bodies = [json.loads(call.kwargs["data"]) for call in post.call_args_list]
+        self.assertEqual(bodies[0], {"uid": 9, "block": False, "client_type": "web",
+                                     "version": 5})
+        self.assertEqual(bodies[1], {"uid": 9, "block": False})
 
     def test_system_notices_use_system_identity(self):
         """封禁/举报/评论通知都以 ``system_notice`` 身份发出,文案不变。"""
@@ -351,6 +368,35 @@ class UserSigApiTests(APITestCase):
         resp = self.client.post("/api/v1/im/user_sig")
         self.assertEqual(resp.status_code, 401)
 
+    def test_client_type_comes_from_token_not_header(self):
+        """令牌 ``ct=web`` + 请求头 ``X-Client: app`` ⇒ 落到 **web** 那端。
+
+        参数说明:
+            无。
+
+        备注信息:
+            这条钉住 S2 的漂移点:签发若读请求头,Web 漏带头(或头被伪造)就会被当成
+            app 端,既按 app 版本签发又把手机端的在线会话踢掉;鉴权一律看令牌 ``ct``,
+            这里必须同一口径。
+        """
+        token = SessionRefreshToken.for_user(self.user, client_type="web").access_token
+        # 用 credentials 而不是 per-request HTTP_AUTHORIZATION:DRF 的 APIClient 会让
+        # credentials 覆盖 per-request 头,setUp 里那条 app 令牌否则会赢。
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        cache.set(kick_pending_key(self.user.id, "web"), 1, 300)
+        cache.set(kick_pending_key(self.user.id, "app"), 1, 300)
+        with patch("im.views.ensure_account", return_value=True), \
+                patch("im.views.set_session_version", return_value=True) as sync, \
+                patch("im.views.kick_user") as kick:
+            resp = self.client.post("/api/v1/im/user_sig", HTTP_X_CLIENT="app")
+        self.assertEqual(resp.status_code, 200)
+        sync.assert_called_once_with(self.user.im_user_id, self.user.session_version,
+                                     client_type="web")
+        kick.assert_called_once_with(self.user.im_user_id, client_type="web")
+        self.assertEqual(verify_im_token(resp.json()["token"])["ct"], "web")
+        self.assertIsNone(cache.get(kick_pending_key(self.user.id, "web")))
+        self.assertIsNotNone(cache.get(kick_pending_key(self.user.id, "app")))
+
     def test_user_sig_throttled(self):
         """IM 凭证按用户限流,超限返回 429(M7)。"""
         from .throttles import UserSigThrottle
@@ -401,16 +447,55 @@ class ImTaskTests(TestCase):
         self.assertIsNone(cache.get(kick_pending_key(self.user.id, "app")))
 
     def test_kick_device_kicks_only_given_client(self):
-        """登录设备「下线该端」只踢这一端:``client_type`` 必须透传给 IM。"""
+        """登录设备「下线该端」只踢这一端,并带上该端**刚递增后**的会话版本。
+
+        参数说明:
+            无。
+        """
+        version = device_session.login(self.user, "web")
         with patch("im.client.kick_user", return_value=True) as kick:
             kick_device.run(self.user.id, "web")
-        kick.assert_called_once_with(self.user.im_user_id, client_type="web")
+        kick.assert_called_once_with(self.user.im_user_id, client_type="web",
+                                     version=version)
+        self.assertEqual(version, 2)   # 首登建行 1 → +1
+
+    def test_kick_device_without_session_row_sends_no_version(self):
+        """该端没有会话行时版本是 ``None``:退化成只断连接,不写版本(不发明新值)。
+
+        参数说明:
+            无。
+        """
+        with patch("im.client.kick_user", return_value=True) as kick:
+            kick_device.run(self.user.id, "app")
+        kick.assert_called_once_with(self.user.im_user_id, client_type="app", version=None)
 
     def test_kick_device_failure_raises_so_celery_retries(self):
         """IM 调用失败要抛异常交给重试,不能静默吞掉(用户会以为已经下线)。"""
         with patch("im.client.kick_user", return_value=False):
             with self.assertRaises(RuntimeError):
                 kick_device.run(self.user.id, "app")
+
+    def test_kick_all_devices_carries_each_client_version(self):
+        """全端下线按端各踢一次、各带**自己**的版本(两端版本通常不相等)。
+
+        参数说明:
+            无。
+        """
+        device_session.login(self.user, "app")
+        app_version = device_session.login(self.user, "app")   # app 端到 3
+        web_version = device_session.login(self.user, "web")   # web 端到 2
+        self.assertNotEqual(app_version, web_version)
+        with patch("im.client.kick_user", return_value=True) as kick:
+            kick_all_devices.run(self.user.id)
+        self.assertEqual(kick.call_count, 2)
+        kick.assert_any_call(self.user.im_user_id, client_type="app", version=app_version)
+        kick.assert_any_call(self.user.im_user_id, client_type="web", version=web_version)
+
+    def test_kick_all_devices_failure_raises_so_celery_retries(self):
+        """全端下线里任一端失败都要抛异常(Celery 才会重试)。"""
+        with patch("im.client.kick_user", return_value=False):
+            with self.assertRaises(RuntimeError):
+                kick_all_devices.run(self.user.id)
 
     def test_kick_pending_keeps_flag_and_raises_on_failure(self):
         cache.set(kick_pending_key(self.user.id, "app"), 1, 60)
@@ -842,7 +927,9 @@ class SelfNoticeTests(SimpleTestCase):
             user.return_value.im_user_id = "u9"
             ban_notice.run(9, "heavy", "违规")
         send.assert_called_once()
-        kick.assert_called_once_with("u9", True, None)   # None = 踢全部端(封禁语义)
+        # 第三个 None 是 client_type(封禁 = 踢全部端),第四个 None 是 version(封禁不带
+        # 撤销边界:它有独立的拒绝路径,不需要版本)
+        kick.assert_called_once_with("u9", True, None, None)
 
     @patch("im.client.self_client.send_ban_lifted", return_value=True)
     def test_ban_lifted_unblocks(self, lifted):

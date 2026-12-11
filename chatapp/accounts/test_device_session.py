@@ -216,10 +216,14 @@ class KickChainTests(DeviceSessionTestCase):
         self.assertNotEqual(kick_pending_key(7, CLIENT_APP), kick_pending_key(7, CLIENT_WEB))
 
     def test_user_sig_kicks_only_own_client(self):
-        """``user_sig`` 只踢请求头所指那一端的旧会话,另一端的标记必须留着。
+        """``user_sig`` 只踢**令牌 ``ct``** 所指那一端的旧会话,另一端的标记必须留着。
 
         参数说明:
             无。
+
+        备注信息:
+            端类型取自已验证令牌的 ``ct`` claim(不看 ``X-Client`` 请求头),与鉴权同一
+            口径;这里令牌由 app 端登录签出,故即使请求头写 web 也落到 app。
         """
         access_app = self.login(CLIENT_APP).data["access"]
         cache.set(kick_pending_key(self.user.id, CLIENT_WEB), 1, 300)
@@ -227,7 +231,7 @@ class KickChainTests(DeviceSessionTestCase):
         with patch("im.views.ensure_account", return_value=True), \
                 patch("im.views.kick_user") as kick, \
                 patch("im.views.set_session_version", return_value=True):
-            response = self.client.post("/api/v1/im/user_sig", HTTP_X_CLIENT=CLIENT_APP,
+            response = self.client.post("/api/v1/im/user_sig", HTTP_X_CLIENT=CLIENT_WEB,
                                         HTTP_AUTHORIZATION=f"Bearer {access_app}")
         self.assertEqual(response.status_code, 200)
         kick.assert_called_once_with(self.user.im_user_id, client_type=CLIENT_APP)
