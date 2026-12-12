@@ -829,6 +829,20 @@ BOT_ENABLED = os.getenv("BOT_ENABLED", "0") == "1"
 # 加密 BotModelConfig 密钥的 Fernet 密钥(32+ 字符);缺失时后台与 bot_set_model 拒绝写入。
 BOT_SECRET_KEY = os.getenv("BOT_SECRET_KEY", "")
 
+# 出站目的地白名单:逗号分隔的主机名。worker 会把 ``Authorization`` 头带到这个地址上,
+# 所以「能不能往这里发」必须是运营写死的名单,而不是「谁在后台填了就发谁」(S8)。
+# 入库(运营页保存)与真正发请求前都按它判定,判定实现只有一份(``bot/outbound.py``)。
+BOT_LLM_ALLOWED_HOSTS = frozenset(
+    host.strip().lower().rstrip(".")
+    for host in os.getenv("BOT_LLM_ALLOWED_HOSTS", "").split(",") if host.strip()
+)
+# 白名单为空时是放行还是全拒 —— 出站闸门必须 fail-closed(与 ``SMS_ALLOWLIST_STRICT`` 同口径)。
+# "" = 按 DEBUG / TESTING 自动:开发与测试放行、生产拒绝;"1"/"0" 显式覆盖。
+# 生产留空即严格:名单没配 = 保存 400、探针不发请求、bot 一律 deferred。
+# 上线前必须在 ``.env`` 里写 ``BOT_LLM_ALLOWED_HOSTS=<当前在用的模型主机>``;
+# 口径与上线动作见 docs/ops/bot-model.md。
+BOT_LLM_ALLOWLIST_STRICT = os.getenv("BOT_LLM_ALLOWLIST_STRICT", "")
+
 # 模型调用:免费代理偶尔慢,超时给足;超时与 5xx 都进 deferred,不重试到用户看见报错。
 BOT_LLM_TIMEOUT = int(os.getenv("BOT_LLM_TIMEOUT", "30"))
 # 单轮输出上限(防跑飞,不是配额);v2 取消了「每人每天多少轮」这类额度。

@@ -7,17 +7,25 @@
 设计要点:
     1. **只做后台**:用户侧没有任何模型选择入口,``GET /api/v1/bots`` 只回 ``llm_available``;
     2. **默认唯一在代码里保证**:MySQL 不建条件唯一索引,``bot_model_default`` 先清后设;
-    3. **每次变更留痕**:``updated_by`` + 一行结构化日志(操作人、动作、配置 id、改了哪些字段),
-       密钥本身永远不进日志;
+    3. **每次变更留痕**:``updated_by`` + 一行结构化日志(操作人、动作、配置 id、改了哪些字段、
+       判定用的权限点、拒绝原因),密钥本身永远不进日志;
     4. **成本看板只读**:``/ops/bots/usage/`` 与 ``manage.py bot_usage_report`` 共用本模块里的
-       取数与成本展示口径,既不写库也不碰 ``bot/tasks.py``(那是回复链路,改它等于改 bot 行为)。
+       取数与成本展示口径,既不写库也不碰 ``bot/tasks.py``(那是回复链路,改它等于改 bot 行为);
+    5. **权限按职责分离**:模型四件事(保存 / 启停 / 设默认 / 测试连接)要 ``bot.manage_model``,
+       记忆三个视图要 ``bot.view_memory``,两者互不蕴含 —— 能改模型出站地址不等于能读用户的
+       长期记忆(代码安全审查 §S8)。列表页仍只要求运营台准入:它只显示掩码后的密钥。
+    6. **出站地址入库前过守卫**:白名单 + SSRF 判定在 ``bot/outbound.py``,被拒时回 400 并把
+       允许的名单写进提示;真正发请求前 ``bot/llm.py`` 还会再判一次。
 
 注意事项:
     成本列在单价未配置时写「未配置单价」而不是 ``0.00``:把「没算」显示成 0 会被读成「免费」。
+    白名单未配置时保存会直接 400(fail-closed),上线前必须先配 ``BOT_LLM_ALLOWED_HOSTS``,
+    否则模型配置改不动、探针也不发请求 —— 见 docs/ops/bot-model.md。
 
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7、§9.3、§10.3)
     - 运维口径:docs/ops/capacity-and-reliability.md(成本看板与告警建议)
+    - 权限与出站白名单:docs/ops/bot-model.md
 
 文件信息:
     文件名称          bot/ops_views.py
@@ -41,9 +49,9 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.views.decorators.http import require_POST
 
-from ops.decorators import staff_required
+from ops.decorators import staff_permission, staff_required
 
-from . import crypto, services
+from . import crypto, outbound, services
 from .models import BotModelConfig
 from .tasks import probe_llm
 
@@ -53,27 +61,81 @@ logger = logging.getLogger(__name__)
 EDITABLE_NUMBERS = ("temperature", "max_output_tokens")
 
 
-def _audit(request, action: str, config: BotModelConfig, changed: str = "") -> None:
-    """写一行模型配置变更日志。
+#: 模型四件事(保存 / 启停 / 设默认 / 测试连接)用的权限点
+PERM_MANAGE_MODEL = "bot.manage_model"
+#: 记忆查看(含删除 / 清空)用的权限点
+PERM_VIEW_MEMORY = "bot.view_memory"
+
+
+def _audit(request, action: str, config: BotModelConfig | None = None, changed: str = "",
+           reason: str = "", perm: str = "", extra: str = "") -> None:
+    """写一行运营动作日志(办成的与拒绝的都走这里)。
 
     参数说明:
         request: Django 请求对象(取操作人)。
-        action: 动作名(``save`` / ``toggle`` / ``default`` / ``probe``)。
-        config: 被改的配置。
+        action: 动作名(``save`` / ``save-rejected`` / ``toggle`` / ``default`` / ``probe`` /
+            ``probe-rejected`` / ``memories`` / ``memory-delete`` / ``memory-clear``)。
+        config: 被改的配置;拒绝时可能还没有配置行,允许 ``None``。
         changed: 改了哪些字段(逗号分隔);密钥只记「改了」不记内容。
+        reason: 拒绝原因(``bot/outbound.py`` 的 ``REASON_*`` 短码);成功时留空。
+        perm: 本次动作的权限点,便于与 ``ops.audit`` 的授权日志按 operator 对照。
+        extra: 额外上下文(如 ``binding=12``),原样拼进日志。
 
     返回参数:
         无返回值。
 
     使用示例:
-        ``_audit(request, "toggle", config, "enabled=False")``(本模块各视图)
+        ``_audit(request, "toggle", config, f"enabled={config.enabled}", perm=PERM_MANAGE_MODEL)``
+        (本模块各视图)
 
     备注信息:
         不落库(十张表里没有审计表),靠 ``updated_by`` 与日志两侧对照;
+        **拒绝也要留痕**:只有成功的日志会让「谁试图把地址改成内网」这件事凭空消失。
         需要更强的可追溯时再单开审计表。
     """
-    logger.info("bot 模型配置变更 operator=%s action=%s config=%s changed=%s",
-                getattr(request.user, "pk", None), action, config.pk, changed or "-")
+    logger.info(
+        "bot 运营动作 operator=%s action=%s config=%s perm=%s changed=%s reason=%s %s",
+        getattr(request.user, "pk", None), action,
+        getattr(config, "pk", None) if config is not None else "-",
+        perm or "-", changed or "-", reason or "-", extra,
+    )
+
+
+def _models_context(request, error: str = "") -> dict:
+    """拼模型配置页的上下文(列表行、密钥掩码、健康、总开关)。
+
+    参数说明:
+        request: Django 请求对象(取「能不能管模型」用于隐藏操作按钮)。
+        error: 非空的错误提示;有值时由调用方用 400 渲染同一页。
+
+    返回参数:
+        渲染 ``bot/models.html`` 用的上下文字典。
+
+    使用示例:
+        ``return render(request, "bot/models.html", _models_context(request), status=400)``
+        (见 ``bot_model_save`` 的拒绝分支)
+
+    备注信息:
+        抽出来是为了「拒绝时也要给运营看到列表与允许的名单」:返一个裸 400 白页会让人以为
+        运营台挂了,而这里能顺手看到该改哪个配置。
+    """
+    configs = list(BotModelConfig.objects.all().order_by("-is_default", "-updated_at"))
+    rows = []
+    for config in configs:
+        rows.append({
+            "config": config,
+            "key_mask": crypto.mask_secret(config.chat_api_key_cipher),
+            "available": services.llm_available(config),
+            "breaker": services.breaker_open(config.pk),
+        })
+    return {
+        "rows": rows,
+        "has_secret_key": crypto.has_secret_key(),
+        "bot_enabled": services.globally_enabled(),
+        "can_manage": request.user.has_perm(PERM_MANAGE_MODEL),
+        "allowed_hosts": outbound.allowlist_text(),
+        "error": error,
+    }
 
 
 @staff_required
@@ -91,25 +153,14 @@ def bot_models(request):
 
     备注信息:
         「健康」列读的是 Redis 里的探针结果,不在这里发起任何网络请求。
+        本页只要求运营台准入(不是 ``bot.manage_model``):它显示的密钥是掩码,
+        而操作按钮按权限隐藏 —— 没有权限的人点进来只是「看得到、改不动」。
     """
-    configs = list(BotModelConfig.objects.all().order_by("-is_default", "-updated_at"))
-    rows = []
-    for config in configs:
-        rows.append({
-            "config": config,
-            "key_mask": crypto.mask_secret(config.chat_api_key_cipher),
-            "available": services.llm_available(config),
-            "breaker": services.breaker_open(config.pk),
-        })
-    return render(request, "bot/models.html", {
-        "rows": rows,
-        "has_secret_key": crypto.has_secret_key(),
-        "bot_enabled": services.globally_enabled(),
-    })
+    return render(request, "bot/models.html", _models_context(request))
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_MANAGE_MODEL)
 def bot_model_save(request):
     """新增或更新一条模型配置(POST /ops/bots/models/save)。
 
@@ -119,7 +170,8 @@ def bot_model_save(request):
             ``max_output_tokens`` 可选。
 
     返回参数:
-        重定向回列表页(PRG),结果通过 ``messages`` 展示。
+        重定向回列表页(PRG),结果通过 ``messages`` 展示;``base_url`` 被出站守卫拒绝时
+        用 400 渲染同一页并给出原因(含允许的主机名)。
 
     使用示例:
         ``self.client.post("/ops/bots/models/save", {"base_url": ..., "model": ...})``
@@ -127,12 +179,21 @@ def bot_model_save(request):
     备注信息:
         缺 ``BOT_SECRET_KEY`` 时拒绝写入 —— 不允许存明文。同一个
         ``(base_url, model)`` 组合存在就更新那一行,不产生重复配置。
+        权限点 ``bot.manage_model``;``base_url`` 必须过 ``bot/outbound.py`` 的
+        白名单 + SSRF 判定(未配置白名单时 fail-closed)。
     """
     base_url = str(request.POST.get("base_url", "")).strip().rstrip("/")
     model = str(request.POST.get("model", "")).strip()
     if not base_url or not model:
         messages.error(request, "base_url 与模型 id 都不能为空")
         return redirect("ops:bot_models")
+    try:
+        outbound.validate_base_url(base_url)
+    except outbound.OutboundRejected as exc:
+        _audit(request, "save-rejected", None, f"base_url={base_url}", reason=exc.reason,
+               perm=PERM_MANAGE_MODEL)
+        return render(request, "bot/models.html", _models_context(request, error=exc.message),
+                      status=400)
     api_key = str(request.POST.get("api_key", "")).strip()
     if api_key and not crypto.has_secret_key():
         messages.error(request, "BOT_SECRET_KEY 未配置,无法加密密钥;请先在 .env 里配好")
@@ -162,13 +223,13 @@ def bot_model_save(request):
     changed = "created" if created else "updated"
     if api_key:
         changed += ",key"
-    _audit(request, "save", config, changed)
+    _audit(request, "save", config, changed, perm=PERM_MANAGE_MODEL)
     messages.success(request, f"已保存配置 #{config.pk}({config.chat_model})")
     return redirect("ops:bot_models")
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_MANAGE_MODEL)
 def bot_model_toggle(request, config_id: int):
     """启用或停用一条配置(POST /ops/bots/models/<config_id>/toggle)。
 
@@ -190,14 +251,14 @@ def bot_model_toggle(request, config_id: int):
     config.enabled = not config.enabled
     config.updated_by = request.user
     config.save(update_fields=["enabled", "updated_by", "updated_at"])
-    _audit(request, "toggle", config, f"enabled={config.enabled}")
+    _audit(request, "toggle", config, f"enabled={config.enabled}", perm=PERM_MANAGE_MODEL)
     services.refresh_online()
     messages.success(request, f"配置 #{config.pk} 已{'启用' if config.enabled else '停用'}")
     return redirect("ops:bot_models")
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_MANAGE_MODEL)
 def bot_model_default(request, config_id: int):
     """把一条配置设为默认(POST /ops/bots/models/<config_id>/default)。
 
@@ -221,14 +282,14 @@ def bot_model_default(request, config_id: int):
         config.is_default = True
         config.updated_by = request.user
         config.save(update_fields=["is_default", "updated_by", "updated_at"])
-    _audit(request, "default", config)
+    _audit(request, "default", config, perm=PERM_MANAGE_MODEL)
     services.refresh_online()
     messages.success(request, f"配置 #{config.pk} 已设为默认")
     return redirect("ops:bot_models")
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_MANAGE_MODEL)
 def bot_model_test(request, config_id: int):
     """排一次模型探针(POST /ops/bots/models/<config_id>/test)。
 
@@ -237,7 +298,8 @@ def bot_model_test(request, config_id: int):
         config_id: 配置主键。
 
     返回参数:
-        重定向回列表页(结果异步出现在「健康」列)。
+        重定向回列表页(结果异步出现在「健康」列);该配置的出站目的地被守卫拒绝时
+        用 400 渲染同一页,并且**不入队**任何探针任务。
 
     使用示例:
         ``self.client.post(f"/ops/bots/models/{config.pk}/test")``
@@ -245,10 +307,18 @@ def bot_model_test(request, config_id: int):
     备注信息:
         只入队 ``probe_llm``,请求路径里**不**调模型 —— 第三方抖动不该让运营页转圈,
         也不该让运维以为「页面卡了就是模型挂了」。
+        入队前先过出站守卫(与保存同一份判定):库里的地址若已被改成内网/不在白名单,
+        探针任务里的守卫也会拒绝,但那要等 worker 跑完才看得见;在这里先挡能立刻给出原因。
     """
     config = get_object_or_404(BotModelConfig, pk=config_id)
+    try:
+        outbound.validate_base_url(config.chat_base_url)
+    except outbound.OutboundRejected as exc:
+        _audit(request, "probe-rejected", config, reason=exc.reason, perm=PERM_MANAGE_MODEL)
+        return render(request, "bot/models.html", _models_context(request, error=exc.message),
+                      status=400)
     probe_llm.delay(config.pk)
-    _audit(request, "probe", config)
+    _audit(request, "probe", config, perm=PERM_MANAGE_MODEL)
     messages.success(request, f"已排入探针任务(配置 #{config.pk}),几秒后看「健康」列")
     return redirect("ops:bot_models")
 
@@ -300,7 +370,7 @@ def _binding_candidates(request):
     return rows, selected
 
 
-@staff_required
+@staff_permission(PERM_VIEW_MEMORY)
 def bot_memories(request):
     """记忆查看 / 删除页(GET /ops/bots/memories/)。
 
@@ -315,8 +385,9 @@ def bot_memories(request):
 
     备注信息:
         记忆只存在 Qdrant(设计稿 §0.2),所以这一页是**唯一**能看到记忆原文的入口 ——
-        也正因如此它只给运营,且必须显式指定绑定。Qdrant 不可用时页面照常打开,
-        只是记忆区显示「暂时读不到」。
+        也正因如此它要 ``bot.view_memory``(与模型管理的 ``bot.manage_model`` 互不蕴含),
+        且必须显式指定绑定。Qdrant 不可用时页面照常打开,只是记忆区显示「暂时读不到」。
+        每次打开都留一行审计(谁在什么时候看了哪个绑定的记忆)。
     """
     from . import memory
 
@@ -331,6 +402,9 @@ def bot_memories(request):
             card = memory.load_card(selected)
         except memory.MemoryUnavailable:
             store_error = True
+    _audit(request, "memories", None,
+           changed=f"binding={selected.pk if selected is not None else '-'}",
+           perm=PERM_VIEW_MEMORY, extra=f"rows={len(rows)}")
     return render(request, "bot/memories.html", {
         "bindings": bindings,
         "selected": selected,
@@ -342,7 +416,7 @@ def bot_memories(request):
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_VIEW_MEMORY)
 def bot_memory_delete(request, binding_id: int, memory_id: str):
     """删掉某条记忆(POST /ops/bots/memories/<binding_id>/<memory_id>/delete)。
 
@@ -360,6 +434,8 @@ def bot_memory_delete(request, binding_id: int, memory_id: str):
     备注信息:
         运营删记忆是**用户请求的补救动作**(例如用户要求清掉某件事),所以走真删除而不是
         「标过期」:用户看到的就是「没了」。每次删除都留一行结构化日志。
+        权限点为 ``bot.view_memory``:删除与查看同属「记忆这块职责」,本单只拆两个权限点,
+        不给记忆再拆第三个(进一步细分要等真有人只该看、不该删的时候再谈)。
     """
     from . import memory
     from .models import BotBinding
@@ -370,8 +446,8 @@ def bot_memory_delete(request, binding_id: int, memory_id: str):
     except memory.MemoryUnavailable:
         messages.error(request, "记忆服务暂时不可用,删除未生效")
         return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
-    logger.info("运营删除记忆 operator=%s binding=%s memory=%s removed=%s",
-                getattr(request.user, "pk", None), binding.pk, memory_id, removed)
+    _audit(request, "memory-delete", None, changed=f"binding={binding.pk}",
+           perm=PERM_VIEW_MEMORY, extra=f"memory={memory_id} removed={removed}")
     if removed:
         messages.success(request, "已删除这条记忆")
     else:
@@ -380,7 +456,7 @@ def bot_memory_delete(request, binding_id: int, memory_id: str):
 
 
 @require_POST
-@staff_required
+@staff_permission(PERM_VIEW_MEMORY)
 def bot_memory_clear(request, binding_id: int):
     """清空某个绑定的全部记忆(POST /ops/bots/memories/<binding_id>/clear)。
 
@@ -411,8 +487,8 @@ def bot_memory_clear(request, binding_id: int):
     except memory.MemoryUnavailable:
         messages.error(request, "记忆服务暂时不可用,清空未生效(已登记待办,稍后自动重试)")
         return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
-    logger.info("运营清空记忆 operator=%s binding=%s removed=%s reason=%s",
-                getattr(request.user, "pk", None), binding.pk, removed, reason or "-")
+    _audit(request, "memory-clear", None, changed=f"binding={binding.pk}",
+           perm=PERM_VIEW_MEMORY, extra=f"removed={removed} reason={reason or '-'}")
     messages.success(request, f"已清空 {removed} 条记忆")
     return redirect(f"{reverse('ops:bot_memories')}?binding={binding.pk}")
 
