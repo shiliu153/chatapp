@@ -23,8 +23,11 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import textwrap
 import time
+import unittest
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -1700,6 +1703,17 @@ class ChatVoiceUploadTests(APITestCase):
         self.assertEqual(response.status_code, 400)
 
     @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=voice.VoiceError("音频无法解码,请重新录制"))
+    @patch("im.voice._probe_ms", return_value=5000)
+    def test_sync_bad_file_returns_400_and_leaves_nothing(self, _probe, _transcode, _ffmpeg):
+        """同步路径坏文件:400 + 既有文案,不建行、不落正式文件、临时目录也已清掉(S12 验收 3)。"""
+        response = self.upload(duration_ms=5000)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["message"], "音频无法解码,请重新录制")
+        self.assertEqual(ChatVoice.objects.count(), 0)
+        self.assertEqual(os.listdir(self.media_dir), [])       # MEDIA_ROOT 下一个残留都没有
+
+    @patch("im.voice.ffmpeg_available", return_value=True)
     @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"x"))
     @patch("im.voice._probe_ms", return_value=5000)
     def test_accepts_codecs_parameter(self, _probe, _transcode, _ffmpeg):
@@ -2461,14 +2475,33 @@ class VoiceStagingMigrateTests(TestCase):
 
 
 class VoiceCommandHardeningTests(SimpleTestCase):
-    """M5:ffmpeg/ffprobe 以最小权限运行(协议白名单、无交互、资源上限、最小环境)。"""
+    """M5/S12:ffmpeg/ffprobe 以最小权限运行(协议白名单、无交互、子进程自设资源上限、最小环境)。"""
+
+    def inner_command(self, argv):
+        """从 ``subprocess.run`` 收到的 argv 里取出真正的 ffmpeg/ffprobe 命令。
+
+        参数说明:
+            argv: ``_run`` 传给 ``subprocess.run`` 的完整参数数组。
+
+        返回参数:
+            POSIX 上剥掉 ``bash -c <脚本> bash`` 这层包装后的命令;其他平台原样返回。
+
+        使用示例:
+            ``args = self.inner_command(run.call_args.args[0])``(见本类各用例)
+
+        备注信息:
+            断言一律打在**内层**命令上:包装层只负责设上限,ffmpeg 的参数一条都不能少。
+        """
+        if argv[0] == voice.LIMIT_SHELL:
+            return argv[4:]
+        return argv
 
     def test_probe_uses_protocol_whitelist(self):
         with patch("im.voice.subprocess.run") as run:
             run.return_value = SimpleNamespace(stdout="5.0\n", returncode=0)
             duration = voice._probe_ms(Path("a.m4a"))
         self.assertEqual(duration, 5000)
-        args = run.call_args.args[0]
+        args = self.inner_command(run.call_args.args[0])
         self.assertEqual(args[0], "ffprobe")
         self.assertEqual(args[args.index("-protocol_whitelist") + 1], "file,pipe")
         kwargs = run.call_args.kwargs
@@ -2476,10 +2509,6 @@ class VoiceCommandHardeningTests(SimpleTestCase):
         self.assertFalse(kwargs.get("shell", False))
         self.assertEqual(kwargs["timeout"], voice.PROCESS_TIMEOUT_SECONDS)
         self.assertEqual(kwargs["env"]["LC_ALL"], "C")
-        if os.name == "posix":
-            self.assertIs(kwargs["preexec_fn"], voice._apply_limits)
-        else:
-            self.assertIsNone(kwargs["preexec_fn"])
 
     def test_transcode_args_are_hardened(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -2488,7 +2517,7 @@ class VoiceCommandHardeningTests(SimpleTestCase):
             with patch("im.voice.subprocess.run") as run:
                 run.return_value = SimpleNamespace(stdout="", returncode=0)
                 voice._transcode(src, Path(workdir) / "out.m4a")
-        args = run.call_args.args[0]
+        args = self.inner_command(run.call_args.args[0])
         self.assertEqual(args[0], "ffmpeg")
         self.assertIn("-nostdin", args)
         self.assertEqual(args[args.index("-protocol_whitelist") + 1], "file,pipe")
@@ -2497,6 +2526,40 @@ class VoiceCommandHardeningTests(SimpleTestCase):
         self.assertIn("-dn", args)
         self.assertEqual(args[args.index("-threads") + 1], "1")
         self.assertFalse(run.call_args.kwargs.get("shell", False))
+
+    def test_no_preexec_fn_and_limits_come_from_child(self):
+        """S12:不再传 ``preexec_fn``(线程型 gunicorn 下会死锁),改由子进程自己 ulimit。"""
+        with patch("im.voice.subprocess.run") as run:
+            run.return_value = SimpleNamespace(stdout="5.0\n", returncode=0)
+            voice._probe_ms(Path("a.m4a"))
+        kwargs = run.call_args.kwargs
+        self.assertNotIn("preexec_fn", kwargs)
+        self.assertFalse(getattr(voice, "_apply_limits", None), "_apply_limits 应当已删除")
+        argv = run.call_args.args[0]
+        if os.name != "posix":
+            self.assertEqual(argv[0], "ffprobe")
+            return
+        self.assertEqual(argv[:2], [voice.LIMIT_SHELL, "-c"])
+        script = argv[2]
+        # 三条上限都用 shell 原生单位换算过:KB / CPU 秒 / 1024 字节块(bash 的块是 1024)
+        self.assertIn(f"ulimit -v {voice._ADDRESS_SPACE_LIMIT // 1024}", script)
+        self.assertIn(f"ulimit -t {voice._CPU_LIMIT_SECONDS}", script)
+        self.assertIn(f"ulimit -f {voice._FILE_SIZE_LIMIT // 1024}", script)
+        # exec 让 bash 原地换成 ffmpeg:pid 不变,墙钟 timeout 才杀得到 ffmpeg 本身
+        self.assertTrue(script.rstrip().endswith('exec "$@"'))
+        # 参数经 "$@" 原样传递,不拼字符串
+        self.assertEqual(argv[3], voice.LIMIT_SHELL)
+        self.assertEqual(argv[4], "ffprobe")
+
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"x" * 64))
+    @patch("im.voice._probe_ms", return_value=5000)
+    def test_output_size_limit_still_enforced(self, _probe, _transcode, _ffmpeg):
+        """输出上限仍是既有文案:转码产物超过 ``CHAT_VOICE_MAX_OUT_BYTES`` 报「语音文件过大」。"""
+        with self.settings(CHAT_VOICE_MAX_OUT_BYTES=10):
+            with self.assertRaises(voice.VoiceError) as raised:
+                voice.normalize(b"fake", "audio/mp4", 5000)
+        self.assertEqual(str(raised.exception), "语音文件过大")
 
     def test_transcode_nonzero_exit_raises_voice_error(self):
         with tempfile.TemporaryDirectory() as workdir:
@@ -2517,6 +2580,85 @@ class VoiceCommandHardeningTests(SimpleTestCase):
                    side_effect=subprocess.TimeoutExpired("ffprobe", 15)):
             with self.assertRaises(voice.VoiceError):
                 voice._probe_ms(Path("a.m4a"))
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which(voice.LIMIT_SHELL),
+                     "资源上限只在 POSIX 上由子进程自己设")
+class VoiceChildLimitEnforcementTests(SimpleTestCase):
+    """S12 验收 5:用一个假 ffmpeg(测试替身)证明 ``ulimit`` 真的落到了子进程上。"""
+
+    def fake_tool(self, body: str) -> str:
+        """把一段 Python 代码写成可执行体,充当假的 ffmpeg。
+
+        参数说明:
+            body: 脚本正文(会被缩进对齐到模块顶层)。
+
+        返回参数:
+            可执行文件的绝对路径,可直接交给 ``voice._run``。
+
+        使用示例:
+            ``path = self.fake_tool("print('hi')")``(见本类各用例)
+
+        备注信息:
+            用 ``sys.executable`` 做 shebang:测试进程能跑,子进程就一定能跑,
+            不依赖 PATH 里有没有 python3;临时目录用完即删。
+        """
+        workdir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, workdir, ignore_errors=True)
+        path = Path(workdir) / "fake_ffmpeg"
+        path.write_text(f"#!{sys.executable}\n{textwrap.dedent(body)}", encoding="utf-8")
+        path.chmod(0o755)
+        return str(path)
+
+    def test_child_sees_the_limits(self):
+        """子进程自己读到的 rlimit 就是 ``_wrap_limits`` 设定的三个值(bash 软硬一起设)。"""
+        tool = self.fake_tool(
+            """
+            import json, resource
+
+            print(json.dumps({name: resource.getrlimit(getattr(resource, name))
+                              for name in ("RLIMIT_CPU", "RLIMIT_AS", "RLIMIT_FSIZE")}))
+            """)
+        result = voice._run([tool])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        limits = json.loads(result.stdout)
+        self.assertEqual(limits["RLIMIT_CPU"][0], voice._CPU_LIMIT_SECONDS)
+        self.assertEqual(limits["RLIMIT_AS"][0], voice._ADDRESS_SPACE_LIMIT)
+        self.assertEqual(limits["RLIMIT_FSIZE"][0], voice._FILE_SIZE_LIMIT)
+
+    def test_memory_hog_is_stopped(self):
+        """假 ffmpeg 想吃 900MB(超过 512MB 地址空间上限):拿不到内存,子进程非零退出。"""
+        tool = self.fake_tool(
+            """
+            try:
+                hog = bytearray(900 * 1024 * 1024)
+            except MemoryError:
+                print("ALLOC-BLOCKED", flush=True)
+                raise SystemExit(3)
+            print(f"ALLOC-OK {len(hog)}", flush=True)
+            """)
+        result = voice._run([tool])
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("ALLOC-BLOCKED", result.stdout)
+        self.assertNotIn("ALLOC-OK", result.stdout)
+
+    def test_oversized_output_is_stopped(self):
+        """假 ffmpeg 想写 20MB(超过 16MB 文件大小上限):写不完,脚本走不到最后一行。"""
+        with tempfile.TemporaryDirectory() as workdir:
+            target = Path(workdir) / "out.m4a"
+            tool = self.fake_tool(
+                """
+                import sys
+
+                with open(sys.argv[1], "wb") as handle:
+                    for _ in range(20):
+                        handle.write(b"\\0" * (1024 * 1024))
+                print("WROTE-OK", flush=True)
+                """)
+            result = voice._run([tool, str(target)])
+        self.assertNotIn("WROTE-OK", result.stdout)
+        self.assertLessEqual(target.stat().st_size if target.exists() else 0,
+                             voice._FILE_SIZE_LIMIT)
 
 
 class ChatVoiceCleanupTests(TestCase):
