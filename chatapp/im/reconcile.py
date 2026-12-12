@@ -3,7 +3,9 @@
 设计要点:
     1. 「补缺」与「删余」共用一条真相 —— 每条差异都交给 ``im/tasks.py`` 的
        ``sync_pair_now`` / ``sync_blacklist_now`` 重算,本模块只负责发现「这一对要重算」,
-       加还是删由任务体读库决定,不另立第二套判据;
+       加还是删由任务体读库决定,不另立第二套判据。配对腿的真相是 ``Match`` ∪ 未 ``closed``
+       的 ``BotBinding``(AI 搭子有意不建 ``Match``,只认 ``Match`` 会把它们的 ``im_pair``
+       整批删掉);
     2. IM 侧多出来的项只能按「DB 账号全集」枚举:只有把每个账号的 ``pair_list`` /
        ``blacklist_list`` 都翻一遍,才能发现「IM 有、DB 没有」的关系。账号注销后的 IM 残留
        由注销路径负责清理,不在本模块扩大范围(契约 §3.3);
@@ -38,6 +40,7 @@ from dataclasses import dataclass
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
+from bot.models import BotBinding
 from discovery.models import Match
 from moderation.models import Block
 
@@ -225,8 +228,10 @@ def _pair_truth(ids: list[int]) -> dict[int, set[int]]:
         ``pairs = _pair_truth(ids)``(见本模块 ``reconcile``)
 
     备注信息:
-        与 ``im/tasks.py::_pair_expected`` 同一口径(配对有效 + 双向无拉黑),区别只是这里
-        一次批量算一整批。被拉黑的那一对**不算**应存在:IM 侧若还留着,本轮会删掉。
+        与 ``im/tasks.py::_pair_expected`` 同一口径:``Match`` 有效且双向无拉黑,**或**两人之间
+        存在未 ``closed`` 的 ``BotBinding``(bot 绑定有意不建 ``Match``)。被拉黑的那一对
+        **不算**应存在:IM 侧若还留着,本轮会删掉。bot 绑定的那一对不受 ``Block`` 影响 ——
+        ``Block`` 是用户之间的产品关系,不会出现在「用户 ↔ bot」上。
     """
     blocked = _blocked_pairs(ids)
     pairs: dict[int, set[int]] = {}
@@ -238,6 +243,14 @@ def _pair_truth(ids: list[int]) -> dict[int, set[int]]:
             continue
         pairs.setdefault(user_a_id, set()).add(user_b_id)
         pairs.setdefault(user_b_id, set()).add(user_a_id)
+    # 配对真相的第二条:AI 搭子的绑定不等同于 Match(见 bot/models.py),但 IM 侧的
+    # im_pair 是绑定/解绑时直接建删的,所以对账必须把它算进来,否则删余会把它们删光。
+    bindings = (BotBinding.objects.filter(Q(user_id__in=ids) | Q(instance__user_id__in=ids))
+                .exclude(status=BotBinding.Status.CLOSED)
+                .values_list("user_id", "instance__user_id"))
+    for owner_id, bot_id in bindings:
+        pairs.setdefault(owner_id, set()).add(bot_id)
+        pairs.setdefault(bot_id, set()).add(owner_id)
     return pairs
 
 

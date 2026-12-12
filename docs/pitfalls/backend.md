@@ -232,6 +232,13 @@
 - **投递点必须「关系变了就发」,不能只在 `created` 分支里发**。用户重复拉黑、重复解除配对时库里没有新行,
   但 IM 侧可能已经错掉(上一次投递丢了),这两次请求必须照发信号才能自愈 —— 2026-12-11 之前正是
   「只有新建关系才投」,所以已错状态永远不会被拉回来。信号本身幂等,多发没有副作用。
+- **配对真相包含 bot 绑定,别只认 `Match`**(2026-12-12 评审发现的洞):`BotBinding` **有意不建 `Match`**
+  (`bot/models.py`:「配对语义不该被 bot 污染」),绑定 / 解绑走 `pair_add_now` / `pair_remove_now` 直接建删
+  IM 的 `im_pair`。所以 `_pair_expected` 与 `im_reconcile.py::_pair_truth` 都取「`Match` 有效且无拉黑 **或**
+  两人之间存在 `status != closed` 的 `BotBinding`」(`active` / `paused` 算该有,`closed` 才算不该有,
+  与 `bot/tasks.py::close_binding` 同口径)。只认 `Match` 的话,夜间对账会把每条 active 绑定的 `im_pair`
+  当「多余项」删掉 —— AI 搭子的发送权限消失(imserver 回 40302),bot 账号自己那一侧同样被清空。
+  **不要**用「把 bot 账号排除出对账遍历」绕过:bot 账号那一侧的残留也得靠对账发现。
 - **解除配对的 IM 双向黑名单真相在 `Match.unmatched_at`,不在 `Block` 表**。`Block` 只记用户主动拉黑;
   「解除配对 = 彻底断开」写的是双向 IM 黑名单,库里对应的是软删的 `Match` 行。`im/tasks.py::_blacklist_expected`
   把两者合起来算,`im_reconcile` 也按同一口径;忘了这一条,对账会把解除配对写下的黑名单当成「IM 侧多余项」

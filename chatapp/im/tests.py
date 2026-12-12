@@ -52,6 +52,7 @@ from config import idempotency, transcode_gate
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 from users.services import get_profile
 
+from bot.models import BotBinding, BotInstance, BotPersona
 from discovery.models import Match
 from moderation.models import Block
 
@@ -2695,6 +2696,23 @@ class ImReconcileCommandTests(TestCase):
         """建一对有效配对(默认 a-b)。"""
         return Match.objects.create(**Match.pair_kwargs(self.a, other or self.b))
 
+    def _bind_bot(self, user, status=BotBinding.Status.ACTIVE):
+        """给用户造一条 bot 绑定(含 bot 自己的账号),返回 ``BotBinding``。
+
+        备注信息:
+            与 ``bot/tests.py`` 的 ``_make_binding`` 同口径:bot 账号是真实 ``User`` 行,
+            ``BotBinding`` **不建 ``Match``** —— 对账的配对真相必须认得这一条。
+        """
+        persona = BotPersona.objects.create(
+            slug=f"xiaoman{user.pk}{status}", gender=BotPersona.Gender.FEMALE, age=25,
+            occupations=["插画师"], avatar_pool=["xiaoman-1.webp"],
+            tagline="一个愿意听你说话的树洞")
+        instance = BotInstance.objects.create(
+            user=User.objects.create_user(phone=f"bot-{user.pk}-{status}"),
+            persona=persona, display_name=f"bot-{user.pk}-{status}",
+            city="绍兴", occupation="插画师")
+        return BotBinding.objects.create(user=user, instance=instance, status=status)
+
     def test_lost_delivery_is_healed(self):
         """丢投递自愈:不调任务直接跑对账,IM 侧被补到与 DB 一致。"""
         self._match()
@@ -2759,6 +2777,55 @@ class ImReconcileCommandTests(TestCase):
         self.assertEqual(report.diffs, 0)           # 这一轮没算出差异,也就不会写
         add.assert_not_called()
         black_add.assert_not_called()
+
+
+    def test_bot_binding_pair_is_kept(self):
+        """bot 绑定出来的 im_pair 不是「IM 侧多余项」:active / paused 都该留着(评审 blocking)。
+
+        备注信息:
+            bot 绑定有意不建 ``Match``,只认 ``Match`` 的对账会把 AI 搭子的发送权限删掉
+            (imserver 随后回 40302),所以这里连同 bot 账号自己那一侧一起断言。
+        """
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        self.im.pairs.add((self.a.id, bot_id))
+        out, _ = self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertIn("配对 补 0 / 删 0", out)
+
+        # paused 仍算「该有」:暂停只停主动消息,会话与发送权限保留
+        BotBinding.objects.filter(pk=binding.pk).update(status=BotBinding.Status.PAUSED)
+        self.im.calls.clear()
+        self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertEqual(self.im.writes(), [])
+
+    def test_closed_bot_binding_pair_is_removed(self):
+        """绑定置 closed 之后,对账要把残留的 im_pair 删掉(与 close_binding 同口径)。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        self.im.pairs.add((self.a.id, bot_id))
+        BotBinding.objects.filter(pk=binding.pk).update(status=BotBinding.Status.CLOSED)
+        self._run()
+        self.assertEqual(self.im.pairs, set())
+
+    def test_bot_account_side_is_covered(self):
+        """bot 账号也在遍历范围里:它那一侧漏掉的绑定会被补上(别用「排除 bot」绕过)。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        out, _ = self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertIn("配对 补 1", out)
+
+    def test_im_sync_pair_keeps_bot_pair(self):
+        """``im_sync_pair(user, bot)`` 在 active 绑定下必须加回配对,不能删。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        with patch("im.client.pair_add", return_value=True) as add, \
+                patch("im.client.pair_remove", return_value=True) as remove:
+            im_sync_pair.run(self.a.id, bot_id)
+        add.assert_called_once_with(self.a.im_user_id, f"u{bot_id}")
+        remove.assert_not_called()
 
 
 class ReconcileTaskTests(TestCase):

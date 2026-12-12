@@ -40,6 +40,7 @@ from django.db.models import Q
 
 from accounts import device_session
 from accounts.device_session import CLIENT_APP, CLIENT_TYPES
+from bot.models import BotBinding
 from config import error_codes, storage, transcode_gate
 from discovery.models import Match
 from moderation.models import Block
@@ -113,7 +114,7 @@ def _user(user_id: int):
         用户实例;不存在时返回 ``None``(账号可能已被注销,属正常情况)。
 
     使用示例:
-        ``a, b = _user(user_a_id), _user(user_b_id)``(见本模块 ``pair_add``)
+        ``a, b = _user(user_a_id), _user(user_b_id)``(见本模块 ``sync_pair_now``)
 
     备注信息:
         用 ``filter(...).first()`` 而不是 ``get``:账号可能已被注销,调用方必须自己判
@@ -122,8 +123,8 @@ def _user(user_id: int):
     return get_user_model().objects.filter(id=user_id).first()
 
 
-def _pair_expected(user_a_id: int, user_b_id: int) -> bool:
-    """配对的 DB 真相:配对仍有效,且双方没有互相拉黑。
+def _match_pair_expected(user_a_id: int, user_b_id: int) -> bool:
+    """配对真相的第一条:配对仍有效,且双方没有互相拉黑。
 
     参数说明:
         user_a_id: 配对一方账号 id。
@@ -133,17 +134,11 @@ def _pair_expected(user_a_id: int, user_b_id: int) -> bool:
         ``Match`` 行存在且 ``unmatched_at`` 为空、两个方向都没有拉黑记录时返回 ``True``。
 
     使用示例:
-        ``if not _pair_expected(from_user_id, to_user_id): return``
-        (见本模块 ``send_match_notice_one``)
+        ``if not _match_pair_expected(a_id, b_id): return``(见本模块 ``_pair_expected``)
 
     备注信息:
-        灰条任务(``send_match_notice_one``)与聊天权限收敛任务(``im_sync_pair``)共用这一条
-        口径:灰条能不能发、``im_pair`` 该不该存在,本来就是同一个问题。
-        imserver 对「未配对」与「任一方拉黑对方」都回 40302,而 ``im/client.py`` 对外只给
-        ``True`` / ``False``、不透出状态码(见 ``docs/pitfalls/backend.md`` 的「失败分类靠回读
-        库」),所以这里用回读库区分「可预期竞态」与「IM 真的坏了」。配对已失效时发灰条没有
-        意义(用户看不到那个会话),重试更会把刚被解除的聊天权限又补回去。
         ``Match`` 恒按 id 升序存储,查询前先排序;拉黑要查两个方向,拉黑只删不软删。
+        用户主动解除配对后 ``unmatched_at`` 非空,这一条就为假 —— 聊天权限应当移除。
     """
     low, high = min(user_a_id, user_b_id), max(user_a_id, user_b_id)
     if not Match.objects.filter(user_a_id=low, user_b_id=high,
@@ -152,6 +147,65 @@ def _pair_expected(user_a_id: int, user_b_id: int) -> bool:
     return not Block.objects.filter(
         Q(blocker_id=user_a_id, blocked_id=user_b_id)
         | Q(blocker_id=user_b_id, blocked_id=user_a_id)).exists()
+
+
+def _bot_pair_expected(user_a_id: int, user_b_id: int) -> bool:
+    """配对真相的第二条:两人之间存在**未结束**的 bot 绑定(两个方向都算)。
+
+    参数说明:
+        user_a_id: 关系一方账号 id。
+        user_b_id: 关系另一方账号 id。
+
+    返回参数:
+        存在 ``status != closed`` 的 ``BotBinding``(``user`` 与 ``instance.user`` 恰为这两人)
+        时返回 ``True``;``active`` / ``paused`` 都算「该有」,``closed`` 才算「不该有」。
+
+    使用示例:
+        ``if _bot_pair_expected(user_id, bot_user_id):``(见本模块 ``_pair_expected``)
+
+    备注信息:
+        为什么配对真相要包含 bot 绑定:``BotBinding`` **有意不建 ``Match``**
+        (见 ``bot/models.py``:「配对语义不该被 bot 污染」),绑定 / 解绑走的是
+        ``pair_add_now`` / ``pair_remove_now`` 直接在 IM 侧建删 ``im_pair``。若这里只认
+        ``Match``,``im_reconcile`` 的删余腿会把每条 active 绑定的 ``im_pair`` 当成
+        「IM 侧多余项」删掉,AI 搭子的发送权限会在夜间对账之后消失(imserver 回 40302),
+        bot 账号自己那一侧同理。``paused`` 算「该有」是因为暂停只停「主动消息/触发」,
+        会话与发送权限仍保留(与 ``bot/tasks.py::close_binding`` 只在关绑定时
+        ``pair_remove_now`` 一致)。
+    """
+    return BotBinding.objects.filter(
+        ~Q(status=BotBinding.Status.CLOSED),
+        Q(user_id=user_a_id, instance__user_id=user_b_id)
+        | Q(user_id=user_b_id, instance__user_id=user_a_id),
+    ).exists()
+
+
+def _pair_expected(user_a_id: int, user_b_id: int) -> bool:
+    """配对真相:有效配对且双方无拉黑,**或**两人之间存在未结束的 bot 绑定。
+
+    参数说明:
+        user_a_id: 关系一方账号 id。
+        user_b_id: 关系另一方账号 id。
+
+    返回参数:
+        ``_match_pair_expected`` 或 ``_bot_pair_expected`` 任一为真即返回 ``True``。
+
+    使用示例:
+        ``if not _pair_expected(from_user_id, to_user_id): return``
+        (见本模块 ``send_match_notice_one``);``sync_pair_now`` 也用它决定加还是删
+
+    备注信息:
+        灰条任务(``send_match_notice_one``)、聊天权限收敛任务(``im_sync_pair``)与对账
+        命令(``im/reconcile.py::_pair_truth``)共用这一条口径 —— 灰条能不能发、``im_pair``
+        该不该存在、对账该不该删,本来就是同一个问题,拆成两套判据迟早对不上
+        (契约 §3.1:配对真相 = ``Match`` ∪ 未 ``closed`` 的 ``BotBinding``)。
+        imserver 对「未配对」与「任一方拉黑对方」都回 40302,而 ``im/client.py`` 对外只给
+        ``True`` / ``False``、不透出状态码(见 ``docs/pitfalls/backend.md`` 的「失败分类靠回读
+        库」),所以这里用回读库区分「可预期竞态」与「IM 真的坏了」。配对已失效时发灰条没有
+        意义(用户看不到那个会话),重试更会把刚被解除的聊天权限又补回去。
+    """
+    return (_match_pair_expected(user_a_id, user_b_id)
+            or _bot_pair_expected(user_a_id, user_b_id))
 
 
 def _blacklist_expected(owner_id: int, other_id: int) -> bool:
@@ -939,8 +993,11 @@ def pair_add_now(user_a_id: int, user_b_id: int) -> bool:
         ``im.tasks.pair_add_now(me.id, bot_user_id)``(见 ``bot/views.py`` 的 ``bind``)
 
     备注信息:
-        与 ``pair_add`` 任务同语义,区别只是同步执行:绑定要在请求内知道成败,
-        失败必须回滚,不能「先返回 201 再说 IM 配对失败」。
+        与 ``sync_pair_now`` 的区别只在执行方式:本函数**同步**执行、按调用方意图建
+        ``im_pair``,不在任务体里另算真相 —— bot 绑定要在请求内立刻知道成败(失败就回滚),
+        不能「先返回 201 再说 IM 配对失败」。bot 绑定不建 ``Match``,所以配对真相
+        (``_pair_expected``)把「未 ``closed`` 的 ``BotBinding``」也算进来,两处口径一致,
+        否则夜间对账会把绑定出来的 ``im_pair`` 当多余项删掉。
     """
     a, b = _user(user_a_id), _user(user_b_id)
     if a is None or b is None:

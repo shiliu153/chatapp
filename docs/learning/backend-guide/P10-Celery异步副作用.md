@@ -87,8 +87,8 @@ settings 第 155 行 `CELERY_TASK_ACKS_LATE = True`：任务**执行完才 ack**
 | 27–28 | `kick_pending_key(user_id)` | 标记 key 的唯一构造点（**视图与任务共用同一个函数**，避免两边拼错） |
 | 31–33 | `_require(ok, what)` | **把 bool 转异常的唯一入口**——这是"client 不抛 / tasks 抛"的分界实现 |
 | 36–37 | `_user(user_id)` | 任务内查库；查不到返回 None（任务体据此静默返回） |
-| 170–206 | `send_match_notice_one` | 配对灰条，**一个方向一个任务**。体内顺序：查两人 → `_match_notice_wanted`（配对仍有效且未互相拉黑，否则 warning 后放弃）→ 幂等补一次 `im_client.pair_add` → 发本方向那一条。**用户被删了就静默返回**——重试也没意义 |
-| 48–61 | `blacklist_add` / `blacklist_remove` | 拉黑同步（P11 调用） |
+| — | `send_match_notice_one` | 配对灰条，**一个方向一个任务**。体内顺序：查两人 → `_pair_expected`（配对真相 = 有效配对且未互相拉黑，或存在未 `closed` 的 bot 绑定；否则 warning 后放弃）→ 幂等补一次 `im_client.pair_add` → 发本方向那一条。**用户被删了就静默返回**——重试也没意义 |
+| — | `im_sync_pair` / `im_sync_blacklist` | 关系收敛任务（S3 起取代 `pair_add` / `pair_remove` / `blacklist_add` / `blacklist_remove` / `unmatch_blacklist`）：任务体读库算最终状态，幂等 + 乱序安全（P11 调用） |
 | 64–74 | `ban_notice(user_id, level, reason)` | 封禁通知。**docstring 关键**：heavy 要"先发消息、再踢下线"，且**放在同一个任务内串行**——这样多 worker 也不会打乱顺序 |
 | 77–82 | `ban_lifted` | 解封通知 |
 | 85–91 | `report_handled(reporter_id)` | 收件人是**举报者**（不是被举报人）——注释特意强调 |
@@ -142,7 +142,7 @@ python -m celery -A config worker -l info --pool=solo
 .> concurrency: 20 (solo)
 [tasks]
   . config.celery.ping
-  . im.tasks.ban_lifted / ban_notice / blacklist_add / blacklist_remove / import_account
+  . im.tasks.ban_lifted / ban_notice / im_sync_blacklist / import_account
   . im.tasks.kick_pending / post_commented / report_handled / send_match_notice_one / sync_profile
   . notifications.tasks.send_sms_code
 ```
