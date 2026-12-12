@@ -36,8 +36,13 @@ python manage.py shell -c "from accounts.models import PhoneAllowlist as P; prin
 
 **1.2 存量账号迁移渠道**（决策项，不是命令）
 
-- 若拍板选「每账号独立 PIN」，先确认**凭证交付渠道**（当面 / 微信 / Telegram / 其他）与迁移窗口长度，再拆单。
-- 实测（填决策）：`方案=____ 渠道=____ 窗口=____`
+- **已拍板（2026-12-12）：方案 A —— 每账号独立 6 位 PIN**，契约见
+  [`docs/superpowers/specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/specs/2026-12-11-s1-admission-credential-options.md) §0。
+- 剩下的只有**凭证交付渠道**（当面 / 微信 / Telegram / 其他）：渠道落地前不要真跑 `allowlist_pins_issue`，
+  否则一次性明文清单发不出去。
+- 迁移窗口 = 从上线到「名单内每个号码都已有 `pin_hash`」；窗口内固定码只对 `pin_hash` 为空的号码有效，
+  全部生成完即自动失效，不需要人记得关。
+- 实测（填决策）：`方案=A（PIN）  渠道=____  剩余未生成 pin_hash 的号码数=____`
 
 ## 2. 反向代理与媒体（报告 §S5 + 部署侧）
 
@@ -61,13 +66,15 @@ curl -s -o /dev/null -w '%{http_code}\n' https://chat.shiliu153.cn/media/chat/pr
 - 判据：第一条 403/404（**不能是 200**）；第二条 401/403（验签挡住，也不能是 200）。
 - 实测：`tmp=____  chat=____`
 
-**2.3 遗留暂存文件规模**（只读；命令随 S5 实现单交付）
+**2.3 遗留暂存文件规模**（只读；命令已随 S5 合并进 `main`（#734））
 
 ```bash
 python manage.py voice_staging_migrate --dry-run
 ```
 
-- 判据：列出的是旧位置 `MEDIA_ROOT/tmp/voice/` 的残留数量；**非 0 说明清理曾经漏过**，把数量记下来再决定是否 `--apply`。
+- 判据：列出的是旧位置 `MEDIA_ROOT/tmp/voice/` 的残留数量；**非 0 说明清理曾经漏过**，把数量记下来，
+  确认无误后再不带 `--dry-run` 跑一次（会保留 mtime、同名冲突跳过、旧目录搬空后删掉）。
+- 迁移完再跑一次 `python manage.py voice_transcode_cleanup`（默认 dry-run）复核残骸为 0。
 - 实测：`stale_files=____`
 
 ## 3. 异步工作链（报告 §S3 / §S4 + 运维口径）
