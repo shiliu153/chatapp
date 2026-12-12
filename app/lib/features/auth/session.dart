@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api_exception.dart';
 import '../../core/providers.dart';
 import '../../im/im_manager.dart';
+import '../chat/draft_store.dart';
 import '../discovery/discovery_controller.dart';
 import '../discovery/like_quota_controller.dart';
 import '../discovery/swipe_undo_controller.dart';
@@ -90,6 +91,10 @@ class SessionController extends Notifier<SessionState> {
         state = const SessionLoggedIn();
       }
       _startHeartbeat();
+      // 静默登录也是「登录」:草稿镜像得按这个账号重读,否则列表上的「[草稿] 」
+      // 要么缺席,要么显示上一个号的(S11)。
+      final accountId = await ref.read(tokenStoreProvider).userId;
+      if (accountId != null) _bindDraftAccount(accountId);
       unawaited(ref.read(imStatusProvider.notifier).login());
     } on ApiException catch (error) {
       if (error.statusCode == 401) {
@@ -120,7 +125,8 @@ class SessionController extends Notifier<SessionState> {
   /// 这些 provider 不随会话状态自动重建,不清的话新账号会读到旧数据
   /// (2026-09-12 手测:被顶号后换号登录,我的页仍显示上一个账号)。
   /// 新增按用户隔离的缓存 provider 要加进清单;随 IM 登录态重建的
-  /// (会话列表、matchCache)不用管。
+  /// (会话列表、matchCache)不用管。草稿不在这张清单里 —— 它按账号分段落盘,
+  /// 换号要换的是「读谁的盘」,走 [_bindDraftAccount]。
   void _resetUserScopedCaches() {
     ref.invalidate(profileProvider);
     ref.invalidate(discoveryProvider);
@@ -135,6 +141,16 @@ class SessionController extends Notifier<SessionState> {
     ref.invalidate(userProfileProvider);
   }
 
+  /// 草稿按账号隔离(报告 §S11):绑定当前账号 = 清空镜像 → 只读这个账号的盘。
+  ///
+  /// 登录时就绑,而不是「进会话才读」:会话列表一进来就要渲染「[草稿] 」前缀。
+  ///
+  /// Args:
+  ///   accountId: 账号 id(`/auth/sms/verify` 的 `user_id`),不是手机号。
+  void _bindDraftAccount(int accountId) {
+    unawaited(ref.read(draftStoreProvider.notifier).bindAccount(accountId));
+  }
+
   Future<LoginResult> login(String phone, String code) async {
     final result = await ref.read(authRepositoryProvider).verifySms(phone, code);
     await ref.read(tokenStoreProvider).save(
@@ -143,6 +159,7 @@ class SessionController extends Notifier<SessionState> {
           userId: result.userId,
         );
     _resetUserScopedCaches();
+    _bindDraftAccount(result.userId);
     state = const SessionLoggedIn();
     _startHeartbeat();
     // IM 登录不阻塞进主界面;失败时聊天页有「重试」
@@ -161,6 +178,10 @@ class SessionController extends Notifier<SessionState> {
   void _forceLogout() {
     _heartbeat?.cancel();
     _heartbeat = null;
+    // 会话结束(主动退出 / 被顶下线 / 令牌失效)一律清草稿内存镜像(报告 §S11):
+    // 不清的话,下一个登录的账号会在列表里看到上一个号的「[草稿] 」。磁盘不动,
+    // 原账号重登还能接着写。挂在这条唯一通道上,三条路径不会漏。
+    ref.read(draftStoreProvider.notifier).reset();
     if (state is! SessionLoggedOut) {
       state = const SessionLoggedOut();
     }
