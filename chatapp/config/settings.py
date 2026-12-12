@@ -774,6 +774,17 @@ SWIPE_DAILY_LIKE_LIMIT = int(os.getenv("SWIPE_DAILY_LIKE_LIMIT", "0"))
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
 
+# --- 语音暂存区的私有存储根(S5,2026-12-10 审查)---
+# 异步转码的原始语音在 ``pending`` 期间落在这里,**不**在 ``MEDIA_ROOT`` 之下:生产 nginx 对
+# ``/media/`` 只对 ``/media/chat/`` 与 ``/media/voices/`` 验签,其余走通用静态映射,知道路径
+# 就能在清理前直接读到未发表语音。私有根默认与 ``MEDIA_ROOT`` 平级(``BASE_DIR/media-private``),
+# 不在任何 HTTP 映射里;部署时可用 ``.env`` 的 ``MEDIA_PRIVATE_ROOT`` 指到 ``MEDIA_ROOT``
+# 树之外(例如 ``/www/wwwroot/chatapp/media-private``),并确认它没被 nginx 的 ``alias`` 覆盖。
+# 承接方是 ``im/transcode_queue.py`` 里的独立 ``FileSystemStorage``,不是 ``default_storage``。
+MEDIA_PRIVATE_ROOT = Path(
+    os.getenv("MEDIA_PRIVATE_ROOT") or (MEDIA_ROOT / ".." / "media-private")
+).resolve()
+
 # IM 头像同步用:任务里没有 request,拿不到绝对 URL,配域名前缀(生产改成正式域名/CDN)
 MEDIA_BASE_URL = os.getenv("MEDIA_BASE_URL", "http://127.0.0.1:8000")
 

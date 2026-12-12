@@ -124,6 +124,14 @@ server {
         proxy_set_header Host $host;
     }
 
+    # 语音暂存区纵深防御（2026-12-11 S5）：暂存区已搬到 MEDIA_PRIVATE_ROOT（不在 /media/ 树里），
+    # 这条只是兜底 —— 万一部署时 MEDIA_PRIVATE_ROOT 仍落在 media/ 下（或 .env 没配、跑的是旧版本），
+    # /media/tmp/ 也必须打不开。前缀匹配比下面通用的 /media/ 更具体，所以 deny 先生效。
+    # **需要主人手工加**：本仓库不改 deploy/**，模板里暂时没有这一条。
+    location ^~ /media/tmp/ {
+        deny all;
+    }
+
     # 资料图/广场图仍公开直出；至少加防盗链与限速
     location /media/ {
         valid_referers none blocked server_names <DOMAIN>;

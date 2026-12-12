@@ -1018,8 +1018,12 @@ class ChatImageUploadTests(APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,必须与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -1511,8 +1515,12 @@ class ChatVoiceUploadTests(APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,必须与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -1591,7 +1599,7 @@ class ChatVoiceUploadTests(APITestCase):
         self.assertEqual(chat_voice.transcode_status, TranscodeStatus.PENDING)
         self.assertEqual(chat_voice.bytes, 0)       # 临时区不计配额
         self.assertTrue(transcode_queue.is_staged(chat_voice.file.name))
-        self.assertTrue(default_storage.exists(chat_voice.file.name))
+        self.assertTrue(transcode_queue.private_storage().exists(chat_voice.file.name))
         delay.assert_called_once_with(chat_voice.id)
 
     @patch("im.voice.ffmpeg_available", return_value=True)
@@ -1653,8 +1661,12 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,必须与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -1748,7 +1760,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         chat_voice.refresh_from_db()
         self.assertEqual(chat_voice.transcode_status, TranscodeStatus.READY)
         self.assertFalse(transcode_queue.is_staged(chat_voice.file.name))
-        self.assertFalse(default_storage.exists(staged))
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
         payload = self.poll(chat_voice.id)
         self.assertEqual(payload["status"], "ready")
         self.assertTrue(payload["url"].startswith("http://cdn.test/media/chat/voices/"))
@@ -1771,7 +1783,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         chat_voice.refresh_from_db()
         self.assertEqual(chat_voice.transcode_status, TranscodeStatus.FAILED)
         self.assertEqual(chat_voice.file.name, "")
-        self.assertFalse(default_storage.exists(staged))
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
         payload = self.poll(chat_voice.id)
         self.assertEqual(payload["status"], "failed")
         self.assertIsNone(payload["url"])
@@ -1795,7 +1807,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         self.assertEqual(chat_voice.transcode_status, TranscodeStatus.FAILED)
         self.assertEqual(chat_voice.transcode_error, "41301")
         self.assertEqual(chat_voice.bytes, 0)
-        self.assertFalse(default_storage.exists(staged))
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
         chat_dir = Path(self.media_dir, "chat")
         self.assertEqual(list(chat_dir.rglob("*")) if chat_dir.exists() else [], [])
         payload = self.poll(chat_voice.id)
@@ -1836,8 +1848,12 @@ class UploadIdempotencyTests(APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,必须与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -2067,8 +2083,12 @@ class ChatVoiceStatusTests(APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,必须与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -2158,8 +2178,11 @@ class VoiceTranscodeCleanupTests(TestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区在私有根,不在 MEDIA_ROOT
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir)
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir)
         override.enable()
         self.addCleanup(override.disable)
         self.user = User.objects.create_user(phone="13900139013")
@@ -2188,7 +2211,7 @@ class VoiceTranscodeCleanupTests(TestCase):
         ChatVoice.objects.filter(id=row.id).update(
             created_at=timezone.now() - timedelta(hours=age_hours))
         old = time.time() - age_hours * 3600
-        os.utime(Path(self.media_dir) / name, (old, old))
+        os.utime(transcode_queue.private_storage().path(name), (old, old))
         return row, name
 
     def test_dry_run_keeps_everything(self):
@@ -2198,7 +2221,7 @@ class VoiceTranscodeCleanupTests(TestCase):
         call_command("voice_transcode_cleanup", stdout=out)
         self.assertIn("mode=dry-run", out.getvalue())
         self.assertTrue(ChatVoice.objects.filter(id=row.id).exists())
-        self.assertTrue(default_storage.exists(name))
+        self.assertTrue(transcode_queue.private_storage().exists(name))
 
     def test_apply_drops_stale_rows_and_files(self):
         """``--apply`` 删掉 48 小时前的行与文件,1 小时前的不动。"""
@@ -2206,17 +2229,165 @@ class VoiceTranscodeCleanupTests(TestCase):
         fresh, fresh_name = self.make_pending(1)
         call_command("voice_transcode_cleanup", "--apply", stdout=StringIO())
         self.assertFalse(ChatVoice.objects.filter(id=stale.id).exists())
-        self.assertFalse(default_storage.exists(stale_name))
+        self.assertFalse(transcode_queue.private_storage().exists(stale_name))
         self.assertTrue(ChatVoice.objects.filter(id=fresh.id).exists())
-        self.assertTrue(default_storage.exists(fresh_name))
+        self.assertTrue(transcode_queue.private_storage().exists(fresh_name))
 
     def test_orphan_tmp_file_is_removed(self):
         """没有行认领的旧临时文件也会被删(行建好之前就崩的情况)。"""
         name = transcode_queue.stage(b"orphan", transcode_queue.staged_name("audio/webm"))
         old = time.time() - 48 * 3600
-        os.utime(Path(self.media_dir) / name, (old, old))
+        os.utime(transcode_queue.private_storage().path(name), (old, old))
         call_command("voice_transcode_cleanup", "--apply", stdout=StringIO())
-        self.assertFalse(default_storage.exists(name))
+        self.assertFalse(transcode_queue.private_storage().exists(name))
+
+
+class VoiceStagingPrivateStorageTests(TestCase):
+    """S5:暂存区落私有存储根(不在 ``MEDIA_ROOT`` 下),旧位置只在迁移期兜一次。
+
+    验收口径见 issue #709 第 2 条与设计契约 §4:``stage()`` 返回的相对名经私有存储的
+    ``path()`` 落在私有根下、**不**在 ``MEDIA_ROOT`` 下;``/media/<name>`` 式静态查找取不到它。
+    """
+
+    def setUp(self):
+        self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # 与 MEDIA_ROOT 分开,断言「两棵树」
+        self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir)
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def test_staged_file_lives_only_under_private_root(self):
+        """暂存文件在私有根下,``MEDIA_ROOT`` 里没有同名文件(静态映射取不到)。"""
+        name = transcode_queue.stage(b"raw", transcode_queue.staged_name("audio/mp4"))
+        self.assertTrue(name.startswith(f"{transcode_queue.TMP_PREFIX}/"))
+        private_path = Path(transcode_queue.private_storage().path(name)).resolve()
+        self.assertTrue(private_path.is_relative_to(Path(self.private_dir).resolve()))
+        self.assertFalse(private_path.is_relative_to(Path(self.media_dir).resolve()))
+        self.assertFalse((Path(self.media_dir) / name).exists())
+        self.assertEqual(transcode_queue.read(name), b"raw")
+        transcode_queue.discard(name)
+        self.assertFalse(transcode_queue.private_storage().exists(name))
+
+    def test_read_picks_up_legacy_file_and_rehomes_it(self):
+        """迁移期:私有根没有、旧位置有 → 仍能读到,且顺手搬进私有根、删掉旧文件。"""
+        name = transcode_queue.staged_name("audio/webm")
+        legacy = Path(self.media_dir) / name
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b"old-bytes")
+
+        self.assertEqual(transcode_queue.read(name), b"old-bytes")
+
+        self.assertFalse(legacy.exists())
+        self.assertEqual(Path(transcode_queue.private_storage().path(name)).read_bytes(),
+                         b"old-bytes")
+
+    def test_discard_removes_legacy_copy_too(self):
+        """``discard`` 连迁移期旧位置的同名遗留一起删,不留无引用文件。"""
+        name = transcode_queue.staged_name("audio/ogg")
+        legacy = Path(self.media_dir) / name
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b"x")
+        transcode_queue.stage(b"y", name)
+
+        transcode_queue.discard(name)
+
+        self.assertFalse(legacy.exists())
+        self.assertFalse(transcode_queue.private_storage().exists(name))
+
+    def test_missing_staged_file_raises_oserror(self):
+        """两处都没有:抛 ``OSError``(任务据此把行标成「临时文件已丢失」)。"""
+        with self.assertRaises(OSError):
+            transcode_queue.read("tmp/voice/nothing-here.webm")
+
+    def test_legacy_path_rejects_non_staged_names(self):
+        """``legacy_path`` 只认 ``tmp/voice/`` 前缀:正式媒体路径不许被它拼成绝对路径。"""
+        with self.assertRaises(ValueError):
+            transcode_queue.legacy_path("chat/voices/a.m4a")
+
+
+class VoiceStagingMigrateTests(TestCase):
+    """``voice_staging_migrate``:把旧位置的遗留搬进私有根(``--dry-run`` 只统计)。"""
+
+    def setUp(self):
+        self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir)
+        override.enable()
+        self.addCleanup(override.disable)
+
+    def make_legacy(self, content=b"legacy", age_hours: int = 0):
+        """在旧位置(``MEDIA_ROOT/tmp/voice``)造一个遗留暂存文件。
+
+        参数说明:
+            content: 文件字节。
+            age_hours: 把 mtime 回拨多少小时(0 = 不动)。
+
+        返回参数:
+            ``(存储相对路径, 旧位置的绝对路径)``。
+
+        使用示例:
+            ``name, path = self.make_legacy(age_hours=48)``(见本类各用例)
+
+        备注信息:
+            文件名与 ``staged_name`` 同形状(``uuid.<ext>``),但固定下来便于断言同名冲突。
+        """
+        name = transcode_queue.staged_name("audio/mp4")
+        path = Path(self.media_dir) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        if age_hours:
+            old = time.time() - age_hours * 3600
+            os.utime(path, (old, old))
+        return name, path
+
+    def test_dry_run_reports_without_moving(self):
+        """``--dry-run`` 只打印,旧位置不动、私有根里没有文件。"""
+        name, path = self.make_legacy()
+        out = StringIO()
+        call_command("voice_staging_migrate", "--dry-run", stdout=out)
+        self.assertIn("mode=dry-run", out.getvalue())
+        self.assertIn("搬走:1 个", out.getvalue())
+        self.assertTrue(path.exists())
+        self.assertFalse(transcode_queue.private_storage().exists(name))
+
+    def test_apply_moves_files_and_keeps_mtime(self):
+        """默认真搬:mtime 一起搬过去(清理命令按 mtime 判残骸),旧目录搬空后删掉。"""
+        name, path = self.make_legacy(b"old", age_hours=48)
+        out = StringIO()
+        call_command("voice_staging_migrate", stdout=out)
+        self.assertIn("搬走:1 个", out.getvalue())
+        self.assertFalse(path.exists())
+        moved = Path(transcode_queue.private_storage().path(name))
+        self.assertEqual(moved.read_bytes(), b"old")
+        # mtime 原样搬过去:清理命令按它判「超过 24 小时」,搬家不许把它刷新成「刚写的」
+        self.assertGreater(time.time() - moved.stat().st_mtime, 47 * 3600)
+        self.assertFalse((Path(self.media_dir) / transcode_queue.TMP_PREFIX).exists())
+
+    def test_second_run_is_noop(self):
+        """幂等:第二次跑 0 个,不报错。"""
+        self.make_legacy()
+        call_command("voice_staging_migrate", stdout=StringIO())
+        out = StringIO()
+        call_command("voice_staging_migrate", stdout=out)
+        self.assertIn("搬走:0 个", out.getvalue())
+
+    def test_conflict_is_skipped(self):
+        """私有根已有同名文件:跳过并保留旧文件(不覆盖,留给人工核对)。"""
+        name, path = self.make_legacy()
+        transcode_queue.stage(b"newer", name)
+        out, err = StringIO(), StringIO()
+        call_command("voice_staging_migrate", stdout=out, stderr=err)
+        self.assertIn("跳过:1 个", out.getvalue())
+        self.assertIn("已存在", err.getvalue())
+        self.assertTrue(path.exists())
+        self.assertEqual(Path(transcode_queue.private_storage().path(name)).read_bytes(),
+                         b"newer")
 
 
 class VoiceCommandHardeningTests(SimpleTestCase):
