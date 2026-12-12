@@ -26,8 +26,8 @@
 |---|---|---|---|---|---|
 | S1 | P0 | 准入改成**每账号独立 6 位 PIN**（名单行存哈希），固定码只在迁移窗口内对未迁移号码有效、窗口到自动失效 | 契约 §0：[`specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/specs/2026-12-11-s1-admission-credential-options.md)（#738）；backend #739；app #740；web #741 | 进行中 | #739 合并 + 生产跑一次 `allowlist_pins_issue --dry-run`、`SMS_DEV_MODE` 收尾由主人做 |
 | S2 | P1 | IM 签发改取令牌 `ct`；下线推进该端版本并把版本带进 `/internal/kick`；imserver 版本写入单调 | #701（imserver）· #723（backend）· #724（契约按实现修正） | 已修 | `accounts/test_devices.py` 与 `imserver/tests/integration/test_multi_device.py` 全绿；生产抽一次「下线后旧 token 读历史」 |
-| S3 | P1 | 关系同步从「执行动作」改成「按 DB 真相收敛」，新增 `im_reconcile` 双向对账；配对真相含 bot 绑定 | #725（imserver 只读接口）· #735（契约补 bot 绑定）· #733（backend，评审中） | 进行中 | `manage.py im_reconcile --dry-run` 差异为 0；bot 绑定不被删 |
-| S4 | P1 | 注销前持久记录要清的绑定、清空失败可见、孤儿对账 | #727 | 已修 | `bot/test_memory.py` 与注销用例全绿；生产跑一次孤儿对账命令 |
+| S3 | P1 | 关系同步从「执行动作」改成「按 DB 真相收敛」，新增 `im_reconcile` 双向对账；配对真相 = `Match` ∪ 未 `closed` 的 `BotBinding` | #725（imserver 只读接口）· #735（契约补 bot 绑定）· #733（backend） | 已修 | `manage.py im_reconcile --dry-run` 差异为 0；bot 绑定不被删 |
+| S4 | P1 | 注销前持久记录要清的绑定、清空失败可见、孤儿对账；备份恢复后按待办表重放已确认的删除（`bot_memory_purge_pending`） | #727 | 已修 | `bot/test_memory.py` 与注销用例全绿；生产跑一次孤儿对账命令；恢复演练里跑一次 `bot_memory_purge_pending` |
 | S5 | P1 | 语音暂存搬到私有存储根（`MEDIA_PRIVATE_ROOT`），补 `voice_staging_migrate` | #734 | 已修 | 生产：`voice_staging_migrate --dry-run` → 真跑 → `curl -I /media/tmp/voice/x` 期望 403（需主人加 nginx deny，见 onsite 清单 §2） |
 | S6 | P1 | 资料语音转码用 `pending_token` 做归属校验（开始 + 发布前两次） | #710 | 进行中 | 用例「旧任务晚到不覆盖新上传」 |
 | S7 | P1 | 自动合并绑定已审头提交（`sha` 参数）；部署闸门按改动面派生必跑集合 | 设计 #702；#736（自动合并侧）· #737（部署闸门侧） | 进行中 | 见 onsite 清单 §4；`.github/**` 的 PR 由主人拍板 |
@@ -44,7 +44,7 @@
 | 先做：IM 签发重复建号 | 合并成一次 `ensure_account` 决策（带昵称、失败不阻断） | #742 | 待派 |
 | 先做：未接通的 embedding 配置 | 先 `git grep` 证无使用者再成套删除；若有使用者则改成「写清未接通」 | #743 | 待派 |
 | 优先收敛：宝塔 / Compose / 调度入口 | 先按 onsite 清单 §3 / §5 核一遍**生产实际消费的队列与调度入口**，再决定文档怎么写；不先改模板 | 未拆单（等现场核验） | 待办 |
-| 按现网使用量：Qdrant 与 AI 存储 | **2026-12-12 拍板：保留独立存储**，理由是删除链路（S4）已落地、迁移收益不足以抵消兼容迁移风险；改为补齐「Qdrant 快照 + 恢复验收」这一条 | 未拆单（文档 + 恢复演练） | 待办 |
+| 按现网使用量：Qdrant 与 AI 存储 | **2026-12-12 拍板：保留独立存储**（删除链路 S4 已落地，兼容迁移成本高于收益）。仓库侧已经齐了：`deploy/ops/chatapp-backup.sh` 每天建 Qdrant 全库快照（03:20、14 天保留），`runbook` §5.3 的恢复清单里有 `bot_memory_purge_pending` 重放（治「MySQL 比快照新」那一类）。**唯一剩的缺口是「含 Qdrant 腿的恢复演练」** —— §5.4 的 2026-11-03 那次只做了 MySQL + 登录链路 | 未拆单（只差一次演练，留给人在便签上跟） | 已验（仓库侧）/ 演练待做 |
 | 按客户端退役：离线推送旧适配器、广场旧分页 | 需要先知道**在用 APK 的版本范围**才敢下线旧 offset 分支；推送通道另行盘点 | 未拆单 | 待办 |
 | 随安全改动退役：IM 零版本过渡逻辑 | 先由 backend 保证签发 `sv >= 1` 并迁移 0 值，再收紧 imserver 的 `sv=0` 放行 | #744（backend 前置）→ #745（imserver） | 待派 |
 | 保留职责、减少漂移 | 说明项，不需要动作；跨栈仍只认 OpenAPI / WS fixture / design token 三个源契约 | — | 明确不做（不需要） |
