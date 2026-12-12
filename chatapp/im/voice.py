@@ -6,11 +6,12 @@ App 录 m4a(AAC),Web 的 ``MediaRecorder`` 输出因浏览器而异(webm/ogg/mp4
 
 设计要点:
     1. 只在本机起子进程,不访问网络 —— 符合「响应路径禁止第三方网络调用」纪律;
-    2. 命令一律用参数数组,不经 shell;超时 15 秒,防止畸形文件拖死 worker;
+    2. 命令一律用参数数组,不经 shell 拼字符串;超时 15 秒,防止畸形文件拖死 worker;
     3. ffmpeg/ffprobe 缺失是部署问题,调用方回 503,而不是静默降级;
     4. **把上传文件当不可信输入**(M5):协议白名单 ``file,pipe`` 挡住 HLS/concat
        之类的 playlist 去访问网络或读任意本地文件;``-nostdin`` + ``stdin=DEVNULL``
-       防交互;POSIX 下再用 ``setrlimit`` 限 CPU/内存/输出文件大小;子进程环境只留
+       防交互;POSIX 下资源上限(S12)改由**子进程自己**用 ``ulimit`` 设,不再走
+       ``subprocess`` 的 ``preexec_fn``(理由与取舍见 ``_wrap_limits``);子进程环境只留
        ``PATH``/``TMPDIR``,避免 ``FFREPORT`` 之类的环境变量被利用;
     5. **同步与异步两条调用路共用本模块**(第五轮审计 M-3):抢到槽时请求线程直接转码,
        抢不到时先暂存再交给 Celery worker;worker 手上只有临时文件,靠
@@ -57,6 +58,10 @@ _CPU_LIMIT_SECONDS = 15
 _ADDRESS_SPACE_LIMIT = 512 * 1024 * 1024
 _FILE_SIZE_LIMIT = 16 * 1024 * 1024
 
+# 承载「子进程自设资源上限」的 shell(S12)。POSIX 目标环境(容器 / 宝塔的服务器)都有 bash,
+# 它和 ffmpeg 一样属于部署依赖:缺失时 ``ffmpeg_available()`` 判为不可用,调用方回 503。
+LIMIT_SHELL = "bash"
+
 
 class VoiceError(Exception):
     """语音不合法或无法处理;消息直接回给客户端。"""
@@ -90,26 +95,60 @@ def _child_env() -> dict[str, str]:
     return env
 
 
-def _apply_limits() -> None:
-    """在子进程里设置资源上限(POSIX)。
+# 三条 ``ulimit`` 与上面三个常量一一对应(单位是 shell 的原生单位:``-v`` 是 KB、
+# ``-t`` 是 CPU 秒、``-f`` 是**1024** 字节块 —— bash 的块是 1024,不是 POSIX sh 的 512,
+# 所以这里按 1024 换算;写错会让上限差一倍)。``exec "$@"`` 让 bash 原地换成 ffmpeg。
+_LIMITS_SCRIPT = (
+    f"ulimit -t {_CPU_LIMIT_SECONDS}; "
+    f"ulimit -v {_ADDRESS_SPACE_LIMIT // 1024}; "
+    f"ulimit -f {_FILE_SIZE_LIMIT // 1024}; "
+    'exec "$@"'
+)
 
-    ``RLIMIT_CPU`` 兜住死循环,``RLIMIT_AS`` 兜住解码炸弹,``RLIMIT_FSIZE``
-    兜住写出超大文件;Windows 没有 ``resource`` 模块,由超时兜底。
+
+def _wrap_limits(args: list[str]) -> list[str]:
+    """把一条命令包进「子进程自设资源上限」的包装器(S12)。
+
+    参数说明:
+        args: 完整参数数组(含可执行文件名),例如 ``[FFPROBE, "-v", "error", ...]``。
+
+    返回参数:
+        POSIX 上为 ``[bash, "-c", "<三条 ulimit>; exec \"$@\"", bash, *args]``;
+        其他平台(以及 POSIX 上找不到 bash 时)原样复制 ``args`` —— 那两种情形只剩墙钟兜底。
+
+    使用示例:
+        ``argv = voice._wrap_limits([voice.FFPROBE, "-v", "error"])``(见本模块 ``_run``)
+
+    备注信息:
+        **为什么不再用 ``preexec_fn``**:生产是 gunicorn ``gthread``(线程型),Python 官方
+        文档指出 ``preexec_fn`` 在多线程进程里可能在子进程执行前死锁(fork 与线程交互);
+        转码槽只限并发数,消不掉这个交互。
+        三种等价做法的取舍:
+        1. ``bash -c 'ulimit ...; exec "$@"'``(**采用**):``bash`` 与 ffmpeg 同属部署依赖,
+           缺失时 ``ffmpeg_available()`` 按部署问题回 503,不会静默降级;``ulimit`` 是 shell
+           内建,不额外起进程,``exec`` 把 bash **原地**换成 ffmpeg(pid 不变),所以既没有
+           中间进程,``subprocess`` 的墙钟 ``timeout`` 杀到的也仍是 ffmpeg 本身,不留孤儿;
+        2. ``prlimit``(util-linux):同样不 fork,但多一条部署依赖,基镜像不保证装了;
+        3. ``systemd-run --scope``:要 dbus / systemd,还会多一层中间进程 —— 请求路径上
+           的代价比收益大(线上是宝塔托管的容器,不保证有 systemd 会话)。
+        安全性不变:参数经 ``"$@"`` 原样传给 ffmpeg,不做任何引号拼接,所以文件名里的空格与
+        特殊字符不会被 shell 解释 —— 与「命令一律用参数数组、不经 shell 拼字符串」同一口径。
+        ``bash`` 的 ``ulimit`` 不给 ``-S`` / ``-H`` 时软硬上限一起设(与原来的
+        ``setrlimit`` 设两遍同值一致);万一设不上(硬上限更低),shell 不中断,照旧
+        ``exec`` ffmpeg —— 与之前一样是兜底,墙钟 ``timeout`` 与输出大小上限始终在。
     """
-    if os.name != "posix":
-        return
-    import resource  # 仅 POSIX 可用,放函数内避免 Windows 导入失败
-
-    resource.setrlimit(resource.RLIMIT_CPU, (_CPU_LIMIT_SECONDS, _CPU_LIMIT_SECONDS))
-    resource.setrlimit(resource.RLIMIT_AS, (_ADDRESS_SPACE_LIMIT, _ADDRESS_SPACE_LIMIT))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (_FILE_SIZE_LIMIT, _FILE_SIZE_LIMIT))
+    if os.name != "posix" or shutil.which(LIMIT_SHELL) is None:
+        # 非 POSIX 没有 ulimit 语义;POSIX 上缺 bash 属部署问题,入口处 ``ffmpeg_available()``
+        # 已经把它当依赖(调用方回 503),这里只是不让理论上的竞态变成 FileNotFoundError → 500。
+        return list(args)
+    return [LIMIT_SHELL, "-c", _LIMITS_SCRIPT, LIMIT_SHELL, *args]
 
 
 def _run(args: list[str]) -> subprocess.CompletedProcess:
     """以最小权限执行 ffmpeg/ffprobe。
 
     参数说明:
-        args: 完整参数数组(含可执行文件名),不经 shell。
+        args: 完整参数数组(含可执行文件名),不经 shell 拼字符串。
 
     返回参数:
         子进程结果;退出码由调用方判定。
@@ -118,20 +157,20 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
         ``result = _run([FFPROBE, "-v", "error", "-protocol_whitelist", PROTOCOL_WHITELIST])``(见本模块 ``_probe_ms``)
 
     备注信息:
-        ``stdin`` 接 ``DEVNULL``,超时 ``PROCESS_TIMEOUT_SECONDS`` 秒,POSIX 下用
-        ``preexec_fn`` 挂 ``_apply_limits``;环境变量只留 ``_child_env()`` 给出的几项。
+        ``stdin`` 接 ``DEVNULL``,超时 ``PROCESS_TIMEOUT_SECONDS`` 秒;POSIX 下 argv 先过
+        ``_wrap_limits``(子进程自己 ``ulimit``,不用 ``preexec_fn``);环境变量只留
+        ``_child_env()`` 给出的几项。
         处理超过 ``PROCESS_TIMEOUT_SECONDS`` 时抛 ``subprocess.TimeoutExpired``,
         由调用方转成 ``VoiceError``。
     """
     return subprocess.run(
-        args,
+        _wrap_limits(args),
         capture_output=True,
         text=True,
         timeout=PROCESS_TIMEOUT_SECONDS,
         check=False,
         stdin=subprocess.DEVNULL,
         env=_child_env(),
-        preexec_fn=_apply_limits if os.name == "posix" else None,
     )
 
 
@@ -188,15 +227,20 @@ def ffmpeg_available() -> bool:
         无。
 
     返回参数:
-        两者都在 PATH 中时为 ``True``。
+        依赖都在 PATH 中时为 ``True``。
 
     使用示例:
         ``if not ffmpeg_available():``(见本模块 ``normalize`` / ``normalize_profile``)
 
     备注信息:
-        只查 ``PATH``,不实际执行 ffmpeg/ffprobe;缺失属部署问题,调用方回 503。
+        只查 ``PATH``,不实际执行命令;缺失属部署问题,调用方回 503。
+        POSIX 上 ``LIMIT_SHELL``(bash)也算依赖:资源上限由它承载(S12),
+        少了它就只剩墙钟兜底,不能当作「可用」静默降级。Windows 只查 ffmpeg/ffprobe。
     """
-    return shutil.which(FFMPEG) is not None and shutil.which(FFPROBE) is not None
+    required = [FFMPEG, FFPROBE]
+    if os.name == "posix":
+        required.append(LIMIT_SHELL)
+    return all(shutil.which(name) is not None for name in required)
 
 
 def _probe_ms(path: Path) -> int:
