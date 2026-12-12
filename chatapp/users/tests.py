@@ -523,6 +523,29 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
             {"file": SimpleUploadedFile(name, content, content_type=content_type)},
             format="multipart", **extra)
 
+    def queue(self, content=b"fake-m4a"):
+        """占住转码槽再上传,拿到那条 ``pending`` 行(异步路径)。
+
+        参数说明:
+            content: 上传的文件字节。
+
+        返回参数:
+            ``users.models.ProfileVoice`` 行(``transcode_status=pending``、带 ``pending_token``)。
+
+        使用示例:
+            ``record = self.queue()``(见本类各归属校验用例)
+
+        备注信息:
+            用 ``captureOnCommitCallbacks(execute=True)`` 让 ``on_commit`` 里那次入队真的执行
+            (用例已 patch ``transcode_profile_voice.delay``)。槽由用例自己 ``release()``,
+            用来模拟「worker 抢到槽」;``addCleanup`` 再放一次,删键幂等,槽没漏。
+        """
+        self.assertTrue(transcode_gate.acquire())
+        self.addCleanup(transcode_gate.release)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.upload(content=content).status_code, 202)
+        return ProfileVoice.objects.get()
+
     def voice_files(self):
         """列出媒体目录里已落盘的语音文件。
 
@@ -701,6 +724,7 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
         record = ProfileVoice.objects.get()
         self.assertEqual(record.transcode_status, TranscodeStatus.PENDING)
         self.assertEqual(record.bytes, 0)                 # 临时区不计配额
+        self.assertTrue(record.pending_token)              # 受理即写上传代次(审查 S6)
         self.assertTrue(transcode_queue.is_staged(record.file.name))
         self.assertEqual(self.voice_files(), [])           # 正式媒体目录里还没有文件
         delay.assert_called_once_with(record.id)
@@ -749,6 +773,163 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
         self.assertIn("e=", payload["url"])
         self.assertIn("s=", payload["url"])
         self.assertEqual(self.client.get("/api/v1/users/me").json()["voice"]["duration_ms"], 3000)
+
+    @patch("im.tasks.transcode_profile_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"transcoded-new"))
+    @patch("im.voice._probe_ms", return_value=3000)
+    def test_late_worker_keeps_newer_upload(self, _probe, _transcode, _ffmpeg, _delay):
+        """旧任务晚到:放行在途的 A 时行上已是 B ⇒ 行留 B、A 的正式文件与暂存全删(S6)。"""
+        record = self.queue(content=b"first")
+        staged_a = record.file.name
+        token_a = record.pending_token
+        self.assertTrue(token_a)                     # 受理即写上传代次
+
+        def normalize_then_upload_b(raw, content_type):
+            """模拟「A 卡在转码中,用户又传了一次」:槽被 A 占着,B 只能走异步。
+
+            参数说明:
+                raw: A 暂存的原始字节。
+                content_type: 由扩展名反推的 MIME。
+
+            返回参数:
+                A 的转码结果 ``(字节, 实测毫秒)``。
+
+            使用示例:
+                ``with patch("im.voice.normalize_profile", side_effect=normalize_then_upload_b):``
+                (见本用例)
+
+            备注信息:
+                B 的上传发生在 A 仍持有转码槽的窗口里,正是 S6 描述的「覆盖式上传顶掉在途
+                任务」;``captureOnCommitCallbacks`` 让 B 的入队回调照常执行。
+            """
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.upload(content=b"second").status_code, 202)
+            return b"transcoded-old", 3000
+
+        transcode_gate.release()          # 放行 A 的 worker
+        with patch("im.voice.normalize_profile", side_effect=normalize_then_upload_b):
+            im_tasks.transcode_profile_voice.apply(args=[record.id])
+
+        record.refresh_from_db()
+        self.assertEqual(record.transcode_status, TranscodeStatus.PENDING)   # 行仍是 B 的
+        self.assertNotEqual(record.pending_token, token_a)
+        self.assertTrue(record.pending_token)
+        self.assertTrue(transcode_queue.is_staged(record.file.name))
+        self.assertEqual(record.bytes, 0)                    # A 一个字节都没写进行
+        self.assertEqual(self.voice_files(), [])             # A 产出的正式文件已删
+        self.assertFalse(transcode_queue.private_storage().exists(staged_a))   # A 的暂存也没了
+        staged_b = record.file.name
+
+        im_tasks.transcode_profile_voice.apply(args=[record.id])     # B 自己的任务
+
+        record.refresh_from_db()
+        self.assertEqual(record.transcode_status, TranscodeStatus.READY)
+        self.assertEqual(record.bytes, len(b"transcoded-new"))
+        self.assertEqual(record.duration_ms, 3000)
+        self.assertEqual(record.pending_token, "")           # 发布后清空代次
+        self.assertFalse(transcode_queue.private_storage().exists(staged_b))
+        files = self.voice_files()
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_bytes(), b"transcoded-new")
+        self.assertEqual(self.poll()["status"], "ready")
+
+    @patch("im.tasks.transcode_profile_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    def test_worker_after_delete_leaves_no_visible_state(self, _ffmpeg, _delay):
+        """转码中删除语音:worker 不标 ``failed``、不复活文件,自己产出的文件也清掉(S6)。"""
+        record = self.queue()
+        staged = record.file.name
+
+        def normalize_then_delete(raw, content_type):
+            """模拟「A 转码期间用户删了语音」:行和暂存都没了(视图里一起删)。
+
+            参数说明:
+                raw: 暂存的原始字节。
+                content_type: 由扩展名反推的 MIME。
+
+            返回参数:
+                A 的转码结果 ``(字节, 实测毫秒)``。
+
+            使用示例:
+                ``with patch("im.voice.normalize_profile", side_effect=normalize_then_delete):``
+                (见本用例)
+
+            备注信息:
+                只删行不删文件,是为了让断言能覆盖「worker 自己删暂存」这条路径。
+            """
+            ProfileVoice.objects.filter(id=record.id).delete()
+            return b"transcoded", 3000
+
+        transcode_gate.release()
+        with patch("im.voice.normalize_profile", side_effect=normalize_then_delete):
+            im_tasks.transcode_profile_voice.apply(args=[record.id])   # 不抛异常即通过
+
+        self.assertEqual(ProfileVoice.objects.count(), 0)
+        self.assertEqual(self.voice_files(), [])
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
+        self.assertEqual(self.client.get(self.url).status_code, 404)
+
+    @patch("im.tasks.transcode_profile_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    def test_superseded_generation_failure_does_not_mark_new_upload(self, _ffmpeg, _delay):
+        """A 转码失败但行已被 B 接管:不许把 B 标成 ``failed``,也不许删 B 的暂存(S6 第 3 条)。"""
+        record = self.queue(content=b"first")
+        token_a = record.pending_token
+
+        def fail_then_upload_b(raw, content_type):
+            """模拟「A 转码失败的同时用户传了 B」:先让行变成 B 的那一代,再抛业务错误。
+
+            参数说明:
+                raw: A 暂存的原始字节。
+                content_type: 由扩展名反推的 MIME。
+
+            返回参数:
+                不返回:总是抛 ``voice.VoiceError``。
+
+            使用示例:
+                ``with patch("im.voice.normalize_profile", side_effect=fail_then_upload_b):``
+                (见本用例)
+
+            备注信息:
+                失败原因落库前必须再比一次代次,否则用户刚录的 B 会被 A 的失败顺手标成坏文件。
+            """
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.upload(content=b"second").status_code, 202)
+            raise voice.VoiceError("音频无法解码,请重新录制")
+
+        transcode_gate.release()
+        with patch("im.voice.normalize_profile", side_effect=fail_then_upload_b):
+            im_tasks.transcode_profile_voice.apply(args=[record.id])
+
+        record.refresh_from_db()
+        self.assertEqual(record.transcode_status, TranscodeStatus.PENDING)
+        self.assertEqual(record.transcode_error, "")          # A 的失败没落到行上
+        self.assertNotEqual(record.pending_token, token_a)
+        self.assertTrue(transcode_queue.private_storage().exists(record.file.name))   # B 的暂存还在
+        self.assertEqual(self.poll()["status"], "pending")
+
+    @patch("im.tasks.transcode_profile_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"transcoded"))
+    @patch("im.voice._probe_ms", return_value=3000)
+    def test_duplicate_delivery_writes_once(self, _probe, _transcode, _ffmpeg, _delay):
+        """同一行投两次:第二次看到已不是 ``pending`` 直接退出,不重复落盘(S6 第 4 条)。"""
+        record = self.queue()
+        transcode_gate.release()
+        im_tasks.transcode_profile_voice.apply(args=[record.id])
+        record.refresh_from_db()
+        self.assertEqual(record.transcode_status, TranscodeStatus.READY)
+        self.assertEqual(record.pending_token, "")
+        published = record.file.name
+        files = self.voice_files()
+        self.assertEqual(len(files), 1)
+
+        im_tasks.transcode_profile_voice.apply(args=[record.id])     # 重复投递
+
+        record.refresh_from_db()
+        self.assertEqual(record.file.name, published)
+        self.assertEqual(self.voice_files(), files)
 
     @patch("im.tasks.transcode_profile_voice.delay")
     @patch("im.voice.ffmpeg_available", return_value=True)

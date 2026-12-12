@@ -143,6 +143,11 @@ class ChatVoice(models.Model):
             上传先落临时区并入队,回到 ``ready`` 才算可播放。
         transcode_error: 转码失败原因:能定位到业务码时写业务码(如 ``41301``),
             否则写一句短文案;成功时为空串。
+        pending_token: **上传代次**(2026-12-11 审查 S6):受理上传时写入的
+            ``uuid4().hex``,标识「这一行上这份待转码内容是哪一次上传」,worker 发布 / 失败时
+            清空它(所以非空 ⟺ 这一行上还有待转码的上传)。worker 按「id + 代次 + 暂存路径 +
+            仍是 ``pending``」四元组做条件更新 —— 代次变了就说明行已被新上传接管,旧任务必须
+            退出而不是回写。聊天语音每次上传都是新行,不存在复用,写它只为与资料语音统一口径。
     """
 
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
@@ -157,6 +162,7 @@ class ChatVoice(models.Model):
                                         choices=TranscodeStatus.choices,
                                         default=TranscodeStatus.READY)
     transcode_error = models.CharField("转码失败原因", max_length=64, blank=True, default="")
+    pending_token = models.CharField("上传代次", max_length=32, blank=True, default="")
     deleted_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="+")
     deleted_at = models.DateTimeField(null=True, blank=True)

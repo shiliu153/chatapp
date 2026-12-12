@@ -374,6 +374,10 @@ class ProfileVoice(models.Model):
         6. **转码可能是异步的**(第五轮审计 M-3):抢不到转码槽时上传先落临时区并入队,
            行以 ``transcode_status=pending`` 存在、``file`` 指向临时区路径、``bytes=0``
            (临时区不计配额),worker 转完才写正式路径。
+        7. **异步转码带上传代次**(2026-12-11 审查 S6):一人一行意味着先发起的任务可能
+           晚于后一次上传完成,只比对「状态仍是 pending」会把**旧音频**写成用户的新介绍。
+           ``pending_token`` 在受理时写入,worker 发布前按「id + 代次 + 暂存路径 + 仍是
+           pending」条件更新,输家删掉自己产出的文件就退出(见 ``im/tasks.py``)。
 
     Attributes:
         duration_ms: ``ffprobe`` 实测时长(毫秒),对外原样返回。
@@ -381,6 +385,8 @@ class ProfileVoice(models.Model):
         transcode_status: 转码进度(``pending`` / ``ready`` / ``failed``),取值与聊天语音共用
             ``im.models.TranscodeStatus``(只定义一处);存量行默认 ``ready``。
         transcode_error: 转码失败原因:业务码(如 ``41301``)或一句短文案,成功时为空串。
+        pending_token: 受理这次上传时写入的 ``uuid4().hex``(上传代次);worker 在发布 / 失败时
+            清空它,所以空串表示「这一行上当前没有待转码的上传」(存量行、同步路径与已发布的行)。
     """
 
     profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="voice")
@@ -391,6 +397,7 @@ class ProfileVoice(models.Model):
                                         choices=TranscodeStatus.choices,
                                         default=TranscodeStatus.READY)
     transcode_error = models.CharField("转码失败原因", max_length=64, blank=True, default="")
+    pending_token = models.CharField("上传代次", max_length=32, blank=True, default="")
     created_at = models.DateTimeField("首次上传", auto_now_add=True)
     updated_at = models.DateTimeField("最近更新", auto_now=True)
 

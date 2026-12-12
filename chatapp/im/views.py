@@ -280,6 +280,9 @@ def _queue_chat_voice(user, upload, duration_ms: int, session) -> Response:
         只能由 worker 做。入队挂在 ``transaction.on_commit`` 上:行先提交,任务才可能查到它。
         缺 ffmpeg 时**不受理**:否则客户端先拿到 202,再等来一个注定失败的转码,不如当场
         回 503 让客户端提示「语音暂不可用」(此时幂等 key 由 ``with`` 退出时释放)。
+        ``pending_token`` 在这里写:它是「这一行上这份待转码内容是哪一次上传」的代次戳,
+        worker 发布前靠它确认行没被覆盖(审查 S6)。聊天语音每次上传都是新行,本不需要它,
+        写它是为了与资料语音统一口径。
     """
     if not voice.ffmpeg_available():
         logger.error("聊天语音上传失败:服务器缺少 ffmpeg/ffprobe")
@@ -289,7 +292,8 @@ def _queue_chat_voice(user, upload, duration_ms: int, session) -> Response:
                                    transcode_queue.staged_name(upload.content_type))
     chat_voice = ChatVoice(owner=user, duration_ms=duration_ms, bytes=0,
                            mime=voice.base_content_type(upload.content_type),
-                           transcode_status=TranscodeStatus.PENDING)
+                           transcode_status=TranscodeStatus.PENDING,
+                           pending_token=uuid.uuid4().hex)
     chat_voice.file = staged
     chat_voice.save()
     voice_id = chat_voice.pk

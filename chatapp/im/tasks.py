@@ -35,8 +35,10 @@ from celery import shared_task
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.core.exceptions import FieldDoesNotExist
 from django.core.files.base import ContentFile
 from django.db.models import Q
+from django.utils import timezone
 
 from accounts import device_session
 from accounts.device_session import CLIENT_APP, CLIENT_TYPES
@@ -774,44 +776,158 @@ def delete_account(im_user_id: str) -> None:
 # --- 语音异步转码(第五轮审计 M-3)---
 # 抢不到转码槽的上传不再同步转码,而是落临时区 + 入队(bulk 队列),由下面两个任务在
 # worker 里转码。槽的语义从「保护 gunicorn 请求线程」变成「保护 worker 并发」。
+#
+# **归属校验(2026-12-11 审查 S6)**:资料语音一人一行、覆盖式替换,任务只带行 id,所以
+# 一个任务醒来时行上可能已经是**另一次上传**。行上的 ``pending_token``(受理时写入的
+# ``uuid4().hex``)是「这一行上这份待转码内容是哪一次上传」的唯一凭据:任务开始时把
+# ``(pending_token, file)`` 抄成快照,读到暂存字节后重读一次(:func:`_lost_ownership`),
+# 发布 / 失败时再用条件更新把快照比对交给数据库(:func:`_owned_update`)。任何一次比对
+# 不符都只清理**自己**产出的文件,不动行、不动别人的 ``bytes``。
 
 
-def _mark_failed(row, reason: str, staged: str = "") -> None:
-    """把一条 ``pending`` 行标成 ``failed``,并删掉临时文件(幂等)。
+def _owned_update(model, pk: int, token: str, staged: str, **fields) -> bool:
+    """按「id + 上传代次 + 暂存路径 + 仍是 ``pending``」条件更新行(归属校验的机械落点)。
+
+    参数说明:
+        model: ``im.models.ChatVoice`` 或 ``users.models.ProfileVoice``(转码相关字段同口径)。
+        pk: 行主键。
+        token: 任务开始时从行上读到的 ``pending_token``(代次快照)。
+        staged: 任务开始时从行上读到的 ``file``(暂存路径快照)。
+        **fields: 要写的列与值。
+
+    返回参数:
+        ``True`` 表示行仍属于这一代、更新已生效(命中 1 行);
+        ``False`` 表示行已变(被新上传覆盖 / 已被另一次投递发布 / 已删除),本次一行都没写。
+
+    使用示例:
+        ``_owned_update(type(row), row.pk, token, staged, transcode_status=TranscodeStatus.FAILED)``
+        (见本模块 ``_mark_failed`` 与 ``_publish``)
+
+    备注信息:
+        设计契约 §3 要求 worker 在发布前「重读一次行再比对」。这里把「读 + 比 + 写」
+        压成**一条条件 UPDATE**:Django 的 ``QuerySet.update()`` 生成的 ``WHERE`` 由数据库
+        原子求值,读取与写入之间没有 TOCTOU 窗口(先 ``SELECT`` 再 ``save()`` 会有)。
+        条件里带上 ``file`` 是为了挡住「代次没变但暂存路径已换」的极端情况;带上
+        ``transcode_status=pending`` 则让**重复投递**里慢的那一个自然落空。
+        ``ProfileVoice.updated_at`` 是 ``auto_now``,``update()`` 不触发它,这里显式补一列。
+    """
+    try:
+        model._meta.get_field("updated_at")
+    except FieldDoesNotExist:
+        pass
+    else:
+        fields["updated_at"] = timezone.now()
+    return bool(model.objects.filter(
+        id=pk, pending_token=token, file=staged,
+        transcode_status=TranscodeStatus.PENDING,
+    ).update(**fields))
+
+
+def _lost_ownership(row, token: str, staged: str) -> bool:
+    """重读行,判断这一行是否已经不是本次任务处理的那一代(审查 S6 的「开始时刻」校验)。
+
+    参数说明:
+        row: 任务开始时读到的那一行(只用它的模型类与主键)。
+        token: 任务开始时读到的 ``pending_token`` 快照。
+        staged: 任务开始时读到的 ``file`` 快照。
+
+    返回参数:
+        ``True`` 表示行已被新上传接管、已被另一次投递发布或已删除,本任务必须直接退出;
+        ``False`` 表示仍是本次任务处理的那一代。
+
+    使用示例:
+        ``if _lost_ownership(row, token, staged): return``(见本模块 ``transcode_chat_voice``)
+
+    备注信息:
+        在**读到暂存字节之后**调用:读过文件再重读一次行,才能发现「读到文件之前」
+        发生过的覆盖。查出结论后**不动行、不标 ``failed``** —— 新一代的上传有自己的任务,
+        老任务把它标成失败就是把用户刚录的语音标成了坏文件。真正的写入口另有
+        :func:`_owned_update` 兜底,这里只是为了不白转码一份注定被丢弃的文件。
+    """
+    return not type(row).objects.filter(
+        id=row.pk, pending_token=token, file=staged,
+        transcode_status=TranscodeStatus.PENDING,
+    ).exists()
+
+
+def _mark_failed(row, reason: str, staged: str = "", token: str = "") -> None:
+    """把一条 ``pending`` 行标成 ``failed``,并删掉暂存文件(幂等,且只在归属未变时动行)。
 
     参数说明:
         row: 待标记的行(``ChatVoice`` 或 ``ProfileVoice``,两者字段同口径)。
         reason: 失败原因:业务码字符串(如 ``41301``)或一句短文案,落库前截到 64 字。
-        staged: 要顺带删掉的临时文件路径;空串表示没有。
+        staged: 要顺带删掉的暂存文件路径;空串表示没有。
+        token: 任务开始时读到的 ``pending_token``(代次快照),归属判定的基线。
 
     返回参数:
         无返回值。
 
     使用示例:
-        ``_mark_failed(row, str(error_codes.STORAGE_QUOTA_EXCEEDED), staged)``
+        ``_mark_failed(row, str(error_codes.STORAGE_QUOTA_EXCEEDED), staged, token)``
         (见本模块 ``_normalize_or_fail``)
 
     备注信息:
-        ``file`` 一并清空:临时路径不能留在行上,否则兜底清理与 ``signed_file_url``
-        都会把它当成正式文件。只写失败相关的六个字段,不动审核``status`` 与时间戳。
+        **不许把别人的新上传标成 ``failed``**(审查 S6 第 3 条):行已被覆盖 / 已发布 /
+        已删除时条件更新落空,这里一行都不写,只把自己那份暂存删掉(此时已无人引用)。
+        ``file`` 一并清空:暂存路径不能留在行上,否则兜底清理与 ``signed_file_url``
+        都会把它当成正式文件。只写失败相关的列,不动审核 ``status`` 与时间戳。
     """
+    _owned_update(type(row), row.pk, token, staged,
+                  file="", bytes=0, duration_ms=0,
+                  transcode_status=TranscodeStatus.FAILED,
+                  transcode_error=(reason or "")[:64], pending_token="")
     transcode_queue.discard(staged)
-    row.file = ""
-    row.bytes = 0
-    row.duration_ms = 0
-    row.transcode_status = TranscodeStatus.FAILED
-    row.transcode_error = (reason or "")[:64]
-    row.save(update_fields=["file", "bytes", "duration_ms", "transcode_status",
-                            "transcode_error"])
 
 
-def _normalize_or_fail(user, row, staged: str, normalize, retry) -> tuple[bytes, int] | None:
+def _publish(row, token: str, staged: str, data: bytes, duration_ms: int,
+             stem: str, **fields) -> bool:
+    """把转码结果落成正式文件并把行推进到 ``ready``(发布前的归属校验)。
+
+    参数说明:
+        row: 待发布的行(``ChatVoice`` 或 ``ProfileVoice``)。
+        token: 任务开始时读到的代次快照。
+        staged: 任务开始时读到的暂存路径快照。
+        data: 转码后的 m4a 字节。
+        duration_ms: ``ffprobe`` 实测毫秒。
+        stem: 正式文件名前缀(``<账号 id>-<uuid>.m4a`` 的前半段)。
+        **fields: 额外要写的列(聊天语音写 ``mime``)。
+
+    返回参数:
+        ``True`` 表示已发布;``False`` 表示归属已变 —— 自己刚产出的正式文件已删、
+        行一行没动。
+
+    使用示例:
+        ``if not _publish(row, token, staged, data, duration_ms, stem=str(row.owner_id), mime="audio/mp4"): return``
+        (见本模块 ``transcode_chat_voice``)
+
+    备注信息:
+        顺序是先落盘再写行(``file.save(..., save=False)`` 拿到正式名字),反过来会留下
+        一条指向不存在文件的行。
+        「发布前重读行」落在 :func:`_owned_update` 的条件更新上:被新上传覆盖时**不写行**,
+        并删掉自己产出的正式文件与暂存文件 —— 配额只按行上的 ``bytes`` 求和,无引用的
+        媒体一个都不许留(审查 S6 第 4 条)。
+    """
+    row.file.save(f"{stem}-{uuid.uuid4().hex}.m4a", ContentFile(data), save=False)
+    published = _owned_update(type(row), row.pk, token, staged,
+                              file=row.file.name, duration_ms=duration_ms,
+                              bytes=len(data), transcode_status=TranscodeStatus.READY,
+                              transcode_error="", pending_token="", **fields)
+    if not published:
+        row.file.storage.delete(row.file.name)
+        logger.info("voice_transcode_lost_race", extra={"voice_id": row.pk})
+    transcode_queue.discard(staged)
+    return published
+
+
+def _normalize_or_fail(user, row, staged: str, token: str,
+                       normalize, retry) -> tuple[bytes, int] | None:
     """在转码槽里跑 ``normalize`` 并顺手查配额;已知失败当场把行标成 ``failed``。
 
     参数说明:
         user: 这一行属于的账号(配额按账号求和)。
         row: 待转码的行。
         staged: 临时文件的存储相对路径(失败时删掉它)。
+        token: 任务开始时读到的 ``pending_token``(代次快照,失败落库前要比对)。
         normalize: 无参回调,返回 ``(m4a 字节, 实测毫秒)``;由调用方决定用哪个
             ``voice`` 函数(聊天语音比声明时长,资料语音比 30 秒上限)。
         retry: 无参回调,抢不到槽时调用(Celery 的 ``self.retry``,抛出重试)。
@@ -838,13 +954,13 @@ def _normalize_or_fail(user, row, staged: str, normalize, retry) -> tuple[bytes,
             storage.ensure_quota(user, len(data))
         except voice_lib.VoiceUnavailable:
             logger.error("语音转码失败:服务器缺少 ffmpeg/ffprobe")
-            _mark_failed(row, str(error_codes.CHAT_VOICE_UNAVAILABLE), staged)
+            _mark_failed(row, str(error_codes.CHAT_VOICE_UNAVAILABLE), staged, token)
             return None
         except voice_lib.VoiceError as error:
-            _mark_failed(row, str(error), staged)
+            _mark_failed(row, str(error), staged, token)
             return None
         except storage.StorageQuotaExceeded:
-            _mark_failed(row, str(error_codes.STORAGE_QUOTA_EXCEEDED), staged)
+            _mark_failed(row, str(error_codes.STORAGE_QUOTA_EXCEEDED), staged, token)
             return None
     return data, duration_ms
 
@@ -868,33 +984,34 @@ def transcode_chat_voice(self, voice_id: int) -> None:
         抢不到槽时 ``self.retry`` 退避重试,行保持 ``pending`` —— 客户端继续轮询即可。
         **不用 ``RETRY_POLICY``**:已知失败(坏文件、配额满、缺 ffmpeg)一律落到行上,
         未预期的异常留给 worker 日志与 24 小时兜底清理,不无限重试。
+        归属校验(审查 S6)两个时刻各一次:读到暂存字节后 :func:`_lost_ownership`,
+        发布前由 :func:`_publish` 的条件更新兜底 —— 聊天语音每次上传都是新行,理论上
+        不存在复用,但统一口径后才能保证「一份上传只有一个任务能落盘」。
     """
     row = ChatVoice.objects.filter(id=voice_id).first()
     if row is None or row.transcode_status != TranscodeStatus.PENDING:
         return
+    token = row.pending_token or ""
     staged = row.file.name or ""
     try:
         raw = transcode_queue.read(staged)
     except OSError:
-        _mark_failed(row, "临时文件已丢失", staged)
+        _mark_failed(row, "临时文件已丢失", staged, token)
+        return
+    if _lost_ownership(row, token, staged):
+        # 行已被新上传接管/已删除:不转码、不动行、不标 failed;自己那份暂存已无人引用。
+        transcode_queue.discard(staged)
         return
     declared_ms = row.duration_ms
     result = _normalize_or_fail(
-        row.owner, row, staged,
+        row.owner, row, staged, token,
         lambda: voice_lib.normalize(raw, voice_lib.content_type_for(staged), declared_ms),
         lambda: self.retry(countdown=transcode_gate.retry_after()))
     if result is None:
         return
     data, duration_ms = result
-    row.file.save(f"{row.owner_id}-{uuid.uuid4().hex}.m4a", ContentFile(data), save=False)
-    row.duration_ms = duration_ms
-    row.bytes = len(data)
-    row.mime = "audio/mp4"
-    row.transcode_status = TranscodeStatus.READY
-    row.transcode_error = ""
-    row.save(update_fields=["file", "duration_ms", "bytes", "mime",
-                            "transcode_status", "transcode_error"])
-    transcode_queue.discard(staged)
+    _publish(row, token, staged, data, duration_ms, stem=str(row.owner_id),
+             mime="audio/mp4")
 
 
 @shared_task(bind=True, max_retries=None)
@@ -914,6 +1031,9 @@ def transcode_profile_voice(self, voice_id: int) -> None:
         转码用 ``voice.normalize_profile``(资料语音不接收客户端声明时长,先 ``ffprobe``
         再比对 30 秒上限),因此任务参数同样只有行 id。
         行不存在或已不是 ``pending`` 时直接返回;抢不到槽时退避重试,行保持 ``pending``。
+        **一人一行、覆盖式替换**,归属校验是硬需求(审查 S6):读到暂存字节后先看这一行
+        还是不是自己那一代,发布前再由条件更新兜底 —— 上传 B 顶掉在途的 A 之后,
+        A 的任务绝不能把旧音频写成用户的新介绍,也不能把 B 的行标成 ``failed``。
         ``users.models`` 在函数体内导入:``users`` 依赖 ``im.models``,模块级导入会成环。
     """
     from users.models import ProfileVoice   # 延迟导入,避免 app 加载顺序成环
@@ -923,27 +1043,25 @@ def transcode_profile_voice(self, voice_id: int) -> None:
     if row is None or row.transcode_status != TranscodeStatus.PENDING:
         return
     user = row.profile.user
+    token = row.pending_token or ""
     staged = row.file.name or ""
     try:
         raw = transcode_queue.read(staged)
     except OSError:
-        _mark_failed(row, "临时文件已丢失", staged)
+        _mark_failed(row, "临时文件已丢失", staged, token)
+        return
+    if _lost_ownership(row, token, staged):
+        # 行已被新上传接管/已删除:不转码、不动行、不标 failed;自己那份暂存已无人引用。
+        transcode_queue.discard(staged)
         return
     result = _normalize_or_fail(
-        user, row, staged,
+        user, row, staged, token,
         lambda: voice_lib.normalize_profile(raw, voice_lib.content_type_for(staged)),
         lambda: self.retry(countdown=transcode_gate.retry_after()))
     if result is None:
         return
     data, duration_ms = result
-    row.file.save(f"{user.id}-{uuid.uuid4().hex}.m4a", ContentFile(data), save=False)
-    row.duration_ms = duration_ms
-    row.bytes = len(data)
-    row.transcode_status = TranscodeStatus.READY
-    row.transcode_error = ""
-    row.save(update_fields=["file", "duration_ms", "bytes",
-                            "transcode_status", "transcode_error"])
-    transcode_queue.discard(staged)
+    _publish(row, token, staged, data, duration_ms, stem=str(user.id))
 
 
 # --- 同步 helper:bot 的绑定与回复需要当场知道成败 ---
