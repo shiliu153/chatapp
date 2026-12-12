@@ -28,6 +28,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import uuid
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
@@ -1833,6 +1834,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         """worker 跑完后轮询变 ``ready`` 且带签名 url;临时文件已删。"""
         _, chat_voice = self.queue()
         staged = chat_voice.file.name
+        self.assertTrue(chat_voice.pending_token)      # 受理即写上传代次(审查 S6)
         pending = self.poll(chat_voice.id)
         self.assertEqual(pending["status"], "pending")
         self.assertIsNone(pending["url"])
@@ -1843,6 +1845,7 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
 
         chat_voice.refresh_from_db()
         self.assertEqual(chat_voice.transcode_status, TranscodeStatus.READY)
+        self.assertEqual(chat_voice.pending_token, "")   # 发布后清空:非空 ⟺ 还有待转码的上传
         self.assertFalse(transcode_queue.is_staged(chat_voice.file.name))
         self.assertFalse(transcode_queue.private_storage().exists(staged))
         payload = self.poll(chat_voice.id)
@@ -1909,6 +1912,119 @@ class ChatVoiceAsyncTranscodeTests(APITestCase):
         ChatVoice.objects.filter(id=chat_voice.id).delete()
         transcode_chat_voice.apply(args=[chat_voice.id])   # 不抛异常即通过
         self.assertEqual(ChatVoice.objects.count(), 0)
+
+    @patch("im.tasks.transcode_chat_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"transcoded"))
+    @patch("im.voice._probe_ms", return_value=12500)
+    def test_superseded_while_reading_staged_exits(self, _probe, _transcode, _ffmpeg, _delay):
+        """读到暂存字节后才发现行已被接管:不转码、不动行、不标 ``failed``(S6 第一个时刻)。"""
+        _, chat_voice = self.queue()
+        staged = chat_voice.file.name
+        other_token = uuid.uuid4().hex
+        real_read = transcode_queue.read
+
+        def read_then_supersede(name):
+            """读字节时把行换掉:模拟「另一次上传正好落在 worker 读文件的这一刻」。
+
+            参数说明:
+                name: 行上 ``file`` 的存储相对路径。
+
+            返回参数:
+                真实的暂存字节。
+
+            使用示例:
+                ``patch("im.tasks.transcode_queue.read", side_effect=read_then_supersede)``
+                (见本用例)
+
+            备注信息:
+                先真读字节,再改写行 —— 这样任务手里的 ``(token, staged)`` 快照就过期了,
+                正是 :func:`im.tasks._lost_ownership` 要拦住的竞态。
+            """
+            raw = real_read(name)
+            ChatVoice.objects.filter(id=chat_voice.id).update(
+                file="tmp/voice/other.webm", pending_token=other_token)
+            return raw
+
+        transcode_gate.release()
+        with patch("im.tasks.transcode_queue.read", side_effect=read_then_supersede):
+            transcode_chat_voice.apply(args=[chat_voice.id])
+
+        chat_voice.refresh_from_db()
+        self.assertEqual(chat_voice.transcode_status, TranscodeStatus.PENDING)
+        self.assertEqual(chat_voice.pending_token, other_token)
+        self.assertEqual(chat_voice.file.name, "tmp/voice/other.webm")
+        self.assertEqual(chat_voice.bytes, 0)
+        self.assertEqual(chat_voice.transcode_error, "")     # 没把别人的新上传标成失败
+        self.assertFalse(transcode_queue.private_storage().exists(staged))  # 自己那份暂存已删
+        self.assertEqual([p for p in Path(self.media_dir, "chat").rglob("*") if p.is_file()], [])
+
+    @patch("im.tasks.transcode_chat_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    def test_superseded_before_publish_drops_own_files(self, _ffmpeg, _delay):
+        """转码成功但行已被接管:不写行,删掉自己产出的正式文件与暂存(S6 第二个时刻)。"""
+        _, chat_voice = self.queue()
+        staged = chat_voice.file.name
+        other_token = uuid.uuid4().hex
+
+        def normalize_then_supersede(raw, content_type, declared_ms):
+            """转码期间把行换掉:模拟覆盖式上传落在「转码完成、还没落盘」的窗口里。
+
+            参数说明:
+                raw: 暂存的原始字节。
+                content_type: 由扩展名反推的 MIME。
+                declared_ms: 客户端声明时长。
+
+            返回参数:
+                ``(转码后字节, 实测毫秒)``。
+
+            使用示例:
+                ``with patch("im.voice.normalize", side_effect=normalize_then_supersede):``
+                (见本用例)
+
+            备注信息:
+                改写发生在 ``_normalize_or_fail`` 内部,所以任务读过的那份快照一定过期;
+                真正拦住回写的是 ``im.tasks._publish`` 的条件更新。
+            """
+            ChatVoice.objects.filter(id=chat_voice.id).update(
+                file="tmp/voice/other.webm", pending_token=other_token)
+            return b"transcoded", 12500
+
+        transcode_gate.release()
+        with patch("im.voice.normalize", side_effect=normalize_then_supersede):
+            transcode_chat_voice.apply(args=[chat_voice.id])
+
+        chat_voice.refresh_from_db()
+        self.assertEqual(chat_voice.transcode_status, TranscodeStatus.PENDING)
+        self.assertEqual(chat_voice.pending_token, other_token)
+        self.assertEqual(chat_voice.file.name, "tmp/voice/other.webm")
+        self.assertEqual(chat_voice.bytes, 0)
+        self.assertEqual(chat_voice.duration_ms, 12500)      # 仍是客户端声明值,没被覆写
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
+        self.assertEqual([p for p in Path(self.media_dir, "chat").rglob("*") if p.is_file()], [])
+
+    @patch("im.tasks.transcode_chat_voice.delay")
+    @patch("im.voice.ffmpeg_available", return_value=True)
+    @patch("im.voice._transcode", side_effect=lambda src, dst: dst.write_bytes(b"transcoded"))
+    @patch("im.voice._probe_ms", return_value=12500)
+    def test_duplicate_delivery_writes_once(self, _probe, _transcode, _ffmpeg, _delay):
+        """同一行投两次:第二次看到已不是 ``pending`` 直接退出,不重复落盘(审查 S6)。"""
+        _, chat_voice = self.queue()
+        transcode_gate.release()
+        transcode_chat_voice.apply(args=[chat_voice.id])
+        chat_voice.refresh_from_db()
+        published = chat_voice.file.name
+        chat_dir = Path(self.media_dir, "chat")
+        before = sorted(p.relative_to(chat_dir).as_posix() for p in chat_dir.rglob("*") if p.is_file())
+        self.assertEqual(len(before), 1)
+
+        transcode_chat_voice.apply(args=[chat_voice.id])      # 重复投递
+
+        chat_voice.refresh_from_db()
+        self.assertEqual(chat_voice.file.name, published)
+        self.assertEqual(chat_voice.transcode_status, TranscodeStatus.READY)
+        self.assertEqual(sorted(p.relative_to(chat_dir).as_posix()
+                                for p in chat_dir.rglob("*") if p.is_file()), before)
 
     @patch("im.voice.ffmpeg_available", return_value=False)
     def test_busy_and_missing_ffmpeg_still_returns_503(self, _ffmpeg):

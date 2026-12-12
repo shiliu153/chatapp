@@ -263,6 +263,9 @@ def _queue_profile_voice(user, profile, upload, session) -> Response:
         用户重录即可(失败重试 UI 另单处理)。
         行先提交、任务后入队(``transaction.on_commit``),worker 才查得到它。
         缺 ffmpeg 时不受理,幂等 key 由 ``with`` 退出时释放(所以修好环境后同 key 能重传)。
+        **每次受理都换一个 ``pending_token``**:一人一行,先发起的任务可能晚于这次上传完成,
+        worker 靠代次戳确认「这一行还是不是我处理的那一次」(审查 S6);旧代的暂存文件
+        留给旧任务自己删(它要么落败清理,要么被兜底命令收走),这里不碰。
     """
     if not voice.ffmpeg_available():
         logger.error("资料语音上传失败:服务器缺少 ffmpeg/ffprobe")
@@ -277,6 +280,7 @@ def _queue_profile_voice(user, profile, upload, session) -> Response:
     record.duration_ms = 0
     record.transcode_status = TranscodeStatus.PENDING
     record.transcode_error = ""
+    record.pending_token = uuid.uuid4().hex
     record.save()
     if old_name and not transcode_queue.is_staged(old_name):
         record.file.storage.delete(old_name)
@@ -425,6 +429,9 @@ def my_voice(request):
         record.bytes = len(data)
         record.transcode_status = TranscodeStatus.READY
         record.transcode_error = ""
+        # 同步路径当场就是最新一代:清掉代次戳,让「token 非空 ⟺ 还有待转码的上传」
+        # 这条不变式成立 —— 上一代遗留的任务醒来时看到 ready / token 不符就退出(审查 S6)。
+        record.pending_token = ""
         record.save()
         if old_name and old_name != record.file.name:
             record.file.storage.delete(old_name)
