@@ -1,7 +1,8 @@
 """清理语音异步转码的残骸:24 小时前的临时文件与 ``pending`` 行。
 
-异步转码把原始音频先落进 ``MEDIA_ROOT/tmp/voice/``、行标成 ``pending``,由 worker 取走
-转码后删除。进程崩在中间(worker 被杀、broker 丢消息、磁盘满)会留下两类残骸:
+异步转码把原始音频先落进私有存储根(``MEDIA_PRIVATE_ROOT``)的 ``tmp/voice/``、行标成
+``pending``,由 worker 取走转码后删除。进程崩在中间(worker 被杀、broker 丢消息、磁盘满)
+会留下两类残骸:
 
     1. ``pending`` 行超时没转完 —— 转码任务不会再来了,行留着只会让客户端一直轮询;
     2. 临时文件没有行认领 —— 行被删了、或行建好之前就崩了。
@@ -13,6 +14,8 @@
 关联文档:
     - 运维命令:docs/standards/dev-commands.md §2
     - 接口契约:docs/api/im.md(6.4 / 6.5)、docs/api/users.md(2.11)
+    - 设计契约:docs/superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
+      (暂存区 2026-12-11 起在私有存储根,旧位置的遗留由 ``voice_staging_migrate`` 搬走)
 
 文件信息:
     文件名称          im/management/commands/voice_transcode_cleanup.py
@@ -30,10 +33,10 @@ import time
 from datetime import timedelta
 from pathlib import Path
 
-from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from im import transcode_queue
 from im.models import ChatVoice, TranscodeStatus
 from im.transcode_queue import TMP_PREFIX, STALE_HOURS
 
@@ -137,17 +140,16 @@ class Command(BaseCommand):
             ``total += self._delete_rows(stale)``(见本模块 ``_drop_pending_rows``)
 
         备注信息:
-            文件删失败只写 stderr 后继续删行 —— 行留着客户端会一直轮询,比丢一个临时文件更糟;
+            暂存文件在私有存储根里,不能用 ``row.file.storage``(它指向 ``MEDIA_ROOT``)删;
+            统一走 ``transcode_queue.discard``,迁移期旧位置的同名遗留也一并删(审查 S5)。
+            删失败只记 warning 再继续删行 —— 行留着客户端会一直轮询,比丢一个临时文件更糟;
             残留文件下一轮扫临时区时会被扫到。
         """
         total = 0
         for row in queryset:
             name = row.file.name or ""
             if name:
-                try:
-                    row.file.storage.delete(name)
-                except Exception:
-                    self.stderr.write(f"删除失败: {name}")
+                transcode_queue.discard(name)
             row.delete()
             total += 1
         return total
@@ -166,10 +168,12 @@ class Command(BaseCommand):
             ``files = self._drop_stale_files(hours, apply)``(见本模块 ``handle``)
 
         备注信息:
-            只扫 ``MEDIA_ROOT/tmp/voice`` 一层(临时区是扁平的 ``<uuid>.<ext>``);mtime 晚于
-            阈值的文件视为「可能还在上传/转码」,跳过。
+            只扫私有存储根下的 ``tmp/voice`` 一层(临时区是扁平的 ``<uuid>.<ext>``);mtime
+            晚于阈值的文件视为「可能还在上传/转码」,跳过。
+            S5 之前落在 ``MEDIA_ROOT/tmp/voice`` 的遗留不在这里扫:先跑
+            ``voice_staging_migrate`` 把它们搬进私有存储,再按本命令清理。
         """
-        root = Path(settings.MEDIA_ROOT) / TMP_PREFIX
+        root = Path(transcode_queue.private_storage().path(TMP_PREFIX))
         if not root.exists():
             return 0
         cutoff = time.time() - hours * 3600

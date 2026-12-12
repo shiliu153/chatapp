@@ -463,8 +463,12 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
 
     def setUp(self):
         self.media_dir = tempfile.mkdtemp()
+        self.private_dir = tempfile.mkdtemp()   # S5:暂存区私有根,与 MEDIA_ROOT 分开
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
-        override = self.settings(MEDIA_ROOT=self.media_dir, MEDIA_BASE_URL="http://cdn.test",
+        self.addCleanup(shutil.rmtree, self.private_dir, ignore_errors=True)
+        override = self.settings(MEDIA_ROOT=self.media_dir,
+                                 MEDIA_PRIVATE_ROOT=self.private_dir,
+                                 MEDIA_BASE_URL="http://cdn.test",
                                  IM_MEDIA_SIGN_SECRET="s", IM_MEDIA_SIGN_TTL=86400)
         override.enable()
         self.addCleanup(override.disable)
@@ -737,7 +741,7 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
         record.refresh_from_db()
         self.assertEqual(record.transcode_status, TranscodeStatus.READY)
         self.assertEqual(record.duration_ms, 3000)
-        self.assertFalse(default_storage.exists(staged))
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
         payload = self.poll()
         self.assertEqual(payload["status"], "ready")
         # 与 ProfileVoiceSerializer 同口径:限时签名绝对地址(L-7),带 e/s
@@ -763,7 +767,7 @@ class ProfileVoiceTests(AuthMixin, APITestCase):
 
         record.refresh_from_db()
         self.assertEqual(record.transcode_status, TranscodeStatus.FAILED)
-        self.assertFalse(default_storage.exists(staged))
+        self.assertFalse(transcode_queue.private_storage().exists(staged))
         payload = self.poll()
         self.assertEqual(payload["status"], "failed")
         self.assertEqual(payload["message"], "音频无法解码,请重新录制")
