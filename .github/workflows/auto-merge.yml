@@ -4,6 +4,12 @@ name: 自动合并（白名单）
 # 决策是**确定性规则**,不是模型:worker 全程没有合并能力,这里也不用任何 LLM。
 # 设计见 docs/superpowers/specs/2026-11-08-superagent-automation-ladder-design.md §4。
 #
+# 2026-12-12(报告 S7 §2):合并**绑定已审的头提交** —— 读筛选条件的那一次就把 `headRefOid`
+# 取进变量,合并调用带 `sha=<它>`;GitHub 在头已变时回 409,于是「审的是 A、合的是 A」由
+# API 机械保证(旧版只带 PR 编号,「读到 checks 全绿」与「真正合并」之间有空窗)。
+# 409 记「跳过:头提交已变」并继续下一个 PR(**不是**放弃整轮),下一轮重新读 checks 再判。
+# 判据本体在 scripts/test_auto_merge.py(门禁 contract-auto-merge-binding*)。
+#
 # 开关(仓库 Actions variable):AUTOMERGE=on 才工作;off / 未设置 → 直接退出 0(不算失败)。
 # 紧急停:`gh variable set AUTOMERGE --body off --repo shiliu153/chatapp`
 
@@ -102,8 +108,11 @@ jobs:
           fi
 
           for pr in $prs; do
+            # §2:头提交在**这一次读取**里就取出来 —— 它与下面的筛选条件出自同一个响应,
+            # 所以「审的是哪棵树」不会有第二个来源(合并前再查一次等于没绑定)。
             json=$(gh pr view "$pr" --repo "$REPO" \
-              --json number,title,isDraft,author,labels,files,mergeable,isCrossRepository,statusCheckRollup,headRefName)
+              --json number,title,isDraft,author,labels,files,mergeable,isCrossRepository,statusCheckRollup,headRefName,headRefOid)
+            head_oid=$(echo "$json" | jq -r .headRefOid)
 
             reason=""
             add() { reason="${reason}${reason:+;} $1"; }
@@ -112,6 +121,9 @@ jobs:
             [ "$(echo "$json" | jq -r .isCrossRepository)" = "true" ] && add "跨仓库 fork"
             [ "$(echo "$json" | jq -r .author.login)" != "$AUTHOR" ] && add "作者 $(echo "$json" | jq -r .author.login) 不是 $AUTHOR"
             [ "$(echo "$json" | jq -r .mergeable)" != "MERGEABLE" ]  && add "mergeable=$(echo "$json" | jq -r .mergeable)"
+            case "$head_oid" in
+              ""|null) add "取不到头提交 SHA(headRefOid)" ;;
+            esac
 
             veto=$(echo "$json" | jq -r --arg veto "$(IFS=,; echo "${VETO_LABELS[*]}")" \
               '[.labels[].name | select(. as $n | ($veto | split(",") | index($n)))] | join(",")')
@@ -161,21 +173,32 @@ jobs:
             head=$(echo "$json" | jq -r .headRefName)
 
             if [ "${DRY_RUN}" = "true" ]; then
-              row "$pr" "将合并(dry-run)" "白名单命中 · checks 全绿"
+              # dry-run 也要打印将要绑定的 SHA:否则演练看不出这条到底有没有生效。
+              row "$pr" "将合并(dry-run)" "白名单命中 · checks 全绿 · 绑定头提交 ${head_oid:0:8}"
               continue
             fi
 
-            gh pr comment "$pr" --repo "$REPO" --body "$(printf '**自动合并(L2)**\n\n- 命中白名单:`%s`\n- checks:全绿(或无 check run)\n- 无否决标签\n\n回滚:`git revert --no-edit <此合并的 SHA> && git push origin %s`' "$WL_REGEX" "$BASE")" >/dev/null
+            gh pr comment "$pr" --repo "$REPO" --body "$(printf '**自动合并(L2)**\n\n- 命中白名单:`%s`\n- 绑定头提交:`%s`\n- checks:全绿(或无 check run)\n- 无否决标签\n\n回滚:`git revert --no-edit <此合并的 SHA> && git push origin %s`' "$WL_REGEX" "${head_oid:0:8}" "$BASE")" >/dev/null
 
-            if sha=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" \
+            # §2:合并带 `sha=` 绑定上面读到的头提交。头在「读筛选条件」之后被改过
+            # (force-push / 新提交)时 GitHub 直接回 409,于是合进去的一定是审过的那棵树。
+            if merge_out=$(gh api -X PUT "repos/$REPO/pulls/$pr/merge" \
+                -f sha="$head_oid" \
                 -f merge_method=squash \
-                -f commit_title="$title (#$pr) [auto]" --jq .sha 2>/dev/null); then
+                -f commit_title="$title (#$pr) [auto]" 2>&1); then
+              sha=$(printf '%s' "$merge_out" | jq -r '.sha // empty')
               gh api -X DELETE "repos/$REPO/git/refs/heads/$head" >/dev/null 2>&1 \
                 || echo "::warning::删分支失败: $head"
-              gh pr comment "$pr" --repo "$REPO" --body "已自动合并为 \`${sha}\`。" >/dev/null
-              row "$pr" "已合并" "$sha"
+              gh pr comment "$pr" --repo "$REPO" --body "已自动合并为 \`${sha}\`(绑定头提交 \`${head_oid:0:8}\`)。" >/dev/null
+              row "$pr" "已合并" "${sha} · 头提交 ${head_oid:0:8}"
               done_today=$((done_today + 1))
+            elif printf '%s' "$merge_out" | grep -q 'HTTP 409'; then
+              # 409 = 头提交已变。这一条**记跳过、继续下一个 PR**,不是放弃整轮:
+              # 下一轮会读到新的头、重新判一次 checks。
+              now_oid=$(gh pr view "$pr" --repo "$REPO" --json headRefOid --jq .headRefOid 2>/dev/null || echo '?')
+              row "$pr" "跳过" "头提交已变(读时 ${head_oid:0:8}、现为 ${now_oid:0:8}),下轮重试"
+              continue
             else
-              row "$pr" "跳过" "合并调用失败(可能 base 刚变,下轮重试)"
+              row "$pr" "跳过" "合并调用失败($(printf '%s' "$merge_out" | head -n1)),下轮重试"
             fi
           done
