@@ -308,6 +308,13 @@ wsl -e bash /root/start-superagent.sh status
 > **为什么现在纯文档 PR 也有 check**:contract / backend / web 三条轨已在 2026-11-12 去掉
 > `paths` 过滤并被设为默认分支的 required status checks(见 §8.1),所以任何 PR 都会产生它们。
 
+**头提交绑定**(2026-12-12,报告 S7 §2):合并调用带 `sha=`,值是**读筛选条件那一次**
+`gh pr view --json` 响应的 `headRefOid`。GitHub 在它跟当前头不一致时回 **409**(「审的是 A、
+合的是 B」的那段空窗由 API 关掉);
+409 记一行「跳过:头提交已变(读时 X、现为 Y),下轮重试」并**继续下一个 PR**,不是放弃整轮,
+下一轮重新读 checks 再判。审计评论与 `dry_run=true` 的扫描表里都写着被绑定的 SHA 前缀,事后可对账。
+判据由门禁 `contract-auto-merge-binding`(`scripts/test_auto_merge.py`)兜住 —— 删掉 `-f sha=` 即红。
+
 **人的否决票**:给 PR 打 `no-auto-merge` 标签即可永久拦住它(比关总闸精确)。
 
 **已知偏差(出现异常先看这里)**:

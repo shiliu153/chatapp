@@ -138,6 +138,20 @@ command = "python -m unittest scripts.test_check_app_raw_values -v"
 reason = "裸值门禁两个方向都会坏:漏报 = 裸 hex / 裸字号 / 裸间距 / 裸圆角回到页面却判合规(它存在的理由),误报 = 注释 / 字符串 / 生成物 / tokens 派生表达式被当成裸值(人只能把门禁关掉);另钉住白名单只增不减(条目失效没红)与「找不到 token 生成物不许伪装成绿」。放在 contract 组而不是 app 组:这条轨每次 PR 都跑,而改门禁本身的改动通常只落在 scripts/"
 
 [[gate]]
+id = "contract-auto-merge-binding"
+scope = "contract"
+kind = "python"
+command = "python scripts/test_auto_merge.py --check"
+reason = "自动合并的「绑定已审头提交」(报告 S7 §2)判据本体:合并调用带 `sha=<读筛选条件那次拿到的 headRefOid>`,头变了 GitHub 回 409。此前这一条只活在 workflow 的 bash 与注释里,删掉 `-f sha=`、把 headRefOid 从 `--json` 里去掉、或改成合并前再查一次,日志都全绿 —— 于是「审的是 A、合的是 B」没人拦"
+
+[[gate]]
+id = "contract-auto-merge-binding-selftest"
+scope = "contract"
+kind = "python"
+command = "python -m unittest scripts.test_auto_merge -v"
+reason = "绑定判据的两个方向都不能静默:漏报 = 删掉 `-f sha=` / 去掉 headRefOid / 把取 SHA 挪到合并前 / 409 分支改成 break(放弃整轮)仍然判绿(它存在的理由);误报 = 换 `-F sha=`、改变量名、`--json` 字段顺序变了就红(人只能把门禁关掉)。另钉住 workflow 与注册表读不出来时必须退出码 2(不许伪装成绿)以及两条门禁已注册在 contract 轨"
+
+[[gate]]
 id = "contract-check-docs-links-selftest"
 scope = "contract"
 kind = "python"
