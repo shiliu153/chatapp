@@ -3,7 +3,7 @@
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S7（P1）
 > **栈**：`flow`（`.github/workflows/auto-merge.yml`、`scripts/deploy_gate.py`）；若需改 job 名还会牵动
 > `scripts/apply_ruleset.py` 与 `docs/`
-> **状态**：待实现。**`.github/**` 的 PR 合并由主人拍板**（§五「永远不算低风险」），本会话只做设计、审 diff 与验证。
+> **状态**：§2 已实现（#751：自动合并带 `sha=<读到的 headRefOid>`，409 记跳过并继续，门禁 `contract-auto-merge-binding*`）；§3 / §4 在实现中（#737：部署闸门必跑集合）。**`.github/**` 的 PR 合并由主人拍板**（§五「永远不算低风险」），本会话只做设计、审 diff 与验证。
 
 ## 1. 现状（代码确认）
 
