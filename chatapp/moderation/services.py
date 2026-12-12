@@ -123,51 +123,50 @@ def log_ban_change(user, old_status, new_status, reason, operator) -> None:
         _enqueue(im_tasks.ban_lifted, user.id)
 
 
-def sync_im_blacklist(blocker, blocked, *, add: bool) -> None:
-    """拉黑/解除后同步 IM 黑名单(经任务队列;UI 侧还有双向不可见兜底)。
+def sync_im_blacklist(blocker, blocked) -> None:
+    """拉黑 / 解除拉黑后发一条收敛信号(经任务队列;UI 侧还有双向不可见兜底)。
 
     参数说明:
         blocker: 拉黑发起方。
         blocked: 被拉黑方。
-        add: ``True`` 表示加入黑名单,``False`` 表示移除。
 
     返回参数:
         无返回值。
 
     使用示例:
-        ``sync_im_blacklist(request.user, target, add=True)``(见 ``moderation/views.py`` 的 ``blocks``);
-        ``sync_im_blacklist(request.user, target, add=False)``(见同文件 ``unblock``)
+        ``sync_im_blacklist(request.user, target)``(见 ``moderation/views.py`` 的 ``blocks``
+        与 ``unblock``)
 
     备注信息:
-        按 ``add`` 选 ``im.tasks.blacklist_add`` 或 ``blacklist_remove``,再交给 ``_enqueue``,
-        即 ``transaction.on_commit(..., robust=True)``:入队一定晚于事务提交。
+        信号不区分「加」还是「删」:``im.tasks.im_sync_blacklist`` 在任务体里读库算出现在
+        该不该有这一条,所以重复拉黑、重复解除都会照发,已错的状态因此能自愈
+        (契约见 docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md §3.1)。
+        仍交给 ``_enqueue``(``transaction.on_commit(..., robust=True)``):入队一定晚于事务提交。
     """
-    task = im_tasks.blacklist_add if add else im_tasks.blacklist_remove
-    _enqueue(task, blocker.id, blocked.id)
+    _enqueue(im_tasks.im_sync_blacklist, blocker.id, blocked.id)
 
 
-def sync_im_pair(user_a_id: int, user_b_id: int, *, add: bool) -> None:
-    """同步聊天权限:配对创建时 add,解除配对/拉黑时 remove(H4)。
+def sync_im_pair(user_a_id: int, user_b_id: int) -> None:
+    """发一条聊天权限收敛信号(配对、解除配对、拉黑、解除拉黑都发这一条)。
 
     参数说明:
         user_a_id: 一方账号 id。
         user_b_id: 另一方账号 id。
-        add: ``True`` 建立权限,``False`` 移除权限。
 
     返回参数:
         无返回值。
 
     使用示例:
-        ``sync_im_pair(request.user.id, target.id, add=False)``(见 ``moderation/views.py`` 的
-        ``blocks`` 在新建拉黑时撤销聊天权限);
-        ``sync_im_pair(request.user.id, target.id, add=True)``(见同文件 ``unblock`` 恢复配对后的权限)
+        ``sync_im_pair(request.user.id, target.id)``(见 ``moderation/views.py`` 的 ``blocks``
+        在拉黑时撤销聊天权限)
 
     备注信息:
-        传的是两个方向的账号 id,顺序不敏感(对应 ``im_pair`` 那一对);同样经 ``_enqueue``
-        在事务提交后 ``delay``,响应路径不等 imserver。
+        传的是两个方向的账号 id,顺序不敏感(对应 ``im_pair`` 那一对)。加还是删由任务体按
+        DB 真相算(``Match`` 仍有效且双方无拉黑 ⇒ 加,否则删),所以调用方**不需要**先判断
+        「两人是否还配对」—— 那个判断放在这里会和任务体形成两套口径,还会被并发变更绕过。
+        同样经 ``_enqueue`` 在事务提交后 ``delay``,响应路径不等 imserver。
     """
-    task = im_tasks.pair_add if add else im_tasks.pair_remove
-    _enqueue(task, user_a_id, user_b_id)
+    _enqueue(im_tasks.im_sync_pair, user_a_id, user_b_id)
 
 
 def notify_report_handled(report) -> None:

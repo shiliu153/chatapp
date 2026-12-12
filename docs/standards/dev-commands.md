@@ -54,7 +54,7 @@ python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool
 ```
 
 > **`-Q` 不能省。** `config/settings.py::CELERY_TASK_ROUTES` 把 IM 副作用拆到 `critical` / `notify` /
-> `bulk` 三个队列(例如 `im.tasks.pair_add` → `critical`),而 worker 不带 `-Q` 时**只订阅 `default`**。
+> `bulk` 三个队列(例如 `im.tasks.im_sync_pair` → `critical`),而 worker 不带 `-Q` 时**只订阅 `default`**。
 > 症状很好认:配对、评论通知这类任务静静躺在 Redis 里没人消费,登录/验证码那些「没有路由」的任务
 > 却照常跑 —— 于是 worker 看着活着,但 `chatapp_im.im_pair` 没有新行、发消息报 `40302`(网页端
 > 「发送失败,请重试」)。2026-12-08 在本地全栈 e2e 上就是这么卡住的;
@@ -73,6 +73,7 @@ python manage.py runserver         # 开发服务器 :8000
 python manage.py makemigrations && python manage.py migrate
 python manage.py im_send --from u2 --to u3 --text "你好"   # 手测:代发消息(--notice 发灰条;需先有配对)
 python manage.py im_sync_pairs --dry-run                  # 回填现有配对到 imserver(H4 上线必跑)
+python manage.py im_reconcile --dry-run                    # 关系对账:配对/黑名单与 imserver 双向差集(只打印差异)
 python manage.py dev_reset_pair --a u8 --b u9              # 手测:清滑卡/配对重演(不清聊天记录)
 python manage.py seed_fake_users --count 20                # 造数(幂等;直调 IM 同步,不必等 worker)
 python manage.py refresh_shuffle_keys [--dry-run]          # 轮换候选池随机键(建议每天低峰)
@@ -91,6 +92,17 @@ python manage.py bot_memory_purge_pending [--limit N]        # 重跑仍为 pend
 > 三个 bot 记忆命令分工不同,别互相替代:`bot_prune_memory` 管**增长**(只扫 active 绑定),
 > `bot_memory_orphans` 管**孤儿**(Qdrant 有、库表已无绑定 —— 注销/历史绑定留下的),
 > `bot_memory_purge_pending` 管**没删成的**(清空待办表里还 `pending` 的行)。
+
+**两条关系同步命令的分工**(别混用):
+
+| 命令 | 干什么 | 什么时候跑 |
+|---|---|---|
+| `im_sync_pairs [--dry-run]` | **单向回填**:把 `unmatched_at IS NULL` 的有效配对推给 imserver。不管黑名单,不删多余项 | 一次性 —— imserver 开始校验配对的那次上线(H4)跑一次,跑完即止 |
+| `im_reconcile [--dry-run] [--limit N] [--only pairs\|blacklist]` | **双向对账**:DB→IM 补缺 + 拉 `pair_list` / `blacklist_list` 删掉 IM 侧多余项 | 日常 —— 每天一次(`CELERY_BEAT_SCHEDULE` 的 `im-reconcile-relations`,没起 beat 就挂 cron 跑本命令,两者同一个函数) |
+
+`im_reconcile` 每轮把四条腿的差异数打进日志(`logger.warning`,有差异 = 某次关系变更的信号漏过,
+需要人看);`--limit` 是**每批账号数**(默认 500),命令会把账号全集分批跑完;`--only` 只跑一条腿。
+它一次处理要按「账号数 × 2」次内部调用算,别在高峰期手动跑全量。
 
 **Redis / Celery**(验证码、限流、异步 IM 副作用都靠它们):
 
@@ -392,7 +404,8 @@ PW_SKIP_BUILD=1 npx playwright test tests/e2e/main-flow.spec.ts --reporter=list
    某些检出方式(工单 worktree)下文件不是 644,别怀疑是仓库问题。
 2. **别把 `python manage.py im_sync_pairs` 当修法**。它只补「当下这几对」,下一次配对照样不同步,
    现象会原样回来(而且会让人误判成「配对逻辑好了」)。正确自查是 5.2 第 ④ 步那两条:
-   `[queues]` 四行 + `llen` 落 0。
+   `[queues]` 四行 + `llen` 落 0。要修「已经漏掉的关系」用 `python manage.py im_reconcile`
+   (双向对账,补缺 + 删多余),两条命令分工见 §2 的表。
 3. **`bot` 队列什么时候才需要**:情绪 bot 的任务(`bot.tasks.*`)路由到 `bot` 队列,只有要跑 bot 时
    才在 `-Q` 里带上 `bot`;主流程 e2e 用不到它,多带一个队列只是让 worker 多轮询一次空队列。
 

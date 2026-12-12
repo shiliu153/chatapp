@@ -110,6 +110,36 @@ def _post(path: str, payload: dict) -> bool:
     return _post_json(path, payload) is not None
 
 
+def _parse_peer_page(body: dict | None, field: str) -> tuple[list[int], int] | None:
+    """解析关系列举接口的一页响应。
+
+    参数说明:
+        body: ``_post_json`` 的响应体;调用失败时为 ``None``。
+        field: 列表字段名 —— ``peers``(配对对手)或 ``owners``(拉黑发起方)。
+
+    返回参数:
+        ``(本页 id 升序列表, next_cursor)``;``next_cursor`` 为 ``0`` 表示没有下一页。
+        响应不可用(不是对象 / 字段类型不对)时返回 ``None``。
+
+    使用示例:
+        ``page = _parse_peer_page(body, "peers")``(见本模块 ``pair_list``)
+
+    备注信息:
+        只做形状校验与类型归一(JSON 数字转 ``int``),不猜业务含义:字段名按接口固定,
+        猜错会让对账比错集合。失败回 ``None`` 而不是空列表,原因见 ``pair_list``。
+    """
+    if not isinstance(body, dict):
+        return None
+    ids = body.get(field)
+    if not isinstance(ids, list):
+        return None
+    try:
+        return [int(value) for value in ids], int(body.get("next_cursor") or 0)
+    except (TypeError, ValueError):
+        logger.exception("自建 IM 关系列举响应不可解析 field=%s", field)
+        return None
+
+
 def ensure_account(identifier: str, nickname: str = "") -> bool:
     """幂等建号。
 
@@ -335,6 +365,33 @@ def black_list_delete(owner_identifier: str, other_identifier: str) -> bool:
                   "action": "remove"})
 
 
+def blacklist_list(identifier: str, cursor: int = 0, limit: int = 0) -> tuple[list[int], int] | None:
+    """列举「谁把某账号拉黑了」的一页(只读,关系对账用)。
+
+    参数说明:
+        identifier: 被拉黑的账号(``u{id}``)。
+        cursor: keyset 游标 —— 上一页最后一个发起方 id,第一页传 ``0``。
+        limit: 本页最多几条;``0`` 表示用 imserver 的缺省值(500,上限 2000)。
+
+    返回参数:
+        ``(本页拉黑发起方 id 升序列表, next_cursor)``;``next_cursor`` 为 ``0`` 表示没有下一页;
+        调用失败返回 ``None``。
+
+    使用示例:
+        ``page = self_client.blacklist_list(user.im_user_id, cursor=0, limit=500)``
+        (见 ``im/reconcile.py``)
+
+    备注信息:
+        方向是**谁把 uid 拉黑了**(拉黑发起方 = owner,被拉黑方 = peer),也就是 imserver
+        发送判定用的那一个方向;取「uid 拉黑了谁」是另一个方向,对账会比错集合。
+        失败必须回 ``None`` 而不是空列表:对账按差集行动,把失败当成「IM 侧什么都没有」
+        会让补缺把所有关系重推一遍。对外永不抛异常的口径与其余内部 API 一致。
+    """
+    body = _post_json("/internal/blacklist_list",
+                      {"uid": _uid(identifier), "cursor": int(cursor), "limit": int(limit)})
+    return _parse_peer_page(body, "owners")
+
+
 def kick_user(identifier: str, block: bool = False,
               client_type: str | None = None,
               version: int | None = None) -> bool:
@@ -439,6 +496,31 @@ def pair_remove(user_a_identifier: str, user_b_identifier: str) -> bool:
     """
     return _post("/internal/pair", {"a": _uid(user_a_identifier),
                                     "b": _uid(user_b_identifier), "action": "remove"})
+
+
+def pair_list(identifier: str, cursor: int = 0, limit: int = 0) -> tuple[list[int], int] | None:
+    """列举某账号在 IM 侧的配对对手一页(只读,关系对账用)。
+
+    参数说明:
+        identifier: 要列举的账号(``u{id}``)。
+        cursor: keyset 游标 —— 上一页最后一个对手 id,第一页传 ``0``。
+        limit: 本页最多几条;``0`` 表示用 imserver 的缺省值(500,上限 2000)。
+
+    返回参数:
+        ``(本页对手 id 升序列表, next_cursor)``;``next_cursor`` 为 ``0`` 表示没有下一页;
+        调用失败返回 ``None``。
+
+    使用示例:
+        ``page = self_client.pair_list(user.im_user_id, cursor=0, limit=500)``
+        (见 ``im/reconcile.py``)
+
+    备注信息:
+        ``im_pair`` 只存 (小, 大) 有序对,所以某账号可能落在任意一侧,imserver 两段都查,
+        返回的是**对手** id,不含方向。失败回 ``None`` 的理由同 ``blacklist_list``。
+    """
+    body = _post_json("/internal/pair_list",
+                      {"uid": _uid(identifier), "cursor": int(cursor), "limit": int(limit)})
+    return _parse_peer_page(body, "peers")
 
 
 def unblock_user(identifier: str) -> bool:

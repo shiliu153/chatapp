@@ -52,12 +52,14 @@ from config import idempotency, transcode_gate
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 from users.services import get_profile
 
+from bot.models import BotBinding, BotInstance, BotPersona
 from discovery.models import Match
 from moderation.models import Block
 
 from feed.models import Post, PostComment
 
 from . import media_sign, voice
+from .reconcile import reconcile
 from .client import (MATCH_NOTICE_TEXT,
                      black_list_add, black_list_delete, delete_account,
                      ensure_account, import_account, kick_user, pair_add,
@@ -69,13 +71,15 @@ from . import self_client, transcode_queue
 from .models import ChatImage, ChatImageStatus, ChatVoice, ChatVoiceStatus, TranscodeStatus
 from .throttles import ChatImageThrottle
 from .token import mint_im_token, verify_im_token
-from .tasks import (ban_lifted, ban_notice, blacklist_add, blacklist_remove,
+from .tasks import (ban_lifted, ban_notice,
                     delete_account as delete_account_task,
+                    im_sync_blacklist, im_sync_pair,
                     import_account as import_account_task, kick_all_devices,
                     kick_device, kick_pending, kick_pending_key,
                     post_commented as post_commented_task,
                     report_handled as report_handled_task, sync_profile,
-                    transcode_chat_voice, unmatch_blacklist)
+                    reconcile_relations, sync_blacklist_now, sync_pair_now,
+                    transcode_chat_voice)
 from .tasks import mark_read_now, typing_now
 from .tasks import send_text_to_user_now, send_text_to_user_now_with_id
 from .tasks import send_match_notice_one as send_match_notice_one_task
@@ -762,33 +766,99 @@ class ImSideEffectTaskTests(TestCase):
         pair.assert_not_called()
         send.assert_not_called()
 
-    def test_blacklist_add_and_remove(self):
-        with patch("im.client.black_list_add", return_value=True) as add:
-            blacklist_add.run(self.a.id, self.b.id)
+    def test_im_sync_blacklist_reads_truth_instead_of_action(self):
+        """有 Block 行就加,没有就删 —— 任务不执行调用方预设的动作。"""
+        with patch("im.client.black_list_add", return_value=True) as add, \
+                patch("im.client.black_list_delete", return_value=True) as delete:
+            Block.objects.create(blocker=self.a, blocked=self.b)
+            im_sync_blacklist.run(self.a.id, self.b.id)
         add.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
-        with patch("im.client.black_list_delete", return_value=True) as delete:
-            blacklist_remove.run(self.a.id, self.b.id)
-        delete.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+        delete.assert_not_called()
 
-    def test_unmatch_blacklist_blocks_both_directions(self):
+        Block.objects.all().delete()
+        with patch("im.client.black_list_add", return_value=True) as add, \
+                patch("im.client.black_list_delete", return_value=True) as delete:
+            im_sync_blacklist.run(self.a.id, self.b.id)
+        delete.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+        add.assert_not_called()
+
+    def test_im_sync_blacklist_keeps_pair_final_state(self):
+        """解除配对后两个方向都该有黑名单:Block 表里没有行,真相由 Match 行推出。"""
+        Match.objects.filter(pk=self.match.pk).update(unmatched_at=timezone.now())
         calls = []
         with patch("im.client.black_list_add",
-                   side_effect=lambda *args: calls.append(args) or True):
-            unmatch_blacklist.run(self.a.id, self.b.id)
+                   side_effect=lambda *args: calls.append(args) or True), \
+                patch("im.client.black_list_delete") as delete:
+            im_sync_blacklist.run(self.a.id, self.b.id)
+            im_sync_blacklist.run(self.b.id, self.a.id)
         self.assertEqual(calls, [
             (self.a.im_user_id, self.b.im_user_id),
             (self.b.im_user_id, self.a.im_user_id),
         ])
+        delete.assert_not_called()
 
-    def test_unmatch_blacklist_failure_raises_so_celery_retries(self):
+    def test_im_sync_blacklist_failure_raises_so_celery_retries(self):
+        Block.objects.create(blocker=self.a, blocked=self.b)
         with patch("im.client.black_list_add", return_value=False):
             with self.assertRaises(RuntimeError):
-                unmatch_blacklist.run(self.a.id, self.b.id)
+                im_sync_blacklist.run(self.a.id, self.b.id)
 
-    def test_unmatch_blacklist_missing_user_is_noop(self):
-        with patch("im.client.black_list_add") as add:
-            unmatch_blacklist.run(self.a.id, 999999)
+    def test_im_sync_blacklist_missing_user_is_noop(self):
+        with patch("im.client.black_list_add") as add, \
+                patch("im.client.black_list_delete") as delete:
+            im_sync_blacklist.run(self.a.id, 999999)
         add.assert_not_called()
+        delete.assert_not_called()
+
+    def test_im_sync_pair_follows_db_truth(self):
+        """配对有效 → 加权限;解除配对 / 任一方向拉黑 → 移除权限。"""
+        with patch("im.client.pair_add", return_value=True) as add, \
+                patch("im.client.pair_remove", return_value=True) as remove:
+            im_sync_pair.run(self.a.id, self.b.id)
+        add.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+        remove.assert_not_called()
+
+        Match.objects.filter(pk=self.match.pk).update(unmatched_at=timezone.now())
+        with patch("im.client.pair_add") as add, \
+                patch("im.client.pair_remove", return_value=True) as remove:
+            im_sync_pair.run(self.a.id, self.b.id)
+        remove.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+        add.assert_not_called()
+
+        Match.objects.filter(pk=self.match.pk).update(unmatched_at=None)
+        Block.objects.create(blocker=self.b, blocked=self.a)
+        with patch("im.client.pair_add") as add, \
+                patch("im.client.pair_remove", return_value=True) as remove:
+            im_sync_pair.run(self.a.id, self.b.id)
+        remove.assert_called_once_with(self.a.im_user_id, self.b.im_user_id)
+        add.assert_not_called()
+
+    def test_im_sync_pair_is_idempotent_and_order_free(self):
+        """丢投递 / 乱序 / 重复投递:同一信号怎么排,最终都等于按 DB 算出来的那一个。"""
+        calls = []
+        with patch("im.client.pair_add",
+                   side_effect=lambda *args: calls.append(("add", args)) or True), \
+                patch("im.client.pair_remove",
+                      side_effect=lambda *args: calls.append(("remove", args)) or True):
+            # 三次同向重复投递
+            for _ in range(3):
+                im_sync_pair.run(self.a.id, self.b.id)
+            self.assertEqual([name for name, _ in calls], ["add", "add", "add"])
+            # 解除配对后,一条迟到的「配对成功」信号也只能收敛成移除
+            calls.clear()
+            Match.objects.filter(pk=self.match.pk).update(unmatched_at=timezone.now())
+            im_sync_pair.run(self.a.id, self.b.id)
+            im_sync_pair.run(self.a.id, self.b.id)
+            self.assertEqual([name for name, _ in calls], ["remove", "remove"])
+            self.assertEqual(calls[0][1], (self.a.im_user_id, self.b.im_user_id))
+
+    def test_sync_pair_now_missing_user_is_none(self):
+        self.assertIsNone(sync_pair_now(self.a.id, 999999))
+
+    def test_sync_blacklist_now_failure_is_false(self):
+        Block.objects.create(blocker=self.a, blocked=self.b)
+        with patch("im.client.black_list_add", return_value=False):
+            self.assertFalse(sync_blacklist_now(self.a.id, self.b.id))
 
     def test_ban_notice_light_only_sends(self):
         with patch("im.client.send_ban_notice", return_value=True) as send, \
@@ -2508,3 +2578,275 @@ class ChatVoiceCleanupTests(TestCase):
 
 
 
+
+
+class _FakeImRelations:
+    """替身 IM 关系库:内存里放配对 / 黑名单,并记录每一次写调用。
+
+    对账用例拿它当 imserver 的替身:``pair_list`` / ``blacklist_list`` 按 keyset 游标分页,
+    写接口直接改内存集合,这样断言的是「IM 侧最终长什么样」而不只是「调了哪个函数」。
+    """
+
+    def __init__(self):
+        """初始化三份内存状态:配对、黑名单与调用流水。"""
+        self.pairs = set()
+        self.blacklist = set()
+        self.calls = []
+
+    @staticmethod
+    def _uid(identifier: str) -> int:
+        """``u42`` → 42。"""
+        return int(identifier.removeprefix("u"))
+
+    @staticmethod
+    def _pair(a: int, b: int) -> tuple[int, int]:
+        """配对按 (小, 大) 归一,与 imserver 的 ``im_pair`` 主键同口径。"""
+        return (min(a, b), max(a, b))
+
+    def _pair_add(self, identifier_a: str, identifier_b: str) -> bool:
+        """替身:内存里加一对配对。"""
+        a, b = self._uid(identifier_a), self._uid(identifier_b)
+        self.calls.append(("pair_add", a, b))
+        self.pairs.add(self._pair(a, b))
+        return True
+
+    def _pair_remove(self, identifier_a: str, identifier_b: str) -> bool:
+        """替身:内存里删一对配对。"""
+        a, b = self._uid(identifier_a), self._uid(identifier_b)
+        self.calls.append(("pair_remove", a, b))
+        self.pairs.discard(self._pair(a, b))
+        return True
+
+    def _black_list_add(self, owner_identifier: str, other_identifier: str) -> bool:
+        """替身:内存里加一条 owner → peer 黑名单。"""
+        owner, peer = self._uid(owner_identifier), self._uid(other_identifier)
+        self.calls.append(("black_add", owner, peer))
+        self.blacklist.add((owner, peer))
+        return True
+
+    def _black_list_delete(self, owner_identifier: str, other_identifier: str) -> bool:
+        """替身:内存里删一条 owner → peer 黑名单。"""
+        owner, peer = self._uid(owner_identifier), self._uid(other_identifier)
+        self.calls.append(("black_del", owner, peer))
+        self.blacklist.discard((owner, peer))
+        return True
+
+    @staticmethod
+    def _page(ids, cursor: int, limit: int):
+        """按 keyset 游标切一页,``next_cursor=0`` 表示到底(与 imserver 同口径)。"""
+        rest = [value for value in sorted(ids) if value > cursor]
+        cap = limit or 500
+        page = rest[:cap]
+        return page, (page[-1] if len(rest) > cap else 0)
+
+    def _pair_list(self, identifier: str, cursor: int = 0, limit: int = 0):
+        """替身:列举某账号的配对对手(两段都要查,与 imserver 一致)。"""
+        uid = self._uid(identifier)
+        self.calls.append(("pair_list", uid, cursor))
+        peers = ([b for a, b in self.pairs if a == uid]
+                 + [a for a, b in self.pairs if b == uid])
+        return self._page(peers, cursor, limit)
+
+    def _blacklist_list(self, identifier: str, cursor: int = 0, limit: int = 0):
+        """替身:列举「谁把 uid 拉黑了」(方向固定,别写反)。"""
+        uid = self._uid(identifier)
+        self.calls.append(("black_list", uid, cursor))
+        owners = [owner for owner, peer in self.blacklist if peer == uid]
+        return self._page(owners, cursor, limit)
+
+    def patchers(self):
+        """把 ``im/client.py`` 的关系接口换成本替身。"""
+        return [patch("im.client.pair_add", side_effect=self._pair_add),
+                patch("im.client.pair_remove", side_effect=self._pair_remove),
+                patch("im.client.black_list_add", side_effect=self._black_list_add),
+                patch("im.client.black_list_delete", side_effect=self._black_list_delete),
+                patch("im.client.pair_list", side_effect=self._pair_list),
+                patch("im.client.blacklist_list", side_effect=self._blacklist_list)]
+
+    def writes(self):
+        """只看写调用,忽略列举。"""
+        return [entry for entry in self.calls
+                if entry[0] in ("pair_add", "pair_remove", "black_add", "black_del")]
+
+
+class ImReconcileCommandTests(TestCase):
+    """对账命令:丢投递自愈、删多余项、dry-run 不写、--only 分腿、解除配对的双向黑名单。"""
+
+    def setUp(self):
+        self.a = User.objects.create_user(phone="13800138000")
+        self.b = User.objects.create_user(phone="13900139000")
+        self.c = User.objects.create_user(phone="13700137000")
+        self.im = _FakeImRelations()
+
+    def _run(self, *args):
+        """跑一次 ``im_reconcile``,回 (stdout, 日志行)。"""
+        patchers = self.im.patchers()
+        for patcher in patchers:
+            patcher.start()
+        try:
+            with self.assertLogs("im.reconcile", level="INFO") as logs:
+                out = StringIO()
+                call_command("im_reconcile", *args, stdout=out)
+        finally:
+            for patcher in patchers:
+                patcher.stop()
+        return out.getvalue(), logs.output
+
+    def _match(self, other=None):
+        """建一对有效配对(默认 a-b)。"""
+        return Match.objects.create(**Match.pair_kwargs(self.a, other or self.b))
+
+    def _bind_bot(self, user, status=BotBinding.Status.ACTIVE):
+        """给用户造一条 bot 绑定(含 bot 自己的账号),返回 ``BotBinding``。
+
+        备注信息:
+            与 ``bot/tests.py`` 的 ``_make_binding`` 同口径:bot 账号是真实 ``User`` 行,
+            ``BotBinding`` **不建 ``Match``** —— 对账的配对真相必须认得这一条。
+        """
+        persona = BotPersona.objects.create(
+            slug=f"xiaoman{user.pk}{status}", gender=BotPersona.Gender.FEMALE, age=25,
+            occupations=["插画师"], avatar_pool=["xiaoman-1.webp"],
+            tagline="一个愿意听你说话的树洞")
+        instance = BotInstance.objects.create(
+            user=User.objects.create_user(phone=f"bot-{user.pk}-{status}"),
+            persona=persona, display_name=f"bot-{user.pk}-{status}",
+            city="绍兴", occupation="插画师")
+        return BotBinding.objects.create(user=user, instance=instance, status=status)
+
+    def test_lost_delivery_is_healed(self):
+        """丢投递自愈:不调任务直接跑对账,IM 侧被补到与 DB 一致。"""
+        self._match()
+        Block.objects.create(blocker=self.c, blocked=self.b)
+        out, logs = self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, self.b.id)})
+        self.assertEqual(self.im.blacklist, {(self.c.id, self.b.id)})
+        # 每个差异只算一次:先处理的那一方补好后,另一方的列举里就已经有了
+        self.assertIn("配对 补 1", out)
+        self.assertIn("黑名单 补 1", out)
+        self.assertTrue(any("关系对账发现差异" in line for line in logs))
+
+    def test_extra_relation_is_removed(self):
+        """删多余:IM 有、DB 没有的配对与黑名单都要清掉。"""
+        self.im.pairs.add((self.a.id, self.b.id))
+        self.im.blacklist.add((self.a.id, self.b.id))
+        out, _ = self._run()
+        self.assertEqual(self.im.pairs, set())
+        self.assertEqual(self.im.blacklist, set())
+        self.assertIn("配对 补 0 / 删 1", out)
+        self.assertIn("黑名单 补 0 / 删 1", out)
+
+    def test_dry_run_only_reports(self):
+        self.im.pairs.add((self.a.id, self.b.id))
+        out, logs = self._run("--dry-run")
+        self.assertEqual(self.im.pairs, {(self.a.id, self.b.id)})
+        self.assertEqual(self.im.writes(), [])
+        self.assertIn("对账(dry-run)", out)
+        self.assertTrue(any("未写入" in line for line in logs))
+
+    def test_only_limits_the_leg(self):
+        self.im.blacklist.add((self.a.id, self.b.id))
+        self._run("--only", "pairs")
+        self.assertEqual(self.im.blacklist, {(self.a.id, self.b.id)})
+        self._run("--only", "blacklist")
+        self.assertEqual(self.im.blacklist, set())
+
+    def test_unmatched_pair_keeps_bidirectional_blacklist(self):
+        """解除配对留下的双向黑名单不是「多余项」:配对被删,黑名单反向补齐。"""
+        match = self._match()
+        Match.objects.filter(pk=match.pk).update(unmatched_at=timezone.now())
+        self._run()
+        self.assertEqual(self.im.pairs, set())
+        self.assertEqual(self.im.blacklist, {(self.a.id, self.b.id), (self.b.id, self.a.id)})
+
+    def test_second_run_writes_nothing(self):
+        self._match()
+        self._run()
+        self.im.calls.clear()
+        self._run()
+        self.assertEqual(self.im.writes(), [])
+
+    def test_list_failure_is_skipped_not_treated_as_empty(self):
+        """列举失败只记失败数,不能当成「IM 侧什么都没有」去重推关系。"""
+        self._match()
+        with patch("im.client.pair_list", return_value=None), \
+                patch("im.client.blacklist_list", return_value=None), \
+                patch("im.client.pair_add") as add, \
+                patch("im.client.black_list_add") as black_add:
+            report = reconcile()
+        self.assertEqual(report.failed, 6)          # 三个账号、两条腿各失败一次
+        self.assertEqual(report.diffs, 0)           # 这一轮没算出差异,也就不会写
+        add.assert_not_called()
+        black_add.assert_not_called()
+
+
+    def test_bot_binding_pair_is_kept(self):
+        """bot 绑定出来的 im_pair 不是「IM 侧多余项」:active / paused 都该留着(评审 blocking)。
+
+        备注信息:
+            bot 绑定有意不建 ``Match``,只认 ``Match`` 的对账会把 AI 搭子的发送权限删掉
+            (imserver 随后回 40302),所以这里连同 bot 账号自己那一侧一起断言。
+        """
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        self.im.pairs.add((self.a.id, bot_id))
+        out, _ = self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertIn("配对 补 0 / 删 0", out)
+
+        # paused 仍算「该有」:暂停只停主动消息,会话与发送权限保留
+        BotBinding.objects.filter(pk=binding.pk).update(status=BotBinding.Status.PAUSED)
+        self.im.calls.clear()
+        self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertEqual(self.im.writes(), [])
+
+    def test_closed_bot_binding_pair_is_removed(self):
+        """绑定置 closed 之后,对账要把残留的 im_pair 删掉(与 close_binding 同口径)。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        self.im.pairs.add((self.a.id, bot_id))
+        BotBinding.objects.filter(pk=binding.pk).update(status=BotBinding.Status.CLOSED)
+        self._run()
+        self.assertEqual(self.im.pairs, set())
+
+    def test_bot_account_side_is_covered(self):
+        """bot 账号也在遍历范围里:它那一侧漏掉的绑定会被补上(别用「排除 bot」绕过)。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        out, _ = self._run()
+        self.assertEqual(self.im.pairs, {(self.a.id, bot_id)})
+        self.assertIn("配对 补 1", out)
+
+    def test_im_sync_pair_keeps_bot_pair(self):
+        """``im_sync_pair(user, bot)`` 在 active 绑定下必须加回配对,不能删。"""
+        binding = self._bind_bot(self.a)
+        bot_id = binding.instance.user_id
+        with patch("im.client.pair_add", return_value=True) as add, \
+                patch("im.client.pair_remove", return_value=True) as remove:
+            im_sync_pair.run(self.a.id, bot_id)
+        add.assert_called_once_with(self.a.im_user_id, f"u{bot_id}")
+        remove.assert_not_called()
+
+
+class ReconcileTaskTests(TestCase):
+    """``reconcile_relations`` 任务与命令走同一个实现。"""
+
+    def test_task_returns_report_dict(self):
+        """任务与命令共用 ``im/reconcile.py::reconcile``,返回值是可 JSON 序列化的计数。"""
+        user = User.objects.create_user(phone="13800138000")
+        self.assertIsNotNone(user.id)
+        fake = _FakeImRelations()
+        patchers = fake.patchers()
+        for patcher in patchers:
+            patcher.start()
+        try:
+            with self.assertLogs("im.reconcile", level="INFO"):
+                result = reconcile_relations.run(only="pairs")
+        finally:
+            for patcher in patchers:
+                patcher.stop()
+        self.assertEqual(set(result), {"accounts", "pair_missing", "pair_extra",
+                                       "blacklist_missing", "blacklist_extra", "diffs",
+                                       "failed", "dry_run"})
+        self.assertEqual(result["accounts"], get_user_model().objects.count())
+        self.assertTrue(result["dry_run"] is False)

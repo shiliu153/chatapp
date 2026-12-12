@@ -502,24 +502,31 @@ def unmatch(request, user_id):
 
     备注信息:
         幂等:没有配对 / 已解除 / 解除自己都返回 204,与 ``DELETE /blocks/{user_id}``
-        保持一致。解除是软删除(``unmatched_at`` 落时间戳),并双向拉黑 IM,
-        之后双方既收不到、也发不出消息;IM 副作用在事务提交后入队。
+        保持一致。解除是软删除(``unmatched_at`` 落时间戳),之后双方既收不到、也发不出
+        消息:IM 侧靠两条收敛信号实现 —— 聊天权限按 DB 真相移除,双向黑名单按「配对已解除」
+        加上(``im/tasks.py::_blacklist_expected``)。**已经解除过的配对再调一次也照发信号**,
+        这样丢过投递的那一次能靠重试自愈。IM 副作用都在事务提交后入队。
     """
     me = request.user
     match = (Match.objects
              .filter(Q(user_a=me, user_b_id=user_id) | Q(user_b=me, user_a_id=user_id))
              .first())
-    if match is None or match.unmatched_at is not None:
+    if match is None:
         return Response(status=204)
     other = match.other_user(me)
     with transaction.atomic():
-        match.unmatched_at = timezone.now()
-        match.unmatched_by = me
-        match.save(update_fields=["unmatched_at", "unmatched_by"])
+        if match.unmatched_at is None:
+            match.unmatched_at = timezone.now()
+            match.unmatched_by = me
+            match.save(update_fields=["unmatched_at", "unmatched_by"])
+        # 无论这一次是否真的改了状态都发这三条信号:重复解除配对时库里状态不变,但 IM 侧
+        # 可能漏过上一次的投递,再发一次才能收敛(信号幂等,多发没有额外副作用)。
         transaction.on_commit(
-            lambda: im_tasks.unmatch_blacklist.delay(me.id, other.id), robust=True)
+            lambda: im_tasks.im_sync_pair.delay(me.id, other.id), robust=True)
         transaction.on_commit(
-            lambda: im_tasks.pair_remove.delay(me.id, other.id), robust=True)
+            lambda: im_tasks.im_sync_blacklist.delay(me.id, other.id), robust=True)
+        transaction.on_commit(
+            lambda: im_tasks.im_sync_blacklist.delay(other.id, me.id), robust=True)
     return Response(status=204)
 
 

@@ -199,11 +199,11 @@ def black_list_add(owner_identifier: str, other_identifier: str) -> bool:
 
     使用示例:
         ``im_client.black_list_add(owner.im_user_id, other.im_user_id)``
-        (见 ``im/tasks.py`` 的 ``blacklist_add``)
+        (见 ``im/tasks.py`` 的 ``sync_blacklist_now``)
 
     备注信息:
-        只处理一个方向;「解除配对 = 双向拉黑」由 ``im/tasks.py`` 的 ``unmatch_blacklist``
-        调两次。失败只记日志,不抛异常。
+        只处理一个方向;「解除配对 = 双向拉黑」由 ``im/tasks.py`` 的 ``im_sync_blacklist``
+        按 DB 真相对两个方向各发一次信号。失败只记日志,不抛异常。
     """
     return self_client.black_list_add(owner_identifier, other_identifier)
 
@@ -220,7 +220,7 @@ def black_list_delete(owner_identifier: str, other_identifier: str) -> bool:
 
     使用示例:
         ``im_client.black_list_delete(owner.im_user_id, other.im_user_id)``
-        (见 ``im/tasks.py`` 的 ``blacklist_remove``)
+        (见 ``im/tasks.py`` 的 ``sync_blacklist_now``)
 
     备注信息:
         只处理一个方向;UI 侧还有双向不可见兜底。失败只记日志,不抛异常。
@@ -294,7 +294,8 @@ def pair_add(identifier_a: str, identifier_b: str) -> bool:
         同步结果。
 
     使用示例:
-        ``im_client.pair_add(a.im_user_id, b.im_user_id)``(见 ``im/tasks.py`` 的 ``pair_add``)
+        ``im_client.pair_add(a.im_user_id, b.im_user_id)``
+        (见 ``im/tasks.py`` 的 ``sync_pair_now``)
 
     备注信息:
         imserver 只允许有配对关系的两人互发消息,历史配对由 ``im_sync_pairs`` 命令回填;
@@ -314,12 +315,57 @@ def pair_remove(identifier_a: str, identifier_b: str) -> bool:
         同步结果。
 
     使用示例:
-        ``im_client.pair_remove(a.im_user_id, b.im_user_id)``(见 ``im/tasks.py`` 的 ``pair_remove``)
+        ``im_client.pair_remove(a.im_user_id, b.im_user_id)``
+        (见 ``im/tasks.py`` 的 ``sync_pair_now``)
 
     备注信息:
         解除配对与拉黑都会移除权限;失败只记日志,不抛异常。
     """
     return self_client.pair_remove(identifier_a, identifier_b)
+
+
+def pair_list(identifier: str, cursor: int = 0, limit: int = 0) -> tuple[list[int], int] | None:
+    """列举某账号在 IM 侧的配对对手(只读,``im_reconcile`` 对账用)。
+
+    参数说明:
+        identifier: 要列举的 IM 账号。
+        cursor: keyset 游标 —— 上一页最后一个对手 id,第一页传 ``0``。
+        limit: 本页最多几条;``0`` 表示用 imserver 的缺省值(500,上限 2000)。
+
+    返回参数:
+        ``(本页对手 id 升序列表, next_cursor)``;``next_cursor`` 为 ``0`` 表示没有下一页;
+        调用失败返回 ``None``。
+
+    使用示例:
+        ``page = im_client.pair_list(user.im_user_id)``(见 ``im/reconcile.py``)
+
+    备注信息:
+        只读接口,不产生副作用;失败只记日志、返回 ``None``,不抛异常。
+    """
+    return self_client.pair_list(identifier, cursor, limit)
+
+
+def blacklist_list(identifier: str, cursor: int = 0,
+                   limit: int = 0) -> tuple[list[int], int] | None:
+    """列举「谁把某账号拉黑了」(只读,``im_reconcile`` 对账用)。
+
+    参数说明:
+        identifier: 被拉黑的 IM 账号。
+        cursor: keyset 游标 —— 上一页最后一个发起方 id,第一页传 ``0``。
+        limit: 本页最多几条;``0`` 表示用 imserver 的缺省值(500,上限 2000)。
+
+    返回参数:
+        ``(本页拉黑发起方 id 升序列表, next_cursor)``;``next_cursor`` 为 ``0`` 表示没有下一页;
+        调用失败返回 ``None``。
+
+    使用示例:
+        ``page = im_client.blacklist_list(user.im_user_id)``(见 ``im/reconcile.py``)
+
+    备注信息:
+        方向是「谁把 uid 拉黑了」,与 imserver 发送判定同向;反向(uid 拉黑了谁)是另一回事。
+        只读、无副作用;失败只记日志、返回 ``None``,不抛异常。
+    """
+    return self_client.blacklist_list(identifier, cursor, limit)
 
 
 def delete_account(identifier: str) -> bool:

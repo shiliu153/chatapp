@@ -43,7 +43,7 @@
 
 ## 消息类型(自定义消息白名单)
 
-- **配对灰条** `match_notice`:配对成功给双方各发一条,`Desc`=「你们已互相喜欢,开始聊天吧」;经 `im/tasks.py::send_match_notice_one` 按**一个方向一条任务**发(`notify_match` 在 `pair_add` 之外给两个方向各入队一条)。任务体内先幂等补一次 `im_client.pair_add` 再发本方向,消掉「灰条先到 imserver → 未配对 40302 → 整任务重试」的竞态;配对已解除或已拉黑则记 warning 后放弃重试。**历史坑(2026-12-08 修)**:两个方向放在同一个任务里时,任一条失败会让整任务重试、已发出的那条被重发,用户看到两条一样的灰条。
+- **配对灰条** `match_notice`:配对成功给双方各发一条,`Desc`=「你们已互相喜欢,开始聊天吧」;经 `im/tasks.py::send_match_notice_one` 按**一个方向一条任务**发(`notify_match` 在建聊天权限的 `im_sync_pair` 之外给两个方向各入队一条)。任务体内先幂等补一次 `im_client.pair_add` 再发本方向,消掉「灰条先到 imserver → 未配对 40302 → 整任务重试」的竞态;配对已解除或已拉黑则记 warning 后放弃重试。**历史坑(2026-12-08 修)**:两个方向放在同一个任务里时,任一条失败会让整任务重试、已发出的那条被重发,用户看到两条一样的灰条。
 - **封禁/解封** `ban_notice`(带 `level: light|heavy`)/`ban_lifted`:由 `moderation/services.py::log_ban_change` 入队;重封禁任务内**先发消息再踢下线**。
 - **举报处理** `report_handled`:固定文案,不披露处罚细节;触发点 3 处(ops 已处理/快速封禁、admin save_model),全挂「首次处理」分支。
 - **评论通知** `post_commented`:模板在 `im/client.py::POST_COMMENTED_TEMPLATE`;作者本人评论不入队。

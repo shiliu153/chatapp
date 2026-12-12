@@ -118,8 +118,8 @@ class BlockAdmin(admin.ModelAdmin):
             ``ReportAdminTests.test_block_and_banlog_admins_are_readonly``)
 
         备注信息:
-            后台删行不会触发 ``sync_im_blacklist(..., add=False)``,对方的 IM 黑名单会残留,
-            因此本页干脆不给删除入口。
+            后台删行不会触发 ``sync_im_blacklist`` 那条收敛信号(删行绕过了解除拉黑的接口),
+            对方的 IM 黑名单会残留,因此本页干脆不给删除入口。
         """
         return False
 

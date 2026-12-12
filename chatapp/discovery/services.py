@@ -359,11 +359,12 @@ def notify_match(match):
         再查一次对方昵称只是多打一条 SQL。
         灰条**一个方向一个任务**入队:两条放在同一个任务里时,任一条失败会让整任务重试、
         已发出的那条被重发,用户看到重复灰条。两者之间的先后顺序不靠队列(入队顺序不等于
-        执行顺序),由 ``im/tasks.py::send_match_notice_one`` 在发送前幂等补一次 ``pair_add``
-        兜住;``pair_add`` 仍然单独入队(critical 队列),让聊天权限不必等通知队列的限速。
+        执行顺序),由 ``im/tasks.py::send_match_notice_one`` 在发送前幂等补一次聊天权限兜住;
+        聊天权限的收敛信号(``im_sync_pair``)仍然单独入队(critical 队列),让权限不必等
+        通知队列的限速。
     """
     a_id, b_id = match.user_a_id, match.user_b_id
-    transaction.on_commit(lambda: im_tasks.pair_add.delay(a_id, b_id), robust=True)
+    transaction.on_commit(lambda: im_tasks.im_sync_pair.delay(a_id, b_id), robust=True)
     for from_id, to_id in ((a_id, b_id), (b_id, a_id)):
         transaction.on_commit(
             lambda from_id=from_id, to_id=to_id: im_tasks.send_match_notice_one.delay(

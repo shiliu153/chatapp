@@ -213,7 +213,7 @@ class MatchNotificationTests(APITestCase):
         """造「对方先喜欢我」,再由我点赞形成配对。"""
         Swipe.objects.create(swiper=self.peer, target=self.me, action=SwipeAction.LIKE)
         with patch("im.tasks.send_match_notice_one.delay") as notice, \
-                patch("im.tasks.pair_add.delay"):
+                patch("im.tasks.im_sync_pair.delay"):
             with self.captureOnCommitCallbacks(execute=True):
                 resp = self.client.post("/api/v1/discovery/swipe",
                                         {"target_user_id": self.peer.id, "action": "like"},
