@@ -202,7 +202,7 @@ owner: scripts/docs_index.py
 | [2026-12-03-emotion-bot-design.md](superpowers/specs/2026-12-03-emotion-bot-design.md) | 感情 bot:接入外部大模型 —— 架构、对话 loop 与记忆系统设计 |
 | [2026-12-06-bot-pages-spec.md](superpowers/specs/2026-12-06-bot-pages-spec.md) | 感情 bot 的入口与记忆页（P2 页面规范） |
 | [2026-12-11-im-session-revocation-design.md](superpowers/specs/2026-12-11-im-session-revocation-design.md) | IM 会话撤销契约（S2 整改设计） |
-| [2026-12-11-s1-admission-credential-options.md](superpowers/specs/2026-12-11-s1-admission-credential-options.md) | S1 准入凭证方案（待拍板） |
+| [2026-12-11-s1-admission-credential-options.md](superpowers/specs/2026-12-11-s1-admission-credential-options.md) | S1 准入凭证：方案 A「每账号独立 PIN」（已拍板） |
 | [2026-12-11-s10-s11-session-and-draft-design.md](superpowers/specs/2026-12-11-s10-s11-session-and-draft-design.md) | S10/S11 会话生命周期与草稿隔离（设计） |
 | [2026-12-11-s3-relation-sync-reconcile-design.md](superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md) | S3 关系同步的可靠收敛（设计） |
 | [2026-12-11-s4-ai-memory-deletion-design.md](superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md) | S4 AI 记忆的删除与注销（设计） |
