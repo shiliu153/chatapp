@@ -1,0 +1,153 @@
+---
+状态: 生效中
+复核: 每次改模型配置 / 运营权限 / 出站白名单时
+---
+
+# 感情 bot 的模型配置:权限点、出站白名单与审计
+
+> 契约:[S8/S12 运营授权与出站收敛](../superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) §A;
+> 来源:[2026-12-10 代码安全与架构审查](../reports/2026-12-10-code-security-architecture-review.md) §S8。
+> 本文是**运营与上线动作**的 owner;接口契约见 [docs/api/bot.md](../api/bot.md),
+> 成本看板口径见 [capacity-and-reliability.md](capacity-and-reliability.md)。
+
+一句话:**改模型**和**看记忆**从 S8 起是两项互不蕴含的权限;模型地址必须落在运营自己写下的
+白名单里,而且域名要解析到公网地址。这两件事都在代码里判,不靠运营自觉。
+
+## 1. 为什么要拆(问题出在哪)
+
+改造前,`ops/decorators.py::staff_required` 只判 `is_staff`,而它同时护着两组能力:
+
+| 能力 | 后果 |
+|---|---|
+| 保存 / 启停 / 设默认 / 测试连接模型配置 | 能改 `base_url` = 能决定 worker 把请求(以及 `Authorization` 头)发到哪儿 |
+| 查看 / 删除 / 清空 AI 记忆 | 能读用户没打算给运营看的长期记忆原文 |
+
+也就是说:任一能登录运营台的账号,同时拥有「改出站目的地」与「读用户长期记忆」。
+前提是该账号已过运营登录的 IP / TOTP 边界,所以这是**权限粒度**问题,不是认证绕过 —— 但粒度粗到
+一步就能把内网地址写进库里,仍然必须收。
+
+## 2. 两个权限点(谁该有)
+
+| 权限点 | 覆盖的动作 | 谁该有 |
+|---|---|---|
+| `bot.manage_model` | 保存配置、启停、设为默认、测试连接(以及服务器上的 `manage.py bot_set_model`) | **只给真正配模型的人**(通常 1 个) |
+| `bot.view_memory` | 打开 `/ops/bots/memories/`、删除一条记忆、清空某个绑定的记忆 | 需要看记忆做用户支持的运营 |
+
+两者**互不蕴含**;Django 的 `is_superuser` 仍然恒有全部权限(`has_perm` 直接放行),
+所以已有超级运营不受影响。**普通运营账号必须显式授权**,否则那几页会 403。
+
+授权有两种做法(选一种,都是幂等的):
+
+```bash
+# A. 在 /admin/ 里手工勾:认证和授权 → 组 → 新建组(如 bot-模型运维)→ 权限选
+#    "bot | 模型配置 | 可管理感情 bot 的模型配置…" / "bot | 绑定 | 可查看感情 bot 的 AI 记忆…",
+#    再把运营账号加进组。
+
+# B. 服务器上一次性建两个组并授权(cwd=/www/wwwroot/chatapp/chatapp)
+python manage.py shell -c "
+from django.contrib.auth.models import Group, Permission
+for name, codename in (('bot-模型运维', 'manage_model'), ('bot-记忆查看', 'view_memory')):
+    group, _ = Group.objects.get_or_create(name=name)
+    group.permissions.add(Permission.objects.get(content_type__app_label='bot', codename=codename))
+print('ok')
+"
+# 然后把账号加进组:/admin/ 里改用户,或
+python manage.py shell -c "
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+user = get_user_model().objects.get(phone='13900000000')
+user.groups.add(Group.objects.get(name='bot-模型运维'))
+print('ok')
+"
+```
+
+> **列表页不受这两个点约束**:`/ops/bots/models/` 只要求运营台准入(它显示的是掩码后的密钥),
+> 但没有 `bot.manage_model` 的人看到的是「只能查看」—— 操作按钮与新增表单按权限隐藏,
+> 硬提交也只会 403(并留一条审计)。
+
+## 3. 出站白名单(`BOT_LLM_ALLOWED_HOSTS`)
+
+`.env`(cwd=`chatapp/`):
+
+```bash
+# 逗号分隔主机名,不带协议/路径
+BOT_LLM_ALLOWED_HOSTS=wb.shiliu153.me
+# 留空 = 按环境自动:生产(DEBUG=0 且非测试)拒绝、开发/测试放行;1 = 一律严格,0 = 一律放行
+BOT_LLM_ALLOWLIST_STRICT=
+```
+
+判定只有一份实现:`chatapp/bot/outbound.py::validate_base_url`,三段调用方共用 ——
+运营页保存、`manage.py bot_set_model`、worker 真正发请求前。判据依次是:
+
+1. 协议必须是 **https**(出站带模型密钥,不接受明文降级);
+2. 主机必须在 `BOT_LLM_ALLOWED_HOSTS` 里(大小写、尾部点不敏感);
+3. 主机解析出的**每一个**地址都必须是公网:回环、私网、链路本地、
+   `169.254.169.254` / `100.100.100.200`(云元数据)一律拒绝;`localhost` 一类别名与
+   `metadata.google.internal` 这类主机名直接拒;
+4. 解析失败也拒(fail-closed,「解析不了」不等于「公网」)。
+
+配套的两条硬约束:
+
+- **不跟随重定向**:请求一律 `allow_redirects=False`,3xx 直接判失败 —— 白名单只约束了第一跳,
+  跟着 `Location` 走等于把目的地交给响应头。
+- **超时不动**:仍是 `BOT_LLM_TIMEOUT`(默认 30 秒),探针 10 秒。
+
+本地模型服务(`http://127.0.0.1:...)` 也在拒绝范围内 —— 这是 fail-closed 的代价。
+真要用本机模型,请给它一个公网域名并写进白名单,别把 SSRF 兜底关掉。
+
+## 4. 上线动作(按这个顺序)
+
+1. **先配白名单**:在 `chatapp/.env` 里写 `BOT_LLM_ALLOWED_HOSTS=<当前在用的模型主机>`
+   (现网是 `wb.shiliu153.me`)。**漏配 = 全拒**,见 §5。
+2. `python manage.py migrate`(迁移 `bot.0005_bot_ops_permissions` 建两个权限点;
+   只建权限行,不动任何 `BotModelConfig` 行)。
+3. 按 §2 建组 / 给**普通**运营账号授权(超级用户跳过)。
+4. `collectstatic` 后重启 web 与 worker:白名单与严格开关都从 `settings` 读,不重启不生效。
+5. 冒烟:运营页打开 `/ops/bots/models/`,「出站白名单」一行显示的就是刚配的主机;
+   点一次「测试连接」,几秒后「健康」列应是「可用」。
+
+回滚:代码回退即可(迁移反向会删掉两个权限点);`.env` 里多出的两个键旧代码不读,不用删。
+
+## 5. 漏配白名单会怎样(fail-closed 的具体表现)
+
+| 现象 | 原因 |
+|---|---|
+| 运营页保存模型配置 → **400**,提示里带「允许的主机:(未配置)」 | 名单为空 + 严格模式 |
+| 「测试连接」也 400,且没有排队探针 | 入队前先过守卫(与保存同一份判定) |
+| Celery 日志出现 `模型出站被拒绝 config=N reason=allowlist-empty` | worker 发请求前的守卫 |
+| bot 一直不回复(轮次进 `deferred`),但接口全绿、进程健康 | 模型不可用 = 静默 deferred,这是既有降级设计 |
+
+这不是故障,是设计如此:**宁可模型调不动,也不要让生产在没人注意时把请求发到任意地址**。
+把主机写进 `BOT_LLM_ALLOWED_HOSTS` 并重启即恢复(不需要发版)。
+
+`BOT_LLM_ALLOWLIST_STRICT=0` 是唯一的逃生口(与 `SMS_ALLOWLIST_STRICT=0` 同口径),
+只用于封闭调试;生产**不要**设。
+
+## 6. 审计:谁做了什么、谁被挡了
+
+两处结构化日志,字段对齐,按 `operator=` 就能串起来:
+
+| logger | 什么时候写 | 关键字段 |
+|---|---|---|
+| `ops.audit` | 每次过 `staff_permission`(**通过也写**) | `result=granted/denied`、`operator=`、`perm=`、`reason=(not-staff/missing-permission/anonymous)`、`view=`、`path=`、`ip=` |
+| `bot.ops_views` | 每次保存 / 启停 / 设默认 / 测试 / 看记忆 / 删记忆 / 清空,以及被出站守卫拒绝 | `action=`、`operator=`、`config=`、`perm=`、`changed=`、`reason=(scheme-not-https/host-not-allowed/allowlist-empty/address-not-public/host-unresolvable/redirect-refused)` |
+
+查法:
+
+```bash
+grep '运营授权' /www/wwwlogs/chatapp.log | grep 'result=denied' | tail -50
+grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   # 出站被拒的记录
+```
+
+> 记忆相关的日志**不含记忆正文**:只记绑定 id、记忆点 id 与原因。要看内容就得进
+> `/ops/bots/memories/`,而那一步本身也会留痕。
+
+## 7. 排障对照
+
+| 症状 | 先看这里 |
+|---|---|
+| 运营页某几个按钮点下去 403 | 该账号缺权限点(`ops.audit` 里 `reason=missing-permission` 会写明缺哪个) |
+| 保存提示「主机不在白名单」 | `BOT_LLM_ALLOWED_HOSTS` 没写这个主机,或写成了 `https://host/`(只写主机名) |
+| 保存提示「解析到非公网地址」 | 域名指向内网 / `127.0.0.1` / 云元数据;换公网域名,不要放宽守卫 |
+| 「健康」列一直不可用 | `bot.llm` 日志的 `reason=`:白名单、DNS、证书、`BOT_LLM_TIMEOUT` 依次排查 |
+| 探针日志 `拒绝跟随重定向` | 该地址回了 3xx;把 `base_url` 直接写成最终地址(带 `/v1`) |

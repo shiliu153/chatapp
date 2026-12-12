@@ -6,12 +6,23 @@
     <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
   {% endfor %}
 {% endif %}
+{% if error %}
+  <p class="ops-notice error">{{ error }}</p>
+{% endif %}
 
 <p class="ops-hint">
   bot 总开关:<strong>{% if bot_enabled %}开{% else %}关{% endif %}</strong>
   (由 <code>BOT_ENABLED</code> 与 Redis <code>bot:enabled</code> 取与决定)；
   加密密钥:<strong>{% if has_secret_key %}已配置{% else %}未配置(无法写入新 key){% endif %}</strong>。
   用户侧没有任何模型入口 —— 这里改完即生效，不用发版。
+</p>
+
+<p class="ops-hint">
+  出站白名单 <code>BOT_LLM_ALLOWED_HOSTS</code>:<strong>{{ allowed_hosts }}</strong>
+  （base_url 的主机必须在这份名单里,且域名要解析到公网地址；未配置时生产会全拒）。
+  {% if not can_manage %}
+  <br>当前账号没有 <code>bot.manage_model</code> 权限:只能查看,操作按钮已隐藏。
+  {% endif %}
 </p>
 
 <table class="ops-table">
@@ -37,6 +48,7 @@
       <td>{% if row.config.enabled %}启用{% else %}停用{% endif %}</td>
       <td>{{ row.config.updated_at|date:"m-d H:i" }}</td>
       <td class="ops-actions">
+        {% if can_manage %}
         <form method="post" action="{% url 'ops:bot_model_test' row.config.pk %}">
           {% csrf_token %}<button type="submit" class="secondary">测试连接</button>
         </form>
@@ -49,6 +61,7 @@
           {% csrf_token %}<button type="submit" class="secondary">设为默认</button>
         </form>
         {% endif %}
+        {% else %}—{% endif %}
       </td>
     </tr>
   {% empty %}
@@ -58,6 +71,7 @@
   </tbody>
 </table>
 
+{% if can_manage %}
 <h3>新增 / 更新配置</h3>
 <form method="post" action="{% url 'ops:bot_model_save' %}" class="ops-filters">
   {% csrf_token %}
@@ -82,4 +96,5 @@
   密钥只以 Fernet 密文入库，页面只显示指纹；换了 <code>BOT_SECRET_KEY</code> 之后旧密文解不开，
   需要重新填一次 key。
 </p>
+{% endif %}
 {% endblock %}

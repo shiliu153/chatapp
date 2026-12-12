@@ -23,6 +23,7 @@
     2026-12-06        shiliu153          对话原文保留期打码用例
     2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback 用例(幂等/404/422/零模型调用)
     2026-12-06        shiliu153          新增 GET /bots/turns 用例(白名单/评价归属/游标/查询数)
+    2026-12-12        shiliu153          S8:运营权限分离、出站白名单与 SSRF 用例
 """
 
 import json
@@ -48,7 +49,7 @@ from accounts.tokens import SessionRefreshToken
 from config import error_codes, metrics
 from users import presence
 
-from . import crypto, internal as bot_internal, llm, memory
+from . import crypto, internal as bot_internal, llm, memory, outbound
 from . import personas as persona_data, prompt, safety, services, tasks
 from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
                      BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
@@ -336,13 +337,69 @@ class BotProbeTests(TestCase):
             self.assertFalse(data[user.id]["online"])
 
 
+#: 测试里所有主机名都「解析」到这一个公网地址(不依赖真实 DNS)
+PUBLIC_IP = "93.184.216.34"
+#: 测试用的模型主机名
+MODEL_HOST = "api.example.com"
+
+
+def _grant(user, codename):
+    """给账号挂一个运营权限点,并清掉 Django 的权限缓存。
+
+    参数说明:
+        user: 目标账号(``is_staff``)。
+        codename: ``manage_model`` / ``view_memory``(迁移里已建好 Permission 行)。
+
+    返回参数:
+        同一个账号对象(缓存已清,可以直接查 ``has_perm``)。
+
+    使用示例:
+        ``self.staff = _grant(User.objects.create_user(phone=..., is_staff=True), "manage_model")``
+
+    备注信息:
+        ``force_login`` 之后 ``request.user`` 会是同一个对象,而 ``has_perm`` 的结果缓存在
+        实例的 ``_perm_cache`` 上 —— 不清缓存会出现「明明授权了却还是 403」的假红。
+    """
+    from django.contrib.auth.models import Permission
+
+    perm = Permission.objects.get(content_type__app_label="bot", codename=codename)
+    user.user_permissions.add(perm)
+    for attr in ("_perm_cache", "_user_perm_cache", "_group_perm_cache"):
+        if hasattr(user, attr):
+            delattr(user, attr)
+    return user
+
+
+def _public_dns():
+    """把出站守卫的 DNS 解析替换成「都解析到公网地址」。
+
+    返回参数:
+        ``unittest.mock.patch`` 上下文管理器(``bot.outbound.resolve_host``)。
+
+    使用示例:
+        ``with _public_dns(): outbound.validate_base_url("https://api.example.com/v1")``
+
+    备注信息:
+        单测不能依赖真实 DNS:解析是守卫判定链上的一环,而不通的外网会变成随机红。
+    """
+    import ipaddress
+
+    return patch("bot.outbound.resolve_host",
+                 side_effect=lambda host: [ipaddress.ip_address(PUBLIC_IP)])
+
+
 class BotOpsModelsViewTests(TestCase):
-    """运维页 /ops/bots/models/:权限、保存加密、启停与设默认。"""
+    """运维页 /ops/bots/models/:权限、出站白名单、保存加密、启停与设默认。"""
 
     def setUp(self):
         cache.clear()
-        self.staff = User.objects.create_user(phone="13900000301", is_staff=True)
+        self.staff = _grant(User.objects.create_user(phone="13900000301", is_staff=True),
+                            "manage_model")
         self.mortal = User.objects.create_user(phone="13900000302")
+        self.allow_ok = self.settings(
+            BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef",
+            BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST}),
+        )
 
     def test_non_staff_is_forbidden(self):
         """非运营账号访问 403。"""
@@ -350,18 +407,20 @@ class BotOpsModelsViewTests(TestCase):
         self.assertEqual(self.client.get("/ops/bots/models/").status_code, 403)
 
     def test_staff_sees_page(self):
-        """运营账号能打开列表页。"""
+        """运营账号能打开列表页(列表本身只要求运营台准入),并看到出站白名单。"""
         self.client.force_login(self.staff)
-        resp = self.client.get("/ops/bots/models/")
+        with self.allow_ok:
+            resp = self.client.get("/ops/bots/models/")
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, "模型配置")
+        self.assertContains(resp, MODEL_HOST)
 
     def test_save_encrypts_key(self):
         """保存时 key 以密文入库,页面不回显明文。"""
         self.client.force_login(self.staff)
-        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+        with self.allow_ok, _public_dns():
             resp = self.client.post("/ops/bots/models/save", {
-                "base_url": "https://wb.shiliu153.me/v1", "model": "cn:hy4flash-free",
+                "base_url": f"https://{MODEL_HOST}/v1", "model": "cn:hy4flash-free",
                 "api_key": "sk-plain-never-in-db",
             })
             self.assertEqual(resp.status_code, 302)
@@ -385,15 +444,346 @@ class BotOpsModelsViewTests(TestCase):
 
     def test_toggle_and_test_enqueue(self):
         """停用即时生效;测试连接只入队,不在请求里调模型。"""
-        config = BotModelConfig.objects.create(chat_base_url="https://a", chat_model="m1",
-                                              is_default=True)
+        config = BotModelConfig.objects.create(
+            chat_base_url=f"https://{MODEL_HOST}/v1", chat_model="m1", is_default=True)
         self.client.force_login(self.staff)
         self.client.post(f"/ops/bots/models/{config.pk}/toggle")
         config.refresh_from_db()
         self.assertFalse(config.enabled)
-        with patch("bot.ops_views.probe_llm.delay") as delayed:
+        with self.allow_ok, _public_dns(), patch("bot.ops_views.probe_llm.delay") as delayed:
             self.client.post(f"/ops/bots/models/{config.pk}/test")
         delayed.assert_called_once_with(config.pk)
+
+    def test_save_outside_allowlist_is_400(self):
+        """白名单外的主机 ⇒ 400,不落库,提示里带上允许的名单。"""
+        self.client.force_login(self.staff)
+        with self.allow_ok, _public_dns():
+            resp = self.client.post("/ops/bots/models/save", {
+                "base_url": "https://evil.example.net/v1", "model": "m1",
+            })
+        self.assertEqual(resp.status_code, 400)
+        self.assertContains(resp, "不在 BOT_LLM_ALLOWED_HOSTS 白名单内", status_code=400)
+        self.assertContains(resp, MODEL_HOST, status_code=400)
+        self.assertFalse(BotModelConfig.objects.exists())
+
+    def test_save_without_allowlist_is_400_in_production(self):
+        """白名单没配 + 非开发环境 ⇒ 保存直接拒绝(fail-closed)。"""
+        self.client.force_login(self.staff)
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset(), BOT_LLM_ALLOWLIST_STRICT="",
+                           DEBUG=False, TESTING=False), _public_dns():
+            resp = self.client.post("/ops/bots/models/save", {
+                "base_url": f"https://{MODEL_HOST}/v1", "model": "m1",
+            })
+        self.assertEqual(resp.status_code, 400)
+        self.assertContains(resp, "fail-closed", status_code=400)
+        self.assertFalse(BotModelConfig.objects.exists())
+
+    def test_save_private_address_is_400(self):
+        """白名单写了主机也挡住 SSRF:解析到回环/私网一律 400。"""
+        self.client.force_login(self.staff)
+        import ipaddress
+
+        for address in ("127.0.0.1", "10.1.2.3", "169.254.169.254"):
+            with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({"internal.example.com"})), \
+                    patch("bot.outbound.resolve_host",
+                          return_value=[ipaddress.ip_address(address)]):
+                resp = self.client.post("/ops/bots/models/save", {
+                    "base_url": "https://internal.example.com/v1", "model": "m1",
+                })
+            self.assertEqual(resp.status_code, 400, address)
+            self.assertContains(resp, "非公网地址", status_code=400)
+        self.assertFalse(BotModelConfig.objects.exists())
+
+    def test_test_button_refuses_unlisted_destination(self):
+        """库里的地址被绕过后,「测试连接」也不入队探针(400 + 审计)。"""
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://evil.example.net/v1", chat_model="m1", is_default=True)
+        self.client.force_login(self.staff)
+        with self.allow_ok, _public_dns(), patch("bot.ops_views.probe_llm.delay") as delayed:
+            with self.assertLogs("bot.ops_views", level="INFO") as logs:
+                resp = self.client.post(f"/ops/bots/models/{config.pk}/test")
+        self.assertEqual(resp.status_code, 400)
+        delayed.assert_not_called()
+        self.assertIn("action=probe-rejected", "\n".join(logs.output))
+        self.assertIn(outbound.REASON_NOT_ALLOWED, "\n".join(logs.output))
+
+
+class BotOpsPermissionTests(TestCase):
+    """S8:模型管理与记忆查看是两个互不蕴含的权限点。"""
+
+    def setUp(self):
+        cache.clear()
+        self.low = User.objects.create_user(phone="13900000501", is_staff=True)
+        self.model_admin = _grant(
+            User.objects.create_user(phone="13900000502", is_staff=True), "manage_model")
+        self.memory_admin = _grant(
+            User.objects.create_user(phone="13900000503", is_staff=True), "view_memory")
+
+    def _config(self):
+        """造一条可用的模型配置(地址在测试白名单内)。"""
+        return BotModelConfig.objects.create(
+            chat_base_url=f"https://{MODEL_HOST}/v1", chat_model="m1", is_default=True)
+
+    def test_low_privilege_staff_is_forbidden_and_audited(self):
+        """只有 is_staff:模型四件事与记忆三个视图全 403,各留一条审计。"""
+        config = self._config()
+        self.client.force_login(self.low)
+        cases = (
+            ("/ops/bots/models/save", {"base_url": f"https://{MODEL_HOST}/v1", "model": "m1"},
+             "bot.manage_model"),
+            (f"/ops/bots/models/{config.pk}/toggle", {}, "bot.manage_model"),
+            (f"/ops/bots/models/{config.pk}/default", {}, "bot.manage_model"),
+            (f"/ops/bots/models/{config.pk}/test", {}, "bot.manage_model"),
+            (f"/ops/bots/memories/{config.pk}/1/delete", {}, "bot.view_memory"),
+        )
+        for url, payload, perm in cases:
+            with self.assertLogs("ops.audit", level="WARNING") as logs:
+                resp = self.client.post(url, payload)
+            self.assertEqual(resp.status_code, 403, url)
+            logged = "\n".join(logs.output)
+            self.assertIn("result=denied", logged, url)
+            self.assertIn("reason=missing-permission", logged, url)
+            self.assertIn(f"perm={perm}", logged, url)
+        for url in ("/ops/bots/memories/", "/ops/bots/memories/?binding=1"):
+            with self.assertLogs("ops.audit", level="WARNING"):
+                self.assertEqual(self.client.get(url).status_code, 403, url)
+        config.refresh_from_db()
+        self.assertTrue(config.enabled)   # 403 的请求没有产生副作用
+
+    def test_non_staff_is_audited_as_not_staff(self):
+        """非运营账号:403 + 审计 not-staff。"""
+        mortal = User.objects.create_user(phone="13900000504")
+        self.client.force_login(mortal)
+        with self.assertLogs("ops.audit", level="WARNING") as logs:
+            resp = self.client.post("/ops/bots/models/save", {"base_url": "https://x", "model": "m"})
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("reason=not-staff", "\n".join(logs.output))
+
+    def test_model_admin_can_save_and_probe_but_not_memory(self):
+        """有 bot.manage_model:能保存与测试;没有 bot.view_memory 时看记忆仍 403。"""
+        self.client.force_login(self.model_admin)
+        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef",
+                           BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST})), _public_dns():
+            resp = self.client.post("/ops/bots/models/save", {
+                "base_url": f"https://{MODEL_HOST}/v1", "model": "m1",
+            })
+            self.assertEqual(resp.status_code, 302)
+            config = BotModelConfig.objects.get(chat_model="m1")
+            with patch("bot.ops_views.probe_llm.delay") as delayed:
+                self.assertEqual(
+                    self.client.post(f"/ops/bots/models/{config.pk}/test").status_code, 302)
+            delayed.assert_called_once_with(config.pk)
+        self.assertEqual(self.client.get("/ops/bots/memories/").status_code, 403)
+
+    def test_memory_admin_can_view_but_not_touch_models(self):
+        """有 bot.view_memory:能看记忆,但改模型仍 403。"""
+        config = self._config()
+        self.client.force_login(self.memory_admin)
+        self.assertEqual(self.client.get("/ops/bots/memories/").status_code, 200)
+        self.assertEqual(self.client.post(f"/ops/bots/models/{config.pk}/toggle").status_code, 403)
+        config.refresh_from_db()
+        self.assertTrue(config.enabled)
+
+    def test_memory_view_is_audited(self):
+        """查看记忆留一行审计(谁看了哪个绑定),成功也留。"""
+        self.client.force_login(self.memory_admin)
+        with self.assertLogs("bot.ops_views", level="INFO") as logs:
+            self.assertEqual(self.client.get("/ops/bots/memories/?user=13900000000").status_code, 200)
+        logged = "\n".join(logs.output)
+        self.assertIn("action=memories", logged)
+        self.assertIn("perm=bot.view_memory", logged)
+
+    def test_superuser_keeps_access(self):
+        """超级用户由 has_perm 直接放行:本单不会把已有超级运营锁在门外。"""
+        root = User.objects.create_superuser(phone="13900000505", password="x")
+        self.assertEqual(root.has_perm("bot.manage_model"), True)
+        self.assertEqual(root.has_perm("bot.view_memory"), True)
+
+
+class BotOutboundGuardTests(TestCase):
+    """S8:出站白名单与 SSRF 判定(纯判定,不发请求)。"""
+
+    def test_allowlist_empty_is_fail_closed_in_production(self):
+        """生产(Debug 关、非测试)+ 空名单 ⇒ 一律拒绝。"""
+        with self.settings(DEBUG=False, TESTING=False, BOT_LLM_ALLOWLIST_STRICT="",
+                           BOT_LLM_ALLOWED_HOSTS=frozenset()), _public_dns():
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url(f"https://{MODEL_HOST}/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_ALLOWLIST_EMPTY)
+
+    def test_allowlist_empty_passes_in_dev(self):
+        """开发/测试口径(显式不严格)+ 空名单 ⇒ 放行,但 SSRF 仍然判。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset(), BOT_LLM_ALLOWLIST_STRICT="0"), \
+                _public_dns():
+            self.assertEqual(outbound.validate_base_url(f"https://{MODEL_HOST}/v1"), MODEL_HOST)
+
+    def test_explicit_strict_flag_rejects_empty_allowlist_in_dev(self):
+        """显式 ``BOT_LLM_ALLOWLIST_STRICT=1`` 时开发环境也全拒(逃生口只认写 0)。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset(), BOT_LLM_ALLOWLIST_STRICT="1"):
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url(f"https://{MODEL_HOST}/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_ALLOWLIST_EMPTY)
+
+    def test_host_outside_allowlist_is_rejected_with_the_list(self):
+        """不在名单里的主机:拒绝原因可机器判定,消息里带允许的名单。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST})), _public_dns():
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url("https://evil.example.net/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_NOT_ALLOWED)
+        self.assertIn(MODEL_HOST, ctx.exception.message)
+
+    def test_allowlist_is_case_and_dot_insensitive(self):
+        """名单与主机都小写、去尾部点后再比:``API.Example.com.`` 也算命中。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS="API.Example.COM."), _public_dns():
+            self.assertEqual(outbound.validate_base_url("https://api.example.com/v1"), MODEL_HOST)
+
+    def test_http_scheme_is_refused(self):
+        """出站带密钥:非 https 一律拒绝。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST})), _public_dns():
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url(f"http://{MODEL_HOST}/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_SCHEME)
+
+    def test_private_addresses_are_refused(self):
+        """解析到回环 / 私网 / 链路本地 / 元数据地址一律拒绝。"""
+        import ipaddress
+
+        for address in ("127.0.0.1", "10.1.2.3", "192.168.1.7", "169.254.169.254",
+                        "100.100.100.200", "fd00:ec2::254"):
+            with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({"internal.example.com"})), \
+                    patch("bot.outbound.resolve_host",
+                          return_value=[ipaddress.ip_address(address)]):
+                with self.assertRaises(outbound.OutboundRejected) as ctx:
+                    outbound.validate_base_url("https://internal.example.com/v1")
+            self.assertEqual(ctx.exception.reason, outbound.REASON_NOT_PUBLIC, address)
+
+    def test_literal_and_alias_hosts_are_refused(self):
+        """``localhost`` 一类别名与 IP 字面量:白名单写了也照样拒绝。"""
+        cases = ("https://localhost/v1", "https://metadata.google.internal/v1")
+        for url in cases:
+            with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset(
+                    {"localhost", "metadata.google.internal"})), _public_dns():
+                with self.assertRaises(outbound.OutboundRejected) as ctx:
+                    outbound.validate_base_url(url)
+            self.assertEqual(ctx.exception.reason, outbound.REASON_NOT_PUBLIC, url)
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({"127.0.0.1"})):
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url("https://127.0.0.1/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_NOT_PUBLIC)
+
+    def test_mixed_answers_are_refused(self):
+        """同一域名既解析出公网又解析出内网:整体拒绝(DNS 轮询不能决定成败)。"""
+        import ipaddress
+
+        answers = [ipaddress.ip_address(PUBLIC_IP), ipaddress.ip_address("10.0.0.9")]
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST})), \
+                patch("bot.outbound.resolve_host", return_value=answers):
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url(f"https://{MODEL_HOST}/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_NOT_PUBLIC)
+
+    def test_unresolvable_host_is_refused(self):
+        """解析失败同样拒绝(fail-closed),不能「解析不了就当公网」。"""
+        with self.settings(BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST})), \
+                patch("bot.outbound.resolve_host", side_effect=OSError("no dns")):
+            with self.assertRaises(outbound.OutboundRejected) as ctx:
+                outbound.validate_base_url(f"https://{MODEL_HOST}/v1")
+        self.assertEqual(ctx.exception.reason, outbound.REASON_UNRESOLVABLE)
+
+
+class BotLlmOutboundTests(TestCase):
+    """S8:探针与补发在发包前过守卫,且不跟随重定向。"""
+
+    def setUp(self):
+        cache.clear()
+
+    def _config(self, base_url=None):
+        """造一条默认模型配置(地址在测试白名单内,密钥是测试用明文的密文)。"""
+        with self.settings(BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
+            cipher = crypto.encrypt_secret("sk-unit-test")
+        return BotModelConfig.objects.create(
+            chat_base_url=base_url or f"https://{MODEL_HOST}/v1", chat_model="m1",
+            chat_api_key_cipher=cipher, is_default=True,
+        )
+
+    def _settings(self, **extra):
+        """守卫相关的默认覆盖(白名单已配、密钥可解密)。"""
+        return self.settings(
+            BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef",
+            BOT_ENABLED=True,
+            BOT_LLM_ALLOWED_HOSTS=frozenset({MODEL_HOST}),
+            **extra,
+        )
+
+    def test_probe_refuses_private_destination_without_sending(self):
+        """探针阶段同样拒绝:请求根本没发出,日志里能读到原因。"""
+        import ipaddress
+
+        config = self._config()
+        with self._settings(), \
+                patch("bot.outbound.resolve_host",
+                      return_value=[ipaddress.ip_address("10.0.0.7")]), \
+                patch("bot.llm.requests.get") as getter, \
+                self.assertLogs("bot.llm", level="WARNING") as logs:
+            self.assertFalse(llm.probe(config))
+        getter.assert_not_called()
+        self.assertIn(f"reason={outbound.REASON_NOT_PUBLIC}", "\n".join(logs.output))
+
+    def test_probe_cannot_be_bypassed_by_editing_the_row(self):
+        """直接改库塞进内网地址:探针仍然不发请求(库不是唯一可信源)。"""
+        config = self._config(base_url="https://127.0.0.1/v1")
+        with self._settings(), patch("bot.llm.requests.get") as getter, \
+                self.assertLogs("bot.llm", level="WARNING"):
+            self.assertFalse(llm.probe(config))
+        getter.assert_not_called()
+
+    def test_probe_does_not_follow_redirect(self):
+        """探针不跟随重定向:302 直接判失败,并显式传 allow_redirects=False。"""
+        config = self._config()
+        response = type("Resp", (), {"status_code": 302,
+                                     "headers": {"Location": "http://127.0.0.1/"}})()
+        with self._settings(), _public_dns(), \
+                patch("bot.llm.requests.get", return_value=response) as getter, \
+                self.assertLogs("bot.llm", level="WARNING") as logs:
+            self.assertFalse(llm.probe(config))
+        self.assertFalse(getter.call_args.kwargs["allow_redirects"])
+        self.assertIn("拒绝跟随重定向", "\n".join(logs.output))
+
+    def test_probe_task_leaves_no_half_result_on_redirect(self):
+        """探针任务遇到 302:结果是 down,可读状态没有被写成「可用」。"""
+        config = self._config()
+        response = type("Resp", (), {"status_code": 302,
+                                     "headers": {"Location": "http://169.254.169.254/"}})()
+        with self._settings(), _public_dns(), \
+                patch("bot.llm.requests.get", return_value=response):
+            self.assertEqual(probe_llm(config.pk), "down")
+        self.assertFalse(services.llm_available(config))
+
+    def test_chat_complete_refuses_private_destination(self):
+        """补全同样过守卫:目的地被拒时抛 LlmUnavailable,请求不发。"""
+        import ipaddress
+
+        config = self._config()
+        with self._settings(), patch("bot.outbound.resolve_host",
+                                     return_value=[ipaddress.ip_address("169.254.169.254")]), \
+                patch("bot.llm.requests.post") as poster, \
+                self.assertLogs("bot.llm", level="WARNING"):
+            with self.assertRaises(llm.LlmUnavailable):
+                llm.chat_complete(config, [{"role": "user", "content": "hi"}])
+        poster.assert_not_called()
+
+    def test_chat_complete_does_not_follow_redirect(self):
+        """补全遇到 302:不跟随、不重试(3xx 不是「可能自己好起来」的失败)。"""
+        config = self._config()
+        response = type("Resp", (), {"status_code": 302,
+                                     "headers": {"Location": "http://127.0.0.1/"}})()
+        with self._settings(), _public_dns(), \
+                patch("bot.llm.requests.post", return_value=response) as poster, \
+                self.assertLogs("bot.llm", level="WARNING"):
+            with self.assertRaises(llm.LlmUnavailable):
+                llm.chat_complete(config, [{"role": "user", "content": "hi"}])
+        self.assertEqual(poster.call_count, 1)
+        self.assertFalse(poster.call_args.kwargs["allow_redirects"])
 
 
 def _persona_row(slug="xiaoman", gender="female", age=25, **extra):

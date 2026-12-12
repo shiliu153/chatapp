@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **113** 份 / **14** 个目录(不含本文件)。
+共 **114** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -92,11 +92,12 @@ owner: scripts/docs_index.py
 | [P14-收尾横扫.md](learning/backend-guide/P14-收尾横扫.md) | P14 · 收尾横扫与文档门禁（约 272 行 + 全局对账） |
 | [README.md](learning/backend-guide/README.md) | 后端通读 · 自学指导书（索引） |
 
-### `docs/ops/`(13 份)
+### `docs/ops/`(14 份)
 
 | 文档 | 标题 |
 |---|---|
 | [README.md](ops/README.md) | docs/ops/ — 运维手册(常驻) |
+| [bot-model.md](ops/bot-model.md) | 感情 bot 的模型配置:权限点、出站白名单与审计 |
 | [capacity-and-reliability.md](ops/capacity-and-reliability.md) | 容量与可靠性:一页讲清楚(2026-11-04) |
 | [certificates.md](ops/certificates.md) | 证书与续期（生产） |
 | [dual-server-vs-upgrade-2026-11-04.md](ops/dual-server-vs-upgrade-2026-11-04.md) | 双机负载均衡 vs 只升配:决策记录(2026-11-04) |

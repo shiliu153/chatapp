@@ -22,6 +22,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型配置写入
+    2026-12-12        shiliu153          S8:写入前过出站白名单与 SSRF 判定
 """
 
 import getpass
@@ -30,7 +31,7 @@ import os
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from bot import crypto
+from bot import crypto, outbound
 from bot.models import BotModelConfig
 
 ENV_KEY = "BOT_SET_MODEL_API_KEY"
@@ -59,6 +60,7 @@ class Command(BaseCommand):
             ``--api-key`` 会留在 shell 历史里;更安全的两种写法是环境变量
             ``BOT_SET_MODEL_API_KEY`` 或直接省略该参数走交互式输入。
         """
+
         parser.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI 兼容的 base_url")
         parser.add_argument("--model", default=DEFAULT_MODEL, help="对话模型 id")
         parser.add_argument("--api-key", default="", help="明文密钥(不推荐:会留在 shell 历史)")
@@ -83,6 +85,8 @@ class Command(BaseCommand):
 
         备注信息:
             输出只有掩码指纹,任何分支都不会把明文打到 stdout 或日志里。
+            ``base_url`` 与运营页同一份出站判定(``bot/outbound.py``):不在
+            ``BOT_LLM_ALLOWED_HOSTS`` 里、或解析到内网地址时直接 ``CommandError``。
         """
         if not crypto.has_secret_key():
             raise CommandError(
@@ -98,6 +102,13 @@ class Command(BaseCommand):
         model = str(options["model"]).strip()
         if not base_url or not model:
             raise CommandError("base-url 与 model 都不能为空")
+        # 命令行是「入库」的另一条入口:守卫在运营页与 worker 各判一次,这里也要判,
+        # 否则绕过运营页直接写库就能塞进内网地址(真正发请求前仍会再挡一次,但那时
+        # 库里已经有一条不能用的配置,排障会先从「模型为什么不通」开始)。
+        try:
+            outbound.validate_base_url(base_url)
+        except outbound.OutboundRejected as exc:
+            raise CommandError(f"base-url 被出站守卫拒绝({exc.reason}):{exc.message}") from exc
 
         cipher = crypto.encrypt_secret(api_key)
         with transaction.atomic():

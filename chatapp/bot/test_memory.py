@@ -22,6 +22,7 @@
     2026-12-06        shiliu153          感情 bot P1:记忆层与接口用例
     2026-12-06        shiliu153          感情 bot P3:记忆效果抽检用例(六条红旗)
     2026-12-11        shiliu153          S4 记忆删除:注销待办、清空失败可见、孤儿对账与重试
+    2026-12-12        shiliu153          S8:记忆页改要 bot.view_memory
 """
 
 import copy
@@ -761,16 +762,52 @@ class MemoryApiTests(APITestCase):
         self.assertEqual(resp.status_code, 503)
 
 
+def _grant(user, codename):
+    """给账号挂一个运营权限点(迁移里已建好 Permission 行),并清掉权限缓存。
+
+    参数说明:
+        user: 目标账号(``is_staff``)。
+        codename: 权限点代号,如 ``view_memory``。
+
+    返回参数:
+        同一个账号对象(``has_perm`` 缓存已清)。
+
+    使用示例:
+        ``self.staff = _grant(User.objects.create_user(phone=..., is_staff=True), "view_memory")``
+
+    备注信息:
+        记忆三页自 S8 起要 ``bot.view_memory``(只判 ``is_staff`` 的那个装饰器已经不够),
+        所以这里必须显式授权,否则用例会红在「运营也 403」上。
+    """
+    from django.contrib.auth.models import Permission
+
+    perm = Permission.objects.get(content_type__app_label="bot", codename=codename)
+    user.user_permissions.add(perm)
+    for attr in ("_perm_cache", "_user_perm_cache", "_group_perm_cache"):
+        if hasattr(user, attr):
+            delattr(user, attr)
+    return user
+
+
 class BotMemoryOpsTests(MemoryStoreTestCase):
     """运营台三页:权限、记忆查看与删除、危机处理、破甲列表。"""
 
     def setUp(self):
         """建运营账号、普通账号、绑定与一条记忆。"""
         super().setUp()
-        self.staff = User.objects.create_user(phone="13900001009", is_staff=True)
+        self.staff = _grant(User.objects.create_user(phone="13900001009", is_staff=True),
+                            "view_memory")
         self.mortal = User.objects.create_user(phone="13900001010")
         self.binding = _binding(self.mortal)
         self.point_id = self.seeded(self.binding, "她叫林夏", salience=5)
+
+    def test_memory_pages_require_the_memory_permission(self):
+        """只有 is_staff、没有 bot.view_memory:记忆页 403(与模型权限互不蕴含)。"""
+        low = User.objects.create_user(phone="13900001011", is_staff=True)
+        self.client.force_login(low)
+        self.assertEqual(self.client.get("/ops/bots/memories/").status_code, 403)
+        self.assertEqual(self.client.get("/ops/bots/crisis/").status_code, 200)
+        self.assertEqual(self.client.get("/ops/bots/probes/").status_code, 200)
 
     def test_non_staff_is_forbidden(self):
         """三个页面都只给运营。"""

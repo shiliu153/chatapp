@@ -16,8 +16,15 @@
     日志里**永远不打 Authorization 头**,也不打完整 URL 的查询串。
     ``requests`` 的超时是 (连接, 读取) 两段,这里统一用 ``BOT_LLM_TIMEOUT``。
 
+    **每一次发包前都过出站守卫**(``bot/outbound.py``):主机要在 ``BOT_LLM_ALLOWED_HOSTS``
+    里、解析出来必须是公网地址。守卫拒绝时抛 ``LlmBlocked``(``LlmUnavailable`` 的子类),
+    请求根本不会发出 —— 即使那条配置是被直接改库塞进来的内网地址。
+    **不跟随重定向**:一律 ``allow_redirects=False``,3xx 直接判失败。「每一跳都重新校验」
+    的等价做法就是「一跳都不走」:白名单只约束了第一跳,跟随重定向等于把目的地交给响应头。
+
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§0.1、§5.5、§8.7)
+    - 出站白名单与上线动作:docs/ops/bot-model.md
 
 文件信息:
     文件名称          bot/llm.py
@@ -29,6 +36,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型客户端与探针
+    2026-12-12        shiliu153          S8:发包前过出站守卫、不跟随重定向
 """
 
 import logging
@@ -40,6 +48,7 @@ from django.conf import settings
 
 from config import metrics
 
+from . import outbound
 from .crypto import BotSecretError, decrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -51,6 +60,34 @@ class LlmError(Exception):
 
 class LlmUnavailable(LlmError):
     """模型当前不可用(超时、连接失败、5xx、限流)。"""
+
+
+class LlmBlocked(LlmUnavailable):
+    """出站目的地被守卫拒绝(不在白名单 / 解析到内网 / 重定向),请求没有发出去。
+
+    Attributes:
+        reason: ``bot/outbound.py`` 的 ``REASON_*`` 短码,进日志用。
+    """
+
+    def __init__(self, reason: str, message: str):
+        """构造一条被拒绝的出站调用。
+
+        参数说明:
+            reason: 机器可读短码(白名单 / SSRF / 重定向)。
+            message: 人读的原因。
+
+        返回参数:
+            无返回值(异常对象)。
+
+        使用示例:
+            ``raise LlmBlocked(outbound.REASON_REDIRECT, "探针拒绝跟随重定向")``
+
+        备注信息:
+            继承 ``LlmUnavailable``:调用方原有的「不可用 → deferred」分支不必改,
+            守卫拒绝天然被当成「模型现在不可用」处理。
+        """
+        super().__init__(message)
+        self.reason = reason
 
 
 class ChatResult(NamedTuple):
@@ -74,6 +111,33 @@ class ChatResult(NamedTuple):
 def _base_url(config) -> str:
     """取去掉末尾斜杠的 base_url。"""
     return str(config.chat_base_url or "").rstrip("/")
+
+
+def _guarded_base(config) -> str:
+    """取 base_url,并在发请求前过一遍出站守卫。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+
+    返回参数:
+        去掉末尾斜杠的 base_url。
+
+    使用示例:
+        ``base = _guarded_base(config)``(见本模块 ``probe`` / ``chat_complete``)
+
+    备注信息:
+        拒绝时抛 ``LlmBlocked``(带 ``bot/outbound.py`` 的 ``REASON_*`` 短码),请求不会发出。
+        这一步不能省:保存时的校验只保护「从运营页进来的地址」,直接改库
+        (``manage.py bot_set_model`` / 手写 SQL)会绕过它,所以发包前必须再判一次。
+    """
+    base = _base_url(config)
+    try:
+        outbound.validate_base_url(base)
+    except outbound.OutboundRejected as exc:
+        logger.warning("模型出站被拒绝 config=%s reason=%s detail=%s",
+                       getattr(config, "pk", None), exc.reason, exc.message)
+        raise LlmBlocked(exc.reason, exc.message) from exc
+    return base
 
 
 def _headers(config) -> dict:
@@ -121,9 +185,13 @@ def probe(config, timeout: float = 10.0) -> bool:
         先 ``GET {base_url}/models``;某些代理没实现这个端点(404/405)时退化成
         「1 token 的补全」——**探针不消耗对话额度**,但极少数供应商按次计费,
         所以只在必要时才走补全。
+        出站被守卫拒绝时直接判不可用并打一条 ``reason=`` 警告:探针是「有没有配错」的
+        唯一可见窗口,失败原因必须能在日志里读出来。
     """
-    base = _base_url(config)
-    if not base:
+    try:
+        base = _guarded_base(config)
+    except LlmBlocked:
+        # 原因已经由 _guarded_base 记进日志(带 reason=),这里只把探针判成不可用
         return False
     try:
         headers = _headers(config)
@@ -131,9 +199,14 @@ def probe(config, timeout: float = 10.0) -> bool:
         logger.warning("探针跳过:模型密钥无法解密 config=%s", config.pk)
         return False
     try:
-        resp = requests.get(f"{base}/models", headers=headers, timeout=_timeout(timeout))
+        resp = requests.get(f"{base}/models", headers=headers, timeout=_timeout(timeout),
+                            allow_redirects=False)
     except requests.RequestException as exc:
         logger.warning("探针失败(网络) config=%s err=%s", config.pk, type(exc).__name__)
+        return False
+    if 300 <= resp.status_code < 400:
+        logger.warning("探针失败(拒绝跟随重定向) config=%s status=%s location=%s",
+                       config.pk, resp.status_code, resp.headers.get("Location", "-"))
         return False
     if resp.status_code == 200:
         return True
@@ -172,12 +245,11 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
 
     备注信息:
         重试只针对「可能自己好起来」的失败(超时、连接错误、5xx、429);
-        其余 4xx 直接抛,避免把配置错误重试两次。
+        其余 4xx 与 3xx(重定向)直接抛,避免把配置错误重试两次。
         每次调用都记 ``bot_llm_seconds`` 与 ``bot_tokens_total``。
+        出站守卫拒绝时抛 ``LlmBlocked``,请求根本不会发出。
     """
-    base = _base_url(config)
-    if not base:
-        raise LlmUnavailable("模型 base_url 未配置")
+    base = _guarded_base(config)
     payload = {
         "model": config.chat_model,
         "messages": messages,
@@ -191,7 +263,8 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
     for attempt in range(1, max(1, attempts) + 1):
         started = time.monotonic()
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=_timeout(timeout))
+            resp = requests.post(url, json=payload, headers=headers, timeout=_timeout(timeout),
+                                 allow_redirects=False)
         except requests.RequestException as exc:
             last_error = f"{type(exc).__name__}: {exc}"
             logger.warning("模型调用失败(网络) model=%s attempt=%s", config.chat_model, attempt)
@@ -200,6 +273,12 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
         metrics.BOT_LLM_SECONDS.labels(model=config.chat_model or "unknown").observe(elapsed)
         if resp.status_code == 200:
             return _parse_response(resp, config, int(elapsed * 1000))
+        if 300 <= resp.status_code < 400:
+            # 不跟随重定向:白名单只约束了第一跳,跟着 Location 走等于把目的地交出去
+            last_error = f"HTTP {resp.status_code}(拒绝跟随重定向)"
+            logger.warning("模型调用被重定向,拒绝跟随 model=%s status=%s",
+                           config.chat_model, resp.status_code)
+            break
         last_error = f"HTTP {resp.status_code}"
         retryable = resp.status_code >= 500 or resp.status_code == 429
         logger.warning("模型调用失败 model=%s status=%s attempt=%s",
