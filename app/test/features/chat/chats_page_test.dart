@@ -210,8 +210,9 @@ void main() {
 
   testWidgets('有草稿时摘要显示「[草稿] + 草稿原文」,不是最后一条消息', (tester) async {
     final fake = FakeImClient()..conversations = [_conversation(text: '对方最后一句')];
+    // 键带账号(S11):`_loggedIn` 是账号 3,草稿也必须挂在这个账号名下才会被读出来
     await pumpApp(tester, _adapter(),
-        prefs: {..._loggedIn, 'chat_draft:u9': '我还没发出去的话'}, imClient: fake);
+        prefs: {..._loggedIn, 'chat_draft:3:u9': '我还没发出去的话'}, imClient: fake);
     await tester.pumpAndSettle();
     await tester.tap(navTab('对话'));
     await tester.pumpAndSettle();
