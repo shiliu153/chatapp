@@ -545,7 +545,8 @@ nginx 的三条硬要求与两个易错点:
 
 **更新流程**:`git fetch` 确认落点 SHA → 记回滚点 → `git reset --hard <sha>` → 装依赖 → `migrate` →
 `collectstatic` → 重启 web 与 worker → 生产冒烟。IM 侧按 [imserver.md](imserver.md) 执行镜像替换与
-`readyz` 校验。**部署前必须跑 `python scripts/deploy_gate.py`**(只认合并后 SHA 且该 SHA 的 check 全绿)。
+`readyz` 校验。**部署前必须跑 `python scripts/deploy_gate.py`**(只认合并后 SHA,且这次改动必跑的轨全绿;
+必跑集合看 [release.md §3.2](release.md),拿不到改动面时按最严口径判)。
 
 **判定:本次 PR 动了 `chatapp/im/tasks.py`、`chatapp/notifications/tasks.py` 或任何
 `@shared_task` 定义,worker 重启就不是可选项。** worker 只认**启动时**注册的任务:漏重启时接口

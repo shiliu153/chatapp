@@ -57,7 +57,7 @@ python scripts/sync_version.py --check    # CI 用;不一致退出码 1
 > **步骤 4 部署之前先跑部署闸门**(2026-11-12 起):
 >
 > ```bash
-> python scripts/deploy_gate.py            # 校验目标 SHA ∈ origin/main 且该 SHA 的 check 全绿
+> python scripts/deploy_gate.py            # 校验目标 SHA ∈ origin/main 且这次改动必跑的轨全绿
 > ```
 >
 > 2026-11-11 的 1.0.13 就是在默认分支 web 轨已经红着的情况下完成上线的 —— 纪律没有机械执行 = 没有纪律。
@@ -112,7 +112,7 @@ python scripts/release_prep.py --version <版本> --topic "<一句话主题>"   
 | `scripts/sync_version.py` | 步骤 2 的**校验**;步骤 7 的**校验**(当前版本在 `docs/releases.yml` 里有记录、`tag` 含 `v<版本>`、`Release` 非空) | `--write` 时写 `app/lib/core/app_info.dart`、`web/package.json`(**不写** `pubspec.yaml`) | 否 | 0 一致 / 已写回;1 不一致或发版记录缺失 |
 | `scripts/release_prep.py` | 步骤 2 的**执行**(三处版本号,构建号自增);步骤 5/6/7 的**命令草稿**(打印,不执行);步骤 1 的前置闸门(干净工作区 + 默认分支 + `HEAD == origin/main`) | `app/pubspec.yaml`、`app/lib/core/app_info.dart`、`web/package.json`、`.release-notes/v<版本>.md` | 否(只跑本地 `git`) | 0 准备完成 / 1 前置闸门不过 / 2 写完版本号后门禁仍不过 |
 | `scripts/create_release.py` | 步骤 6(**唯一**建 / 更新 Release 与传附件的入口;先查 tag 存在,再幂等 PATCH / POST,同名附件先删后传) | 远端 Release 与附件(**不改本地文件**) | **是**(GitHub REST) | 0 成功 / 1 失败(含 tag 不存在) |
-| `scripts/deploy_gate.py` | 步骤 4 **之前**的部署闸门:目标 SHA ∈ `origin/<默认分支>` 且该 SHA 的 check 全绿 | 无(只读) | **是**(查 check-runs;`--offline` 只做 git 侧) | 0 通过 / 1 不通过 / 2 用法或环境错误 |
+| `scripts/deploy_gate.py` | 步骤 4 **之前**的部署闸门:目标 SHA ∈ `origin/<默认分支>`,且**这次改动必跑的轨**全绿(必跑集合由 `scripts/ci-scope.sh` 按改动面派生,`contract` 恒必跑;必跑轨被跳过 / 缺失 / 红都不通过,拿不到改动面按最严口径) | 无(只读) | **是**(查 compare 与 check-runs;`--offline` 只做 git 侧) | 0 通过 / 1 不通过 / 2 用法或环境错误 |
 
 补充三条:
 
