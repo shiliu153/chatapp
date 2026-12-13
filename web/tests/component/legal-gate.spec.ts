@@ -41,6 +41,12 @@ describe('LegalGate', () => {
     expect(mount(LegalGate, { global }).find('.legal-gate').exists()).toBe(true)
   })
 
+  // 报告 S9:隐私正文加了「AI 搭子与模型供应商」一节,已同意旧版正文的人必须再看一遍,
+  // 所以版本号跟着 App 的 `legalVersion = 4` 一起抬。这条把「只改正文忘了升版」判红。
+  it('同意版本号已随 S9 正文改动抬到 4', () => {
+    expect(LEGAL_VERSION).toBe(4)
+  })
+
   it('弹窗里有协议与隐私两个可打开的链接', () => {
     const w = mount(LegalGate, { global })
     expect(w.text()).toContain('《用户协议》')
