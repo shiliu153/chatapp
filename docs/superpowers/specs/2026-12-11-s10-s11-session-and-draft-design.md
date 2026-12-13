@@ -2,11 +2,16 @@
 
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S10、§S11（均 P2）
 > **栈**：S10 = `backend`；S11 = `app` + `web`（两条栈两张单，**同一次口径，分别验收**）
-> **状态**：待实现。
+> **状态**：§A 已实现（`backend`，2026-12-13）；§B 分 `app` / `web` 两张单，另行验收。
 
 ## §A S10 普通退出与令牌轮换（`backend`）
 
-### A.1 现状（代码确认）
+> **实现落点**：`accounts/views.py::logout` 解析 refresh 的 `(user_id, ct)` 后调用
+> `_revoke_client_session`（与 `device_logout` 同一条路径）；用例
+> `accounts/test_logout_revocation.py` 按 A.3 的五条场景各钉一条（含「宽限里派生的
+> refresh 带旧 `sv` ⇒ 40101」这条核心断言）。
+
+### A.1 现状（2026-12-11 代码确认，整改前）
 
 | 事实 | 位置 |
 |---|---|

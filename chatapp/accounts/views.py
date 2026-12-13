@@ -516,6 +516,62 @@ class SessionTokenRefreshView(TokenRefreshView):
         return Response(payload)
 
 
+def _refresh_claims(raw: str) -> dict | None:
+    """尽力解析 refresh 的 claims,供「普通退出」按令牌撤销整条会话。
+
+    参数说明:
+        raw: 客户端提交的 refresh token 原文(可能已过期、已被拉黑,甚至被伪造)。
+
+    返回参数:
+        签名与有效期都通过、且 ``token_type`` claim 是 ``refresh`` 的 payload 字典;
+        签名不对、已过期、类型不对都返回 ``None``。
+
+    使用示例:
+        ``claims = _refresh_claims(raw)``(见本模块 ``logout``)
+
+    备注信息:
+        这里必须用 ``token_backend.decode`` 而不是 ``SessionRefreshToken(raw)``:后者
+        还会查黑名单,而「刚被轮换掉、正在宽限缓存里供并发标签页复用」的那条旧
+        refresh 一定在黑名单里 —— 退出必须认它,否则宽限里派生出来的新 refresh 就
+        漏在本次撤销之外(契约 ``docs/superpowers/specs/2026-12-11-s10-s11-session-and-draft-design.md``
+        §A.2)。伪造与已过期的令牌仍不认:它们派生不出任何有效凭证,也无从谈起撤销。
+        ``verify=True`` 保证签名一定校验过 —— 别为了「多认几条」把它关掉,那等于让
+        匿名调用者按任意 ``user_id`` 顶掉别人的会话。
+    """
+    try:
+        claims = token_backend.decode(raw, verify=True)
+    except TokenBackendError:
+        return None
+    if claims.get("token_type") != SessionRefreshToken.token_type:
+        return None
+    return claims
+
+
+def _revoke_client_session(user, client_type: str) -> None:
+    """撤销某一端的整条会话:版本 +1(含下线标记)并经 Celery 撤销该端 IM 会话。
+
+    参数说明:
+        user: 目标账号。
+        client_type: ``"app"`` 或 ``"web"``,要撤销的端。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_revoke_client_session(request.user, client_type)``(见本模块 ``device_logout``
+        与 ``logout``)
+
+    备注信息:
+        **两条入口共用这一条路径**(设备页单端下线 ``DELETE /devices/{ct}`` 与普通退出
+        ``POST /auth/logout``),不要为退出另写一套:版本推进负责让该端所有旧令牌 ——
+        包括刷新宽限里并发派生出来的那条 —— 下次请求即被拒;入队任务负责让 imserver
+        先单调写版本、再断连接(见 ``im/tasks.py::kick_device``)。响应路径不做外部调用。
+        另一端不受影响(版本按端独立递增)。
+    """
+    device_session.logout(user, client_type)
+    im_tasks.kick_device.delay(user.id, client_type)
+
+
 @extend_schema(request=inline_serializer("LogoutBody", fields={
     "refresh": serializers.CharField(required=False)}),
     responses={204: None})
@@ -523,8 +579,11 @@ class SessionTokenRefreshView(TokenRefreshView):
 @permission_classes([AllowAny])
 @throttle_classes([LogoutThrottle])
 def logout(request):
-    """注销:拉黑 refresh token 并清除 Cookie(POST /api/v1/auth/logout)。
+    """注销:撤销该端会话并清除 Cookie(POST /api/v1/auth/logout)。
 
+    从 refresh(请求体 / Cookie 任一来处)尽力解析出 ``(user_id, ct)``,解析得出就走
+    **与单端下线同一条路径** —— 该端会话版本 +1(旧 access / refresh 随即失效)、
+    入队撤销该端 IM 会话、拉黑本次 refresh;解析不出(缺失 / 已过期 / 伪造)只清 Cookie。
     幂等 —— 令牌缺失、已过期或已拉黑都返回 204,前端只关心「本地会话已结束」。
     按 IP 限流,避免匿名调用把黑名单表刷大(L-5)。
 
@@ -538,14 +597,25 @@ def logout(request):
         ``client.post("/api/v1/auth/logout", {"refresh": raw})``
 
     备注信息:
-        幂等:令牌缺失、已过期或已拉黑都返回 204;按 IP 限流,避免匿名调用把黑名单表
-        刷大(L-5)。``Origin`` 与本站不同源时抛 ``PermissionDenied``(仅 Cookie 场景,
-        见 ``same_origin``)。
+        为什么要推进会话版本:刷新轮换有 ``REFRESH_REUSE_GRACE`` 宽限缓存,并发标签页
+        可能已经拿到一条**不在本次黑名单里**的新 refresh;只拉黑手里这一条覆盖不住
+        整条会话。宽限缓存**不单独清理** —— 版本推进之后,宽限里派生的令牌都带着旧
+        ``sv``,下一次请求即被 ``40101`` 拒绝(``accounts/test_logout_revocation.py``
+        有用例钉住,别把它「优化」掉)。
+        ``Origin`` 与本站不同源时抛 ``PermissionDenied``(仅 Cookie 场景,见
+        ``same_origin``);该端本来就没有会话行时 ``device_session.logout`` 会补建一行
+        并按已下线处理,因此重复调用仍 204。
     """
     if not same_origin(request):
         raise PermissionDenied("跨站请求被拒绝")
     raw = _body_refresh(request) or request.COOKIES.get(settings.REFRESH_COOKIE_NAME, "")
     if raw:
+        claims = _refresh_claims(raw)
+        if claims is not None:
+            user = User.objects.filter(id=claims.get("user_id")).first()
+            if user is not None:
+                _revoke_client_session(
+                    user, device_session.client_type_of_token(claims))
         try:
             SessionRefreshToken(raw).blacklist()
         except Exception:
@@ -685,6 +755,6 @@ def device_logout(request, client_type):
     """
     if client_type not in device_session.CLIENT_TYPES:
         raise InvalidClientType()
-    device_session.logout(request.user, client_type)
-    im_tasks.kick_device.delay(request.user.id, client_type)   # 响应路径不做外部调用
+    # 与普通退出共用同一条撤销路径(推进版本 → 入队撤销 IM),别在这里另拼一套
+    _revoke_client_session(request.user, client_type)
     return Response(status=204)
