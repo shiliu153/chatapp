@@ -859,13 +859,11 @@ BOT_DEBOUNCE_MS = int(os.getenv("BOT_DEBOUNCE_MS", "1200"))
 BOT_CONTEXT_TURNS = int(os.getenv("BOT_CONTEXT_TURNS", "30"))
 BOT_CONTEXT_TOKEN_BUDGET = int(os.getenv("BOT_CONTEXT_TOKEN_BUDGET", "12000"))
 
-# 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本;BOT_RETRIEVAL 留 dense 升级位。
+# 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
+# 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
+# 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。
 BOT_QDRANT_URL = os.getenv("BOT_QDRANT_URL", "http://127.0.0.1:6333")
 BOT_QDRANT_API_KEY = os.getenv("BOT_QDRANT_API_KEY", "")
-BOT_RETRIEVAL = os.getenv("BOT_RETRIEVAL", "char")
-BOT_EMBEDDING_ENABLED = os.getenv("BOT_EMBEDDING_ENABLED", "0") == "1"
-# 仅 dense 用;改维度等于新建 collection 并全量重建,不能原地改。
-BOT_EMBEDDING_DIM = os.getenv("BOT_EMBEDDING_DIM", "")
 BOT_MEMORY_ENABLED = os.getenv("BOT_MEMORY_ENABLED", "1") == "1"
 BOT_MEMORY_TOP_K = int(os.getenv("BOT_MEMORY_TOP_K", "8"))
 BOT_MEMORY_MAX_PER_USER = int(os.getenv("BOT_MEMORY_MAX_PER_USER", "2000"))
