@@ -24,16 +24,16 @@
 
 | 编号 | 优先 | 结论/现状 | 落地位置 | 状态 | 怎么核对 |
 |---|---|---|---|---|---|
-| S1 | P0 | 准入改成**每账号独立 6 位 PIN**（名单行存哈希），固定码只在迁移窗口内对未迁移号码有效、窗口到自动失效 | 契约 §0：[`specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/specs/2026-12-11-s1-admission-credential-options.md)（#738）；backend #739；app #740；web #741 | 进行中 | #739 合并 + 生产跑一次 `allowlist_pins_issue --dry-run`、`SMS_DEV_MODE` 收尾由主人做 |
+| S1 | P0 | 准入改成**每账号独立 6 位 PIN**（名单行存 `pin_hash`），固定码只在迁移窗口内对未迁移号码有效、窗口到自动失效；重置 PIN = 该账号全端会话失效 | 契约 §0：[`specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/specs/2026-12-11-s1-admission-credential-options.md)（#738）；**backend #765（已合）**；app #740 / web #741（登录页文案，在跑） | 进行中 | `accounts/test_pin_admission.py`（32 条）覆盖唯一入口 / 锁定 / 重置全端失效 / 窗口自动关闭 / 明文不外泄；生产侧还差 `allowlist_pins_issue --dry-run` → 真跑 → 逐个分发，以及 `SMS_DEV_MODE` 收尾（`deploy/**` 只能主人改） |
 | S2 | P1 | IM 签发改取令牌 `ct`；下线推进该端版本并把版本带进 `/internal/kick`；imserver 版本写入单调 | #701（imserver）· #723（backend）· #724（契约按实现修正） | 已修 | `accounts/test_devices.py` 与 `imserver/tests/integration/test_multi_device.py` 全绿；生产抽一次「下线后旧 token 读历史」 |
 | S3 | P1 | 关系同步从「执行动作」改成「按 DB 真相收敛」，新增 `im_reconcile` 双向对账；配对真相 = `Match` ∪ 未 `closed` 的 `BotBinding` | #725（imserver 只读接口）· #735（契约补 bot 绑定）· #733（backend） | 已修 | `manage.py im_reconcile --dry-run` 差异为 0；bot 绑定不被删 |
 | S4 | P1 | 注销前持久记录要清的绑定、清空失败可见、孤儿对账；备份恢复后按待办表重放已确认的删除（`bot_memory_purge_pending`） | #727 | 已修 | `bot/test_memory.py` 与注销用例全绿；生产跑一次孤儿对账命令；恢复演练里跑一次 `bot_memory_purge_pending` |
 | S5 | P1 | 语音暂存搬到私有存储根（`MEDIA_PRIVATE_ROOT`），补 `voice_staging_migrate` | #734 | 已修 | 生产：`voice_staging_migrate --dry-run` → 真跑 → `curl -I /media/tmp/voice/x` 期望 403（需主人加 nginx deny，见 onsite 清单 §2） |
 | S6 | P1 | 资料语音转码用 `pending_token` 做归属校验（开始 + 发布前两次），发布/失败都走条件 UPDATE，输家只删自己产出的文件 | #749 | 已修 | 用例「旧任务晚到不覆盖新上传」「删除中执行不留可见状态」「失败不误标别人」；生产看 `voice_transcode_lost_race` 是否出现 |
-| S7 | P1 | 自动合并绑定已审头提交（`sha` 参数，409 记跳过不放弃整轮）+ 新门禁 `contract-auto-merge-binding*`；部署闸门按改动面派生必跑集合 | 设计 #702；#751（自动合并侧，已合）· #737（部署闸门侧） | 进行中 | 自动合并侧已可验：Actions 的 auto-merge 运行日志里应出现「绑定头提交 xxxxxxxx」与「头提交已变」两类记录；闸门侧见 onsite 清单 §4 |
+| S7 | P1 | 自动合并绑定已审头提交（`sha` 参数，409 记跳过不放弃整轮）+ 新门禁 `contract-auto-merge-binding*`；部署闸门改成「先算必跑集合再逐条核对」，取不到改动面即 fail-closed；§4 实测当前无 check 重名，故未改 job 名 | 设计 #702；#751（自动合并侧）· #761（部署闸门侧） | 已修 | auto-merge 运行日志里应出现「绑定头提交 xxxxxxxx」与「头提交已变」两类记录；`python scripts/deploy_gate.py --sha <合并 SHA>` 会打印「改动面 N 个文件；必跑:…」 |
 | S8 | P2 | 模型管理与记忆查看拆两个权限点（`bot.manage_model` / `bot.view_memory`）、模型出站只认 https + 主机白名单 + 按解析结果做 SSRF 兜底（fail-closed，`BOT_LLM_ALLOWLIST_STRICT=0` 是唯一逃生口） | #754 | 已修 | 低权限运营三个入口全 403 且留审计；`BOT_LLM_ALLOWED_HOSTS` 未配即全拒。**部署前必须先在 `.env` 配好当前在用的模型主机**，见 `docs/ops/bot-model.md` |
 | S9 | P2 | 记忆开关扩成「三层语义」（当前会话上下文 / 跨会话摘要 / 长期记忆），并把外发口径写进隐私正文 | 设计 #716；#719（backend）· #720（app）· #721（web） | 待派 | 关掉记忆后实际发给模型的数据（测试替身断言） |
-| S10 | P2 | 普通退出覆盖整条会话（推进该端版本 + IM 撤销 + 拉黑本次 refresh） | #712 | 进行中 | 并发刷新后退出，宽限里派生的 refresh 也不能用 |
+| S10 | P2 | 普通退出撤销**该端整条会话**（版本 +1 + 打下线标记 + 入队 IM 撤销），与 `DELETE /devices/{ct}` 共用 `_revoke_client_session`；宽限缓存不单独清理，靠版本推进让派生令牌失效 | #763 | 已修 | `test_logout_revocation.py` 10 条，核心是「先刷出宽限令牌、再用已轮换掉的那条退出 ⇒ 宽限里的 refresh 也 40101」；生产上两个真浏览器标签页的并发刷新+退出留给人验 |
 | S11 | P2 | 草稿键按 `chat_draft:{账号 id}:{对端 id}` 隔离，会话重置清内存镜像，旧格式键（不含第二段冒号）登录时一次性删除并留 `chat_draft.migrated:{账号 id}` 标记 | #753（app，已合）· #714（web，在跑） | 进行中 | App 侧：同设备换号后看不到旧号草稿、回到原账号草稿还在、被顶下线清镜像（`chat_draft_test.dart` / `session_test.dart`）；Web 侧待 #714 按同名同义对齐 |
 | S12 | P2 | 同步转码去掉 `preexec_fn`，资源上限改子进程自设（`bash -c 'ulimit …; exec "$@"'`，`bash` 并入部署依赖） | #750 | 已修 | 用例：假 ffmpeg 读回 rlimit / 吃 900MB 被挡 / 写 20MB 被挡；PR 正文有 gthread 下的 p99 实测 |
 
@@ -41,8 +41,8 @@
 
 | 报告里的判断 | 现在的处置 | 落地位置 | 状态 |
 |---|---|---|---|
-| 先做：IM 签发重复建号 | 合并成一次 `ensure_account` 决策（带昵称、失败不阻断） | #742 | 待派 |
-| 先做：未接通的 embedding 配置 | 先 `git grep` 证无使用者再成套删除；若有使用者则改成「写清未接通」 | #743 | 待派 |
+| 先做：IM 签发重复建号 | 合并成一次 `ensure_account` 决策（带昵称、失败不阻断） | #742 | 进行中（已派，排队） |
+| 先做：未接通的 embedding 配置 | **已删**（`BOT_RETRIEVAL` / `BOT_EMBEDDING_*` 三个开关 + `BotModelConfig` 四个 `embedding_*` 字段 + 迁移 `bot.0006`），逐处 `git grep` 证过「无读者也无写者」；`bot/memory.py` 的检索实现一行未动 | #766 | 已修 | `git grep -ni "embedding_"` 在 `chatapp/**` 里只剩 `0001` 历史迁移与 `0006` 的 `RemoveField` |
 | 优先收敛：宝塔 / Compose / 调度入口 | 先按 onsite 清单 §3 / §5 核一遍**生产实际消费的队列与调度入口**，再决定文档怎么写；不先改模板 | 未拆单（等现场核验） | 待办 |
 | 按现网使用量：Qdrant 与 AI 存储 | **2026-12-12 拍板：保留独立存储**（删除链路 S4 已落地，兼容迁移成本高于收益）。仓库侧已经齐了：`deploy/ops/chatapp-backup.sh` 每天建 Qdrant 全库快照（03:20、14 天保留），`runbook` §5.3 的恢复清单里有 `bot_memory_purge_pending` 重放（治「MySQL 比快照新」那一类）。**唯一剩的缺口是「含 Qdrant 腿的恢复演练」** —— §5.4 的 2026-11-03 那次只做了 MySQL + 登录链路 | 未拆单（只差一次演练，留给人在便签上跟） | 已验（仓库侧）/ 演练待做 |
 | 按客户端退役：离线推送旧适配器、广场旧分页 | 需要先知道**在用 APK 的版本范围**才敢下线旧 offset 分支；推送通道另行盘点 | 未拆单 | 待办 |
@@ -56,10 +56,10 @@
 
 | 清单小节 | 覆盖报告里的哪几条 | 现在能不能验 |
 |---|---|---|
-| §1 准入与身份 | S1（开关、受影响账号规模、迁移渠道） | 要等 #739 合并后一起看 |
+| §1 准入与身份 | S1（开关、受影响账号规模、迁移渠道） | 后端已合（#765）：现在就能核「开关 + 名单规模 + 已生成 `pin_hash` 的号码数」 |
 | §2 反向代理与媒体 | S5（nginx 私有媒体规则）+ 部署侧 | S5 已修，nginx deny 需主人加 |
 | §3 异步工作链 | S3 / S4（Celery 实际消费的队列、对账口径） | S3 的 `im_reconcile` 合并后可跑 dry-run |
-| §4 合并与部署纪律 | S7（自动合并开关、规则集、必跑检查名） | 自动合并侧已合（#751）可看日志；闸门侧等 #737 |
+| §4 合并与部署纪律 | S7（自动合并开关、规则集、必跑检查名） | 两侧都已合（#751 / #761），可直接看 auto-merge 日志与 `deploy_gate.py --sha` 输出 |
 | §5 容量与观测 | 架构精简里的调度入口唯一性 | 随时可看 |
 | §6 AI 记忆与出站 | S4 / S8 / S9（Qdrant 备份恢复、模型出站目的地） | S8 合并后一起看 |
 
