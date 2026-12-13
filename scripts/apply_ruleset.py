@@ -10,6 +10,18 @@
 这三条 workflow 必须已经去掉 ``paths`` 过滤(同一次改动里做了),否则不触发时
 check 不出现,PR 会永久 pending。
 
+常量从哪来
+----------
+仓库名与 API 基址**不在这里定义**,一律取 ``scripts/lib/repo.py``(唯一一份实现,见
+``lib/__init__.py`` 的「同一条事实只留一份实现」)。所以正文里写 ``lib_repo.API`` /
+``lib_repo.DEFAULT_REPO``,不做 ``API = lib_repo.API`` 这类模块性别名 —— 那等于给同一个
+常量再造一个名字,而 ``repo.py`` 当初就是为了收掉这种副本(四个脚本各抄一份的历史)。
+
+2026-12-13(#762):此前这里写的是**裸名字** ``API`` / ``DEFAULT_REPO``,而模块作用域
+只绑了 ``lib_repo``,于是 ``--help`` 与 ``find_ruleset`` 一调用就 ``NameError``。
+回归由 ``scripts/test_apply_ruleset.py``(门禁 ``contract-apply-ruleset-selftest``)钉住:
+URL 用真实常量拼、请求函数是桩 —— 拼 URL 那一步抛 NameError 时,桩救不了它。
+
 用法::
 
     python scripts/apply_ruleset.py --dry-run    # 先看将写入的 JSON(默认)
@@ -109,14 +121,14 @@ def find_ruleset(repo: str, name: str, token: str) -> dict:
     Raises:
         RulesetError: 找不到或查询失败。
     """
-    status, listing = request("GET", f"{API}/repos/{repo}/rulesets", token)
+    status, listing = request("GET", f"{lib_repo.API}/repos/{repo}/rulesets", token)
     if status != 200:
         raise RulesetError(f"列 rulesets 失败:{status} {listing.get('message', '')}")
     match = next((item for item in listing if item.get("name") == name), None)
     if match is None:
         names = ", ".join(item.get("name", "?") for item in listing) or "(空)"
         raise RulesetError(f"找不到名为「{name}」的 ruleset;现有:{names}")
-    status, detail = request("GET", f"{API}/repos/{repo}/rulesets/{match['id']}", token)
+    status, detail = request("GET", f"{lib_repo.API}/repos/{repo}/rulesets/{match['id']}", token)
     if status != 200:
         raise RulesetError(f"读 ruleset 失败:{status} {detail.get('message', '')}")
     return detail
@@ -166,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         0 成功;1 失败;2 环境错误。
     """
     parser = argparse.ArgumentParser(description="给默认分支 ruleset 加 required status checks")
-    parser.add_argument("--repo", default=DEFAULT_REPO, help="owner/name")
+    parser.add_argument("--repo", default=lib_repo.DEFAULT_REPO, help="owner/name")
     parser.add_argument("--name", default=DEFAULT_RULESET_NAME, help="ruleset 名称")
     parser.add_argument("--apply", action="store_true", help="真写;默认只 dry-run")
     parser.add_argument("--dry-run", action="store_true", help="显式 dry-run(与默认行为相同)")
@@ -187,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
             print("[ruleset] dry-run:未写入。确认无误后加 --apply")
             return 0
         status, result = request(
-            "PUT", f"{API}/repos/{args.repo}/rulesets/{detail['id']}", token, body)
+            "PUT", f"{lib_repo.API}/repos/{args.repo}/rulesets/{detail['id']}", token, body)
         if status not in (200, 201):
             print(f"[ruleset] 写入失败:{status} {result.get('message', '')}", file=sys.stderr)
             return 1
