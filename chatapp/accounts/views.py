@@ -7,6 +7,9 @@
        同类端的旧设备令牌随即失效;另一端不受影响(多端在线,批次 K);
     3. 短信任务入队失败时回滚限流占位并返回 503(fail-closed)—— 否则用户会被
        60 秒重发间隔卡死,既拿不到码也不能重试;
+    3b. **凭证形态不在视图里判**:每账号 PIN 与固定码的分支由
+       ``accounts.services.challenge_mode`` 一处给出,``sms_send`` 只按它决定
+       「直接回 ok」还是「照旧发码」;校验一律只经 ``services.check_code``;
     4. 登录设备(批次 M)的「看」与「踢单端」都只经 ``accounts.device_session``
        与 ``im.tasks`` 两个入口,视图里不直接读写 ``DeviceSession``。
 
@@ -48,10 +51,11 @@ from config import metrics
 from im import tasks as im_tasks
 from notifications.tasks import send_sms_code
 
-from . import device_session, services
+from . import device_session, pins, services
 from .cookies import (clear_refresh_cookie, same_origin, set_refresh_cookie,
                       wants_cookie)
-from .exceptions import InvalidClientType, SingleDeviceSessionConflict, SmsServiceUnavailable
+from .exceptions import (AdmissionPinNotIssued, InvalidClientType,
+                        SingleDeviceSessionConflict, SmsServiceUnavailable)
 from .serializers import PhoneSerializer, SmsVerifySerializer
 from .throttles import (DevicesReadThrottle, DevicesWriteThrottle, LogoutThrottle,
                         ProbeThrottle, SmsSendThrottle, SmsVerifyThrottle)
@@ -172,24 +176,29 @@ def readyz(request):
 @permission_classes([AllowAny])
 @throttle_classes([SmsSendThrottle])
 def sms_send(request):
-    """发送短信验证码(POST /api/v1/auth/sms/send)。
+    """申请准入凭证(POST /api/v1/auth/sms/send)。
 
-    先占用限流键并落库验证码,再入队发送任务;入队失败会回滚限流占位与验证码,
-    让用户可以立刻重试。
+    该号码已迁移到**每账号 PIN** 时,本接口**不发码、不落 Redis 码、不占重发限流**,
+    直接回 ``{"status": "ok"}`` —— 客户端接着用 ``/auth/sms/verify`` 提交 PIN 即可
+    (路径与响应形状刻意不变,见 docs/api/auth.md 顶部说明)。仍是固定码形态的号码
+    (迁移窗口内)才真的生成并下发验证码,入队失败会回滚限流占位与验证码。
 
     参数说明:
         request: DRF 请求对象,body 需带 ``phone``。
 
     返回参数:
-        ``{"status": "ok"}``。
+        ``{"status": "ok"}``;PIN 形态与固定码形态的响应体完全一致。
 
     使用示例:
         ``client.post("/api/v1/auth/sms/send", {"phone": "13900009000"})``
 
     备注信息:
         白名单闸门放在发码之前:非受邀号码不占限流键、不落码、不入队。
-        ``PhoneNotAllowed``: 号码不在封闭测试白名单内(B-1 / K-1)。
-        ``SmsSendTooFrequent``: 距上次发送不足重发间隔。
+        PIN 形态下连 60 秒重发间隔也不占 —— 这里根本不发东西,占一个间隔只会让
+        「连点两次登录」的客户端莫名其妙等一分钟。
+        ``PhoneNotAllowed``: 号码不在封闭测试白名单内。
+        ``AdmissionPinNotIssued``: 该号码没有 PIN 且固定码窗口已关(400 + 40006)。
+        ``SmsSendTooFrequent``: 距上次发送不足重发间隔(仅固定码形态)。
         ``SmsServiceUnavailable``: 短信任务入队失败(fail-closed)。
     """
     serializer = PhoneSerializer(data=request.data)
@@ -197,6 +206,12 @@ def sms_send(request):
     phone = serializer.validated_data["phone"]
     # B-1:白名单闸门放在发码之前 —— 非受邀号码不占限流键、不落码、不入队
     services.ensure_phone_allowed(phone)
+    mode = services.challenge_mode(phone)
+    if mode == pins.MODE_PIN:
+        # 凭证在名单行上,服务端没有任何要发的东西:不落 Redis 码、不占重发限流
+        return Response({"status": "ok"})
+    if mode == pins.MODE_CLOSED:
+        raise AdmissionPinNotIssued()
     code = services.issue_code(phone)
     try:
         send_sms_code.delay(phone, code)
@@ -228,7 +243,8 @@ def sms_verify(request):
     之后一律按令牌里的 ``ct`` 回查,不再看请求头。
 
     参数说明:
-        request: DRF 请求对象,body 需带 ``phone`` 与 ``code``。
+        request: DRF 请求对象,body 需带 ``phone`` 与 ``code`` —— ``code`` 的语义是
+            「该号码的 6 位准入凭证」:已迁移的号码填 PIN,迁移窗口内的号码仍是固定码。
 
     返回参数:
         ``{access, is_new_user, user_id}``;带 ``X-Client: web`` 的请求不返回
@@ -241,9 +257,10 @@ def sms_verify(request):
         运营账号(staff/superuser)默认不走短信登录,确需登录须显式设
         ``SMS_ALLOW_STAFF_LOGIN=1``;并发建号撞 phone 唯一约束时回查一次即返回老账号。
         ``PhoneNotAllowed``: 号码不在封闭测试白名单内(B-1 / K-1)。
-        ``SmsCodeExpired``: 验证码已过期或不存在。
-        ``SmsCodeWrong``: 验证码错误。
-        ``SmsLocked``: 连续错误次数超限。
+        ``SmsCodeExpired``: 验证码已过期或不存在(仅固定码形态)。
+        ``SmsCodeWrong``: 凭证错误(PIN 错误与验证码错误同一个业务码 40002)。
+        ``SmsLocked``: 连续错误次数超限(两种形态共用同一套计数与锁定)。
+        ``AdmissionPinNotIssued``: 该号码没有 PIN 且固定码窗口已关(400 + 40006)。
         ``PermissionDenied``: 运营账号未开启短信登录时被拒(403)。
     """
     serializer = SmsVerifySerializer(data=request.data)
@@ -585,8 +602,8 @@ def logout_all(request):
         列表;哪一端重新登录,哪一端就重新出现。
     """
     user = request.user
-    for client_type in device_session.CLIENT_TYPES:
-        device_session.logout(user, client_type)
+    # 两端各 +1 并打下线标记的唯一实现(与运营重置 PIN 共用同一份)
+    device_session.logout_all(user)
     im_tasks.kick_all_devices.delay(user.id)   # 响应路径不做外部调用
     response = Response(status=204)
     clear_refresh_cookie(response)

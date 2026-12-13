@@ -3,7 +3,9 @@
 命中条件的五项同时成立才报错:
     1. 不是 ``DEBUG``(开发环境本来就该放行);
     2. 不是测试运行(``TESTING``,用例会临时改设置,不能因此变红);
-    3. ``SMS_DEV_MODE`` 为真 —— 验证码固定 ``123456``,「知道号码 = 能接管账号」;
+    3. ``SMS_DEV_MODE`` 为真 —— 固定码 ``123456`` 这条路还开着。注意它现在**只覆盖
+       还没生成 PIN 的号码**(报告 S1 起准入凭证是每账号 PIN),所以本检查的前提是
+       「名单为空 / 没配种子」这种必然漏配,而不是「固定码还存在」本身;
     4. ``SMS_PHONE_WHITELIST`` 为空 —— 连兜底种子都没有;
     5. ``SMS_ALLOWLIST_STRICT`` 不是显式 ``"0"`` —— 那代表运营已确认这是封闭测试。
 
@@ -14,6 +16,15 @@
 例外是「运营已经把风险显式认下来」:``SMS_ALLOWLIST_STRICT=0`` 表示这个实例是封闭测试、
 名单为空也放行,运行时本来就谁都能用固定码登录;此时报错不增加任何安全性,只会让照 hint
 操作的人卡在 ``migrate`` 上(issue #290),所以本检查也认这个开关(显式 ``"0"`` 才放行)。
+
+与「每账号 PIN」的关系(报告 S1,2026-12-12),别在这里说第二套真话:
+    - 固定码只在**迁移窗口**内有效:名单里还有启用中且 ``pin_hash`` 为空的号码时才开,
+      全都有 PIN 之后**自动失效**(判定唯一实现在
+      ``accounts.pins.fixed_code_window_open``),不需要人记得去关 ``SMS_DEV_MODE``;
+    - 本检查不试图在「窗口还开着」时报错:迁移窗口**就是**刚部署完的正常状态,
+      那时报错会把 ``migrate`` 与 ``allowlist_pins_issue`` 一起卡住(E001 那条老坑),
+      反而拖长窗口。窗口的收口办法是一次 ``allowlist_pins_issue``,写在
+      docs/ops/runbook.md §6。
 
 为什么放在 check 而不是启动即崩(``raise ImproperlyConfigured``):``migrate`` /
 ``allowlist_seed_import`` 等运维命令本身要在「名单还没配好」的机器上跑,硬崩会把
@@ -94,8 +105,10 @@ def check_dev_sms_requires_allowlist(app_configs, **kwargs):
                 "② 跑 python manage.py allowlist_seed_import 把种子导入数据库"
                 "(名单仍为空时本检查会拦住所有管理命令,先加 --skip-checks);"
                 "③ 确认这是封闭测试实例,显式设 SMS_ALLOWLIST_STRICT=0 ——"
-                "本检查随之放行,同时意味着运行时「名单为空也放行任意号码」,"
-                "请确认你真的接受「任意手机号都能用固定码登录」的风险。"
+                "本检查随之放行,同时意味着运行时「名单为空也放行任意号码」。"
+                "不管走哪条,进库后都要立刻跑 python manage.py allowlist_pins_issue"
+                "给这些号码生成 PIN —— 固定码只在「名单里还有没生成 PIN 的号码」时有效,"
+                "全部生成后自动失效(判定见 accounts.pins.fixed_code_window_open)。"
             ),
             obj=None,
             id=DEV_SMS_WITHOUT_ALLOWLIST_ID,

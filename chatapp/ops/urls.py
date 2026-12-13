@@ -2,12 +2,14 @@
 
 设计要点:
     以 ``/`` 结尾的是整页,不带结尾斜杠的是 HTMX 局部刷新端点
-    (``handle`` / ``ban`` / ``review`` / ``delete`` / ``add`` / ``toggle``),
-    两者返回的模板粒度不同。
+    (``handle`` / ``ban`` / ``review`` / ``delete`` / ``add`` / ``toggle`` /
+    ``pin`` / ``pin/reset``),两者返回的模板粒度不同。
 
 注意事项:
     ``allowlist/`` 与 ``allowlist/<int:entry_id>/toggle`` 不会互相吞路由:
     前者带斜杠且是字面量,``add`` 也是字面量,``<int:>`` 只吃数字。
+    ``allowlist/<int:entry_id>/pin`` 与 ``.../pin/reset`` 同理:前缀是 ``<int:>``,
+    后面的 ``pin`` / ``pin/reset`` 是字面量,两条互不遮挡。
 """
 
 from django.contrib.auth import views as auth_views
@@ -61,6 +63,10 @@ urlpatterns = [
     path("allowlist/add", views.allowlist_add, name="allowlist_add"),
     path("allowlist/<int:entry_id>/toggle", views.allowlist_toggle,
          name="allowlist_toggle"),
+    path("allowlist/<int:entry_id>/pin", views.allowlist_pin_issue,
+         name="allowlist_pin_issue"),
+    path("allowlist/<int:entry_id>/pin/reset", views.allowlist_pin_reset,
+         name="allowlist_pin_reset"),
     # 感情 bot 的模型配置(视图在 bot/ops_views.py:ops 可以 import bot,反过来不行)
     path("bots/models/", bot_views.bot_models, name="bot_models"),
     path("bots/models/save", bot_views.bot_model_save, name="bot_model_save"),

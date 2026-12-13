@@ -131,13 +131,13 @@
 最短链路:**登录换令牌 → 带令牌调业务接口**。
 
 ```bash
-# 1. 发送验证码(测试环境验证码固定为 123456,不需要真等短信)
+# 1. 申请准入凭证(这个接口不再发短信;已生成 PIN 的号码直接回 ok)
 curl -X POST http://<域名>/api/v1/auth/sms/send \
   -H "Content-Type: application/json" -d '{"phone": "13800000001"}'
 
 # 2. 校验验证码换取令牌(响应里的 access / refresh 记下来)
 curl -X POST http://<域名>/api/v1/auth/sms/verify \
-  -H "Content-Type: application/json" -d '{"phone": "13800000001", "code": "123456"}'
+  -H "Content-Type: application/json" -d '{"phone": "13800000001", "code": "<该号码的 6 位 PIN>"}'
 
 # 3. 之后每个业务接口都带上 access
 curl http://<域名>/api/v1/users/me -H "Authorization: Bearer <access>"

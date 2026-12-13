@@ -2,12 +2,39 @@
 <div id="allowlist-panel">
   {% if error %}<p class="ops-error">{{ error }}</p>{% endif %}
   {% if notice %}<p class="ops-notice">{{ notice }}</p>{% endif %}
+  {% if secret %}
+    {# 明文只在这里出现一次:刷新本页就没了,不落库、不落日志、不进 URL #}
+    <article class="ops-pin-secret">
+      <h3>新 PIN(只显示这一次)</h3>
+      <p>
+        号码 <b>{{ secret_phone }}</b> 的 PIN 是
+        <code class="ops-pin-code">{{ secret }}</code>
+      </p>
+      <p class="ops-hint">
+        请当面或用可信渠道交给本人,然后关掉本页 —— 刷新后这里不会再显示。
+        服务端只存哈希,丢了只能「重置」(重置会让该账号所有端下线)。
+      </p>
+    </article>
+  {% endif %}
+  {% if window_open %}
+    <p class="ops-warn">
+      固定码迁移窗口<b>还开着</b>:名单里还有 {{ unpinned_active }} 个启用中、尚未生成 PIN
+      的号码,它们仍可用固定码 <code>123456</code> 登录。所有启用中的号码都生成 PIN 之后,
+      固定码会<b>自动失效</b>,不需要改 <code>.env</code>。
+    </p>
+  {% else %}
+    <p class="ops-notice">
+      迁移窗口<b>已关闭</b>:固定码 <code>123456</code> 对所有号码都不可登录,只认每账号 PIN。
+    </p>
+  {% endif %}
 
   <article>
     <h3>加一个号</h3>
     <p class="ops-hint">
-      名单内 = 「自己人」:本项目不接短信商,验证码固定 <code>123456</code>,
-      所以<b>一个号码进了名单,就等于这个账号可以被接管</b>。加号前先问清楚是谁在用。
+      名单内 = 「自己人」:本项目不接短信商,准入凭证是<b>每账号独立的 6 位 PIN</b>
+      (存哈希,明文只在生成那一刻显示一次)。加号前先问清楚是谁在用;
+      <b>加完请立刻生成 PIN</b> —— 还没生成 PIN 的号码在迁移窗口内仍可用固定码
+      <code>123456</code> 登录,等于没收紧。
       {% if seed_count %}
         <br>当前 <code>.env</code> 里还有 {{ seed_count }} 个兜底种子号码(库里没有记录时按它放行);
         用 <code>python manage.py allowlist_seed_import</code> 可以把它们一次性导进库。
@@ -33,7 +60,7 @@
     <table id="allowlist-table">
       <thead>
         <tr>
-          <th>手机号</th><th>备注</th><th>状态</th><th>已注册账号</th>
+          <th>手机号</th><th>备注</th><th>状态</th><th>PIN</th><th>已注册账号</th>
           <th>加入人</th><th>加入时间</th><th></th>
         </tr>
       </thead>
@@ -56,6 +83,16 @@
               <span class="tag tag-orange">待首次登录</span>
             {% endif %}
           </td>
+          <td>
+            {% if r.pin_hash %}
+              <span class="tag tag-green">已生成</span>
+              <br><small>{{ r.pin_updated_at|date:"Y-m-d H:i" }}
+              {% if r.pin_set_by %}/ {{ r.pin_set_by.phone }}{% endif %}</small>
+            {% else %}
+              <span class="tag tag-orange">未生成</span>
+              <br><small>仍可用固定码登录</small>
+            {% endif %}
+          </td>
           <td>{{ r.created_by.phone|default:"—" }}</td>
           <td>{{ r.created_at|date:"Y-m-d H:i" }}</td>
           <td>
@@ -69,10 +106,26 @@
                 <button type="submit" class="ok">启用</button>
               {% endif %}
             </form>
+            {% if r.pin_hash %}
+              <form hx-post="{% url 'ops:allowlist_pin_reset' r.id %}"
+                    hx-target="#allowlist-panel" hx-swap="outerHTML" style="display:inline"
+                    hx-confirm="重置后旧 PIN 立刻失效,该账号所有端(手机 + 网页)都会下线。继续?">
+                <input type="hidden" name="status" value="{{ status }}">
+                <input type="hidden" name="q" value="{{ q }}">
+                <button type="submit" class="danger">重置 PIN</button>
+              </form>
+            {% else %}
+              <form hx-post="{% url 'ops:allowlist_pin_issue' r.id %}"
+                    hx-target="#allowlist-panel" hx-swap="outerHTML" style="display:inline">
+                <input type="hidden" name="status" value="{{ status }}">
+                <input type="hidden" name="q" value="{{ q }}">
+                <button type="submit" class="ok">生成 PIN</button>
+              </form>
+            {% endif %}
           </td>
         </tr>
       {% empty %}
-        <tr><td colspan="7">名单里还没有号码(库与 <code>.env</code> 都空时等于不限制,生产必须至少有一个)</td></tr>
+        <tr><td colspan="8">名单里还没有号码(库与 <code>.env</code> 都空时等于不限制,生产必须至少有一个)</td></tr>
       {% endfor %}
       </tbody>
     </table>
@@ -81,7 +134,8 @@
   <article>
     <h3>最近操作</h3>
     <p class="ops-hint">
-      名单的每次加号与启停都留痕(最近 20 条,种子导入记为「种子导入」且没有操作人)。
+      名单的每次加号、启停、生成 / 重置 PIN 都留痕(最近 20 条,种子导入记为一类且没有
+      操作人)。PIN 本身从不进流水 —— 只记「谁在什么时候给谁发了凭证」。
       号码在这里脱敏显示;要反查具体号码请看上表的完整记录。
     </p>
     <table id="allowlist-events">

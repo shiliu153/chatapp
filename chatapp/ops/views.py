@@ -9,8 +9,12 @@
        ``moderation.services.log_ban_change``,与 Django admin 完全同源;
     4. **准入名单(B-1c)是安全边界的操作台**:本项目不接短信商,名单内 = 自己人,
        因此加号/停用都要留操作人;写路径必须调 ``accounts.allowlist.invalidate()``,
-       否则 App/Web 侧还要等快照 TTL 才生效。每次加号/启停还要在同一个事务里写一条
-       ``PhoneAllowlistEvent``(R4-B2):``is_active`` 只存当前状态,历史只能靠流水;
+       否则 App/Web 侧还要等快照 TTL 才生效。每次加号/启停 / 生成 PIN / 重置 PIN 还要在
+       同一个事务里写一条 ``PhoneAllowlistEvent``(R4-B2):``is_active`` / ``pin_hash``
+       只存当前状态,历史只能靠流水;
+    4b. **准入 PIN 的明文只在这一个响应里出现**:生成 / 重置都把明文放在
+       ``_render_allowlist_panel(secret=...)`` 的上下文里渲染一次,不落库、不落日志、
+       不进 URL;页面刷新后模板拿不到它(上下文只在这一次响应里存在);
     5. **运营看板是只读页**:数据全部来自 ``stats.DailyMetric`` 快照表(``metrics_daily``
        每天写一行),页面不写任何表、不查 IM 库、不算实时指标 —— 实时归 Prometheus。
        配对率与近 7 日汇总在视图里算好再进上下文,模板里不做除法。
@@ -33,6 +37,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts import allowlist as allowlist_module
+from accounts import pins as pins_module
 from accounts.models import (PhoneAllowlist, PhoneAllowlistAction,
                              PhoneAllowlistEvent, User)
 from accounts.validators import mask_phone
@@ -1232,7 +1237,7 @@ def _allowlist_context(request):
     """
     status = request.POST.get("status") or request.GET.get("status") or "active"
     q = (request.POST.get("q") or request.GET.get("q") or "").strip()
-    qs = PhoneAllowlist.objects.select_related("created_by").order_by(
+    qs = PhoneAllowlist.objects.select_related("created_by", "pin_set_by").order_by(
         "-is_active", "-created_at")
     if status == "active":
         qs = qs.filter(is_active=True)
@@ -1263,19 +1268,31 @@ def _allowlist_context(request):
         "q": q,
         "error": None,
         "notice": None,
+        # 生成 / 重置 PIN 的**一次性明文**:只有那一次响应带它,刷新就没了
+        "secret": None,
+        "secret_phone": "",
         "seed_count": len(settings.SMS_PHONE_WHITELIST),
         "active_total": PhoneAllowlist.objects.filter(is_active=True).count(),
         "disabled_total": PhoneAllowlist.objects.filter(is_active=False).count(),
+        # 迁移窗口还开着时,还没生成 PIN 的号码仍能用固定码登录 —— 页面上必须显眼地
+        # 说出来,否则「加了个号就以为收紧了」。
+        "pinned_total": PhoneAllowlist.objects.exclude(pin_hash="").count(),
+        "unpinned_active": PhoneAllowlist.objects.filter(
+            is_active=True, pin_hash="").count(),
+        "window_open": pins_module.fixed_code_window_open(),
     }
 
 
-def _render_allowlist_panel(request, error=None, notice=None):
+def _render_allowlist_panel(request, error=None, notice=None, secret=None,
+                            secret_phone=""):
     """渲染名单面板的 HTMX 局部片段(表单 + 表格一起换,输入框随之清空)。
 
     参数说明:
         request: Django 请求对象。
         error: 需要回显的错误文案;``None`` 表示无错误。
         notice: 操作成功的提示文案;``None`` 表示无提示。
+        secret: 刚生成 / 刚重置的 PIN 明文;**只在这一次响应里渲染一次**,之后不存任何地方。
+        secret_phone: 上面那串明文属于哪个号码(完整号码,运营要能照着抄给人)。
 
     返回参数:
         名单面板的局部片段响应(HTMX 局部刷新,不是整页)。
@@ -1286,10 +1303,14 @@ def _render_allowlist_panel(request, error=None, notice=None):
 
     备注信息:
         表单与表格放在同一个片段里一起换,加号 / 启停后输入框随之清空,不需要页面再单独刷新。
+        ``secret`` 刻意**不进 URL、不进日志**:它只活在这个模板上下文里,页面刷新即消失
+        —— 这也是「明文只在生成那一刻存在」在运营台上的落点。
     """
     ctx = _allowlist_context(request)
     ctx["error"] = error
     ctx["notice"] = notice
+    ctx["secret"] = secret
+    ctx["secret_phone"] = secret_phone
     return render(request, "ops/partials/allowlist_panel.html", ctx)
 
 
@@ -1424,3 +1445,90 @@ def allowlist_toggle(request, entry_id):
     notice = (f"{masked} 已启用,立即生效" if record.is_active
               else f"{masked} 已停用,该号码即刻无法收发验证码")
     return _render_allowlist_panel(request, notice=notice)
+
+
+def _pin_notice(record, verb: str) -> str:
+    """拼出「生成 / 重置 PIN」成功后的一句提示。
+
+    参数说明:
+        record: 被操作的名单行(已有 ``pin_hash``)。
+        verb: 动作词,``"生成"`` 或 ``"重置"``。
+
+    返回参数:
+        给运营看的中文提示,号码已脱敏。
+
+    使用示例:
+        ``_pin_notice(record, "重置")``(见本文件 ``allowlist_pin_reset``)
+
+    备注信息:
+        重置要额外说明「该账号所有端已下线」—— 那是运营必须知道的副作用
+        (用户会突然掉线,得有人解释)。生成没有这个副作用。
+    """
+    masked = mask_phone(record.phone)
+    if verb == "重置":
+        return f"{masked} 的 PIN 已重置,旧 PIN 立刻失效,该账号所有端已下线"
+    return f"{masked} 的 PIN 已生成,旧固定码对它即刻失效"
+
+
+@require_POST
+@staff_required
+def allowlist_pin_issue(request, entry_id):
+    """给一个还没有 PIN 的号码生成准入凭证(POST /ops/allowlist/<entry_id>/pin)。
+
+    明文**只在这一次响应里显示一次**,不落库、不落日志;之后只留哈希。生成不动会话:
+    这个号码可能压根没登录过,踢一遍在线设备没有意义。
+
+    参数说明:
+        request: Django 请求对象。
+        entry_id: 名单记录主键。
+
+    返回参数:
+        名单面板的局部片段(HTMX 局部刷新),带 ``notice`` 与一次性明文 ``secret``;
+        该号码已经有 PIN 时只回显错误,提示改用「重置」。
+
+    使用示例:
+        ``self.client.post(f"/ops/allowlist/{record.id}/pin")``
+        (见 ``ops/tests.py`` 的 ``OpsAllowlistPinTests``)
+
+    备注信息:
+        与 :func:`allowlist_pin_reset` 分成两个动作而不是一个「设为新 PIN」:生成不动会话、
+        重置动会话,严重程度不同,混成一条流水就追不清「谁在什么时候把谁踢下线了」。
+        流水与改库在同一个事务里(``accounts.pins.issue_pin``),要么两样都有,要么都没有。
+    """
+    record = get_object_or_404(PhoneAllowlist, pk=entry_id)
+    try:
+        pin = pins_module.issue_pin(record, request.user)
+    except ValueError as exc:
+        return _render_allowlist_panel(request, error=str(exc))
+    return _render_allowlist_panel(request, notice=_pin_notice(record, "生成"),
+                                   secret=pin, secret_phone=record.phone)
+
+
+@require_POST
+@staff_required
+def allowlist_pin_reset(request, entry_id):
+    """重置一个号码的准入 PIN,并让它所有端的会话立刻失效(POST /ops/allowlist/<entry_id>/pin/reset)。
+
+    三件事一次做完:换哈希(旧 PIN 立刻失效)、写流水、撤会话
+    (``app`` 与 ``web`` 两端版本各 +1 并入队 IM 撤销,复用「退出所有设备」那条路径)。
+
+    参数说明:
+        request: Django 请求对象。
+        entry_id: 名单记录主键。
+
+    返回参数:
+        名单面板的局部片段(HTMX 局部刷新),带 ``notice`` 与一次性明文 ``secret``。
+
+    使用示例:
+        ``self.client.post(f"/ops/allowlist/{record.id}/pin/reset")``
+        (见 ``ops/tests.py`` 的 ``OpsAllowlistPinTests``)
+
+    备注信息:
+        「旧凭证可能泄露」时的唯一响应动作,所以一定连带全端失效 —— 只换 PIN 不踢会话,
+        拿着旧令牌的设备还能继续用到 refresh 过期(30 天)。给没生成过 PIN 的号码点重置
+        也可以:效果等于「生成 + 全端下线」。
+    """
+    record = get_object_or_404(PhoneAllowlist, pk=entry_id)
+    pin = pins_module.reset_pin(record, request.user)
+    return _render_allowlist_panel(request, notice=_pin_notice(record, "重置"),
+                                   secret=pin, secret_phone=record.phone)
