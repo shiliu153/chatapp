@@ -138,6 +138,13 @@ command = "python -m unittest scripts.test_check_app_raw_values -v"
 reason = "裸值门禁两个方向都会坏:漏报 = 裸 hex / 裸字号 / 裸间距 / 裸圆角回到页面却判合规(它存在的理由),误报 = 注释 / 字符串 / 生成物 / tokens 派生表达式被当成裸值(人只能把门禁关掉);另钉住白名单只增不减(条目失效没红)与「找不到 token 生成物不许伪装成绿」。放在 contract 组而不是 app 组:这条轨每次 PR 都跑,而改门禁本身的改动通常只落在 scripts/"
 
 [[gate]]
+id = "contract-apply-ruleset-selftest"
+scope = "contract"
+kind = "python"
+command = "python -m unittest scripts.test_apply_ruleset -v"
+reason = "「ruleset 需要重新应用」的唯一入口此前**调用即崩**(#762 的起因):find_ruleset / main 用了裸名字 API 与 DEFAULT_REPO,模块只绑了 lib_repo ⇒ 一调用就 NameError,而它坏掉的时刻恰好是下次真要改必需检查的那天。用例纯离线(请求与 token 全打桩),但 URL 由真实常量拼、并断言桩实际收到的完整 URL —— 退回裸名字时求值那一步就抛异常(桩救不了),把域写错也判红"
+
+[[gate]]
 id = "contract-auto-merge-binding"
 scope = "contract"
 kind = "python"
