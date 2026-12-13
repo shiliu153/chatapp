@@ -5,6 +5,7 @@ import { http } from '@/api/http'
 import { sessionEvents } from '@/api/session-events'
 import { tokenStore } from '@/api/token-store'
 import * as usersApi from '@/api/users'
+import { bindDraftAccount, resetDrafts } from '@/features/chat/draft'
 
 export type SessionStatus = 'loading' | 'loggedOut' | 'loggedIn'
 
@@ -13,9 +14,16 @@ export const useSessionStore = defineStore('session', () => {
   const userId = ref<number | null>(tokenStore.userId)
   const kicked = ref(false)
 
-  /** 被顶号 / 刷新失败:清凭证回登录态。kicked 只在被顶号时为 true。 */
+  /**
+   * 被顶号 / 刷新失败 / 主动退出:清凭证回登录态。kicked 只在被顶号时为 true。
+   *
+   * 顺带清掉草稿的**内存镜像**(报告 §S11):不清的话,下一个在这个浏览器登录的
+   * 账号会在会话列表里看到上一个号的「[草稿] 」。磁盘上属于原账号的草稿保留,
+   * 他重新登录还能接着写。
+   */
   function resetSession(isKicked: boolean): void {
     tokenStore.clear()
+    resetDrafts()
     userId.value = null
     status.value = 'loggedOut'
     if (isKicked) kicked.value = true
@@ -38,6 +46,9 @@ export const useSessionStore = defineStore('session', () => {
     tokenStore.access = result.access
     tokenStore.userId = result.userId
     userId.value = result.userId
+    // 草稿按账号隔离(报告 §S11):登录成功就把草稿绑到这个人身上,顺带清一次旧格式键。
+    // 绑在这里而不是「进会话才读」:会话列表一进来就要渲染「[草稿] 」前缀。
+    bindDraftAccount(result.userId)
     status.value = 'loggedIn'
     return { isNewUser: result.isNewUser }
   }
@@ -70,6 +81,9 @@ export const useSessionStore = defineStore('session', () => {
       const { data } = await http.get('/users/me')
       tokenStore.userId = Number(data.user_id)
       userId.value = tokenStore.userId
+      // 静默登录也是「登录」:草稿要按这个账号重读,否则列表上的「[草稿] 」
+      // 要么缺席,要么还是上一个号的(报告 §S11)。
+      bindDraftAccount(tokenStore.userId)
       status.value = 'loggedIn'
     } catch {
       // 拦截器已按 401 / 40101 分支清理过凭证;这里只兜底成未登录态
