@@ -23,6 +23,7 @@
     2026-12-06        shiliu153          感情 bot P3:记忆效果抽检用例(六条红旗)
     2026-12-11        shiliu153          S4 记忆删除:注销待办、清空失败可见、孤儿对账与重试
     2026-12-12        shiliu153          S8:记忆页改要 bot.view_memory
+    2026-12-13        shiliu153          S9:三层口径、开关审计、清空连摘要一起清
 """
 
 import copy
@@ -48,8 +49,8 @@ from users.services import delete_account
 
 from . import crypto, llm, memory, purge, services, tasks
 from .management.commands import bot_memory_audit
-from .models import (BotBinding, BotCrisisEvent, BotInstance, BotMemoryPurge, BotModelConfig,
-                     BotPersona, BotProbeEvent, BotSession, BotTurn)
+from .models import (BotBinding, BotCrisisEvent, BotInstance, BotMemoryPurge, BotMemorySwitchEvent,
+                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn)
 
 SECRET = "unit-test-secret-key-0123456789abcdef"
 REPLY_JSON = '{"bubbles": ["嗯,我在"], "mood": 4}'
@@ -673,6 +674,133 @@ class SessionSummaryTests(MemoryStoreTestCase):
         self.assertIsNotNone(self.session.ended_at)
 
 
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class MemorySwitchLayerTests(MemoryStoreTestCase):
+    """S9 三层口径:关记忆时发往模型的消息里没有层 B / C,层 A 照常在。
+
+    设计要点:
+        1. **主判据是「发往模型的 messages」**,不是开关的布尔值:用例把
+           ``bot.llm.chat_complete`` 换成替身,直接读它收到的那个数组 ——
+           「不含摘要段、不含长期记忆段,但仍含最近轮次」三条一起钉,少钉一条都可能
+           让「换了个字段名照旧注入」这种改动混过去;
+        2. 层 A 的判据是**历史消息条目**(``role`` 为 ``user`` / ``assistant`` 的那几条),
+           不是 system 文本里出现某个词 —— 后者会被摘要正文的巧合命中;
+        3. 关掉只是「不用」:摘要与会话行、Qdrant 点都在原处,重新打开就又能读到。
+    """
+
+    def setUp(self):
+        """建用户、绑定、可用模型配置,并把三层各放一份数据。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001031")
+        self.binding = _binding(self.user, tag="layer")
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+            chat_api_key_cipher=crypto.encrypt_secret("sk-unit-test"), is_default=True)
+        services.record_probe(config.pk, True)
+        # 层 C:一条置顶的长期记忆(置顶不参与相关性淘汰,「开记忆时三段都在」才稳)
+        self.seeded(self.binding, "她养了一只叫豆豆的猫", salience=5, pinned=True, tags=["宠物"])
+        # 层 B:上一段会话留下的摘要
+        self.prev = BotSession.objects.create(binding=self.binding, seq=1, ended_at=self.now)
+        self.prev.summary = "上一段聊了工作压力"
+        self.prev.save(update_fields=["summary"])
+        # 层 A:当前会话里已经发出去的一轮
+        self.session = BotSession.objects.create(binding=self.binding, seq=2)
+        BotTurn.objects.create(binding=self.binding, session=self.session, user_msg_id=8001,
+                               user_text="我昨天说想换工作", bot_text="那就慢慢找",
+                               status=BotTurn.Status.SENT)
+
+    def _push(self, text, msg_id):
+        """往待处理列表里塞一条用户消息。"""
+        services.push_pending(self.binding.pk, {
+            "msg_id": str(msg_id), "from_user_id": self.user.id, "text": text,
+            "kind": "text", "at": timezone.now().isoformat(),
+        })
+
+    def _messages_sent_to_model(self, text="在吗", msg_id=8010):
+        """跑一轮真实回复,返回发往模型的 messages(替身记录下来的那一份)。"""
+        self._push(text, msg_id)
+        result = llm.ChatResult(text=REPLY_JSON, prompt_tokens=10, completion_tokens=5,
+                                model="cn:hy4flash-free", latency_ms=90)
+        with patch("bot.llm.chat_complete", return_value=result) as model, \
+                patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
+                patch("bot.tasks._sleep"):
+            outcome = tasks.handle_turn(self.binding.pk)
+        self.assertEqual(outcome, "sent")
+        return model.call_args.args[1]
+
+    def test_switch_off_drops_summary_and_memory_but_keeps_recent_turns(self):
+        """关记忆:没有摘要段、没有长期记忆段,但历史轮次与本轮输入都在。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+
+        messages = self._messages_sent_to_model()
+
+        system = messages[0]["content"]
+        self.assertEqual(messages[0]["role"], "system")
+        self.assertNotIn("【之前聊过什么】", system)
+        self.assertNotIn("工作压力", system)
+        self.assertNotIn("【你记得的事】", system)
+        self.assertNotIn("豆豆", system)
+
+        history = messages[1:-1]
+        self.assertTrue(any(item["role"] == "user" and "想换工作" in item["content"]
+                            for item in history), history)
+        self.assertTrue(any(item["role"] == "assistant" and "慢慢找" in item["content"]
+                            for item in history), history)
+        self.assertIn("在吗", messages[-1]["content"])
+
+    def test_switch_on_sends_all_three_layers(self):
+        """开记忆:摘要段、长期记忆段、历史轮次三段都在。"""
+        messages = self._messages_sent_to_model()
+
+        system = messages[0]["content"]
+        self.assertIn("【之前聊过什么】", system)
+        self.assertIn("工作压力", system)
+        self.assertIn("【你记得的事】", system)
+        self.assertIn("豆豆", system)
+
+        history = messages[1:-1]
+        self.assertTrue(any("想换工作" in item["content"] for item in history), history)
+
+    def test_switch_off_keeps_data_and_reads_again_after_turning_on(self):
+        """关掉不删数据:摘要文本、会话行、Qdrant 点都在;重新打开就又能读到。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+        self.assertEqual(tasks._recent_summaries(self.binding), [])
+        self.assertTrue(self.store.points, "关记忆不该删 Qdrant 里的记忆点")
+
+        self.binding.memory_opt_out = False
+        self.binding.save(update_fields=["memory_opt_out"])
+        self.assertEqual(tasks._recent_summaries(self.binding), ["上一段聊了工作压力"])
+        self.prev.refresh_from_db()
+        self.assertEqual(self.prev.summary, "上一段聊了工作压力")
+        self.assertTrue(BotSession.objects.filter(pk=self.prev.pk).exists())
+        self.assertTrue(memory.retrieve(self.binding, "她那只猫").memories)
+
+    def test_switch_off_skips_summary_generation_at_entry(self):
+        """关记忆时摘要任务入口即返回,不调模型,``summary`` 保持空。"""
+        closed = BotSession.objects.create(binding=self.binding, seq=3, ended_at=self.now)
+        BotTurn.objects.create(binding=self.binding, session=closed, user_msg_id=8002,
+                               user_text="晚安", bot_text="晚安",
+                               status=BotTurn.Status.SENT)
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+
+        with patch("bot.llm.chat_complete") as model:
+            self.assertEqual(tasks.summarize_session(closed.pk), "disabled")
+        model.assert_not_called()
+        closed.refresh_from_db()
+        self.assertEqual(closed.summary, "")
+
+    def test_switch_off_also_skips_proactive_summary_block(self):
+        """主动消息走同一个摘要取用口:关记忆时它的 system 段也没有摘要。"""
+        self.binding.memory_opt_out = True
+        self.binding.save(update_fields=["memory_opt_out"])
+        messages, _stats = tasks.prompt.build_proactive_messages(
+            self.binding, summaries=tasks._recent_summaries(self.binding))
+        self.assertNotIn("之前聊过什么", messages[0]["content"])
+
+
 class MemoryApiTests(APITestCase):
     """记忆三接口:40304 / 40404、字段白名单、游标分页、删除与清空。"""
 
@@ -836,6 +964,20 @@ class BotMemoryOpsTests(MemoryStoreTestCase):
                                    {"reason": "用户要求"})
         self.assertEqual(cleared.status_code, 302)
         self.assertEqual(self.store.points, {})
+
+    def test_memory_page_lists_switch_audit_of_this_binding_only(self):
+        """记忆页给运营看这个绑定的开关时间线,别的绑定/别的账号的行不会串进来。"""
+        BotMemorySwitchEvent.objects.create(user_id=self.mortal.pk, binding_id=self.binding.pk,
+                                            enabled=False)
+        other = _binding(self.mortal, tag="other")
+        BotMemorySwitchEvent.objects.create(user_id=self.mortal.pk, binding_id=other.pk,
+                                            enabled=True)
+        self.client.force_login(self.staff)
+        resp = self.client.get(f"/ops/bots/memories/?binding={self.binding.pk}")
+        self.assertEqual(resp.status_code, 200)
+        events = list(resp.context["switch_events"])
+        self.assertEqual([event.binding_id for event in events], [self.binding.pk])
+        self.assertContains(resp, "记忆开关变更")
 
     def test_crisis_page_and_handle(self):
         """危机事件列表可看,处理后 handled_at 有值。"""
@@ -1367,3 +1509,87 @@ class MemoryPurgeApiTests(APITestCase):
                                          reason=BotMemoryPurge.Reason.UNBIND_PURGE)
         self.assertEqual(row.state, BotMemoryPurge.State.PENDING)
         queued.assert_called_once_with(row.pk)
+
+
+class MemorySwitchApiTests(APITestCase):
+    """开关审计与「清空 / 解绑清空」连摘要一起清:两个接口口径各钉一遍。
+
+    设计要点:
+        1. **审计只认真正的变更**:同一个值重复提交不写行 —— 用例先改一次、再提交同一个值、
+          再改回来,按行数与 ``enabled`` 序列两侧都钉住;
+        2. 只审计记忆开关:``proactive_enabled`` 变更不写记忆审计(这张表的名字与语义都只讲记忆);
+        3. ``purge=1`` 与「清空记忆」都必须把层 B(摘要)与层 C(记忆点)一起清掉,而
+           ``BotSession`` / ``BotTurn`` 行**还在**(对话记录是另一条保留策略)。
+    """
+
+    def setUp(self):
+        """建用户、绑定、一段带摘要的会话与一条记忆,并登录。"""
+        cache.clear()
+        self.store = memory.InMemoryStore()
+        memory.set_store(self.store)
+        self.addCleanup(memory.set_store, None)
+        self.user = User.objects.create_user(phone="13900001032")
+        self.binding = _binding(self.user, tag="switch")
+        self.session = BotSession.objects.create(binding=self.binding, seq=1, ended_at=timezone.now())
+        self.session.summary = "上一段聊了工作压力"
+        self.session.save(update_fields=["summary"])
+        self.turn = BotTurn.objects.create(binding=self.binding, session=self.session,
+                                           user_msg_id=8101, user_text="最近好累",
+                                           bot_text="怎么了", status=BotTurn.Status.SENT)
+        self.store.upsert(memory._new_point_id(), {
+            "binding_id": self.binding.pk, "kind": "fact", "content": "她养了一只叫豆豆的猫",
+            "content_hash": memory.content_hash("她养了一只叫豆豆的猫"), "tags": [],
+            "salience": 4, "pinned": True, "created_at": memory._iso(timezone.now()),
+            "expires_at": memory._iso(timezone.now() + timedelta(days=365)),
+        })
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {SessionRefreshToken.for_user(self.user).access_token}")
+
+    def test_every_real_switch_change_writes_one_audit_row(self):
+        """改一次写一条;提交同一个值不写;改回来再写一条。"""
+        first = self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")
+        self.assertEqual(first.status_code, 200)
+        rows = list(BotMemorySwitchEvent.objects.order_by("pk"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].binding_id, self.binding.pk)
+        self.assertEqual(rows[0].user_id, self.user.pk)
+        self.assertFalse(rows[0].enabled)
+        self.assertIsNotNone(rows[0].created_at)
+
+        again = self.client.patch("/api/v1/bots/binding", {"memory_enabled": False}, format="json")
+        self.assertEqual(again.status_code, 200)
+        self.assertEqual(BotMemorySwitchEvent.objects.count(), 1)
+
+        back = self.client.patch("/api/v1/bots/binding", {"memory_enabled": True}, format="json")
+        self.assertEqual(back.status_code, 200)
+        self.assertEqual([row.enabled for row in
+                          BotMemorySwitchEvent.objects.order_by("pk")], [False, True])
+
+    def test_proactive_switch_is_not_audited_as_memory_change(self):
+        """只改主动消息开关不写记忆审计(它不进这张表)。"""
+        resp = self.client.patch("/api/v1/bots/binding", {"proactive_enabled": False},
+                                 format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(BotMemorySwitchEvent.objects.count(), 0)
+
+    def test_unbind_with_purge_clears_summary_and_points(self):
+        """``?purge=1`` 之后摘要与记忆点都读不到,但会话行还在。"""
+        with patch("bot.views.close_binding.delay"), \
+                self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.delete("/api/v1/bots/bind?purge=1")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self.store.points, {})
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.summary, "")
+        self.assertTrue(BotSession.objects.filter(pk=self.session.pk).exists())
+        self.assertTrue(BotTurn.objects.filter(pk=self.turn.pk).exists())
+
+    def test_clear_memories_clears_summary_too(self):
+        """「清空记忆」也清层 B:接口口径与 ``purge=1`` 一致。"""
+        resp = self.client.delete("/api/v1/bots/memories")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(self.store.points, {})
+        self.session.refresh_from_db()
+        self.assertEqual(self.session.summary, "")
+        self.assertTrue(BotTurn.objects.filter(pk=self.turn.pk).exists())
+        self.assertTrue(BotSession.objects.filter(pk=self.session.pk).exists())

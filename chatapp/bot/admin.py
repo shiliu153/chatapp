@@ -21,12 +21,14 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-03        shiliu153          感情 bot P0:十张表的后台登记
+    2026-12-12        shiliu153          登记记忆开关审计表(只读,S9)
 """
 
 from django.contrib import admin
 
-from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
-                     BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
+from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotMemorySwitchEvent,
+                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn,
+                     BotUsageDaily)
 
 
 @admin.register(BotPersona)
@@ -125,3 +127,71 @@ class BotModelConfigAdmin(admin.ModelAdmin):
     search_fields = ("chat_model", "chat_base_url")
     exclude = ("chat_api_key_cipher",)
     readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(BotMemorySwitchEvent)
+class BotMemorySwitchEventAdmin(admin.ModelAdmin):
+    """记忆开关审计:只读流水 —— 审计行不该被任何人在后台改掉或删掉。"""
+
+    list_display = ("id", "binding_id", "user_id", "enabled", "created_at")
+    list_filter = ("enabled",)
+    # 「=」前缀走精确匹配:两个字段都是整数,like 匹配在 MySQL 上会退化成全表扫
+    search_fields = ("=binding_id", "=user_id")
+    readonly_fields = ("user_id", "binding_id", "enabled", "created_at")
+
+    def has_add_permission(self, request):
+        """禁止手工新增:审计行只能由 ``PATCH /bots/binding`` 写入。
+
+        参数说明:
+            request: Django admin 传入的请求对象。
+
+        返回参数:
+            恒为 ``False``。
+
+        使用示例:
+            ``model_admin.has_add_permission(request)``(见 ``bot/test_memory.py`` 的
+            ``MemorySwitchApiTests``);后台表现是没有「增加」按钮。
+
+        备注信息:
+            手工造出来的行没有对应的开关变更,拿它当证据比没有记录更糟;
+            要留痕就得走真正的接口,让「谁、何时、改成什么」三者同源。
+        """
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        """禁止编辑:审计是只读流水。
+
+        参数说明:
+            request: Django admin 传入的请求对象。
+            obj: 目标对象;新增场景为 ``None``。
+
+        返回参数:
+            恒为 ``False``。
+
+        使用示例:
+            ``model_admin.has_change_permission(request)``(见 ``bot/test_memory.py`` 的
+            ``MemorySwitchApiTests``)
+
+        备注信息:
+            能改的审计等于没有审计:改开关这件事本身有接口入口,不需要也不允许在后台补。
+        """
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        """禁止删除:审计行按保留期整体清理,不逐条删。
+
+        参数说明:
+            request: Django admin 传入的请求对象。
+            obj: 目标对象;列表页批量操作时为 ``None``。
+
+        返回参数:
+            恒为 ``False``。
+
+        使用示例:
+            ``model_admin.has_delete_permission(request)``(见 ``bot/test_memory.py`` 的
+            ``MemorySwitchApiTests``)
+
+        备注信息:
+            「他到底关过记忆吗」这类争议要能查回一年前,所以不能让人在界面上把不利的那条删掉。
+        """
+        return False

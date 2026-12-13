@@ -25,6 +25,7 @@
     2026-12-06        shiliu153          回填 BotTurn.bot_msg_id(发送响应里取消息 id)
     2026-12-06        shiliu153          对话原文保留期:过期打码(prune_turns)
     2026-12-11        shiliu153          记忆清空待办任务(bot_memory_purge)
+    2026-12-12        shiliu153          记忆开关覆盖跨会话摘要:关掉就不生成、不注入(S9)
 """
 
 import logging
@@ -868,13 +869,13 @@ SUMMARY_SYSTEM_PROMPT = """你在给一段聊天写摘要,给「下次接着聊�
 
 
 def _recent_summaries(binding) -> list[str]:
-    """取当前会话与上一条会话的摘要(最新在前)。
+    """取当前会话与上一条会话的摘要(最新在前);记忆关掉时一条都不取。
 
     参数说明:
         binding: ``BotBinding`` 实例。
 
     返回参数:
-        摘要文本列表(最多两条);没有摘要时为空列表。
+        摘要文本列表(最多两条);没有摘要、或记忆开关关着时为空列表。
 
     使用示例:
         ``summaries = _recent_summaries(binding)``(见 ``_respond`` 与 ``_generate_proactive``)
@@ -883,7 +884,13 @@ def _recent_summaries(binding) -> list[str]:
         按 ``seq`` 倒序只取两条:设计稿 §6.4 的预算是「当前 + 上一条」,
         更早的摘要价值低于它占掉的 token。参数是 binding 而不是 turn:主动消息没有轮次,
         两个入口(回复与主动开口)必须拿到同一份摘要。
+
+        **开关关着就在这里返回空**(S9 的层 B):摘要是「记住你以前说过什么」的那一层,
+        跟长期记忆同受一个开关控制 —— 关掉之后 prompt 里不能再出现「【之前聊过什么】」段,
+        否则用户关掉的恰恰是真正在起作用的那层。数据本身不删,重新打开就能再读到。
     """
+    if not memory.memory_enabled(binding):
+        return []
     rows = (BotSession.objects.filter(binding=binding).exclude(summary="")
             .order_by("-seq")[:2])
     return [str(row.summary).strip() for row in rows if str(row.summary).strip()]
@@ -1212,7 +1219,8 @@ def summarize_session(session_id: int) -> str:
 
     返回参数:
         ``ok`` / ``cached``(已有摘要,幂等)/ ``empty``(没有可摘要的轮次)/
-        ``unavailable``(模型不可用)/ ``failed``(模型输出为空)。
+        ``disabled``(记忆开关关着,不生成)/ ``unavailable``(模型不可用)/
+        ``failed``(模型输出为空)。
 
     使用示例:
         ``summarize_session.apply_async(args=[session.pk])``(见 ``_open_session``)
@@ -1220,10 +1228,18 @@ def summarize_session(session_id: int) -> str:
     备注信息:
         **失败不阻塞任何东西**:摘要是「下次开场更好」的优化项,写不出来只是下次少一段
         背景。所以这里不抛异常、不重试,连 ``session.summary`` 都保持空。
+
+        **记忆关着就在入口返回**(S9 的层 B):摘要也是「记住你以前说过什么」,开关关掉后
+        不能一边说不再用记忆、一边继续把它写进库。这里**不删**已有摘要 —— 关掉开关只影响
+        「用不用」,删除只走 ``DELETE /bots/memories`` 与解绑 ``?purge=1``;所以关掉期间
+        这一段会话的 ``summary`` 就保持空,重新打开也不会回填(设计稿 §4「不回填历史摘要」)。
     """
     session = BotSession.objects.select_related("binding").filter(pk=session_id).first()
     if session is None:
         return "empty"
+    if not memory.memory_enabled(session.binding):
+        logger.info("会话摘要跳过:记忆已关闭 session=%s", session_id)
+        return "disabled"
     if str(session.summary or "").strip():
         return "cached"
     turns = list(BotTurn.objects.filter(session=session, status=BotTurn.Status.SENT)
@@ -1440,8 +1456,9 @@ def _generate_proactive(binding, config, *, now=None) -> dict:
         而主动消息没有用户输入。这里复用的是它的零件 —— ``memory.retrieve`` 取上下文、
         ``prompt.build_proactive_messages`` 拼 prompt、``_parse_bubbles`` 解析并过滤输出 ——
         发送也仍然走 ``_send_bubbles``,不另开一条通道。
-        记忆关掉时**完全不检索**(§5.9 沿用 ``memory_enabled`` 的开关语义),
-        只带人设 + 摘要照常发 —— 用户关了记忆却突然被提一句旧事,是最糟的体验。
+        记忆关掉时**完全不检索**(§5.9 沿用 ``memory_enabled`` 的开关语义),摘要段也一并
+        不再注入(``_recent_summaries`` 判同一个开关,S9 的层 B)—— 只带人设发,用户关了记忆
+        却突然被提一句旧事,是最糟的体验。
         主动消息**不需要**「正在输入」:只有一条气泡,亮一下又不出声比不亮更怪。
     """
     current = now or timezone.now()

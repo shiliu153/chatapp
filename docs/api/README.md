@@ -112,13 +112,13 @@
 | GET | `/api/v1/stats/me` | 个人使用报告(周/月/年七项数字) | [stats](stats.md) |
 | GET | `/api/v1/bots/recommended` | 发现页推荐卡片(已绑定则返回当前实例) | [bot](bot.md) |
 | POST | `/api/v1/bots/bind` | 绑定一个 bot(幂等,IM 失败整笔回滚 503) | [bot](bot.md) |
-| DELETE | `/api/v1/bots/bind` | 结束当前会话(`?purge=1` 清记忆 / `?retire=1` 退休实例) | [bot](bot.md) |
+| DELETE | `/api/v1/bots/bind` | 结束当前会话(`?purge=1` 清记忆与摘要 / `?retire=1` 退休实例) | [bot](bot.md) |
 | GET | `/api/v1/bots/binding` | 读长期记忆 / 主动消息开关的真值与绑定状态(只读) | [bot](bot.md) |
-| PATCH | `/api/v1/bots/binding` | 改长期记忆 / 主动消息开关 | [bot](bot.md) |
+| PATCH | `/api/v1/bots/binding` | 改长期记忆 / 主动消息开关(记忆开关每次变更留审计) | [bot](bot.md) |
 | GET | `/api/v1/bots/status` | 绑定态、是否在线、是否正在生成 | [bot](bot.md) |
 | GET | `/api/v1/bots/memories` | 长期记忆列表(游标分页) | [bot](bot.md) |
 | DELETE | `/api/v1/bots/memories/{memory_id}` | 删一条记忆(即时生效) | [bot](bot.md) |
-| DELETE | `/api/v1/bots/memories` | 清空长期记忆 | [bot](bot.md) |
+| DELETE | `/api/v1/bots/memories` | 清空长期记忆与跨会话摘要 | [bot](bot.md) |
 | POST | `/api/v1/bots/feedback` | 对某一轮 bot 回复点赞 / 点踩(幂等,重复提交是更新) | [bot](bot.md) |
 | GET | `/api/v1/bots/turns` | 可评价轮次列表(bot 消息 id → 轮次 id,游标分页) | [bot](bot.md) |
 | GET | `/api/v1/health` | 存活探针 | [health](health.md) |

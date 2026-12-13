@@ -91,6 +91,26 @@
       </tbody>
     </table>
 
+    <h3>记忆开关变更（最近 {{ switch_events|length }} 条）</h3>
+    {% if switch_events %}
+      <table class="ops-table">
+        <thead>
+          <tr><th>时间</th><th>改成</th><th>账号</th></tr>
+        </thead>
+        <tbody>
+        {% for event in switch_events %}
+          <tr>
+            <td>{{ event.created_at|date:"Y-m-d H:i:s" }}</td>
+            <td>{% if event.enabled %}开（允许记忆）{% else %}关（不再用记忆）{% endif %}</td>
+            <td>#{{ event.user_id }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="ops-hint">这个绑定没有开关变更记录：开关从未动过，或发生在审计上线之前。</p>
+    {% endif %}
+
     <h3>清空</h3>
     <form method="post" action="{% url 'ops:bot_memory_clear' selected.pk %}" class="ops-filters">
       {% csrf_token %}
@@ -100,8 +120,9 @@
       <button type="submit" class="danger">清空这段记忆</button>
     </form>
     <p class="ops-hint">
-      清空只删这个绑定在 Qdrant 里的记忆点（含画像），<strong>不删对话记录</strong>
-      （<code>BotTurn</code> 另有一条保留策略）。删除不可恢复。
+      清空删的是这个绑定的<strong>两层记忆</strong>：Qdrant 里的记忆点（含画像）与该绑定留下的
+      <strong>跨会话摘要</strong>；<strong>不删对话记录</strong>（<code>BotTurn</code> /
+      <code>BotSession</code> 行另有一条保留策略）。删除不可恢复。
     </p>
   {% endif %}
 {% elif not bindings %}

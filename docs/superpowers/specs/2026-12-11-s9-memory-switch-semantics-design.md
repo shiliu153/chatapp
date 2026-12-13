@@ -2,7 +2,9 @@
 
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S9（P2）
 > **栈**：`backend`（语义与开关）+ `app` / `web`（隐私正文），三条栈各一单
-> **状态**：待实现。
+> **状态**：§2（`backend`）已实现（2026-12-13）：三层口径进 `docs/api/bot.md` §4.0，
+> 关记忆时摘要不生成也不注入、`purge=1` 与「清空记忆」连摘要一起清、开关变更留审计；
+> §3（`app` / `web` 隐私正文）仍未开始。
 
 ## 1. 现状（代码确认，2026-12-11 复核）
 
@@ -43,6 +45,16 @@
 | 关闭不删数据 | 关掉再打开，之前的摘要与记忆点仍在、仍可用 |
 | 解绑 purge | 带 `purge=1` 后摘要与记忆点都不再被读到（走 S4 的待办表路径） |
 | 审计 | `memory_enabled` 的每次变更都有一条审计记录 |
+
+### 2.4 实现落点（2026-12-13，backend 侧）
+
+| 契约 | 落在哪 |
+|---|---|
+| 三层口径写进文档 | `docs/api/bot.md` §4.0（另见 §2.2 的 `purge=1`、§3.2 的开关、§4.3 的清空） |
+| 关记忆不注入摘要 / 不生成摘要 | `bot/tasks.py::_recent_summaries`（两个入口共用）与 `bot/tasks.py::summarize_session`（入口即返回 `disabled`） |
+| 关记忆不检索 / 不抽取 | 现状不动（`bot/memory.py::memory_enabled`、`bot/tasks.py::_schedule_memory`） |
+| 清空 / 解绑 `purge=1` 连摘要一起清 | `bot/purge.py::execute`：Qdrant 点删成功后清 `BotSession.summary`，不新造机制（沿用 S4 待办表） |
+| 开关变更留审计 | 新表 `bot.BotMemorySwitchEvent` + `bot/views.py::binding` 的 PATCH 分支（只在真变更时写） |
 
 ## 3. 契约（`app` / `web`）：隐私正文写清模型供应商处理范围
 
