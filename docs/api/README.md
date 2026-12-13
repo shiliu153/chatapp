@@ -43,7 +43,7 @@
 | POST | `/api/v1/auth/sms/send` | 发送短信验证码 | [auth](auth.md) |
 | POST | `/api/v1/auth/sms/verify` | 校验验证码并登录(未注册自动建号) | [auth](auth.md) |
 | POST | `/api/v1/auth/token/refresh` | 刷新访问令牌 | [auth](auth.md) |
-| POST | `/api/v1/auth/logout` | 注销(拉黑 refresh + 清 Cookie,幂等 204) | [auth](auth.md) |
+| POST | `/api/v1/auth/logout` | 注销(撤销该端会话:版本 +1 + 撤 IM + 拉黑 refresh,幂等 204) | [auth](auth.md) |
 | POST | `/api/v1/auth/logout/all` | 退出所有设备(两端会话版本各 +1 并踢 IM 会话,204) | [auth](auth.md) |
 | GET | `/api/v1/devices` | 登录设备列表(按端一行,标出当前端) | [auth](auth.md) |
 | DELETE | `/api/v1/devices/{client_type}` | 下线指定端(该端令牌失效 + 踢该端 IM 会话,幂等 204) | [auth](auth.md) |
