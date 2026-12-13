@@ -24,7 +24,7 @@ void main() {
     await tester.tap(find.byKey(const Key('agreement.accept')));
     await tester.pumpAndSettle();
 
-    expect(find.text('获取验证码'), findsOneWidget);   // 已到登录页
+    expect(find.byKey(const Key('login.phone')), findsOneWidget);   // 已到登录页
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt('legal.agreed_version'), legalVersion);
   });
@@ -37,7 +37,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('需要同意《用户协议》与《隐私政策》才能使用本应用'), findsOneWidget);
-    expect(find.text('获取验证码'), findsNothing);
+    expect(find.byKey(const Key('login.phone')), findsNothing);
   });
 
   testWidgets('已同意当前版本 → 不弹窗,直接进登录页', (tester) async {
@@ -45,6 +45,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('同意并继续'), findsNothing);
-    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.byKey(const Key('login.phone')), findsOneWidget);
   });
 }

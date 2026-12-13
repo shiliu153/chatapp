@@ -8,22 +8,16 @@ import '../../support/sample_data.dart';
 import '../../support/scripted_adapter.dart';
 
 void main() {
-  testWidgets('获取验证码 → 按钮进入 60 秒倒计时', (tester) async {
-    final adapter = ScriptedAdapter({'POST /auth/sms/send': (options) => ok({'status': 'ok'})});
-    await pumpApp(tester, adapter);
+  testWidgets('登录页是 PIN 口径:有「PIN」,没有「验证码」', (tester) async {
+    await pumpApp(tester, ScriptedAdapter({}));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
-    await tester.tap(find.byKey(const Key('login.sendCode')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-
-    expect(adapter.log.where((r) => r.path == '/auth/sms/send'), hasLength(1));
-    expect(find.text('60 秒后重发'), findsOneWidget);
-
-    // 卸载页面以取消倒计时 Timer,否则测试结束会报 pending timer;
-    // 再推过 EmberToast 的 2s 自动消失(它自带一个 Timer,不推完同样会报 pending)。
-    await tester.pumpWidget(const SizedBox());
+    // 第二个字段的名字与来源说明(报告 S1:准入凭证是运营交付的 6 位 PIN)
+    expect(find.text('PIN（6 位数字）'), findsOneWidget);
+    expect(find.textContaining('索取 6 位 PIN'), findsOneWidget);
+    // 旧「短信验证码」口径整页下线:字段名、提示语、倒计时按钮都不该再出现
+    expect(find.textContaining('验证码'), findsNothing);
+    expect(find.byKey(const Key('login.sendCode')), findsNothing);
     await drainToast(tester);
   });
 
@@ -33,12 +27,43 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const Key('login.phone')), '123');
-    await tester.tap(find.byKey(const Key('login.sendCode')));
+    await tester.enterText(find.byKey(const Key('login.code')), '123456');
+    await tester.tap(find.byKey(const Key('login.submit')));
     await tester.pump();
 
     expect(find.text('请输入正确的手机号'), findsOneWidget);
     expect(adapter.log, isEmpty);
-    await drainToast(tester); // 『请输入正确的手机号』走 AppToast
+    await drainToast(tester);
+  });
+
+  testWidgets('PIN 只有 5 位 → 不发请求,字段下方给说明', (tester) async {
+    final adapter = ScriptedAdapter({});
+    await pumpApp(tester, adapter);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
+    await tester.enterText(find.byKey(const Key('login.code')), '12345');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pump();
+
+    expect(find.text('请输入 6 位数字 PIN'), findsOneWidget);
+    expect(adapter.log, isEmpty); // 本地就挡下,不打服务端
+    await drainToast(tester);
+  });
+
+  testWidgets('PIN 是 6 位但含非数字 → 不发请求,字段下方给说明', (tester) async {
+    final adapter = ScriptedAdapter({});
+    await pumpApp(tester, adapter);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
+    await tester.enterText(find.byKey(const Key('login.code')), '12a456');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pump();
+
+    expect(find.text('请输入 6 位数字 PIN'), findsOneWidget);
+    expect(adapter.log, isEmpty);
+    await drainToast(tester);
   });
 
   testWidgets('老用户登录成功 → 进入主框架', (tester) async {
@@ -52,11 +77,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
-    await tester.enterText(find.byKey(const Key('login.code')), '123456');
+    await tester.enterText(find.byKey(const Key('login.code')), '654321');
     await tester.tap(find.byKey(const Key('login.submit')));
     await tester.pumpAndSettle();
 
-    expect(adapter.log.where((r) => r.path == '/auth/sms/verify'), hasLength(1));
+    final verify = adapter.log.where((r) => r.path == '/auth/sms/verify').toList();
+    expect(verify, hasLength(1));
+    // 请求体字段仍叫 code(PIN 装在里面):接口形状刻意没变,见 docs/api/auth.md 顶部
+    expect((verify.single.data as Map)['code'], '654321');
     expect(find.byType(EmberNavBar), findsOneWidget); // 进主框架了
   });
 
@@ -74,11 +102,11 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
-    await tester.enterText(find.byKey(const Key('login.code')), '123456');
+    await tester.enterText(find.byKey(const Key('login.code')), '654321');
     await tester.tap(find.byKey(const Key('login.submit')));
     await tester.pumpAndSettle();
 
-    expect(calls, 2);                                    // 重试了一次
+    expect(calls, 2);                                   // 重试了一次
     expect(find.byType(EmberNavBar), findsOneWidget);  // 进主框架
   });
 
@@ -88,7 +116,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
-    await tester.enterText(find.byKey(const Key('login.code')), '123456');
+    await tester.enterText(find.byKey(const Key('login.code')), '654321');
     await tester.tap(find.byKey(const Key('login.submit')));
     await tester.pumpAndSettle();
 
@@ -96,24 +124,68 @@ void main() {
     await drainToast(tester); // AppToast 2s Timer 收尾
   });
 
-  testWidgets('verify 业务错误(码过期)不重试', (tester) async {
+  // 下面三条都是「原样展示后端文案」:业务码 ↔ 文案的对应关系由 docs/api/auth.md 1.2
+  // 定义,客户端不另写一套(否则后端改文案、客户端还在念旧的)。
+  testWidgets('PIN 不对(40002)→ 不重试,原样展示后端文案', (tester) async {
     var calls = 0;
     final adapter = ScriptedAdapter({
       'POST /auth/sms/verify': (options) {
         calls++;
-        return jsonError(400, '验证码已过期,请重新获取');
+        // PIN 校验失败复用的就是这条 SmsCodeWrong 文案(见 accounts/pins.py::verify_pin)
+        return jsonErrorWithHeaders(400, code: 40002, message: '验证码错误');
       },
     });
     await pumpApp(tester, adapter);
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
-    await tester.enterText(find.byKey(const Key('login.code')), '123456');
+    await tester.enterText(find.byKey(const Key('login.code')), '000000');
     await tester.tap(find.byKey(const Key('login.submit')));
     await tester.pumpAndSettle();
 
     expect(calls, 1);
-    expect(find.text('验证码已过期,请重新获取'), findsOneWidget);
+    expect(find.text('验证码错误'), findsOneWidget);
     await drainToast(tester); // AppToast 2s Timer 收尾
+  });
+
+  testWidgets('该号码没开通 PIN(40006)→ 原样展示后端文案', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/sms/verify': (options) => jsonErrorWithHeaders(
+            400,
+            code: 40006,
+            message: '该账号尚未开通 PIN,请联系管理员',
+          ),
+    });
+    await pumpApp(tester, adapter);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
+    await tester.enterText(find.byKey(const Key('login.code')), '654321');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('该账号尚未开通 PIN,请联系管理员'), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('连错锁定(42902)→ 原样展示后端文案', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/sms/verify': (options) => jsonErrorWithHeaders(
+            429,
+            code: 42902,
+            message: '错误次数过多,请稍后再试',
+            headers: {'Retry-After': '900'},
+          ),
+    });
+    await pumpApp(tester, adapter);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('login.phone')), '13800138000');
+    await tester.enterText(find.byKey(const Key('login.code')), '000000');
+    await tester.tap(find.byKey(const Key('login.submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('错误次数过多,请稍后再试'), findsOneWidget);
+    await drainToast(tester);
   });
 }

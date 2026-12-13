@@ -26,6 +26,6 @@ void main() {
     await tester.tap(find.byKey(const Key('banned.logout')));
     await tester.pumpAndSettle();
 
-    expect(find.text('获取验证码'), findsOneWidget);   // 回登录页
+    expect(find.byKey(const Key('login.phone')), findsOneWidget);   // 回登录页
   });
 }
