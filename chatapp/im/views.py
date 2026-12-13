@@ -1,8 +1,10 @@
 """IM 接口:签发 userSig、上传聊天图片与语音、查语音转码状态、nginx 验签子请求。
 
 设计要点:
-    IM 账号的供给由本模块自己保证:首次调用同步建号,成功后在 Redis 置 30 天标记,
-    之后不再重复建号。建号失败不置标记,下次调用自动重试。
+    IM 账号的供给由本模块自己保证:**每次**签发都同步调一次幂等建号
+    (``ensure_account``,带昵称):已存在就什么都不改、不存在才建,因此即使 imserver
+    重建过库也能自愈;建号失败不阻断签发,下一次调用自动重试。一次签发只有**一次**
+    建号决策,不再有「缓存标记决定要不要调用」的第二套口径。
 
 注意事项:
     踢旧会话必须发生在**签发新签名之前**,顺序不能反 —— 反了会把本机刚建立的会话
@@ -59,8 +61,6 @@ from .token import mint_im_token
 
 logger = logging.getLogger(__name__)
 
-IMPORTED_FLAG_TTL = 30 * 24 * 3600   # 30 天;Redis 清空后下次调用会幂等重建
-
 
 @extend_schema(request=None, responses={200: inline_serializer("ImUserSig", fields={
     "backend": serializers.CharField(),
@@ -93,7 +93,9 @@ def user_sig(request):
         ``resp = self.client.post("/api/v1/im/user_sig")``(见 ``im/tests.py`` 的 ``UserSigApiTests``)
 
     备注信息:
-        首次调用同步建号并在缓存置 30 天标记,建号失败不置标记,下次调用自动重试。
+        **每次**调用都同步调一次幂等建号(带昵称),建号失败不阻断签发,下次调用自动重试。
+        这里刻意**不**加「建过就跳过」的缓存标记:签发本就是「一次会话一次」的量级,
+        每次发一次 ``ensure_account`` 换来「imserver 重建过库也能自愈」,而且只剩一条口径。
         踢旧会话必须发生在签发新凭证之前,顺序反了会把本机刚建立的会话一起踢掉。
         会话版本同步失败时不签发 token,直接返回 503。
         「令牌 ``ct=web`` + 请求头 ``X-Client: app``」必须落到 web 那端 —— 这条口径
@@ -101,11 +103,6 @@ def user_sig(request):
     """
     # 重封禁由全局权限类 IsNotHeavyBanned 拦下,这里不再重复检查
     user = request.user
-    # IM 账号供给归 IM 域自己保证:首次调用同步建号(ensure_account 先查后建,
-    # 不会覆盖已同步的昵称/头像),失败不置标记,下次调用再试
-    imported_flag = f"im:imported:{user.id}"
-    if not cache.get(imported_flag) and ensure_account(user.im_user_id):
-        cache.set(imported_flag, 1, IMPORTED_FLAG_TTL)
 
     # 多端:本次登录只作废**本端**旧会话(verify 时打了按端的标记)→ 先踢本端旧 IM
     # 会话再发凭证,另一端的在线会话必须留着。
@@ -118,8 +115,14 @@ def user_sig(request):
     if cache.get(kick_flag) and kick_user(user.im_user_id, client_type=client_type):
         cache.delete(kick_flag)
 
+    # IM 账号供给归 IM 域自己保证:一次签发只在这里建一次号,带昵称,失败不阻断签发
+    # (下一次签发会再试,失败不留任何状态)。
+    # ensure_account 的语义是「已存在就**什么都不改**、不存在才建」——它**不会**覆盖
+    # 已经同步好的昵称/头像(覆盖写会把 im/views.py 之外 set_profile_* 的结果清成空串,
+    # 会话列表退化成显示 ``u<id>``,见 docs/pitfalls/web.md 第 11 条)。别把它「优化」成
+    # 覆盖写:改资料请走 im_client.set_profile_nick / set_profile_avatar。
     nickname = getattr(getattr(user, "profile", None), "nickname", "") or ""
-    ensure_account(user.im_user_id, nickname)   # 失败不阻断签发
+    ensure_account(user.im_user_id, nickname)
     # 版本必须先落到 imserver 再签发 token:否则新 token 带的是 imserver 还没见过的
     # 版本,连接会被自己拒绝;同步失败则 fail-closed(H3)。
     # 取不到端会话行时按历史列补建一行(不递增),绝不签一个「谁都没见过」的版本。

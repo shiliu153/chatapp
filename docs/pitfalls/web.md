@@ -48,10 +48,13 @@
 11. ⚠️ **腾讯 `account_import` 会清空已存在账号的昵称与头像**(2026-10-12 修):
     它对**已存在**账号返回 `ErrorCode: 0`(**不是**文档说的 7015),并把 `Nick`/`FaceUrl`
     **覆盖**成传入值。原实现「先导入、7015 当成功」于是有两个后果:
-    ① 每次 `POST /im/user_sig` 的首次 `ensure_account` 都把刚同步好的昵称/头像清成空串
+    ① 每次 `POST /im/user_sig` 的建号调用都会把刚同步好的昵称/头像清成空串
     (会话列表显示成 `u43` 而不是昵称);② 7015 分支永远走不到,是假兜底。
     修法:`ensure_account` 先 `account_check` 问状态,已存在直接成功、不存在才导入;
     查询失败**不盲目导入**(导入是破坏性的),返回 False 让上层重试。
+    自建 imserver 之后这条语义搬到了 `UserRepo::ensure`(`INSERT ... ON DUPLICATE KEY
+    UPDATE user_id=user_id`,`nickname` 只写新建行),所以签发时那次 `ensure_account`
+    依旧是**只补建、不覆盖**;别把它「优化」成覆盖写(2026-12-13,#742)。
     **看到会话列表显示 `u43`,先怀疑这条。**
 
 ## 测试

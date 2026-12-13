@@ -9,7 +9,7 @@
     - 管理命令:``im_send``(文本与灰条互斥)、``im_setup_system_account``、
       ``im_sync_nicknames``(含失败计数)、``im_sync_pairs``(回填配对);
     - IM 凭证接口:签发自建 token、重封禁 403、会话版本同步失败则 fail-closed、
-      踢旧会话必须先于签发;
+      一次签发只建一次号(带昵称、失败不阻断且下次再试)、踢旧会话必须先于签发;
     - 语音上传:成功返回四元组 + ``status``、时长/格式校验、缺 ffmpeg 回 503+50302、
       抢不到转码槽改走异步(202 + pending,worker 跑完轮询变 ready)、限流;
     - 语音转码状态轮询(``GET /im/voices/{id}``):三态、只给创建者本人看、限流;
@@ -33,7 +33,7 @@ from datetime import timedelta
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
@@ -324,10 +324,10 @@ class ImSyncPairsCommandTests(TestCase):
     IM_SELF_TOKEN_TTL=86400,
 )
 class UserSigApiTests(APITestCase):
-    """``POST /im/user_sig``:签发内容、重封禁 403、踢旧会话先于签发。"""
+    """``POST /im/user_sig``:签发内容、重封禁 403、一次签发只建一次号、踢旧会话先于签发。"""
 
     def setUp(self):
-        cache.clear()   # 清 im:imported 标记,否则第二次跑测试时 ensure_account 不会被调用
+        cache.clear()   # 清 im:kick_pending 标记与限流计数,避免上一次跑测试的状态串进来
         self.addCleanup(cache.clear)
         self.user = User.objects.create_user(phone="13800138000")
         token = SessionRefreshToken.for_user(self.user).access_token
@@ -339,8 +339,9 @@ class UserSigApiTests(APITestCase):
                 patch("im.views.set_session_version", return_value=True) as sync, \
                 patch("im.views.kick_user") as kick:
             resp = self.client.post("/api/v1/im/user_sig")
-        ensure.assert_called_with(self.user.im_user_id,
-                                  getattr(getattr(self.user, "profile", None), "nickname", ""))
+        ensure.assert_called_once_with(
+            self.user.im_user_id,
+            getattr(getattr(self.user, "profile", None), "nickname", ""))
         sync.assert_called_once_with(self.user.im_user_id, self.user.session_version,
                                     client_type="app")
         kick.assert_not_called()   # 没有待踢标记时不踢(否则会把本机会话踢掉)
@@ -352,6 +353,40 @@ class UserSigApiTests(APITestCase):
         self.assertEqual(data["expire"], 86400)
         self.assertNotIn("user_sig", data, "腾讯分支已删除,不再返回 user_sig")
         self.assertEqual(verify_im_token(data["token"])["sub"], f"u{self.user.id}")
+
+    def test_one_ensure_per_sig_with_nickname(self):
+        """一次签发只建一次号(带昵称);下一次签发**照样**再建一次,不靠缓存标记跳过。
+
+        参数说明:
+            无。
+
+        备注信息:
+            钉住 #742 的合并结果:签发路径上原来有两次 ``ensure_account``(缓存未命中
+            那次不带昵称,签发前那次带昵称),现在只剩一次、带昵称。第二次请求的
+            ``call_count`` 必须再 +1 —— 30 天标记已删除,别再把它加回来。
+        """
+        Profile.objects.create(user=self.user, nickname="小石头")
+        with patch("im.views.ensure_account", return_value=True) as ensure, \
+                patch("im.views.set_session_version", return_value=True):
+            first = self.client.post("/api/v1/im/user_sig")
+            self.assertEqual(ensure.call_count, 1, "一次签发只允许一次建号调用")
+            second = self.client.post("/api/v1/im/user_sig")
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(ensure.call_count, 2, "每次签发各建一次号,失败不留状态、成功也不跳过")
+        self.assertEqual(ensure.call_args_list,
+                         [call(self.user.im_user_id, "小石头")] * 2)
+
+    def test_ensure_failure_does_not_block_and_retries_next_time(self):
+        """建号返回假值仍签发 token,且下一次调用会再试(不记任何状态)。"""
+        Profile.objects.create(user=self.user, nickname="小石头")
+        with patch("im.views.ensure_account", return_value=False) as ensure, \
+                patch("im.views.set_session_version", return_value=True):
+            first = self.client.post("/api/v1/im/user_sig")
+            second = self.client.post("/api/v1/im/user_sig")
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["token"], "建号失败不阻断签发")
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(ensure.call_count, 2, "失败不留状态,下一次签发必须再试")
 
     def test_fails_closed_when_session_sync_fails(self):
         """版本没落库就不签发 token,否则连接会被 imserver 拒绝(H3)。"""

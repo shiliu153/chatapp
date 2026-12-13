@@ -91,8 +91,19 @@ def ensure_account(identifier: str, nickname: str = "") -> bool:
         ``ensure_account(user.im_user_id, nickname)``(见 ``im/views.py`` 的 ``user_sig``)
 
     备注信息:
-        签发 IM 签名前的建号走这里,失败不阻断签发,下次调用再试;
-        ``im_setup_system_account`` 命令也用它创建「系统通知」账号。失败只记日志。
+        签发 IM 签名前的建号走这里,每次签发调**一次**、带昵称,失败不阻断签发、
+        下次调用再试(不记任何状态);``im_setup_system_account`` 命令也用它创建
+        「系统通知」账号。失败只记日志。
+
+        **幂等语义是「已存在就不动它」**:账号行已在时这个调用是空操作,``nickname``
+        只在**新建**那一行时写入,不会覆盖已经同步好的昵称/头像。这是刻意保留的语义
+        (2026-10-12 踩过坑):
+
+        - 若改成「每次都用传入值覆盖昵称/头像」,签发会把 ``set_profile_nick`` /
+          ``set_profile_avatar`` 刚同步好的资料清成空串,会话列表退化成显示 ``u<id>``,
+          见 ``docs/pitfalls/web.md`` 第 11 条;
+        - 真要改资料请走 :func:`set_profile_nick` / :func:`set_profile_avatar`,
+          不要在这里「顺手」加覆盖写。
     """
     return self_client.ensure_account(identifier, nickname)
 
