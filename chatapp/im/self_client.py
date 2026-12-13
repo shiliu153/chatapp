@@ -149,6 +149,13 @@ def ensure_account(identifier: str, nickname: str = "") -> bool:
 
     返回参数:
         账号已存在或新建成功返回 ``True``;失败返回 ``False``。
+
+    备注信息:
+        幂等由 imserver 侧保证(``UserRepo::ensure``):已知账号直接返回,未知账号先
+        ``SELECT 1`` 再按需 ``INSERT ... ON DUPLICATE KEY UPDATE user_id=user_id``;
+        也就是说**已存在的行一个字段都不改**,``nickname`` 只写进新建行。
+        别在这里改成「先 profile 再 ensure」之类的覆盖写,理由见
+        ``im/client.py`` 的 :func:`im.client.ensure_account`。
     """
     return _post("/internal/accounts/ensure",
                  {"uid": _uid(identifier), "nickname": nickname})

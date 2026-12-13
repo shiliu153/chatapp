@@ -6,7 +6,7 @@
     2. **状态放 Redis,不建库表**:``upload_idem:<scope>:<账号 id>:<key>`` 存
        ``{"id": <行主键>, "status": "ready"|"pending"}``,TTL 24 小时,因此不需要迁移;
        需求里写作 ``上传幂等:<scope>:<user_id>:<key>``,这里改 ASCII 冒号分隔:仓库既有
-       缓存键一律 ASCII(``im:imported:42``、``sms:allowlist:snapshot``),中文键在
+       缓存键一律 ASCII(``im:kick_pending:42:app``、``sms:allowlist:snapshot``),中文键在
        ``redis-cli`` 与监控面板里不可读,语义一一对应、不丢信息;
     3. **结果键 + 在途锁两把键**:``upload_idem_lock:<scope>:<账号 id>:<key>`` 只在
        「正在处理」的这段时间存在。抢不到锁且还没有结果 = 同 key 并发,报
