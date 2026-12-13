@@ -38,6 +38,11 @@ CLIENT_TYPES = (CLIENT_APP, CLIENT_WEB)
 # 端类型的展示名(登录设备列表的 ``client_label``);文案与模型 choices 同源
 CLIENT_LABELS = dict(CLIENT_TYPE_CHOICES)
 
+#: 会话版本下限:签发出去的 ``sv`` 永远 >= 它(#744)。
+#: imserver 收紧 ``sv == 0`` 的放行之后,0 就是「不认识的版本」,签出去等于立刻 40101;
+#: 而 0 只可能来自存量账号 / 造数账号的 ``User.session_version``,业务上没有「第 0 代会话」。
+MIN_SESSION_VERSION = SESSION_VERSION_DEFAULT
+
 
 def client_type_of(request) -> str:
     """按请求头判定客户端类型。
@@ -284,7 +289,8 @@ def ensure_version(user, client_type: str) -> int:
         client_type: ``"app"`` 或 ``"web"``。
 
     返回参数:
-        该端当前版本号；新建行时返回写入的 ``user.session_version``。
+        该端当前版本号,**永远 >= ``MIN_SESSION_VERSION``(即 1)**;
+        新建行时返回写入的 ``max(1, user.session_version)``。
 
     使用示例:
         ``version = ensure_version(user, "app")``
@@ -294,10 +300,22 @@ def ensure_version(user, client_type: str) -> int:
         压测账号可能从未在该端登录过(没有行),此时按历史列 ``User.session_version``
         补建一行 —— 与 ``0006`` 桥接迁移写入的值同源,因此不会把在线会话顶掉。
         行已存在时原样返回它的版本，**不递增**，不会导致已有设备掉线。
+
+        **版本下限在此处兜底(不是靠迁移一次性抬)**:判据是「签发永远不带 ``sv=0``」,
+        而数据迁移 ``0010`` 只跑一次 —— 之后任何新写进来的 0(造数脚本、手改库)都还能
+        把 0 签出去。所以两道一起上,分工不同:迁移修**存量**,本函数兜**增量与边界**
+        (没有行时 ``max(1, ...)`` 补建;行已存在但版本 <= 0 时原地抬到下限)。
+        兜底只抬「0」这一种非法值,不会把正常行抬高 —— 已有设备手里的令牌不受影响;
+        被抬的行正是本来签 ``sv=0`` 的那批,它们的旧令牌从此对不上,这是有意的:
+        0 版本本来就不该被当作有效会话(见 ``docs/ops/runbook.md`` §10.1 的自检)。
     """
+    floor = max(MIN_SESSION_VERSION, int(user.session_version or 0))
     session, _ = DeviceSession.objects.get_or_create(
         user=user, client_type=client_type,
-        defaults={"version": user.session_version})
+        defaults={"version": floor})
+    if session.version < floor:
+        DeviceSession.objects.filter(pk=session.pk).update(version=floor)
+        session.refresh_from_db(fields=["version"])
     return session.version
 
 
