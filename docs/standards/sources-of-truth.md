@@ -58,7 +58,7 @@
 | 四个发版脚本的职责边界(谁写哪些文件 / 联不联网 / 退出码) | [release.md §3.2](../ops/release.md) | 人工:**每次新增或改发版脚本时**对照;机械:`python -m unittest scripts.test_lib`(共享层只有一份实现) | 已落地(2026-11-14 第 5 节) |
 | 发版动作清单(8 步) | [release.md §3](../ops/release.md) | 人工:**每次发版**按清单逐条执行 | 已落地 |
 | Release 正文规范 | [release.md §4](../ops/release.md) | 人工:**每次发版**对照 | 已落地 |
-| 「部署只认合并后的 SHA」 | [`scripts/deploy_gate.py`](../../scripts/deploy_gate.py) | 机械:`python scripts/deploy_gate.py`(部署前必跑) | 已落地 |
+| 「部署只认合并后的 SHA」 | [`scripts/deploy_gate.py`](../../scripts/deploy_gate.py) | 机械:`python scripts/deploy_gate.py`(部署前必跑):目标 SHA ∈ `origin/<默认分支>`,且**这次改动必跑的轨**全绿 —— 必跑集合由 `scripts/ci-scope.sh` 的改动面判定派生(`contract` 恒必跑),必跑轨 `skipped` / `neutral` / 缺失都算不通过;拿不到改动面按最严口径(全部栈必跑) | 已落地(2026-12-12 起加必跑集合判据,报告 S7 §3) |
 | 发版历史叙述(哪天上了什么) | [`docs/milestones.md`](../milestones.md) | 人工:**每次交付后**追加一行 | 已落地 |
 
 ### 2.3 门禁与流程
