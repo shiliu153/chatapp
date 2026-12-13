@@ -20,7 +20,7 @@
 | 6 | **会话贴合真人** | 分条发送、打字延迟、`typing`/已读回执、情绪阶梯、反 AI 味规则 | 新增 §5.6 |
 | 7 | **多人设、男女都要** | 首发 8 个(4 女 4 男);按 binding 隔离记忆;人设版本化 | 新增 §4.4 |
 | 8 | **token 不设上限** | 取消个人/全局硬额度;保留单轮输出上限、成本告警、kill switch | §8.5、§9.3 |
-| 9 | **OpenAI 兼容** | chat 与 embeddings 同一 `base_url`;换供应商只改后台配置 | §8.5 |
+| 9 | **OpenAI 兼容** | chat 与 embeddings 同一 `base_url`;换供应商只改后台配置(**embedding 未接通**,见 §0.2) | §8.5 |
 
 ### 0.1 在线状态与模型健康
 
@@ -73,7 +73,7 @@ score      = 0.55·lexical
 
 **升级路径(都不改变接口)**:
 1. **稀疏 BM25**:本地算字符 bigram 的词频,写 Qdrant sparse vector,`Modifier.IDF` 让服务端排序 —— 仍然零 API 成本,代码量中等。
-2. **dense embedding**:`BOT_EMBEDDING_ENABLED=1` 时新建 `bot_memory_v2`(带向量),后台重索引,别名切换;`bot_memory_v1` 保留只读一段时间。
+2. **dense embedding**:新建 `bot_memory_v2`(带向量),后台重索引,别名切换;`bot_memory_v1` 保留只读一段时间。**注意:这条路径没有实现,仓库里也没有任何 embedding 开关或字段** —— 当初留的 `BOT_RETRIEVAL` / `BOT_EMBEDDING_*` 与 `BotModelConfig.embedding_*` 从未被任何代码读写,已随 #743 成套删除;真要做这一步时,配置、字段、迁移、后台项、检索实现一起新增。
 
 > 如果你其实不介意 MySQL,`MySQL FULLTEXT(nGram)` 也能做同样的事,还能少一个服务;但你之前定了「记忆不走 MySQL」,所以这里按 Qdrant 文档库设计。
 
@@ -100,7 +100,7 @@ score      = 0.55·lexical
 | # | 问题 | 结论 | 落地位置 |
 |---|---|---|---|
 | 1 | 对话模型 | 与当前对话同源的 **DeepSeek(OpenAI 兼容)**;model id 后台填 | §8.7 |
-| 1b | embedding | **默认关闭**,记忆走字符检索;要开时用 `BAAI/bge-m3`(1024 维,独立 key) | §0.2、§8.7 |
+| 1b | embedding | **不接通**:记忆走字符检索;设计上要开 dense 时用 `BAAI/bge-m3`(1024 维,独立 key),但**仓库里没有任何 embedding 开关/字段**(#743 已删掉从未被读的空壳) | §0.2、§8.7 |
 | 2 | Qdrant 内存 | **512MB** | §0.2 |
 | 3 | 身份口径 | **先否定,再转移**;新增防破甲层 | §5.7 |
 | 4 | 模型挂掉 | 显示离线、静默、恢复后重试 | §5.8 |
@@ -606,7 +606,7 @@ score   = 0.55·lexical
 | `BotTurn` | `binding`、`session`、`user_msg_id`(唯一)、`user_text`、`bot_msg_id`、`bot_text`、`status`、`skip_reason`、`model`、`prompt_tokens`、`completion_tokens`、`latency_ms`、`error` | 一轮一行;上下文与审计都靠它 |
 | ~~`BotMemory`~~ | — | **v2 删除**:记忆点改存 Qdrant(§0.2) |
 | ~~`BotUserCard`~~ | — | **v2 删除**:画像改存 Qdrant 的 `kind=card` 点 |
-| `BotModelConfig` | `provider`、`chat_base_url`、`chat_api_key_cipher`、`chat_model`、`embedding_*`(可选)、`temperature`、`max_output_tokens`、`enabled`、`is_default`、`updated_by` | 仅后台可改(§8.7) |
+| `BotModelConfig` | `provider`、`chat_base_url`、`chat_api_key_cipher`、`chat_model`、`temperature`、`max_output_tokens`、`enabled`、`is_default`、`updated_by` | 仅后台可改(§8.7);`embedding_*` 从未接通,已随 #743 删除 |
 | `BotFeedback` | `turn`、`user`、`binding`、`rating`(up/down)、`reason` | 质量信号;`unique(turn, user)` 是幂等键(重复提交覆盖,不堆行);P3 再谈自动调参 |
 | `BotUsageDaily` | `date`、`instance`、`turns`、`prompt_tokens`、`completion_tokens`、`failures`、`cost_micros` | `unique(date, instance)`;成本看板与异常发现 |
 | `BotCrisisEvent` | `binding`、`turn`、`matched_terms`、`action`、`handled_by`、`handled_at` | 运营必看;不进 prompt |
@@ -766,9 +766,9 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | ~~`BOT_GLOBAL_DAILY_TOKENS`~~ | — | **v2 删除**:不设全局硬预算,只留告警 |
 | `BOT_QDRANT_URL` | `http://127.0.0.1:6333` | Qdrant 地址 |
 | `BOT_QDRANT_API_KEY` | 空 | 内网无鉴权时留空 |
-| `BOT_RETRIEVAL` | `char` | `char`(字符检索,零成本)/ `dense`(向量,需 embedding) |
-| `BOT_EMBEDDING_ENABLED` | `0` | 默认关;开之前先建新 collection 并重索引 |
-| `BOT_EMBEDDING_DIM` | 空 | 仅 `dense` 用;必须与模型一致 |
+| ~~`BOT_RETRIEVAL`~~ | — | **未实现,已删(#743)**:检索永远是字符打分,没有 `char` / `dense` 开关 |
+| ~~`BOT_EMBEDDING_ENABLED`~~ | — | **未实现,已删(#743)**:没有任何代码读过它 |
+| ~~`BOT_EMBEDDING_DIM`~~ | — | **未实现,已删(#743)**:同上一行 |
 | `BOT_MEMORY_ENABLED` | `1` | 记忆总开关 |
 | `BOT_MEMORY_TOP_K` | `8` | 检索条数 |
 | `BOT_MEMORY_MAX_PER_USER` | `2000` | 裁剪上限(文档存储便宜,放宽) |
@@ -798,13 +798,13 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 |---|---|
 | `provider` | 固定 `openai_compatible`(为将来留枚举) |
 | `chat_base_url` / `chat_api_key_cipher` / `chat_model` | 对话:默认 `https://wb.shiliu153.me/v1` + `cn:hy4flash-free`(OpenAI 兼容);key 由 `bot_set_model` 加密写入 |
-| `embedding_base_url` / `embedding_api_key_cipher` / `embedding_model` | **可选**:默认留空;要开 dense 时填 `BAAI/bge-m3`(DeepSeek 没有 embedding 接口) |
-| `embedding_dim` | 仅 dense 用,默认 1024;改模型 = 新建 collection + 全量重建 |
+| ~~`embedding_base_url` / `embedding_api_key_cipher` / `embedding_model`~~ | **未实现,已删(#743)**:当初留的「可选」字段从未被任何代码读写,模型与表里都不再有;要开 dense 时重新设计字段与迁移 |
+| ~~`embedding_dim`~~ | **未实现,已删(#743)**:同上 |
 | `temperature` / `max_output_tokens` | 对话参数;抽取固定 `0.2` |
 | `enabled` / `is_default` | 启停与默认;一个 bot 可绑定一个配置 |
 | `updated_by` / `updated_at` | 谁改的、什么时候 |
 
-> **embedding 默认不用**。真要开 dense 时选 `BAAI/bge-m3`(1024 维,中英混排强,OpenAI 兼容端点可直接调);备选 `text-embedding-v3`(同为 1024,换供应商不换 collection)。不自建:2C2G 跑 BGE-M3 太慢,跑小模型又要额外装 torch。
+> **embedding 不接通,仓库里也没有它的字段或开关**(#743)。将来真要开 dense,选型参考:`BAAI/bge-m3`(1024 维,中英混排强,OpenAI 兼容端点可直接调);备选 `text-embedding-v3`(同为 1024,换供应商不换 collection)。不自建:2C2G 跑 BGE-M3 太慢,跑小模型又要额外装 torch。
 
 - 运维页 `/ops/bots/models/`:列表、编辑、**测试连接**、启停、设为默认;每次变更写审计日志。
 - 用户侧**没有任何**模型选择入口;`GET /api/v1/bots` 只回 `llm_available` 布尔。
@@ -925,7 +925,7 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
 | 项 | 结论 |
 |---|---|
 | 对话模型 | `https://wb.shiliu153.me/v1` + `cn:hy4flash-free`(OpenAI 兼容) |
-| 记忆检索 | **字符 bigram + 标签,零 embedding 成本**;dense 留作开关 |
+| 记忆检索 | **字符 bigram + 标签,零 embedding 成本**;dense 只是设计里的升级路径,仓库未留开关(#743) |
 | Qdrant | 可以进 compose,512MB |
 | 身份口径 | 先否定、再转移 + 防破甲(§5.7) |
 | 模型挂掉 | 离线 + 静默 + 恢复后合并重试(§5.8) |

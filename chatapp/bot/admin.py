@@ -123,5 +123,5 @@ class BotModelConfigAdmin(admin.ModelAdmin):
     list_display = ("id", "chat_model", "chat_base_url", "enabled", "is_default", "updated_at")
     list_filter = ("enabled", "is_default", "provider")
     search_fields = ("chat_model", "chat_base_url")
-    exclude = ("chat_api_key_cipher", "embedding_api_key_cipher")
+    exclude = ("chat_api_key_cipher",)
     readonly_fields = ("created_at", "updated_at")
