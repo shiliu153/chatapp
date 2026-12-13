@@ -31,10 +31,10 @@
 | S5 | P1 | 语音暂存搬到私有存储根（`MEDIA_PRIVATE_ROOT`），补 `voice_staging_migrate` | #734 | 已修 | 生产：`voice_staging_migrate --dry-run` → 真跑 → `curl -I /media/tmp/voice/x` 期望 403（需主人加 nginx deny，见 onsite 清单 §2） |
 | S6 | P1 | 资料语音转码用 `pending_token` 做归属校验（开始 + 发布前两次），发布/失败都走条件 UPDATE，输家只删自己产出的文件 | #749 | 已修 | 用例「旧任务晚到不覆盖新上传」「删除中执行不留可见状态」「失败不误标别人」；生产看 `voice_transcode_lost_race` 是否出现 |
 | S7 | P1 | 自动合并绑定已审头提交（`sha` 参数，409 记跳过不放弃整轮）+ 新门禁 `contract-auto-merge-binding*`；部署闸门按改动面派生必跑集合 | 设计 #702；#751（自动合并侧，已合）· #737（部署闸门侧） | 进行中 | 自动合并侧已可验：Actions 的 auto-merge 运行日志里应出现「绑定头提交 xxxxxxxx」与「头提交已变」两类记录；闸门侧见 onsite 清单 §4 |
-| S8 | P2 | 模型管理与记忆查看拆两个权限点、模型出站白名单 + SSRF 兜底（fail-closed） | #717 | 进行中 | 低权限运营账号三个入口全 403；`BOT_LLM_ALLOWED_HOSTS` 未配置即全拒 |
+| S8 | P2 | 模型管理与记忆查看拆两个权限点（`bot.manage_model` / `bot.view_memory`）、模型出站只认 https + 主机白名单 + 按解析结果做 SSRF 兜底（fail-closed，`BOT_LLM_ALLOWLIST_STRICT=0` 是唯一逃生口） | #754 | 已修 | 低权限运营三个入口全 403 且留审计；`BOT_LLM_ALLOWED_HOSTS` 未配即全拒。**部署前必须先在 `.env` 配好当前在用的模型主机**，见 `docs/ops/bot-model.md` |
 | S9 | P2 | 记忆开关扩成「三层语义」（当前会话上下文 / 跨会话摘要 / 长期记忆），并把外发口径写进隐私正文 | 设计 #716；#719（backend）· #720（app）· #721（web） | 待派 | 关掉记忆后实际发给模型的数据（测试替身断言） |
 | S10 | P2 | 普通退出覆盖整条会话（推进该端版本 + IM 撤销 + 拉黑本次 refresh） | #712 | 进行中 | 并发刷新后退出，宽限里派生的 refresh 也不能用 |
-| S11 | P2 | 草稿键按 `账号:对端` 隔离，会话重置清内存镜像，旧键一次性清理 | #713（app）· #714（web） | 进行中 | 同设备换号后看不到旧号草稿 |
+| S11 | P2 | 草稿键按 `chat_draft:{账号 id}:{对端 id}` 隔离，会话重置清内存镜像，旧格式键（不含第二段冒号）登录时一次性删除并留 `chat_draft.migrated:{账号 id}` 标记 | #753（app，已合）· #714（web，在跑） | 进行中 | App 侧：同设备换号后看不到旧号草稿、回到原账号草稿还在、被顶下线清镜像（`chat_draft_test.dart` / `session_test.dart`）；Web 侧待 #714 按同名同义对齐 |
 | S12 | P2 | 同步转码去掉 `preexec_fn`，资源上限改子进程自设（`bash -c 'ulimit …; exec "$@"'`，`bash` 并入部署依赖） | #750 | 已修 | 用例：假 ffmpeg 读回 rlimit / 吃 900MB 被挡 / 写 20MB 被挡；PR 正文有 gthread 下的 p99 实测 |
 
 ## 2. 架构复杂度与可删减
