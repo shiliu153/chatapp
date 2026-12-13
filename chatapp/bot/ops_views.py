@@ -329,6 +329,8 @@ def bot_model_test(request, config_id: int):
 OPS_PAGE_LIMIT = 100
 #: 记忆页一次最多列几条
 OPS_MEMORY_LIMIT = 200
+#: 记忆页上「开关变更」列最近几条:排查看的是「哪次关的、之后再没改过」,不需要全量
+OPS_SWITCH_EVENT_LIMIT = 10
 
 
 def _binding_candidates(request):
@@ -378,24 +380,32 @@ def bot_memories(request):
         request: Django 请求对象,支持 ``binding``(绑定 id)与 ``user``(账号 id / 手机号)。
 
     返回参数:
-        渲染后的整页;``binding`` 命中时列出该绑定的记忆与画像。
+        渲染后的整页;``binding`` 命中时列出该绑定的记忆、画像与最近几次记忆开关变更。
 
     使用示例:
         ``self.client.get(f"/ops/bots/memories/?binding={binding.pk}")``
 
     备注信息:
-        记忆只存在 Qdrant(设计稿 §0.2),所以这一页是**唯一**能看到记忆原文的入口 ——
+        「开关变更」那一段读的是 ``BotMemorySwitchEvent``(S9):用户说「我早就关了记忆」
+        时,要看的就是这条时间线 —— 只给最近 ``OPS_SWITCH_EVENT_LIMIT`` 条,全量走
+        Django admin 的审计页。
+        记忆正文只存在 Qdrant(设计稿 §0.2),所以这一页是**唯一**能看到记忆原文的入口 ——
         也正因如此它要 ``bot.view_memory``(与模型管理的 ``bot.manage_model`` 互不蕴含),
         且必须显式指定绑定。Qdrant 不可用时页面照常打开,只是记忆区显示「暂时读不到」。
         每次打开都留一行审计(谁在什么时候看了哪个绑定的记忆)。
     """
     from . import memory
+    from .models import BotMemorySwitchEvent
 
     bindings, selected = _binding_candidates(request)
     rows: list[dict] = []
     card: dict | None = None
     store_error = False
+    switch_events: list[BotMemorySwitchEvent] = []
     if selected is not None:
+        switch_events = list(BotMemorySwitchEvent.objects
+                             .filter(binding_id=selected.pk).order_by("-created_at", "-id")
+                             [:OPS_SWITCH_EVENT_LIMIT])
         try:
             items, _ = memory.list_memories(selected, limit=OPS_MEMORY_LIMIT)
             rows = items
@@ -411,6 +421,7 @@ def bot_memories(request):
         "rows": rows,
         "card": card,
         "store_error": store_error,
+        "switch_events": switch_events,
         "query": request.GET.get("binding") or request.GET.get("user") or "",
     })
 

@@ -58,8 +58,8 @@ from users.models import Profile, ProfileStatus
 
 from . import memory, purge, selection, services
 from .constants import FEEDBACK_TURN_STATUSES
-from .models import (BotBinding, BotFeedback, BotInstance, BotMemoryPurge, BotPersona, BotSession,
-                     BotTurn)
+from .models import (BotBinding, BotFeedback, BotInstance, BotMemoryPurge, BotMemorySwitchEvent,
+                     BotPersona, BotSession, BotTurn)
 from .serializers import (BotBindRequestSerializer, BotBindResponseSerializer,
                           BotBindingPatchSerializer, BotBindingReadSerializer,
                           BotBindingStateSerializer, BotFeedbackPostSerializer,
@@ -213,7 +213,7 @@ def recommended(request):
                responses={201: BotBindResponseSerializer})
 @extend_schema(methods=["DELETE"], parameters=[
     OpenApiParameter(name="purge", type=bool, required=False,
-                     description="同时清空记忆(默认只结束会话)"),
+                     description="同时清空记忆(长期记忆点与跨会话摘要;默认只结束会话)"),
     OpenApiParameter(name="retire", type=bool, required=False,
                      description="同时退休这个实例(默认保留,下次可继续用)"),
 ], responses={204: None})
@@ -331,10 +331,12 @@ def _unbind(request) -> Response:
         ``return _unbind(request)``(见 ``bind`` 的 DELETE 分支)
 
     备注信息:
-        ``purge=1`` 会真的清掉 Qdrant 里的记忆(设计稿 §8.1),走「先登记待办行再删」的
-        路径:待办行在**同一事务**里写(绑定行一删就查不到主键),提交后同步删一次,
-        删不掉就留给 ``bot_memory_purge`` 重试 —— 解绑是用户的主诉求,不能被记忆清理拖住,
-        所以两种情况都回 204(与用户侧「清空记忆」不同:那个必须让用户看到 503)。
+        ``purge=1`` 会真的清掉记忆,走「先登记待办行再删」的路径:待办行在**同一事务**里写
+        (绑定行一删就查不到主键),提交后同步删一次,删不掉就留给 ``bot_memory_purge`` 重试
+        —— 解绑是用户的主诉求,不能被记忆清理拖住,所以两种情况都回 204(与用户侧「清空记忆」
+        不同:那个必须让用户看到 503)。清的是**两层**:Qdrant 里的长期记忆点(层 C)与该绑定
+        留下的会话摘要(层 B,``BotSession.summary`` 就地清空,不删会话行),口径见
+        ``docs/api/bot.md`` §4.0。
         ``retire=1`` 会把实例标成退休,名字随后可被复用。
     """
     binding = _active_binding(request.user)
@@ -376,10 +378,24 @@ def _after_unbind(binding_id: int) -> None:
     close_binding.delay(binding_id)
 
 
+#: PATCH 的对外说明单独写一份:GET 与 PATCH 共用一个函数,描述里混着对方的内容会让
+#: 「读开关」这条纯读接口看起来像会写审计。三层口径的原文在 ``docs/api/bot.md`` §4。
+BINDING_PATCH_DESCRIPTION = """改两个开关,两个字段都可以单独提交。
+
+- 关掉记忆(`memory_enabled=false`):**不生成**新摘要、**不注入**已有摘要、不检索也不抽取
+  长期记忆;最近几轮对话照常带上(那不属于「记忆」:三层划分见 `docs/api/bot.md` §4);
+- 开关只管「用不用」,**不删任何已有数据**;删除只走 `DELETE /bots/memories` 或解绑
+  `DELETE /bots/bind?purge=1`,重新打开后之前的摘要与记忆点照旧可用;
+- **每次真的改了记忆开关都留一条审计**(谁、何时、改成什么);提交与当前值相同不写行,
+  客户端重试不会把审计刷成噪音。审计只给运营排查用,接口本身不返回;
+- 关掉主动消息:不再发「6 小时没回」的问候。"""
+
+
 @extend_schema(methods=["GET"], operation_id="bots_binding_read",
                responses={200: BotBindingReadSerializer})
 @extend_schema(methods=["PATCH"], request=BotBindingPatchSerializer,
-               responses={200: BotBindingStateSerializer})
+               responses={200: BotBindingStateSerializer},
+               description=BINDING_PATCH_DESCRIPTION)
 @api_view(["GET", "PATCH"])
 def binding(request):
     """读两个开关的真值(GET)或改它们(PATCH)(/api/v1/bots/binding)。
@@ -401,8 +417,12 @@ def binding(request):
         GET 是**纯读**:只查一次库、不写库、不排任何任务(客户端读开关不必再用空 body 的
         PATCH 冒充读)。``status`` 取 ``BotBinding.status`` 原值,不做语义加工 ——
         ``active`` 之外的状态下 ``_active_binding`` 本来就取不到,所以这里实际恒为 ``active``。
-        关掉记忆不会删已有记忆,只是不再抽取、不再检索;关掉主动消息后
-        ``proactive_checkin`` 不会再给这个 binding 发消息。
+
+        开关只管「用不用」,三层数据的分工见 ``docs/api/bot.md`` §4:A 当前会话上下文
+        **不受**它控制,B 跨会话摘要与 C 长期记忆受控;关掉不删任何已有数据(删除只走
+        ``DELETE /bots/memories`` 或解绑 ``?purge=1``)。关掉主动消息后
+        ``proactive_checkin`` 不会再给这个 binding 发消息。PATCH 的完整口径见
+        ``BINDING_PATCH_DESCRIPTION``。
     """
     binding = _active_binding(request.user)
     if binding is None:
@@ -412,11 +432,18 @@ def binding(request):
     serializer = BotBindingPatchSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     data = serializer.validated_data
+    before_memory = binding.memory_opt_out
     if "memory_enabled" in data:
         binding.memory_opt_out = not bool(data["memory_enabled"])
     if "proactive_enabled" in data:
         binding.proactive_opt_out = not bool(data["proactive_enabled"])
-    binding.save(update_fields=["memory_opt_out", "proactive_opt_out", "updated_at"])
+    with transaction.atomic():
+        binding.save(update_fields=["memory_opt_out", "proactive_opt_out", "updated_at"])
+        if binding.memory_opt_out != before_memory:
+            # 审计与开关在同一个事务里:要么都留痕,要么都不落地
+            BotMemorySwitchEvent.objects.create(
+                user_id=request.user.pk, binding_id=binding.pk,
+                enabled=not binding.memory_opt_out)
     return Response(_binding_switches(binding))
 
 
@@ -486,7 +513,8 @@ def _memory_store_error():
                      description="上一页返回的 next_cursor,原样回传;首页不传"),
 ], responses={200: BotMemoryListSerializer})
 @extend_schema(methods=["DELETE"], operation_id="bots_memories_clear", responses={204: None},
-               description="清空当前会话的全部长期记忆(立即生效,不影响对话记录)")
+               description="清空当前会话的全部长期记忆与该绑定留下的跨会话摘要(立即生效,"
+                           "不影响对话记录)")
 @api_view(["GET", "DELETE"])
 def memories(request):
     """列出(GET)或清空(DELETE)当前会话的长期记忆。
@@ -504,8 +532,11 @@ def memories(request):
         ``self.client.delete("/api/v1/bots/memories")``(见 ``bot/test_memory.py``)
 
     备注信息:
-        删除**立即生效**(下一轮就读不到),但**不删 ``BotTurn``** —— 对话记录是另一条
-        保留策略(设计稿 §6.6)。响应里不出现内部打分、来源消息 id 与向量。
+        DELETE 清的是**两层记忆**:Qdrant 里的长期记忆点(层 C)与该绑定留下的会话摘要
+        (层 B,``BotSession.summary`` 就地清空);清空走 ``purge.clear_now``,待办行先落库,
+        失败回 503 而删除意图留给后台重试(见 S4)。删除**立即生效**(下一轮就读不到),但
+        **不删 ``BotTurn`` / ``BotSession`` 行** —— 对话记录是另一条保留策略(设计稿 §6.6)。
+        响应里不出现内部打分、来源消息 id 与向量。
     """
     binding = _active_binding(request.user)
     if binding is None:

@@ -1,10 +1,16 @@
-"""清空 Qdrant 记忆点的待办:先登记意图、再执行删除、失败留给重试。
+"""清空记忆的待办:先登记意图、再执行删除、失败留给重试。
 
-为什么要有这一层:记忆点只存在 Qdrant,而「该删哪些」的唯一线索是 ``BotBinding`` 主键 ——
+为什么要有这一层:长期记忆点只存在 Qdrant,而「该删哪些」的唯一线索是 ``BotBinding`` 主键 ——
 绑定行一删(账号注销时随 ``User`` 级联)就再也查不到,所以删除意图必须在删行的**同一事务**
 里先落到 ``bot_memory_purge`` 表,之后才谈得上「删得掉」。清空动作本身走存储层
 (``memory.clear_binding``),失败就把待办行留在 ``pending``,由
 ``bot.tasks.bot_memory_purge`` 与 ``bot_memory_purge_pending`` 命令接着做。
+
+2026-12-12(S9)起,一次清空**同时清两层记忆**:Qdrant 里的层 C(长期记忆点)与
+``BotSession.summary`` 里的层 B(跨会话摘要)。两者同受记忆开关控制,所以「删」也必须
+同一口径 —— 只删层 C 会留下「清空过记忆、下次开场 bot 还记得上次聊了什么」的裂缝。
+摘要是**就地清空文本**(``update(summary="")``),不删 ``BotSession`` 行:对话记录是另一条
+保留策略(S4 设计 §3),这里只清记忆内容。
 
 设计要点:
     1. **登记与执行分开**:``register`` 只写待办行(可以在调用方的事务里安全执行,
@@ -13,7 +19,9 @@
     2. **只有删成功才置 ``done``**:失败记 ``attempts`` 与 ``last_error`` 后原样抛出,
        让调用方决定变成 503(用户侧接口)还是 Celery 重试(注销 / 解绑);
     3. **幂等靠唯一约束**:``unique(binding_id, reason)`` + ``ignore_conflicts``,
-       用户连点两次、任务重跑、注销后人工再入队都只会有一行。
+       用户连点两次、任务重跑、注销后人工再入队都只会有一行;
+    4. **两层记忆一起清**:Qdrant 点(层 C)删成功后,顺手把该绑定留下的摘要文本(层 B)
+       清空 —— 只清了层 C 等于「记忆还在,只是换了张表」(S9 契约 §2.2 第 3、4 条)。
 
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.1、§2.4)
@@ -29,6 +37,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-11        shiliu153          记忆清空待办表:登记 / 执行 / 重试
+    2026-12-12        shiliu153          清空时连跨会话摘要一起清(S9 接到 S4 的待办路径)
 """
 
 import logging
@@ -37,7 +46,7 @@ from django.db.models import F
 from django.utils import timezone
 
 from . import memory
-from .models import BotBinding, BotMemoryPurge
+from .models import BotBinding, BotMemoryPurge, BotSession
 
 logger = logging.getLogger(__name__)
 
@@ -122,14 +131,35 @@ def _mark_done(row: BotMemoryPurge) -> None:
         last_error="", done_at=timezone.now())
 
 
+def _clear_summaries(binding_id: int) -> int:
+    """把该绑定留下的跨会话摘要清空(层 B),返回清了几个会话。
+
+    参数说明:
+        binding_id: ``BotBinding`` 主键;绑定行已删时按它查不到会话,返回 0。
+
+    返回参数:
+       本次被清空摘要的会话数;``0`` 表示这个绑定本来就没有摘要。
+
+    使用示例:
+        ``cleared = _clear_summaries(row.binding_id)``(见 ``execute``)
+
+    备注信息:
+        只把 ``summary`` 清成空串,**不删 ``BotSession`` 行**:摘要随会话走,会话本身属于
+        对话记录(另一条保留策略,见 S4 设计 §3)。清空之后 ``_recent_summaries`` 自然读不到
+        它,「解绑并清空」就真的清干净了两层记忆。
+    """
+    return BotSession.objects.filter(binding_id=int(binding_id)).exclude(summary="") \
+        .update(summary="")
+
+
 def execute(row: BotMemoryPurge) -> int:
-    """执行一条待办:清空该绑定的记忆点,成功置 ``done``。
+    """执行一条待办:清空该绑定的记忆点与摘要,成功置 ``done``。
 
     参数说明:
         row: ``BotMemoryPurge`` 实例。
 
     返回参数:
-        删掉的条数;``0`` 表示存储里本来就没有这个绑定的点(同样算成功)。
+        删掉的 Qdrant 点条数;``0`` 表示存储里本来就没有这个绑定的点(同样算成功)。
 
     使用示例:
         ``removed = execute(row)``(见 ``clear_now`` 与 ``bot/tasks.py`` 的 ``bot_memory_purge``)
@@ -138,6 +168,10 @@ def execute(row: BotMemoryPurge) -> int:
         **失败必须能被调用方看见**:``MemoryUnavailable`` 记完 ``last_error`` 后原样抛出,
         不返回值糊弄过去。存储不可用时重试是有意义的(它读的是一张待办表,不是用户输入),
         所以这里不降级、不吞异常。
+
+        **两层一起清,顺序是层 C 再层 B**:Qdrant 删成功之后才清摘要 —— 反过来的话,
+        存储一挂就会留下「摘要清了、记忆点还在」的半截状态,而待办行还会被重试成功,
+        再也看不出来。摘要清空走 MySQL,不会抛 ``MemoryUnavailable``。
 
         **已经是 ``done`` 的行也照删**:待办行按 ``(binding_id, reason)`` 只有一条,而
         「同一个 binding 再来一次清空」(用户先清空过、聊出新的记忆、又点解绑并清空)
@@ -148,9 +182,10 @@ def execute(row: BotMemoryPurge) -> int:
     except memory.MemoryUnavailable as exc:
         _mark_failure(row, exc)
         raise
+    cleared = _clear_summaries(row.binding_id)
     _mark_done(row)
-    logger.info("已清空记忆 purge=%s binding=%s 删掉 %s 条",
-                row.pk, row.binding_id, removed)
+    logger.info("已清空记忆 purge=%s binding=%s 删掉 %s 条点、%s 段摘要",
+                row.pk, row.binding_id, removed, cleared)
     return removed
 
 

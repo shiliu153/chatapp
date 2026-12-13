@@ -44,6 +44,7 @@
     2026-12-06        shiliu153          感情 bot P3:主动消息的扫描索引与空 user_msg_id 约定
     2026-12-06        shiliu153          BotFeedback 补 user 字段(幂等键 (turn, user))
     2026-12-11        shiliu153          新增 BotMemoryPurge 清空待办表(注销/解绑/清空/孤儿对账)
+    2026-12-12        shiliu153          新增 BotMemorySwitchEvent 记忆开关变更审计(S9)
 """
 
 from django.conf import settings
@@ -584,3 +585,51 @@ class BotMemoryPurge(models.Model):
             不含任何记忆内容:待办表里本来就只有主键与原因。
         """
         return f"purge#{self.pk}(binding={self.binding_id},{self.reason},{self.state})"
+
+
+class BotMemorySwitchEvent(models.Model):
+    """记忆开关(层 B / C 的那个开关)的变更审计:谁、何时、改成了什么。
+
+    Attributes:
+        user_id: 发起变更的账号 id。**不是外键** —— 账号注销之后这一行仍要留得住,
+            外键会把它一起级联删掉。
+        binding_id: 被改的 ``BotBinding`` 主键,同样不设外键,理由同上。
+        enabled: 变更**后**的 ``memory_enabled`` 真值(``True`` 允许记忆 / ``False`` 关闭)。
+        created_at: 变更时间。
+
+    设计要点:
+        1. **只记变更**:``PATCH /bots/binding`` 提交与当前值相同的开关不算变更,不写行 ——
+           客户端重试、页面反复保存才不会把审计刷成噪音(判据在 ``bot/views.py``);
+        2. **不记内容**:这一行只有 id、真值与时间,不含任何记忆正文;审计表本身可以长期保留;
+        3. 有了它,「用户说他关过记忆,但那时摘要还在生成」这类争议有据可查 ——
+           日志会被轮转,这张表不会。
+
+    关联文档:
+        - 接口契约:docs/api/bot.md(§3.2 与 §4 的三层口径)
+        - 设计与决策:docs/superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md §2.2
+    """
+
+    user_id = models.PositiveBigIntegerField("账号 id")
+    binding_id = models.PositiveBigIntegerField("绑定主键")
+    enabled = models.BooleanField("变更后是否允许记忆")
+    created_at = models.DateTimeField("变更时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            # 运营排查的两种问法:「这个绑定什么时候关过」「这个账号改过几次」
+            models.Index(fields=["binding_id", "created_at"], name="bot_mem_switch_binding_idx"),
+            models.Index(fields=["user_id", "created_at"], name="bot_mem_switch_user_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``switch#主键(binding=绑定 id,改成 开/关,时间)``。
+
+        备注信息:
+            时间写在这里而不是让后台列表去格式化:排查时一眼要看到「几点关的」。
+        """
+        state = "开" if self.enabled else "关"
+        return f"switch#{self.pk}(binding={self.binding_id},{state},{self.created_at:%Y-%m-%d %H:%M})"
