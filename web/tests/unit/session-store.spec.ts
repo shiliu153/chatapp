@@ -3,6 +3,14 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { sessionEvents } from '@/api/session-events'
 import { tokenStore } from '@/api/token-store'
+import {
+  draftAccountId,
+  draftKey,
+  migratedKey,
+  readDraft,
+  resetDrafts,
+  saveDraft,
+} from '@/features/chat/draft'
 import { useSessionStore } from '@/stores/session'
 import { server } from '../support/server'
 
@@ -15,10 +23,23 @@ const unauthorized = () =>
 const logoutHandler = () =>
   mswHttp.post('/api/v1/auth/logout', () => new HttpResponse(null, { status: 204 }))
 
+/** 造一次验证码登录成功:`accountId` 就是 `/auth/sms/verify` 的 `user_id`(账号 id)。 */
+const verifyAs = (accountId: number) =>
+  mswHttp.post('/api/v1/auth/sms/verify', () =>
+    HttpResponse.json({ access: 'a1', is_new_user: false, user_id: accountId }),
+  )
+
+/** 静默登录:/users/me 的 `user_id` 才是账号 id(`id` 是资料主键,不是它)。 */
+const meAs = (accountId: number) =>
+  mswHttp.get('/api/v1/users/me', () => HttpResponse.json({ id: 1, user_id: accountId }))
+
 describe('session store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     sessionEvents._reset()
+    // 草稿的账号绑定是模块级状态:逐用例清,免得上一条用例的账号泄漏到这一条
+    localStorage.clear()
+    resetDrafts()
   })
 
   it('初始状态是 loading(与 App 的 SessionLoading 对应)', () => {
@@ -197,5 +218,107 @@ describe('session store', () => {
     await expect(useSessionStore().deleteAccount('13900139000')).rejects.toMatchObject({
       code: 400,
     })
+  })
+
+  // --- 草稿跟随会话(报告 §S11 / issue #714 验收 2–5)---
+
+  it('登录成功后草稿绑到这个账号上(键按账号分段)', async () => {
+    server.use(verifyAs(9))
+
+    await useSessionStore().verify('13800000001', '123456')
+    saveDraft('u9', '给小明')
+
+    expect(draftAccountId()).toBe(9)
+    expect(localStorage.getItem(draftKey(9, 'u9'))).toBe('给小明')
+  })
+
+  it('登录时清掉旧格式草稿键并留下标记位(验收 4)', async () => {
+    localStorage.setItem('chat_draft:u9', '不可归属的老草稿')
+    server.use(verifyAs(9))
+
+    await useSessionStore().verify('13800000001', '123456')
+
+    expect(localStorage.getItem('chat_draft:u9')).toBeNull()
+    expect(localStorage.getItem(migratedKey(9))).not.toBeNull()
+  })
+
+  it('静默登录(restore)同样绑账号:草稿按 /users/me 的 user_id 读', async () => {
+    localStorage.setItem(draftKey(5, 'u9'), '上次没说完')
+    tokenStore.access = 'a'
+    server.use(meAs(5))
+
+    await useSessionStore().restore()
+
+    expect(draftAccountId()).toBe(5)
+    expect(readDraft('u9')).toBe('上次没说完')
+  })
+
+  it('共用浏览器换号:A 的草稿不会被 B 读到,回到 A 还在(验收 2、3)', async () => {
+    server.use(verifyAs(5), logoutHandler())
+    const store = useSessionStore()
+
+    await store.verify('13800000001', '123456')
+    saveDraft('u9', 'A 没说完的话')
+
+    await store.logout()
+    expect(readDraft('u9')).toBe('')
+    expect(draftAccountId()).toBeNull()
+
+    // 同一个浏览器里换 B 登录,聊的也是同一个人
+    server.use(verifyAs(8))
+    await store.verify('13800000002', '123456')
+
+    expect(readDraft('u9')).toBe('')
+    // 磁盘上属于 A 的草稿没被动过
+    expect(localStorage.getItem(draftKey(5, 'u9'))).toBe('A 没说完的话')
+
+    // B 退出、A 重新登录:草稿仍在
+    await store.logout()
+    server.use(verifyAs(5))
+    await store.verify('13800000001', '123456')
+
+    expect(readDraft('u9')).toBe('A 没说完的话')
+  })
+
+  it('退出登录清空草稿镜像,磁盘保留', async () => {
+    server.use(verifyAs(5), logoutHandler())
+    const store = useSessionStore()
+    await store.verify('13800000001', '123456')
+    saveDraft('u9', '退出前的字')
+
+    await store.logout()
+
+    expect(readDraft('u9')).toBe('')
+    expect(localStorage.getItem(draftKey(5, 'u9'))).toBe('退出前的字')
+  })
+
+  it('被顶下线(401 + 40101)清空草稿镜像(验收 5)', async () => {
+    tokenStore.access = 'a'
+    server.use(meAs(5))
+    const store = useSessionStore()
+    await store.restore()
+    saveDraft('u9', '被顶下线前打的字')
+
+    sessionEvents.emitKickedOffline()
+
+    expect(store.kicked).toBe(true)
+    expect(draftAccountId()).toBeNull()
+    expect(readDraft('u9')).toBe('')
+    // 磁盘保留:重新登录还接着写
+    expect(localStorage.getItem(draftKey(5, 'u9'))).toBe('被顶下线前打的字')
+  })
+
+  it('会话过期(刷新失败)也清空草稿镜像', async () => {
+    tokenStore.access = 'a'
+    server.use(meAs(5))
+    const store = useSessionStore()
+    await store.restore()
+    saveDraft('u9', '过期前打的字')
+
+    sessionEvents.emitSessionExpired()
+
+    expect(store.status).toBe('loggedOut')
+    expect(draftAccountId()).toBeNull()
+    expect(readDraft('u9')).toBe('')
   })
 })

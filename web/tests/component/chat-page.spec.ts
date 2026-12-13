@@ -9,7 +9,7 @@ import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { freshPinia } from '../support/pinia'
 import { ApiError } from '@/api/error'
-import { resetDrafts, saveDraft } from '@/features/chat/draft'
+import { bindDraftAccount, draftKey, resetDrafts, saveDraft } from '@/features/chat/draft'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { server } from '../support/server'
 import { ChatMessageKind } from '@/im/types'
@@ -114,12 +114,22 @@ async function enterMultiSelect(w: ReturnType<typeof mount>, msgId: string) {
   await flushPromises()
 }
 
+/**
+ * 用例里的「当前账号」(账号 id)。草稿按账号分段落盘(报告 §S11),所以组件测试必须
+ * 显式绑定一个账号 —— 没绑定时的写入按契约直接丢弃。
+ */
+const ACCOUNT = 7
+
+/** 这个账号 + 对端的草稿键(直接读磁盘用,绕开内存镜像)。 */
+const draftKeyOf = (peerId: string) => draftKey(ACCOUNT, peerId)
+
 describe('ChatPage', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     // 草稿是模块级镜像 + localStorage:不逐用例清会互相污染
     localStorage.clear()
     resetDrafts()
+    bindDraftAccount(ACCOUNT)
   })
 
   // 2026-11-11 默认分支的 web 轨红过一次(PR 轨绿、合并后红),失败用例正是草稿防抖:
@@ -580,10 +590,10 @@ describe('ChatPage', () => {
       await w.find('textarea').setValue('这次接着说')
       // 300ms 内不落盘(边打字边写 localStorage 没必要)
       vi.advanceTimersByTime(299)
-      expect(localStorage.getItem('chat_draft:u8')).toBeNull()
+      expect(localStorage.getItem(draftKeyOf('u8'))).toBeNull()
 
       vi.advanceTimersByTime(1)
-      expect(localStorage.getItem('chat_draft:u8')).toBe('这次接着说')
+      expect(localStorage.getItem(draftKeyOf('u8'))).toBe('这次接着说')
     } finally {
       vi.useRealTimers()
     }
@@ -597,7 +607,7 @@ describe('ChatPage', () => {
     try {
       await w.find('textarea').setValue('马上发出去')
       vi.advanceTimersByTime(300)
-      expect(localStorage.getItem('chat_draft:u8')).toBe('马上发出去')
+      expect(localStorage.getItem(draftKeyOf('u8'))).toBe('马上发出去')
     } finally {
       vi.useRealTimers()
     }
@@ -605,7 +615,7 @@ describe('ChatPage', () => {
     await w.find('.chat__send').trigger('click')
     await flushPromises()
 
-    expect(localStorage.getItem('chat_draft:u8')).toBeNull()
+    expect(localStorage.getItem(draftKeyOf('u8'))).toBeNull()
     expect((w.find('textarea').element as HTMLTextAreaElement).value).toBe('')
   })
 
@@ -618,7 +628,7 @@ describe('ChatPage', () => {
     try {
       await w.find('textarea').setValue('')
       vi.advanceTimersByTime(300)
-      expect(localStorage.getItem('chat_draft:u8')).toBeNull()
+      expect(localStorage.getItem(draftKeyOf('u8'))).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -631,7 +641,7 @@ describe('ChatPage', () => {
     await w.find('textarea').setValue('打了一半就走')
     w.unmount()
 
-    expect(localStorage.getItem('chat_draft:u8')).toBe('打了一半就走')
+    expect(localStorage.getItem(draftKeyOf('u8'))).toBe('打了一半就走')
   })
 
   /**

@@ -5,7 +5,7 @@ import ChatsPage from '@/features/chat/ChatsPage.vue'
 import { useChatStore, type ChatStatus } from '@/stores/chat'
 import { freshPinia } from '../support/pinia'
 import { primevuePlugin } from '../support/ember'
-import { clearDraft, resetDrafts, saveDraft } from '@/features/chat/draft'
+import { bindDraftAccount, clearDraft, resetDrafts, saveDraft } from '@/features/chat/draft'
 import type { ImConversation } from '@/im/types'
 
 /**
@@ -61,12 +61,16 @@ function conversationWithText(peerId: string, name: string, text: string): ImCon
   }
 }
 
+/** 用例里的「当前账号」(账号 id):草稿按账号分段落盘,没绑定时的写入按契约丢弃。 */
+const ACCOUNT = 7
+
 describe('ChatsPage', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     // 草稿是模块级镜像 + localStorage,不逐用例清会互相污染
     localStorage.clear()
     resetDrafts()
+    bindDraftAccount(ACCOUNT)
   })
 
   it('没有会话时展示空态', async () => {

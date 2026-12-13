@@ -41,7 +41,7 @@ import MessageMenu from './MessageMenu.vue'
 import UnmatchDialog from './UnmatchDialog.vue'
 import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
 import { chatTitleOf } from './conversation'
-import { clearDraft, readDraft, saveDraft } from './draft'
+import { clearDraft, draftEpoch, readDraft, saveDraft } from './draft'
 import { canQuote, quoteSummaryOf } from './quote'
 import { canSelectMessage } from './select'
 import { formatTime, shouldShowTime } from './time'
@@ -340,12 +340,17 @@ function cancelDraftTimer(): void {
  *
  * 键绑定的是**排期那一刻**的 peerId(而不是定时器触发时的 `props.peerId`):
  * 否则在 300ms 内切走会话,最后敲的几个字会写到下一个人的草稿里。
+ *
+ * 同理绑定**排期那一刻**的账号代次(报告 §S11):这 300ms 里要是退出了登录或被顶
+ * 下线换了号,落地时账号已经换了人 —— 代次对不上就让 `saveDraft` 丢弃这行字,
+ * 绝不写进新账号的键。
  */
 function scheduleDraftSave(peerId: string, text: string): void {
   cancelDraftTimer()
+  const epoch = draftEpoch()
   draftTimer = setTimeout(() => {
     draftTimer = undefined
-    saveDraft(peerId, text)
+    saveDraft(peerId, text, epoch)
   }, DRAFT_SAVE_DELAY_MS)
 }
 
