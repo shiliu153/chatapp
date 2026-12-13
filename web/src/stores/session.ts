@@ -33,13 +33,12 @@ export const useSessionStore = defineStore('session', () => {
   sessionEvents.onKickedOffline(() => resetSession(true))
   sessionEvents.onSessionExpired(() => resetSession(false))
 
-  async function sendCode(phone: string): Promise<void> {
-    await authApi.sendCode(phone)
-  }
-
   /**
-   * 校验验证码并登录。**返回 `isNewUser`** —— 新用户要先去 `/onboarding` 完善资料
+   * 校验 6 位 PIN 并登录。**返回 `isNewUser`** —— 新用户要先去 `/onboarding` 完善资料
    * (与 App 的 `login_page.dart` 一致:新号不完善资料就永远进不了别人的候选卡)。
+   *
+   * 这里**没有** `sendCode`:PIN 模式下 `POST /auth/sms/send` 既不发东西也不占重发间隔
+   * (恒回 `{"status": "ok"}`,见 `docs/api/auth.md` 1.1),登录页不再调它(与 App 侧 issue 740 同口径);接口本身保留给运维排查。
    */
   async function verify(phone: string, code: string): Promise<{ isNewUser: boolean }> {
     const result = await authApi.verify(phone, code)
@@ -95,5 +94,5 @@ export const useSessionStore = defineStore('session', () => {
     kicked.value = false
   }
 
-  return { status, userId, kicked, sendCode, verify, deleteAccount, logout, restore, acknowledgeKicked }
+  return { status, userId, kicked, verify, deleteAccount, logout, restore, acknowledgeKicked }
 })

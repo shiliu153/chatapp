@@ -25,13 +25,19 @@ export async function acceptLegalGate(page: Page): Promise<void> {
   await expect(gate).toHaveCount(0)
 }
 
-/** 用手机号 + 开发期固定验证码登录(未注册自动建号)。 */
+/**
+ * 用手机号 + 6 位 PIN 登录(未注册自动建号)。
+ *
+ * 准入凭证自 2026-12-12 起是每账号独立的 PIN(报告 S1);e2e 库里没有名单行,
+ * 固定码窗口按「开」处理,所以夹具仍用 `123456`(见 `docs/api/conventions.md`
+ * 「测试环境专用行为」)。登录页也**没有**「获取验证码」按钮了 —— PIN 模式下
+ * `/auth/sms/send` 什么都不做,`fill` 之后直接提交即可。
+ */
 export async function login(page: Page, phone: string): Promise<void> {
   await page.goto('/login')
   await acceptLegalGate(page)
   await page.getByPlaceholder('手机号').fill(phone)
-  await page.getByRole('button', { name: /获取验证码/ }).click()
-  await page.getByPlaceholder('6 位验证码').fill('123456')
+  await page.getByPlaceholder('PIN（6 位数字）').fill('123456')
   await page.getByRole('button', { name: '登录' }).click()
 }
 

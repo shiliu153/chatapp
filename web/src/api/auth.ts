@@ -1,13 +1,11 @@
 import { http } from './http'
 import type { LoginResult } from './types'
 
-/** 发送短信验证码;同号 60 秒内重发会被后端拒绝(42901,响应带 Retry-After)。 */
-export async function sendCode(phone: string): Promise<void> {
-  await http.post('/auth/sms/send', { phone })
-}
-
 /**
- * 校验验证码并登录(未注册自动建号)。
+ * 校验 6 位 PIN 并登录(未注册自动建号)。
+ *
+ * 接口名 `/auth/sms/verify` 与请求体字段 `code` 都是历史包袱:PIN 模式下它们校验的是
+ * 每账号独立的准入 PIN(见 `docs/api/auth.md` 1.2)。
  * 浏览器不带 `refresh`:它在 HttpOnly Cookie 里,JS 读不到。
  */
 export async function verify(phone: string, code: string): Promise<LoginResult> {

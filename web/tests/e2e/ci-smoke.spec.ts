@@ -27,7 +27,7 @@ test('冒烟：注册登录 → 完善资料 → 发现页与消息页能拉到'
   await expectTokensWired(page)
   await expectNoCriticalA11y(page, '登录页')
 
-  // 1) 新手机号登录（开发模式固定验证码 123456），新账号进完善资料页
+  // 1) 新手机号登录（e2e 库里固定码窗口仍开着，夹具用 123456 当 PIN），新账号进完善资料页
   await login(page, phone)
   await page.waitForURL('**/onboarding', { timeout: 15_000 })
   await expectNoCriticalA11y(page, '完善资料页')

@@ -124,6 +124,15 @@
 - **测试隔离要显式清内存令牌**:`localStorage.clear()` 清不到模块内的 `accessToken`,所以 `tests/support/server.ts` 的 `afterEach` 里要 `tokenStore.clear()`。组件测试若自建 `ProviderScope`,`flutter_secure_storage` 那条是 App 侧的事,Web 不受影响。
 - **老用户升级会被登出一次**:旧版本写在 localStorage 的 `hb.access`/`hb.refresh` 在模块加载时直接删除,不回灌 Cookie(没有安全通道把旧 refresh 换成新会话)。发版说明里要提一句。
 
+## 登录页的准入凭证是 PIN,不是短信验证码(2026-12-12 起)
+
+报告 S1 方案 A 落地后(backend [#765](https://github.com/shiliu153/chatapp/pull/765)),「谁能进」由准入名单回答,「怎么证明是你」由**每账号独立的 6 位 PIN** 回答;固定码 `123456` 只是迁移窗口内的兼容形态。`web/src/features/auth/` 的登录页因此有三条不能退回去的规矩:
+
+- **第二个输入框是 PIN**:占位/读屏标签都是「PIN（6 位数字）」,下方写明来源「找邀请你的人索取 6 位 PIN」——**不能写「已发送」**(它不是短信下发的)。文案与 App 侧(#740)同一句,改一边就得两边同改。
+- **不要再加回「获取验证码 / 重新发送」按钮**:PIN 模式下 `POST /auth/sms/send` 既不发任何东西、也不占重发间隔,恒回 `{"status": "ok"}`(契约 §0.2)。它会提前暴露的 40301(不在名单)/ 40006(没开通 PIN)在提交 PIN 时同样会回来,信息没少。`session.sendCode` 与 `api/auth.ts::sendCode` 已随按钮一起删除。
+- **本地校验 `^\d{6}$`,服务端错误一律原样展示 `message`**:40002(PIN 不对)/ 40006(没开通 PIN)/ 42902(连错锁定)的文案由 `docs/api/auth.md` 1.2 定义,前端不另造一套。E2E 夹具仍用 `123456` —— e2e 库的准入名单为空,固定码窗口按「开」处理(见 [conventions](../api/conventions.md#测试环境专用行为))。
+- 请求体字段仍叫 `code`、路径仍是 `/auth/sms/*`:`auth.md` 顶部解释了这是**刻意没变的形状**,前端内部变量跟着叫 `code`,只有界面文案叫 PIN。
+
 ## 录音这类「有副作用的状态机」别写在组件里(2026-11-01)
 
 - `ChatPage.vue` 原来把 MediaRecorder 生命周期直接写在组件里，`onUnmounted` 顺手调了 `finishRecording()` —— **离开聊天页会把正在录的语音发给对方**。同期还有三个洞：指针拖出按钮后 `pointerup` 丢失（录音停不下来，直到 60 秒自动发）、`getUserMedia` 失败静默 `return`、能力不支持时按钮直接消失。
