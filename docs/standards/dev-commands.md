@@ -61,7 +61,7 @@ python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool
 > 启动后看日志的 `[queues]` 段有没有四行,是最快的自查(生产侧同一口径见
 > [runbook §10](../ops/runbook.md))。
 
-> 开发期 `SMS_DEV_MODE=1`,验证码固定 `123456`,不接短信服务商;`AUTO_APPROVE=1` 时上传照片自动过审。
+> 开发期 `SMS_DEV_MODE=1`,**本地不接短信服务商**:准入凭证是每账号 PIN,而本地名单为空时固定码 `123456` 仍可用(迁移窗口口径,见 `accounts.pins.fixed_code_window_open`);`AUTO_APPROVE=1` 时上传照片自动过审。
 > 生产环境二者必须关闭,准入由 `accounts.PhoneAllowlist`(运营入口 `/ops/allowlist/`)收口。
 
 ## 2. 后端日常命令(cwd = `chatapp/`)
@@ -296,7 +296,7 @@ export SECRET_KEY=e2e-only-not-a-real-secret       # 本地假值;别把生产�
 export DB_NAME=chatapp_dev DB_USER=chatapp DB_PASSWORD=chatapp_ci \
        DB_HOST=127.0.0.1 DB_PORT=18306 DB_SSL_DISABLED=0
 export BROKER_URL=redis://127.0.0.1:16379/1 REDIS_URL=redis://127.0.0.1:16379/0
-export SMS_DEV_MODE=1 SMS_PHONE_WHITELIST= AUTO_APPROVE=1   # 固定验证码 123456 + 照片自动过审
+export SMS_DEV_MODE=1 SMS_PHONE_WHITELIST= AUTO_APPROVE=1   # 本地名单为空 ⇒ 固定码 123456 可用;照片自动过审
 export ALLOWED_HOSTS=127.0.0.1,localhost,host.docker.internal   # host.docker.internal 不能少:imserver 容器的离线推送回调用它当 Host
 export MEDIA_BASE_URL=http://127.0.0.1:8000
 

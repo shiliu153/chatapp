@@ -140,6 +140,30 @@ def logout(user, client_type: str) -> None:
         logged_out_at=timezone.now())
 
 
+def logout_all(user) -> None:
+    """把账号**所有端**下线:两端版本各 +1 并打下线标记。
+
+    参数说明:
+        user: 目标账号。
+
+    返回参数:
+        无返回值。IM 侧的踢人由调用方经 Celery 入队,不在本函数里。
+
+    使用示例:
+        ``logout_all(user)``
+
+    备注信息:
+        「一键全端失效」的唯一实现,两个调用方共用:
+        ``POST /api/v1/auth/logout/all``(用户主动退出所有设备)与
+        ``accounts.pins.reset_pin``(运营重置准入 PIN,旧凭证可能已泄露)。
+        一次只 +1 一端的写法在这里是错的:只递增本端会让另一台设备继续在线。
+        版本号继续单调递增,因此下线前的旧令牌永远对不上;IM 那侧要按端各踢一次
+        并各自带该端版本(见 ``im.tasks.kick_all_devices``)。
+    """
+    for client_type in CLIENT_TYPES:
+        logout(user, client_type)
+
+
 def touch(user, client_type: str) -> None:
     """把账号在某一端上的「最后活跃时间」刷成当前时间。
 

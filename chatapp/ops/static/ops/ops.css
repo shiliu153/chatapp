@@ -90,6 +90,14 @@ tbody tr:last-child td { border-bottom: none; }
 .ops-hint { margin: 0 0 12px; color: #6b7280; font-size: 13px; line-height: 1.7; }
 .ops-hint code { padding: 1px 5px; border-radius: 3px; background: #f0f2f5; color: #2b2f36; }
 
+/* ===== 准入 PIN 的一次性明文(S1):只在生成 / 重置那一次响应里出现 ===== */
+.ops-pin-secret { margin: 0 0 14px; padding: 12px 16px; border: 1px solid #e8890c;
+  border-radius: 6px; background: #fdf3e2; }
+.ops-pin-secret h3 { margin: 0 0 8px; font-size: 15px; color: #b36b00; }
+.ops-pin-code { display: inline-block; padding: 2px 10px; border-radius: 4px;
+  background: #2b2f36; color: #fff; font-size: 20px; letter-spacing: 4px;
+  font-family: ui-monospace, Menlo, Consolas, monospace; }
+
 /* ===== 用户卡 / 照片 ===== */
 .ops-photos { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .ops-photos img { max-height: 96px; border: 1px solid #e8eaed; border-radius: 6px; }
