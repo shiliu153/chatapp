@@ -24,6 +24,11 @@ BOT_NOT_BOUND = 40304             # 还没建立会话,却访问记忆/状态
 CHAT_VOICE_UNAVAILABLE = 50302    # 服务器缺 ffmpeg/ffprobe,语音上传暂不可用
 STORAGE_QUOTA_EXCEEDED = 41301    # 单账号媒体存储配额已满
 INVALID_PERIOD = 40005            # 使用报告的 period 取值非法(只允许 week/month/year)
+# 准入 PIN(报告 S1):该号码还没有 PIN,且固定码的迁移窗口已经关闭 —— 发码入口与校验
+# 入口都回它。**一码一义**:不复用 40001(验证码已过期,那是「重发一次就好」),
+# 也不复用 40002(凭证错误,那是「再试一次」);这一条对客户端的意思是「找运营要 PIN」,
+# 重试与重发都没有用。
+ADMISSION_PIN_NOT_ISSUED = 40006
 # 上传幂等(`Idempotency-Key`):同一个 key 的上一次上传还在处理中。**一码一义**:
 # 不复用 42901(重发太快,那是按额度限流),也不占 50302(缺 ffmpeg)。
 # 409 = 请求与资源当前状态冲突,客户端拿**同一个 key** 退避重试即可(见 config/idempotency.py)。

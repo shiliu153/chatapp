@@ -7,15 +7,18 @@
        各存一行,一个 App + 一个网页可同时在线,同类互顶;``User.session_version``
        已弃用,只作为迁移桥接的历史值保留;
     3. ``im_user_id`` 是全项目唯一的 IM 账号拼装点(``u{user_id}``),别处一律用它;
-    4. ``PhoneAllowlist`` 是封闭测试的准入名单(B-1c):本项目不接短信商,固定验证码
-       ``123456`` + 名单 = 长期准入机制,因此**这张表本身就是安全边界**;
-    5. ``PhoneAllowlistEvent`` 是这份边界的**操作流水**(R4-B2):加号、启停、种子导入
-       各留一条(谁、何时、对哪个号做了什么)。``PhoneAllowlist`` 自己只有
-       ``created_by`` 与 ``updated_at``,回答不了「谁把谁拿掉、谁又放回来」。
+    4. ``PhoneAllowlist`` 是封闭测试的准入名单(B-1c):本项目不接短信商,**名单 +
+      每账号独立 6 位 PIN**(报告 S1,2026-12-12)是长期准入机制,因此**这张表本身
+      就是安全边界** —— ``pin_hash`` 挂在名单行上,明文只在生成那一刻出现一次;
+    5. ``PhoneAllowlistEvent`` 是这份边界的**操作流水**(R4-B2):加号、启停、种子导入、
+      生成 / 重置 PIN 各留一条(谁、何时、对哪个号做了什么)。``PhoneAllowlist`` 自己
+      只有 ``created_by`` 与 ``updated_at``,回答不了「谁把谁拿掉、谁又放回来」。
 
 注意事项:
-    登录一律走短信验证码,普通用户的密码是不可用的(``set_unusable_password``);
-    只有 ``create_superuser`` 会设置真实密码,供 Django admin 使用。
+    登录一律走 ``/auth/sms/*``(接口名是历史包袱,现在校验的是 PIN);普通用户的密码
+    是不可用的(``set_unusable_password``),只有 ``create_superuser`` 会设置真实密码,
+    供 Django admin 使用。名单行的 ``pin_hash`` 与 ``User.password`` 是两件事:
+    前者是**准入凭证**,后者对普通用户永远不可用。
 
 文件信息:
     文件名称          accounts/models.py
@@ -261,10 +264,11 @@ class PhoneAllowlist(models.Model):
     """封闭测试准入名单(B-1 / B-1c):有资格收发短信验证码的手机号。
 
     为什么是「表」而不是 ``.env`` 里一行逗号分隔的字符串:
-        本项目 2026-11-03 起确定**不接入短信商**,固定验证码 ``123456`` + 名单就是
-        **长期准入机制**。名单里的人彼此之间用固定码可以互相登录,所以「谁在名单里」
-        等于「谁算自己人」—— 这份名单要能随时加、随时停用、留得住是谁加的,
-        改 ``.env`` 再重启 web 做不到这三点(还会因为一个逗号打错把所有人挡在外面)。
+        本项目 2026-11-03 起确定**不接入短信商**,因此**名单 + 每账号独立 6 位 PIN**
+        (报告 S1,2026-12-12 拍板方案 A)就是**长期准入机制**。名单回答「谁能进」,
+        ``pin_hash`` 回答「怎么证明是你」—— 凭证不再是一个公开常量,知道号码不等于
+        拿到账号。这份名单要能随时加、随时停用、留得住是谁加的,改 ``.env`` 再重启
+        web 做不到这三点(还会因为一个逗号打错把所有人挡在外面)。
 
     与 ``Settings`` 的关系:
         ``settings.SMS_PHONE_WHITELIST`` 降级为「兜底种子」:库里没有这条记录时仍按它
@@ -276,6 +280,11 @@ class PhoneAllowlist(models.Model):
         phone: 手机号;全局唯一,与 ``User.phone`` 同一口径(11 位,1 开头)。
         note: 备注(谁在用、为什么加),方便以后清理名单时判断。
         is_active: 是否启用;停用 = 该号码立刻 ``403 + 40301``,记录保留可追溯。
+        pin_hash: 该号码的 6 位 PIN 的 ``make_password`` 哈希;**空串 = 还没迁移**
+            (仍走固定码迁移窗口,窗口收口的判定见 ``accounts.pins.fixed_code_window_open``)。
+            明文不落库:只有生成 / 重置那一刻回显一次。
+        pin_updated_at: 最近一次生成 / 重置 PIN 的时间;``None`` = 从未生成过。
+        pin_set_by: 最近一次生成 / 重置 PIN 的操作账号;运营账号被删除时置空。
         created_by: 加号的操作账号;运营账号被删除时置空,不连带删名单。
         created_at: 加入时间。
         updated_at: 最后一次改动(启停/改备注)时间。
@@ -297,6 +306,14 @@ class PhoneAllowlist(models.Model):
     phone = models.CharField("手机号", max_length=20, unique=True)
     note = models.CharField("备注", max_length=100, blank=True, default="")
     is_active = models.BooleanField("启用", default=True, db_index=True)
+    # PIN 哈希用 ``make_password``(默认 PBKDF2-SHA256,约 88 字符,留足 128 换算法);
+    # 空串 = 还没迁移 —— 刻意不用 NULL:查询口径只有一种(``pin_hash=""``),不必写
+    # 「NULL 或空串」两套判断,加列也不必回填历史行。
+    pin_hash = models.CharField("PIN 哈希", max_length=128, blank=True, default="")
+    pin_updated_at = models.DateTimeField("PIN 生成时间", null=True, blank=True)
+    pin_set_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="PIN 生成人",
+                                   null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="加入人",
                                   null=True, blank=True, on_delete=models.SET_NULL,
                                   related_name="+")
@@ -331,8 +348,9 @@ class PhoneAllowlist(models.Model):
 class PhoneAllowlistAction(models.TextChoices):
     """准入名单的操作类型:一条流水记录「这是哪一种改动」。
 
-    分四种而不是只有「改」:事后追查时「新放进来一个人」与「把一个人拿掉」的
-    严重程度完全不同,不能混成一条流水。
+    分六种而不是只有「改」:事后追查时「新放进来一个人」与「把一个人拿掉」的
+    严重程度完全不同,不能混成一条流水;准入凭证从固定码换成每账号 PIN 之后,
+    「生成 PIN」与「重置 PIN」是**换掉某人的登录凭证**,同样必须单独可查。
 
     参数说明:
         无构造参数;成员以 ``(值, 展示名)`` 二元组声明,由 ``TextChoices`` 展开。
@@ -351,6 +369,10 @@ class PhoneAllowlistAction(models.TextChoices):
     ENABLE = "enable", "重新启用"
     DISABLE = "disable", "停用"
     SEED_IMPORT = "seed_import", "种子导入"
+    # 生成 = 给「还没有 PIN」的号码发第一份凭证;重置 = 换掉已有凭证(旧 PIN 立刻失效,
+    # 该账号所有端一起下线)。两者分开记:重置是「有人可能泄露了」的响应动作。
+    PIN_ISSUE = "pin_issue", "生成 PIN"
+    PIN_RESET = "pin_reset", "重置 PIN"
 
 
 class PhoneAllowlistEvent(models.Model):

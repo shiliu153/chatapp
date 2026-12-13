@@ -203,6 +203,31 @@ class PhoneNotAllowed(APIException):
     detail_code = error_codes.PHONE_NOT_ALLOWED
 
 
+class AdmissionPinNotIssued(APIException):
+    """该号码还没有准入 PIN,且固定码的迁移窗口已经关闭。
+
+    参数说明:
+        无(未自定义 ``__init__``,沿用 ``APIException(detail=None, code=None)``)。
+
+    返回参数:
+        异常实例本身;抛出后由 ``config.exceptions.api_exception_handler`` 转成错误信封。
+
+    使用示例:
+        ``raise AdmissionPinNotIssued()``
+
+    备注信息:
+        HTTP 400 + 业务码 ``40006``(``detail_code``);由
+        ``accounts.services.check_code`` 与 ``views.sms_send`` 在「名单行 ``pin_hash``
+        为空、且固定码窗口已关」时抛出。对客户端的语义是「找运营要 PIN」:重发验证码
+        与重试都不会好,所以刻意不与 40001 / 40002 共用业务码。
+    """
+
+    status_code = 400
+    default_detail = "该账号尚未开通 PIN,请联系管理员"
+    default_code = "admission_pin_not_issued"
+    detail_code = error_codes.ADMISSION_PIN_NOT_ISSUED
+
+
 class InvalidClientType(APIException):
     """端类型不是 ``app`` / ``web``(登录设备的「下线该端」用)。
 

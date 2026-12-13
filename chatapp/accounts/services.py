@@ -1,7 +1,8 @@
-"""短信验证码的生成、限流与校验。
+"""准入凭证的生成、限流与校验(验证码 / 每账号 PIN 两种形态)。
 
-验证码本身存在 Redis(见 ``sms_codes``);真实短信发送由调用方入队 Celery
-任务完成,响应路径不做任何第三方网络调用。
+凭证本身:验证码存 Redis(见 ``sms_codes``),PIN 存名单行的哈希
+(见 ``pins``);真实短信发送由调用方入队 Celery 任务完成,响应路径不做任何
+第三方网络调用。
 
 封闭测试期(B-1 / K-1 / B-1c)多一道白名单闸门:**库内名单**
 (``accounts.PhoneAllowlist``)内的号码才能收发验证码;``.env`` 的
@@ -9,6 +10,11 @@
 ``settings.SMS_ALLOWLIST_STRICT`` 决定放行还是拒绝:开发/测试放行(否则本地和
 CI 全被拦),生产拒绝(漏配名单不能让闸门静默全开,R4 M-1)。判定逻辑只在本模块
 实现一次,别处不要另写。
+
+凭证形态(报告 S1,2026-12-12 起):该号码有 ``pin_hash`` ⇒ 校验的是**
+每账号 6 位 PIN**;没有 ⇒ 仍走固定码 ``123456``,但只在**迁移窗口**内有效,窗口
+自动关闭(判定见 ``pins.fixed_code_window_open``)。形态判定与校验入口都只在本模块
+的 :func:`check_code` / :func:`challenge_mode` 两处,视图不另写一份。
 
 关联文档:
     - 接口契约:docs/api/auth.md
@@ -32,8 +38,9 @@ import secrets
 from django.conf import settings
 from django.core.cache import cache
 
-from . import allowlist, sms_codes
+from . import allowlist, pins, sms_codes
 from .exceptions import (
+    AdmissionPinNotIssued,
     PhoneNotAllowed,
     SmsCodeExpired,
     SmsCodeWrong,
@@ -154,6 +161,9 @@ def issue_code(phone: str) -> str:
     备注信息:
         距上次发送不足 ``SMS_RESEND_INTERVAL`` 秒时抛 ``SmsSendTooFrequent``;
         本函数只负责限流、生成、落库三步,短信入队由调用方负责。
+        **只在固定码形态下调用**:已生成 PIN 的号码走 :func:`challenge_mode` 的
+        ``pin`` 分支,发码入口直接回 ``{"status": "ok"}``,不进本函数 ——
+        因此也不占重发限流、不往 Redis 落码。
     """
     if not cache.add(_sent_key(phone), 1, settings.SMS_RESEND_INTERVAL):
         raise SmsSendTooFrequent(wait=settings.SMS_RESEND_INTERVAL)
@@ -187,25 +197,63 @@ def rollback_send(phone: str) -> None:
     sms_codes.delete(phone)
 
 
-def check_code(phone: str, code: str) -> None:
-    """校验验证码,成功即通过。
-
-    含 60 秒重放窗口内的重复校验:窗口内重复提交同一个码仍算成功。
+def challenge_mode(phone: str) -> str:
+    """判定该号码这次用哪种凭证形态登录(发码入口与视图共用)。
 
     参数说明:
         phone: 手机号。
-        code: 用户提交的 6 位验证码。
+
+    返回参数:
+        ``pins.MODE_PIN``(校验 PIN)/ ``pins.MODE_FIXED``(仍走固定码迁移窗口)/
+        ``pins.MODE_CLOSED``(既没有 PIN、窗口又关了 —— 谁都进不来)。
+
+    使用示例:
+        ``mode = challenge_mode("13900009000")``
+
+    备注信息:
+        只是 :func:`pins.resolve` 的一层语义包装,视图据此决定「不发码直接回 ok」还是
+        「照旧发码」—— 判定本身只有 ``pins.resolve`` 一处实现,别在视图里再写一遍
+        ``pin_hash`` 的判断。
+    """
+    mode, _ = pins.resolve(phone)
+    return mode
+
+
+def check_code(phone: str, code: str) -> None:
+    """校验准入凭证(每账号 PIN 或迁移窗口内的固定码),成功即通过。
+
+    **这是凭证校验的唯一入口**:发码入口只决定「要不要发」,校验一律落在这里,
+    视图不另写一份。
+
+    参数说明:
+        phone: 手机号。
+        code: 用户提交的 6 位凭证 —— 该号码有 PIN 时是 PIN,否则是固定码。
 
     返回参数:
         无返回值;校验通过即正常返回。
 
     使用示例:
-        ``check_code("13900009000", "123456")``
+        ``check_code("13900009000", "004217")``
 
     备注信息:
-        验证码已过期或不存在抛 ``SmsCodeExpired``;验证码错误抛 ``SmsCodeWrong``;
-        连错次数超限抛 ``SmsLocked``。
+        三个分支:
+        1. 名单行有 ``pin_hash`` ⇒ :func:`pins.verify_pin`(``check_password`` 比对,
+           失败计数与锁定复用 ``SMS_MAX_ATTEMPTS`` / ``SMS_LOCK_TTL``,锁定期内连正确
+           的 PIN 也拒);
+        2. 没有 PIN 但迁移窗口还开着 ⇒ 走下面验证码那段(含 60 秒重放窗口);
+        3. 没有 PIN 且窗口已关 ⇒ 抛 ``AdmissionPinNotIssued``(400 + 40006),
+           这种情况只可能发生在「停用后重新启用但没生成 PIN」这类名单操作之后。
+        验证码分支里:验证码已过期或不存在抛 ``SmsCodeExpired``;验证码错误抛
+        ``SmsCodeWrong``;连错次数超限抛 ``SmsLocked``。
     """
+    mode, entry = pins.resolve(phone)
+    if mode == pins.MODE_PIN:
+        pins.verify_pin(phone, code, entry.pin_hash)
+        return
+    if mode == pins.MODE_CLOSED:
+        logger.warning("[准入] 该号码没有 PIN 且迁移窗口已关 phone=%s",
+                       mask_phone(phone))
+        raise AdmissionPinNotIssued()
     result = sms_codes.verify(phone, code)
     if result is sms_codes.CodeResult.EXPIRED:
         raise SmsCodeExpired()

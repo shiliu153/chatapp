@@ -1,13 +1,19 @@
-"""验证码状态机:HMAC 存储 + Redis Lua 原子校验。
+"""验证码 / PIN 状态机:HMAC 存储 + Redis Lua 原子校验。
 
 设计要点:
     1. Redis 里只存验证码的 HMAC-SHA256 摘要(密钥取 ``SECRET_KEY``),不存明文;
     2. 「锁检查 → 取码比对 → 失败计数 → 成功标记消费」在同一个 Lua 脚本内完成,
-       保证并发校验时只有一个请求能首次消费,其余走重放分支(幂等窗口)。
+       保证并发校验时只有一个请求能首次消费,其余走重放分支(幂等窗口);
+    3. **每账号 PIN**(报告 S1)的失败计数与锁定也放在本模块:它的「密码」在 MySQL
+       名单行上(``PhoneAllowlist.pin_hash``),但**锁定键与阈值必须与验证码那一套同一份**
+       (``sms:lock:<phone>`` / ``SMS_MAX_ATTEMPTS`` / ``SMS_LOCK_TTL``)—— 否则两种凭证
+       形态各有一套计数,「连续错误 5 次锁定」就变成两句各有各的解释。
 
 注意事项:
     脚本用 ``register_script`` 注册(优先 EVALSHA,脚本未缓存时自动回退 EVAL);
     修改 ``_SCRIPT_SOURCE`` 后无需手动清理 Redis 中的脚本缓存。
+    验证码(PIN 之外的历史形态)只在迁移窗口内有效,窗口口径见
+    ``accounts.pins.fixed_code_window_open``。
 
 文件信息:
     文件名称          accounts/sms_codes.py
@@ -52,11 +58,35 @@ redis.call('EXPIRE', code_key, tonumber(ARGV[4]))
 return 0
 """
 
+_PIN_SCRIPT_SOURCE = """
+local lock_key = KEYS[1]
+local miss_key = KEYS[2]
+local mode = ARGV[1]
+if redis.call('EXISTS', lock_key) == 1 then
+  return 4
+end
+if mode == 'ok' then
+  redis.call('DEL', miss_key)
+  return 0
+end
+local n = redis.call('INCR', miss_key)
+if n == 1 then
+  redis.call('EXPIRE', miss_key, tonumber(ARGV[2]))
+end
+if n >= tonumber(ARGV[3]) then
+  redis.call('SET', lock_key, '1', 'EX', tonumber(ARGV[4]))
+  redis.call('DEL', miss_key)
+  return 3
+end
+return 2
+"""
+
 _RESULTS = {0: "OK", 1: "EXPIRED", 2: "WRONG", 3: "JUST_LOCKED", 4: "LOCKED"}
 
 CodeResult = Enum("CodeResult", "OK EXPIRED WRONG JUST_LOCKED LOCKED")
 
 _script = None
+_pin_script = None
 
 
 def _client():
@@ -99,6 +129,48 @@ def _get_script():
     if _script is None:
         _script = _client().register_script(_SCRIPT_SOURCE)   # EVALSHA,失败自动回退 EVAL
     return _script
+
+
+def _get_pin_script():
+    """惰性注册并缓存 PIN 失败计数用的 Lua 脚本对象。
+
+    参数说明:
+        无。
+
+    返回参数:
+        已注册的脚本对象;调用它即执行 EVALSHA(未缓存时自动回退 EVAL)。
+
+    使用示例:
+        ``raw = _get_pin_script()(keys=[lock_key, miss_key], args=["fail", 900, 5, 900])``
+
+    备注信息:
+        与验证码的脚本各注册一份:两者参数签名不同(验证码要多比对一次摘要),
+        合成一个脚本只会让两边都难读。进程未重启前不会重复注册。
+    """
+    global _pin_script
+    if _pin_script is None:
+        _pin_script = _client().register_script(_PIN_SCRIPT_SOURCE)
+    return _pin_script
+
+
+def _pin_miss_key(phone: str) -> str:
+    """拼出该手机号 PIN 连续错误次数的计数键。
+
+    参数说明:
+        phone: 手机号。
+
+    返回参数:
+        形如 ``sms:pin:miss:13900009000`` 的缓存键。
+
+    使用示例:
+        ``_pin_miss_key("13900009000")``
+
+    备注信息:
+        与验证码把计数塞在码哈希里(``n`` 字段)不同:PIN 没有「码」这个 Redis 对象,
+        所以单独一把键。锁定键仍复用 :func:`_keys` 的那把(``sms:lock:<phone>``),
+        两种凭证形态共用同一个锁定状态。
+    """
+    return f"sms:pin:miss:{phone}"
 
 
 def _keys(phone: str):
@@ -210,5 +282,84 @@ def verify(phone: str, code: str) -> CodeResult:
         keys=[key, lock_key],
         args=[digest(code), settings.SMS_MAX_ATTEMPTS,
               settings.SMS_LOCK_TTL, settings.SMS_REPLAY_TTL],
+    )
+    return CodeResult[_RESULTS[int(raw)]]
+
+
+def pin_lock_wait(phone: str) -> int:
+    """取 PIN 校验还剩多少秒解锁。
+
+    参数说明:
+        phone: 手机号。
+
+    返回参数:
+        剩余锁定秒数;未锁定返回 ``0``。
+
+    使用示例:
+        ``wait = pin_lock_wait("13900009000")``
+
+    备注信息:
+        锁定键与验证码共用(``sms:lock:<phone>``),因此「这个号码被锁了」只有一个答案。
+        只读 TTL,不做判定:真正的失败计数与锁定由 :func:`pin_record_failure` 原子完成,
+        这里只为了给 ``SmsLocked(wait=...)`` 填 ``Retry-After``。
+        键存在但没有过期时间(``TTL`` 为 ``-1``,只可能来自人工写 Redis)按
+        ``SMS_LOCK_TTL`` 报,宁可让人多等一会儿也不放行。
+    """
+    ttl = int(_client().ttl(_keys(phone)[1]))
+    if ttl > 0:
+        return ttl
+    if ttl == -1:
+        return settings.SMS_LOCK_TTL
+    return 0
+
+
+def pin_record_failure(phone: str) -> CodeResult:
+    """记一次 PIN 校验失败,按 ``SMS_MAX_ATTEMPTS`` / ``SMS_LOCK_TTL`` 决定是否锁定。
+
+    参数说明:
+        phone: 手机号。
+
+    返回参数:
+        ``WRONG``(还能再试)/ ``JUST_LOCKED``(本次刚好触发锁定)/
+        ``LOCKED``(本来就在锁定期内)。
+
+    使用示例:
+        ``result = pin_record_failure("13900009000")``
+
+    备注信息:
+        「锁检查 → 计数 +1 → 达上限则写锁并清计数」在同一个 Lua 脚本内完成,并发提交
+        错误 PIN 不会把计数写丢、也不会绕过锁定。计数键的 TTL 取 ``SMS_LOCK_TTL``:
+        「连续错误」指这段窗口内的错误,过了窗口重新从 0 开始。
+        已达上限时把计数键删掉并写锁定键,因此解锁后计数自然清零,不需要另写清理。
+    """
+    raw = _get_pin_script()(
+        keys=[_keys(phone)[1], _pin_miss_key(phone)],
+        args=["fail", settings.SMS_LOCK_TTL,
+              settings.SMS_MAX_ATTEMPTS, settings.SMS_LOCK_TTL],
+    )
+    return CodeResult[_RESULTS[int(raw)]]
+
+
+def pin_clear_failures(phone: str) -> CodeResult:
+    """PIN 校验通过后清掉连续错误计数。
+
+    参数说明:
+        phone: 手机号。
+
+    返回参数:
+        ``OK``(已清零)/ ``LOCKED``(此刻正在锁定期内,计数未清)。
+
+    使用示例:
+        ``result = pin_clear_failures("13900009000")``
+
+    备注信息:
+        与 :func:`pin_record_failure` 用同一个脚本,因此「锁检查」与「清零」是原子的:
+        校验期间刚好被别人试到锁定,这里会返回 ``LOCKED`` 让调用方按锁定处理,而不是
+        悄悄放行一次。
+    """
+    raw = _get_pin_script()(
+        keys=[_keys(phone)[1], _pin_miss_key(phone)],
+        args=["ok", settings.SMS_LOCK_TTL,
+              settings.SMS_MAX_ATTEMPTS, settings.SMS_LOCK_TTL],
     )
     return CodeResult[_RESULTS[int(raw)]]
