@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -8,6 +9,7 @@ import 'package:chatapp_app/core/providers.dart';
 import 'package:chatapp_app/core/token_storage.dart';
 import 'package:chatapp_app/core/token_store.dart';
 import 'package:chatapp_app/features/auth/session.dart';
+import 'package:chatapp_app/features/chat/draft_store.dart';
 import 'package:chatapp_app/im/im_manager.dart';
 
 import '../../support/fake_im_client.dart';
@@ -17,7 +19,7 @@ void main() {
   late ScriptedAdapter adapter;
   late FakeImClient fakeIm;
 
-  ProviderContainer makeContainer() {
+  ProviderContainer makeContainer({List<Override> overrides = const []}) {
     final dio = Dio(BaseOptions(baseUrl: 'http://test/api/v1'))..httpClientAdapter = adapter;
     final refreshDio = Dio(BaseOptions(baseUrl: 'http://test/api/v1'))..httpClientAdapter = adapter;
     return ProviderContainer(overrides: [
@@ -26,6 +28,7 @@ void main() {
       // 测试没有平台通道:令牌存 SharedPreferences,用例里的 prefs 播种才有效
       tokenStoreProvider.overrideWithValue(TokenStore(storage: SharedPreferencesTokenStorage())),
       imClientProvider.overrideWithValue(fakeIm),
+      ...overrides,
     ]);
   }
 
@@ -194,5 +197,75 @@ void main() {
     await pumpEventQueue();
 
     expect(fakeIm.log, contains('logout'));
+  });
+
+  test('登录 → 草稿镜像装的是这个账号的;换号登录换掉(S11)', () async {
+    SharedPreferences.setMockInitialValues({'chat_draft:7:u9': 'A 号的草稿'});
+    var userId = 7;
+    adapter.routes['POST /auth/sms/verify'] = (options) =>
+        ok({'access': 'a', 'refresh': 'r', 'is_new_user': false, 'user_id': userId});
+    final container = makeContainer();
+    addTearDown(container.dispose);
+
+    await container.read(sessionProvider.notifier).login('13800138000', '123456');
+    await pumpEventQueue();
+    expect(container.read(draftStoreProvider)['u9'], 'A 号的草稿');
+
+    // 退出登录:镜像立刻空,磁盘不动
+    await container.read(sessionProvider.notifier).logout();
+    await pumpEventQueue();
+    expect(container.read(draftStoreProvider), isEmpty);
+
+    // 换了账号 B,还是同一个对端:上一个号的草稿不能出现
+    userId = 8;
+    await container.read(sessionProvider.notifier).login('13900139000', '123456');
+    await pumpEventQueue();
+    expect(container.read(draftStoreProvider), isEmpty);
+    expect((await SharedPreferences.getInstance()).getString('chat_draft:7:u9'), 'A 号的草稿');
+  });
+
+  test('冷启动静默登录也绑定草稿账号(S11)', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth.access': 'a',
+      'auth.refresh': 'r',
+      'auth.user_id': 7,
+      'chat_draft:7:u9': '冷启动也要在',
+    });
+    adapter.routes['POST /auth/token/refresh'] = (options) => ok({'access': 'a2', 'refresh': 'r2'});
+    final container = makeContainer();
+    addTearDown(container.dispose);
+
+    await container.read(sessionProvider.notifier).bootstrap();
+    await pumpEventQueue();
+
+    expect(container.read(sessionProvider), isA<SessionLoggedIn>());
+    expect(container.read(draftStoreProvider)['u9'], '冷启动也要在');
+  });
+
+  test('被顶下线(401 + 40101)→ 草稿镜像清空,磁盘保留(S11)', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth.access': 'a',
+      'auth.refresh': 'r',
+      'auth.user_id': 7,
+      'chat_draft:7:u9': 'A 号的草稿',
+    });
+    adapter.routes['POST /auth/token/refresh'] = (options) => ok({'access': 'a2', 'refresh': 'r2'});
+    adapter.routes['GET /users/me'] =
+        (options) => ok({'code': 40101, 'message': '账号已在其他设备登录,请重新登录'}, status: 401);
+    final container = makeContainer(overrides: [
+      heartbeatIntervalProvider.overrideWithValue(const Duration(milliseconds: 20)),
+    ]);
+    addTearDown(container.dispose);
+
+    await container.read(sessionProvider.notifier).bootstrap();
+    await pumpEventQueue();
+    expect(container.read(draftStoreProvider)['u9'], 'A 号的草稿');
+
+    // 心跳自检撞上 40101 → AuthInterceptor 强退 → _forceLogout 清镜像
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+
+    expect(container.read(sessionProvider), isA<SessionLoggedOut>());
+    expect(container.read(draftStoreProvider), isEmpty);
+    expect((await SharedPreferences.getInstance()).getString('chat_draft:7:u9'), 'A 号的草稿');
   });
 }
