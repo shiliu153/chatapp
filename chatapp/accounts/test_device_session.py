@@ -32,7 +32,7 @@ from rest_framework_simplejwt.tokens import AccessToken
 
 from accounts import sms_codes
 from accounts.device_session import CLIENT_APP, CLIENT_WEB, version_of
-from accounts.models import User
+from accounts.models import DeviceSession, User
 from im.tasks import kick_pending_key
 
 
@@ -268,3 +268,59 @@ class DeviceSessionServiceTests(TestCase):
         self.assertEqual(device_session.ensure_version(user, CLIENT_WEB), 1)
         self.assertEqual(device_session.ensure_version(user, CLIENT_WEB), 1)
         self.assertEqual(version_of(user.id, CLIENT_WEB), 1)
+
+    def test_ensure_version_floors_zero_legacy_column(self):
+        """``user.session_version`` 是 0 时,补建的行落到下限 1(#744)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            存量账号 / 造数账号的 ``User.session_version`` 可能是 0 —— 直接照抄会签出
+            ``sv=0`` 的 IM 令牌,imserver 收紧 ``sv == 0`` 放行后立刻 40101。
+        """
+        from accounts import device_session
+
+        user = User.objects.create_user(phone="13800000004")
+        # PositiveIntegerField 允许 0,历史库与造数脚本都可能这么写
+        User.objects.filter(pk=user.pk).update(session_version=0)
+        user.refresh_from_db()
+        self.assertEqual(user.session_version, 0)
+
+        self.assertEqual(device_session.ensure_version(user, CLIENT_APP), 1)
+        self.assertEqual(version_of(user.id, CLIENT_APP), 1)
+
+    def test_ensure_version_repairs_existing_zero_row(self):
+        """端会话行已存在但版本是 0 时,原地抬到 1 且不递增(#744)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            行存在时 ``get_or_create`` 的 ``defaults`` 不生效,所以「0 行」必须单独修 ——
+            否则一次历史写入 (例如 ``0006`` 桥接时 ``session_version`` 已是 0) 会永远
+            把 0 签出去。
+        """
+        from accounts import device_session
+
+        user = User.objects.create_user(phone="13800000005")
+        DeviceSession.objects.create(user=user, client_type=CLIENT_WEB, version=0)
+
+        self.assertEqual(device_session.ensure_version(user, CLIENT_WEB), 1)
+        self.assertEqual(version_of(user.id, CLIENT_WEB), 1)
+        # 再调一次仍是 1:修复不等于递增,不会把在线设备顶掉
+        self.assertEqual(device_session.ensure_version(user, CLIENT_WEB), 1)
+
+    def test_ensure_version_keeps_normal_row(self):
+        """正常版本(>= 1)原样返回,不被下限改写(#744)。
+
+        参数说明:
+            无。
+        """
+        from accounts import device_session
+
+        user = User.objects.create_user(phone="13800000006")
+        DeviceSession.objects.create(user=user, client_type=CLIENT_APP, version=7)
+
+        self.assertEqual(device_session.ensure_version(user, CLIENT_APP), 7)
+        self.assertEqual(version_of(user.id, CLIENT_APP), 7)

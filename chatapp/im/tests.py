@@ -356,11 +356,6 @@ class UserSigApiTests(APITestCase):
 
     def test_one_ensure_per_sig_with_nickname(self):
         """一次签发只建一次号(带昵称);下一次签发**照样**再建一次,不靠缓存标记跳过。
-
-        参数说明:
-            无。
-
-        备注信息:
             钉住 #742 的合并结果:签发路径上原来有两次 ``ensure_account``(缓存未命中
             那次不带昵称,签发前那次带昵称),现在只剩一次、带昵称。第二次请求的
             ``call_count`` 必须再 +1 —— 30 天标记已删除,别再把它加回来。
@@ -387,6 +382,27 @@ class UserSigApiTests(APITestCase):
         self.assertTrue(first.json()["token"], "建号失败不阻断签发")
         self.assertEqual(second.status_code, 200)
         self.assertEqual(ensure.call_count, 2, "失败不留状态,下一次签发必须再试")
+    def test_never_issues_zero_session_version(self):
+        """``session_version=0`` 的账号签发时 ``sv`` 必须 >= 1(#744)。
+            判据是「签发永远不带 ``sv=0``」,不是让 imserver 把 0 当 1 放行。造一个
+            历史列是 0 且没有端会话行的账号,走完整 ``user_sig`` 链路后,落库版本、
+            同步给 imserver 的值、令牌里的 ``sv`` 三处都必须是 1。
+        """
+        from accounts.device_session import version_of
+
+        user = User.objects.create_user(phone="13800138001")
+        User.objects.filter(pk=user.pk).update(session_version=0)
+        user.refresh_from_db()
+        token = SessionRefreshToken.for_user(user).access_token
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        with patch("im.views.ensure_account", return_value=True), \
+                patch("im.views.set_session_version", return_value=True) as sync, \
+                patch("im.views.kick_user"):
+            resp = self.client.post("/api/v1/im/user_sig")
+        self.assertEqual(resp.status_code, 200)
+        sync.assert_called_once_with(user.im_user_id, 1, client_type="app")
+        self.assertEqual(verify_im_token(resp.json()["token"])["sv"], 1)
+        self.assertEqual(version_of(user.id, "app"), 1)
 
     def test_fails_closed_when_session_sync_fails(self):
         """版本没落库就不签发 token,否则连接会被 imserver 拒绝(H3)。"""
