@@ -137,4 +137,21 @@ void main() {
 
     expect(find.byKey(const Key('qr.code')), findsOneWidget);
   });
+
+  testWidgets('服务端给的码已经过期:给错误态,不会一秒一次地狂拉', (tester) async {
+    final clock = _FakeClock(DateTime(2026, 12, 14, 12));
+    final adapter = await pumpQr(tester, clock, {
+      // 过期时间在过去(本机时钟与服务端差太多的形态)
+      'GET /users/me/qr': (options) => ok(qrJson(from: clock.now, ttl: -30)),
+    });
+    int qrCalls() => adapter.log.where((r) => r.path == '/users/me/qr').length;
+    expect(qrCalls(), 1);
+
+    expect(find.text('二维码已过期,请稍后重试'), findsOneWidget);
+
+    // 推 5 秒:不许出现「拉到即过期 → 立刻重拉」的死循环
+    await tick(tester, clock, 5);
+    await pumpFrames(tester);
+    expect(qrCalls(), 1);
+  });
 }

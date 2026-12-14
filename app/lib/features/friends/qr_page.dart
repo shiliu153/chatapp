@@ -77,6 +77,16 @@ class _MyQrPageState extends ConsumerState<MyQrPage> {
     try {
       final invite = await ref.read(friendsRepositoryProvider).myQr();
       if (!mounted) return;
+      // 服务端签出来的码已经过期(只可能是本机时钟与服务端差太多):直接给错误态。
+      // 不这么判会掉进「拉到即过期 → 立刻重拉」的死循环,一秒打 60 次 `/users/me/qr`。
+      if (invite.expiresAt.difference(_now).inSeconds <= 0) {
+        setState(() {
+          _invite = null;
+          _error = const _QrExpired();
+          _loading = false;
+        });
+        return;
+      }
       setState(() {
         _invite = invite;
         _loading = false;
@@ -97,19 +107,22 @@ class _MyQrPageState extends ConsumerState<MyQrPage> {
   /// 倒计时偏慢,而过期是**绝对时间**说了算的。
   void _startCountdown(QrInvite invite) {
     _ticker?.cancel();
-    _tick(invite);
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) => _tick(invite));
-  }
-
-  void _tick(QrInvite invite) {
-    if (!mounted) return;
-    final remaining = invite.expiresAt.difference(_now).inSeconds;
-    setState(() => _remaining = remaining < 0 ? 0 : remaining);
-    if (remaining <= 0) {
+    // 先渲染一次(刚拉到的码,剩余时间已知),**不**在这里判到期 —— 判到期的重拉
+    // 只由下面的周期定时器触发,免得「拉到即过期」时在 setState 里递归重拉。
+    _renderRemaining(invite);
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_renderRemaining(invite) > 0) return;
       _ticker?.cancel();
       // 到期自动换一张:用户什么都不用做。
       unawaited(_load());
-    }
+    });
+  }
+
+  /// 按「过期时间 - 现在」重算剩余秒数并渲染,返回剩余秒数(可能为负)。
+  int _renderRemaining(QrInvite invite) {
+    final remaining = invite.expiresAt.difference(_now).inSeconds;
+    if (mounted) setState(() => _remaining = remaining < 0 ? 0 : remaining);
+    return remaining;
   }
 
   @override
@@ -140,7 +153,7 @@ class _MyQrPageState extends ConsumerState<MyQrPage> {
           child: EmberEmpty(
             illustration: const ProfileIllustration(ProfileIllustrationKind.loadFailed),
             title: '二维码没能生成',
-            description: apiMessageOf(error),
+            description: error is _QrExpired ? '二维码已过期,请稍后重试' : apiMessageOf(error),
             actionLabel: '重试',
             actionKey: const Key('qr.retry'),
             onAction: _load,
@@ -226,4 +239,14 @@ String _countdownText(int seconds) {
   final minutes = (safe ~/ 60).toString().padLeft(2, '0');
   final rest = (safe % 60).toString().padLeft(2, '0');
   return '$minutes:$rest';
+}
+
+/// 服务端签出来的邀请码已经过期(本机时钟与服务端差太多时的兜底)。
+///
+/// 独立成一个类型只为在错误态里给一句更准确的话:这时不是网络问题,重试也未必马上好。
+class _QrExpired implements Exception {
+  const _QrExpired();
+
+  @override
+  String toString() => 'QR 邀请码已过期';
 }
