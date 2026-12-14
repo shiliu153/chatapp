@@ -22,6 +22,8 @@ async function mountSidebar(width = 240, current: RouteLocationRaw = { name: 'di
       { path: '/posts/:id/likes', name: 'post-likes', component: blank },
       { path: '/favorites', name: 'favorites', component: blank },
       { path: '/settings', name: 'settings', component: blank },
+      { path: '/friends/requests', name: 'friends-requests', component: blank },
+      { path: '/friends/qr', name: 'friends-qr', component: blank },
     ],
   })
   await router.push(current)
@@ -75,6 +77,14 @@ describe('AppSidebar', () => {
   it('设置页高亮底部「设置」行', async () => {
     const { w } = await mountSidebar(240, { name: 'settings' })
     expect(w.find('.ember-nav-item--active').text()).toContain('设置')
+  })
+
+  it('好友申请与我的二维码都高亮底部「好友」行(W1 二级页归它)', async () => {
+    const requests = await mountSidebar(240, { name: 'friends-requests' })
+    expect(requests.w.find('.ember-nav-item--active').text()).toContain('好友')
+
+    const qr = await mountSidebar(240, { name: 'friends-qr' })
+    expect(qr.w.find('.ember-nav-item--active').text()).toContain('好友')
   })
 
   it('宽态展示未读角标', async () => {

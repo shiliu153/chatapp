@@ -53,6 +53,31 @@ export type VoiceQueued = components['schemas']['VoiceQueued']
 /** 三态字面量。后端 `status` 是字符串,前端只认这三个值,其余按 `pending`(继续等)处理。 */
 export type VoiceStatusCode = 'pending' | 'ready' | 'failed'
 
+/**
+ * 昵称预检结果(users.md §2.14)。
+ *
+ * 引用生成类型而不是手写一份形状:后端改字段(或加 `reason` 取值)时编译期就红。
+ * 语义提醒:**输入不合法也返回 200**,用 `available=false` + `reason` 表达;
+ * `degraded=true` 表示走了数据库兜底(布隆过滤器不可用),此时不要展示「可用」绿勾。
+ */
+export type NicknameAvailable = components['schemas']['NicknameAvailable']
+
+/**
+ * 我的邀请二维码内容(users.md §2.15)。
+ *
+ * 服务端**只给字符串**,图片由前端用 `qrcode` 渲染。`expires_at` 是 Unix **秒**级时间戳
+ * (不是毫秒,也不是 ISO 串),倒计时要用它减当前秒;`ttl` 是有效期(默认 600 秒)。
+ */
+export type MyQrPayload = components['schemas']['MyQrPayload']
+
+/**
+ * 一条好友申请(discovery.md §3.13–§3.17)。
+ *
+ * `status` 是 `pending` / `accepted` / `rejected` / `cancelled` 四个字面量,而生成物里是
+ * `string`(后端没有用 enum),所以前端按字符串比较并对未知值兜底。
+ */
+export type FriendRequestEntry = components['schemas']['FriendRequestEntry']
+
 export interface Preference {
   /** null = 不限 */
   target_gender: Gender | null

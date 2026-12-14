@@ -161,6 +161,19 @@ export const routes: RouteRecordRaw[] = [
     component: () => import('@/features/discovery/LikesPage.vue'),
   },
   {
+    // 好友申请收件箱(W1,discovery.md §3.14):侧栏「好友」入口
+    path: '/friends/requests',
+    name: 'friends-requests',
+    component: () => import('@/features/friends/FriendRequestsPage.vue'),
+  },
+  {
+    // 我的邀请二维码(W1,users.md §2.15):好友申请页右上角与「我」页的入口。
+    // Web **只展示**、不扫码(设计决策 4),所以没有对应的 /friends/scan 路由。
+    path: '/friends/qr',
+    name: 'friends-qr',
+    component: () => import('@/features/friends/MyQrPage.vue'),
+  },
+  {
     path: '/visits',
     name: 'visits',
     component: () => import('@/features/discovery/VisitsPage.vue'),
