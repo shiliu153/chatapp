@@ -25,6 +25,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.dev
+      # 与 imserver/Dockerfile 同一套 apt 口径(Dockerfile.dev 里:5 轮重试 + `Acquire::Retries=3`
+      # + `--fix-missing` + BuildKit 缓存挂载,口径见 docs/ops/imserver.md §1.2)。
+      # 源由外部注入,不传就是空串 = 官方源,行为与加这个 build arg 之前完全一致:
+      #   APT_MIRROR=mirrors.aliyun.com docker compose -f imserver/docker-compose.test.yml run --rm test ...
+      args:
+        APT_MIRROR: ${APT_MIRROR:-}
     volumes:
       - .:/src
       - ..:/repo

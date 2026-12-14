@@ -63,20 +63,34 @@ scp imserver-image.tar.gz root@<SERVER_IP>:/tmp/
 > docker build -t imserver:<短 commit> .
 > ```
 >
-### 1.2.1 构建失败的处置(2026-12-10 固化)
+### 1.2.1 构建失败的处置(2026-12-10 固化,2026-12-14 补上测试镜像)
 
 **镜像源、重试、缓存挂载现在都进仓库了**,不再需要「复制一份临时上下文再 sed」那套:
-`imserver/Dockerfile` 的两个 apt 步骤自带 **5 轮重试 + `--fix-missing` + BuildKit apt 缓存挂载**,
+`imserver/Dockerfile` 的两个 apt 步骤与 `imserver/Dockerfile.dev` 的 apt 步骤是**同一套口径**
+—— **5 轮重试 + `-o Acquire::Retries=3` + `--fix-missing` + BuildKit apt 缓存挂载 + 5 轮全败 `exit 1`**,
 源由 `--build-arg APT_MIRROR=<主机名>` 决定(留空 = 官方源)。可直接复制的构建命令:
 
 ```bash
-# 本地仓库根目录;APT_MIRROR 只传主机名(http,别用 https —— 见下面第 2 条)
+# 生产镜像,本地仓库根目录;APT_MIRROR 只传主机名(http,别用 https —— 见下面第 2 条)
 docker build \
   --build-arg APT_MIRROR=mirrors.aliyun.com \
   --build-arg http_proxy= --build-arg https_proxy= \
   --build-arg HTTP_PROXY= --build-arg HTTPS_PROXY= \
   -t imserver:<短 commit> imserver
 ```
+
+**测试镜像**(`imserver/Dockerfile.dev`,也就是 `imserver-unit` / `imserver-http-e2e` /
+`imserver-integration` 三条门禁现建的那个,`docker-compose.test.yml` 的 `build.dockerfile`)
+不直接 `docker build`,换源走 compose 的 build arg —— 不传就是空串 = 官方源,行为与加这个参数之前一致:
+
+```bash
+# 任选一条门禁;APT_MIRROR 只对这次 compose run 的构建生效
+APT_MIRROR=mirrors.aliyun.com \
+  docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_integration.sh
+```
+
+理由:测试镜像红起来的**样子**是「代码坏了」而不是「网断了」,而它一次失败即红时人会先去查 C++。
+两条镜像同一套口径,排障结论才能互推(网络问题在两边都表现为「5 轮后 `exit 1`」)。
 
 四条口径,每条都对应一次真实踩坑:
 
@@ -89,7 +103,8 @@ docker build \
    要求 BuildKit(Docker 23+ 默认开启);老引擎请 `DOCKER_BUILDKIT=1`。
 4. **为什么重试失败必须真失败**:循环里只有 `apt-get update && apt-get install` 都成功才置 `ok=1`,
    5 轮全败就 `exit 1`。**禁止**用 `|| true` / `echo` / `sleep` 把退出码吞掉 ——
-   那会得到一个「构建成功但缺依赖」的镜像,比直接红糟得多(运行期才报缺 `libmysqlclient`,更难查)。
+   那会得到一个「构建成功但缺依赖」的镜像,比直接红糟得多(生产镜像运行期才报缺 `libmysqlclient`;
+   测试镜像缺的是 `libgtest-dev` / `libmysqlclient-dev`,单元测试在链接期才炸,甚至少编出一部分还报绿)。
 
 > **服务器 2C2G 只跑不建(硬口径)**:生产机**只允许 `docker load` 现成镜像,禁止 `docker build`**。
 > 2026-12-10 21:35 的实测教训:在生产机上直接构建 imserver 时,`cc1plus` 被内核 OOM 杀掉,
