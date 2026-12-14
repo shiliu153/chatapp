@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **68** paths / **84** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **74** paths / **91** operations。
 
-下表 **84** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **91** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -51,6 +51,7 @@
 | PATCH | `/api/v1/users/me` | 修改我的资料 | [users](users.md) |
 | DELETE | `/api/v1/users/me` | 注销账号(手机号二次确认,立即硬删除) | [users](users.md) |
 | GET | `/api/v1/users/nickname/available` | 昵称可用性预检(布隆过滤器 + DB 兜底) | [users](users.md) |
+| GET | `/api/v1/users/me/qr` | 签发我的好友邀请二维码内容(payload + 过期时间) | [users](users.md) |
 | GET | `/api/v1/users/tags` | 获取标签池 | [users](users.md) |
 | POST | `/api/v1/users/me/photos` | 上传照片 | [users](users.md) |
 | DELETE | `/api/v1/users/me/photos/{photo_id}` | 删除照片 | [users](users.md) |
@@ -72,6 +73,12 @@
 | GET | `/api/v1/discovery/visits/count` | 访客人数 | [discovery](discovery.md) |
 | GET | `/api/v1/matches` | 配对列表(分页) | [discovery](discovery.md) |
 | DELETE | `/api/v1/matches/{user_id}` | 解除配对 | [discovery](discovery.md) |
+| POST | `/api/v1/friends/qr/resolve` | 解析好友邀请二维码(返回对方摘要与当前关系) | [discovery](discovery.md) |
+| POST | `/api/v1/friends/requests` | 发起好友申请(201) | [discovery](discovery.md) |
+| GET | `/api/v1/friends/requests` | 好友申请列表(收件箱 / 发件箱,游标分页) | [discovery](discovery.md) |
+| POST | `/api/v1/friends/requests/{request_id}/accept` | 同意好友申请(建配对 + 灰条 + 站内通知) | [discovery](discovery.md) |
+| POST | `/api/v1/friends/requests/{request_id}/reject` | 拒绝好友申请(幂等 204) | [discovery](discovery.md) |
+| POST | `/api/v1/friends/requests/{request_id}/cancel` | 撤回自己发出的好友申请(幂等 204) | [discovery](discovery.md) |
 | POST | `/api/v1/im/user_sig` | 获取 IM 登录凭证 | [im](im.md) |
 | POST | `/api/v1/im/images` | 上传聊天图片(返回签名 URL) | [im](im.md) |
 | POST | `/api/v1/im/voices` | 上传聊天语音(转码 m4a,返回签名 URL;抢不到转码槽回 202) | [im](im.md) |

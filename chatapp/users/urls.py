@@ -19,6 +19,8 @@ from . import views
 
 urlpatterns = [
     path("me", views.me),
+    # 我的好友邀请二维码(2026-12-14):``me/qr`` 与 ``me`` 不冲突 —— Django 按整段匹配。
+    path("me/qr", views.my_qr),
     path("nickname/available", views.nickname_available),
     path("me/photos", views.upload_photo),
     path("me/photos/<int:photo_id>", views.delete_photo),

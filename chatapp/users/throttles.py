@@ -1,6 +1,6 @@
 """资料相关接口的限流。
 
-照片上传、他人资料卡、在线状态、资料语音(批次 R)与昵称预检都按账号计数,额度统一配在
+照片上传、他人资料卡、在线状态、资料语音(批次 R)、昵称预检与二维码签发都按账号计数,额度统一配在
 ``settings.DEFAULT_THROTTLE_RATES`` 里;在线状态的额度说明见
 ``settings.PRESENCE_RATE``(一个前台页面约每小时轮询 80 次)。
 """
@@ -58,6 +58,16 @@ class NicknameCheckThrottle(UserScopedThrottle):
     """按用户限流昵称可用性预检;额度见 ``settings.DEFAULT_THROTTLE_RATES["nickname_check"]``。"""
 
     scope = "nickname_check"
+
+
+class QrInviteThrottle(UserScopedThrottle):
+    """按用户限流好友邀请二维码签发;额度见 ``settings.DEFAULT_THROTTLE_RATES["qr_invite"]``。
+
+    打开「我的二维码」页签一次,页面还要按 TTL 倒计时自动刷新,60 次/小时够用;
+    单独占一个 scope 是因为它和好友申请的读写不是同一类动作,不该互相抢额度。
+    """
+
+    scope = "qr_invite"
 
 
 class PresenceThrottle(SimpleRateThrottle):

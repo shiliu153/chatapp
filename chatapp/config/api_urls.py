@@ -24,6 +24,9 @@ urlpatterns = [
     path("im/", include("im.urls")),
     path("app/", include("appconfig.urls")),
     path("discovery/", include("discovery.urls")),
+    # 二维码好友申请(2026-12-14):解析邀请码 / 申请 / 收件箱 / 同意拒绝撤回。
+    # 关系语义归 discovery,但路由按「做什么」分组(``friends/``),与 ``matches`` 同理。
+    path("friends/", include("discovery.friend_urls")),
     path("", include("moderation.urls")),
     path("", include("feed.urls")),
     path("", include("feedback.urls")),
