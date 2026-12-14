@@ -190,7 +190,7 @@ Alertmanager 告警与 `notify` 邮件记录,最后在 `$OUT_DIR/summary.txt` �
 - **日志**:`/www/wwwlogs/chatapp-backup.log`,成功一行摘要(`db=/media=/config=/qdrant=/磁盘剩余`),失败非零退出并写「失败: 原因」。
 - **Qdrant 是可选腿**:Qdrant 不可达(或快照建/下载失败)时只记一行「跳过 Qdrant(…)」,**不算备份失败** ——
   它是感情 bot 的记忆,丢了只降级体验,不该把 DB/媒体备份的 cron 一起拖红;`backend` 的会话体感不受影响。
-  口径来源 [感情 bot 设计 §0.2 / §8.3](../superpowers/specs/2026-12-03-emotion-bot-design.md)。
+  口径来源 [感情 bot 设计 §0.2 / §8.3](../superpowers/archive/specs/2026-12-03-emotion-bot-design.md)。
 - **看是否还在跑**:`tail -3 /www/wwwlogs/chatapp-backup.log` 与 `ls -lt /www/wwwroot/chatapp/backups/db | head -3`。**超过 36 小时没有新文件就是坏了**;每天 22:00 的服务器日报也会把两套备份分别核验。
 
 > **RPO 24 小时 / RTO 约 10 分钟**(实测:dump 1 秒、恢复 7 秒、起服务数分钟)。

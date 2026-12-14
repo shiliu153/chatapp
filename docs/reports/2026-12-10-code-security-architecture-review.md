@@ -79,7 +79,7 @@ Django 成功写入拉黑后，IM 黑名单和配对权限分别入队。`robust
 
 注销删除 `User` 并清理文件、Redis 与 IM，缺少按绑定清除 Qdrant 的动作。默认记忆裁剪只扫描活跃绑定，账号或绑定行消失后，遗留点也会被漏过。另有错误传播问题。`memory.clear()` 遇到存储错误返回零，API 虽设有 503 分支，但这条失败路径实际会继续返回 204。解绑后再执行清空失败时，原绑定也已退出普通用户的活跃入口。 [注销流程](../../chatapp/users/services.py#L251) · [清空函数](../../chatapp/bot/memory.py#L1305) · [用户清空接口](../../chatapp/bot/views.py#L478) · [解绑流程](../../chatapp/bot/views.py#L336) · [裁剪范围](../../chatapp/bot/management/commands/bot_prune_memory.py#L68)
 
-**整改与验收**。注销前持久记录要清理的全部绑定。成功删除后销账，依赖恢复后自动重试。清空接口同步失败应按现有契约报告失败，或正式采用可查询的异步状态。备份恢复流程应能重新执行已确认的数据删除。单独检查 MySQL、IM、Qdrant 和历史备份的保留期限。设计稿要求 Qdrant 快照，当前仓库备份脚本及恢复演练的条目未覆盖这一存储，生产是否另有备份需核实。 [AI 记忆备份设计](../superpowers/specs/2026-12-03-emotion-bot-design.md#L44) · [备份脚本](../../deploy/ops/chatapp-backup.sh#L140) · [已记录的恢复范围](../ops/runbook.md#L236)
+**整改与验收**。注销前持久记录要清理的全部绑定。成功删除后销账，依赖恢复后自动重试。清空接口同步失败应按现有契约报告失败，或正式采用可查询的异步状态。备份恢复流程应能重新执行已确认的数据删除。单独检查 MySQL、IM、Qdrant 和历史备份的保留期限。设计稿要求 Qdrant 快照，当前仓库备份脚本及恢复演练的条目未覆盖这一存储，生产是否另有备份需核实。 [AI 记忆备份设计](../superpowers/archive/specs/2026-12-03-emotion-bot-design.md#L44) · [备份脚本](../../deploy/ops/chatapp-backup.sh#L140) · [已记录的恢复范围](../ops/runbook.md#L236)
 
 ### S5 原始语音暂存暴露
 
@@ -136,7 +136,7 @@ Flutter 用 SharedPreferences，Web 用 localStorage，两端的草稿键都只�
 | 先做 | IM 签发重复建号 | 缓存未命中分支和后续固定调用落到同一个 ensure 内部端点。合并为一次建号决策，保留失败重试和初始化昵称。 [签发实现](../../chatapp/im/views.py#L96) · [客户端语义](../../chatapp/im/client.py#L59) |
 | 先做 | 未接通的 embedding 配置 | `BOT_RETRIEVAL` 和 embedding 字段提供了尚未接通的能力入口。实际为 Qdrant 拉取文档后由 Python 做字符相似度。先确认配置和数据无使用者，再从模型字段、配置、后台和文档成套删除。 [配置](../../chatapp/config/settings.py#L829) · [字段](../../chatapp/bot/models.py#L473) · [检索](../../chatapp/bot/memory.py#L890) |
 | 优先收敛 | 宝塔、Compose 与任务调度 | 宝塔手册和 Compose 模板各有 worker 命令。Compose 命令未列明路由队列，宝塔手册记录的命令也早于 `bot` 队列。按 Compose 原样运行有任务积压风险，现网实际命令需核验。定时任务同时支持 cron 与 Celery beat，运维应明确每个环境的唯一调度入口。若保留 Compose 作恢复入口，应以实际队列消费和关键任务执行作为验收。 [部署关系](../../deploy/README.md#L372) · [Compose worker](../../deploy/docker-compose.yml.tmpl#L205) · [路由与定时](../../chatapp/config/settings.py#L250) · [宝塔记录](../ops/runbook.md#L570) |
-| 按现网使用量决定 | Qdrant 与 AI 存储 | Qdrant 提供单独的存储域和过滤能力，当前没有使用向量评分。若允许回归现有 MySQL，少一套鉴权、监控、快照、保留与恢复流程，需先测每个绑定的记忆规模并规划兼容迁移。若独立存储仍是产品要求，先完善 S4 和真实 Qdrant 恢复验收。 [设计取舍](../superpowers/specs/2026-12-03-emotion-bot-design.md#L44) · [测试替身边界](../../chatapp/bot/test_memory.py#L1) |
+| 按现网使用量决定 | Qdrant 与 AI 存储 | Qdrant 提供单独的存储域和过滤能力，当前没有使用向量评分。若允许回归现有 MySQL，少一套鉴权、监控、快照、保留与恢复流程，需先测每个绑定的记忆规模并规划兼容迁移。若独立存储仍是产品要求，先完善 S4 和真实 Qdrant 恢复验收。 [设计取舍](../superpowers/archive/specs/2026-12-03-emotion-bot-design.md#L44) · [测试替身边界](../../chatapp/bot/test_memory.py#L1) |
 | 按客户端与业务退役 | 离线推送旧适配器、广场旧分页 | 手机推送已决定关闭，极光通道可独立盘点。内部消息回调仍支撑 AI 收件，站内通知也有独立接口。广场主列表旧 offset 分支在支持范围内的 APK 全部切换后可下线，评论和回复的分页由各自契约决定。 [推送决策](../backlog/2026-11-03-todo.md#L527) · [回调分流](../../chatapp/notifications/internal.py#L198) · [主列表兼容](../../chatapp/feed/views.py#L123) · [App 游标](../../app/lib/features/square/feed_repository.dart#L15) · [Web 游标](../../web/src/api/feed.ts#L4) |
 | 随安全改动退役 | IM 零版本过渡逻辑 | imserver 仍保留签名令牌中 `sv=0` 的过渡放行。当前正常签发带对应设备版本。核对当前签发者、旧客户端支持范围与历史令牌寿命后，可随 S2 收紧校验。该兼容逻辑仍受外层签名校验约束。 [正常签发](../../chatapp/im/views.py#L115) · [过渡规则](../../imserver/src/auth/token.cpp#L260) |
 | 保留职责，减少漂移 | Django、C++ IM、Web 和 App 契约 | 保留 Django 业务事务与 IM 实时消息职责，收紧跨服务授权同步即可。Flutter 和 Vue 的双端实现提供客户端功能，应继续共享 OpenAPI、WS fixture、设计 token 等源契约，并通过生成和测试控制重复。 [部署拓扑](../ops/runbook.md#L515) · [契约与生成物口径](../standards/sources-of-truth.md#L38) · [共享 WS fixture](../../imserver/tests/fixtures/ws/README.md) |

@@ -37,12 +37,19 @@ python manage.py shell -c "from accounts.models import PhoneAllowlist as P; prin
 **1.2 存量账号迁移渠道**（决策项，不是命令）
 
 - **已拍板（2026-12-12）：方案 A —— 每账号独立 6 位 PIN**，契约见
-  [`docs/superpowers/specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/specs/2026-12-11-s1-admission-credential-options.md) §0。
+  [`docs/superpowers/archive/specs/2026-12-11-s1-admission-credential-options.md`](../superpowers/archive/specs/2026-12-11-s1-admission-credential-options.md) §0。
 - 剩下的只有**凭证交付渠道**（当面 / 微信 / Telegram / 其他）：渠道落地前不要真跑 `allowlist_pins_issue`，
   否则一次性明文清单发不出去。
 - 迁移窗口 = 从上线到「名单内每个号码都已有 `pin_hash`」；窗口内固定码只对 `pin_hash` 为空的号码有效，
   全部生成完即自动失效，不需要人记得关。
 - 实测（填决策）：`方案=A（PIN）  渠道=____  剩余未生成 pin_hash 的号码数=____`
+
+**1.3 生产 PIN 分发与 `SMS_DEV_MODE` 收尾**（写操作，由主人执行）
+
+- 前置：先在 1.2 选定并落地凭证交付渠道；`allowlist_pins_issue` 只在有渠道时真跑。
+- 步骤：生产跑 `python manage.py allowlist_pins_issue --dry-run` 看规模 → 真跑导出一次性明文清单（**不落库、不进仓库、不进日志**）→ 通过可信渠道逐个把 6 位 PIN 交给本人 → 名单内每个号码都有 `pin_hash` 后固定码自动失效。
+- 收尾：确认 `SMS_DEV_MODE` 在 `deploy/**` 侧降级为仅本地 / 测试可用（`deploy/**` 归主人改）；把实测结果回填本节与台账 S1 行。
+- 实测：`已生成 pin_hash=____  剩余未生成=____  SMS_DEV_MODE=____`
 
 ## 2. 反向代理与媒体（报告 §S5 + 部署侧）
 

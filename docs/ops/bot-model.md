@@ -5,7 +5,7 @@
 
 # 感情 bot 的模型配置:权限点、出站白名单与审计
 
-> 契约:[S8/S12 运营授权与出站收敛](../superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) §A;
+> 契约:[S8/S12 运营授权与出站收敛](../superpowers/archive/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) §A;
 > 来源:[2026-12-10 代码安全与架构审查](../reports/2026-12-10-code-security-architecture-review.md) §S8。
 > 本文是**运营与上线动作**的 owner;接口契约见 [docs/api/bot.md](../api/bot.md),
 > 成本看板口径见 [capacity-and-reliability.md](capacity-and-reliability.md)。
