@@ -493,16 +493,16 @@ id = "imserver-http-e2e"
 scope = "imserver"
 kind = "shell"
 requires = ["docker"]
-command = "docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh"
-reason = "HTTP 入口 + 端到端(真 MySQL / Redis 容器);只在 docker 里跑,本地与 CI 同一条命令"
+command = "docker compose -p \"imserver-test-${COMPOSE_PROJECT_NAME:-default}\" -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh"
+reason = "HTTP 入口 + 端到端(真 MySQL / Redis 容器);只在 docker 里跑,本地与 CI 同一条命令。**项目名必须自己 `-p` 钉住**(2026-12-14 #813):`scripts/stacks/env.sh` 会 export `COMPOSE_PROJECT_NAME`(母体检出 = `chatapp-ci`,工单目录 = `chatapp-ci-s<槽>`),那是给 `docker-compose.ci.yml`(backend 依赖栈)用的,却会漏进这条命令 —— 两套栈于是落在同一个项目名下、共用容器与卷,谁后跑谁复用对方的库(实测:imserver 的 `--migrate` 落进不是 `chatapp_im` 的库,搜索断言 `hits.size()` 期望 4 实得 0,**看着像代码坏了**)。名字取 `imserver-test-<派生名>` 而不是写死的 `imserver-test`:多个工单目录同时跑 imserver 门禁是常态(2026-12-14 实测本机 8 套 imserver 测试栈并存),固定名会让它们共用一个 mysql 容器,退化成同一类撞车;外部没给 `COMPOSE_PROJECT_NAME` 时(CI 的 `imserver.yml` 直接调执行器、不 source env.sh)退回 `imserver-test-default`。口径与撞车后的恢复动作见 docs/pitfalls/flow.md"
 
 [[gate]]
 id = "imserver-integration"
 scope = "imserver"
 kind = "shell"
 requires = ["docker"]
-command = "docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_integration.sh"
-reason = "store / message_service 的集成测试要真库,单测覆盖不到"
+command = "docker compose -p \"imserver-test-${COMPOSE_PROJECT_NAME:-default}\" -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_integration.sh"
+reason = "store / message_service 的集成测试要真库,单测覆盖不到。`-p imserver-test-${COMPOSE_PROJECT_NAME:-default}` 的理由与上一条(imserver-http-e2e)相同:不自己钉项目名就会被 `scripts/stacks/env.sh` export 的 `COMPOSE_PROJECT_NAME` 漏进 backend 依赖栈的项目里,共用容器与卷(2026-12-14 #813)"
 
 [[gate]]
 id = "imserver-unit"

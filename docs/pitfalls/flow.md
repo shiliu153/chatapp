@@ -97,3 +97,88 @@ for p in pathlib.Path('.github/workflows').glob('*.yml'):
                     print(p.name, '·', st.get('name'), '→', head)
 PY
 ```
+
+## 2. `verify.sh` 会 export `COMPOSE_PROJECT_NAME`,门禁里跑「另一套 compose」必须自己 `-p`(2026-12-14)
+
+### 现象
+
+- `scripts/verify.sh imserver` 在**母体检出**(`/root/src/chatapp`)里稳定红两条
+  (`imserver-http-e2e` / `imserver-integration`),但**单独跑那两条命令都绿**;
+  `docker rm -f chatapp-ci-mysql-1 chatapp-ci-redis-1` 之后立刻 **3/3 全绿**。
+- 红得**像代码坏了**:实测搜索用例 `hits.size()` 期望 4 实得 0 —— imserver 的 `--migrate`
+  落进了一个**不是 `chatapp_im`** 的库。
+- `docker ps -a` 里同一个项目名下混着两套 compose 的容器(看 `config_files` 标签):
+
+  ```
+  chatapp-ci-mysql       docker-compose.ci.yml               ← backend 依赖栈(有 container_name)
+  chatapp-ci-mysql-1     imserver/docker-compose.test.yml    ← imserver 测试栈(无 container_name,带 -1)
+  ```
+
+### 机制
+
+- `scripts/stacks/env.sh` 是 `verify.sh` 与 `scripts/stacks/*.sh` 共用的环境层,它按检出目录
+  **派生并 export** `COMPOSE_PROJECT_NAME` / `MYSQL_PORT` / `REDIS_PORT`。那是给
+  `docker-compose.ci.yml`(backend 依赖栈)用的:母体检出 `chatapp-ci`,其余目录
+  `chatapp-ci-s<槽>`(规则见 [dev-commands.md](../standards/dev-commands.md)「并发跑后端验证」)。
+- 它是**环境变量**,子进程全都看得见:`scripts/run_gates.py` 用 `os.environ.copy()` 起门禁,
+  于是 `scripts/gates.toml` 里**任何** `docker compose …` 都会把它继承成项目名 ——
+  哪怕 compose 文件是另外一套。
+- compose 的项目名是容器 / 网络 / 卷的**命名空间**:两套栈同名就等于同一个 `mysql` 服务,
+  后跑的那套直接复用前一套的容器与库。imserver 测试 compose 里库名写死 `chatapp_im`、
+  账号 `imserver`,backend 那套是 `chatapp_dev` / `chatapp` ⇒ 迁移落在错误的库上,
+  后续断言全部对着一个空库跑。
+- **为什么工单目录没撞上**:worktree 不是母体检出,派生的是 `chatapp-ci-s<槽>`,同一目录每次
+  一致、也没有别的栈占着,所以碰巧没事。**泄漏一直在** —— 只要某个目录的槽位与另一套栈重合,
+  同样的假红就会重演。
+
+### 正确写法
+
+门禁里跑「**不是** `docker-compose.ci.yml` 的那套 compose」时,自己 `-p` 钉住项目名
+(命令是 `kind = "shell"`,交给 `bash -c`,所以能展开变量):
+
+```toml
+command = "docker compose -p \"imserver-test-${COMPOSE_PROJECT_NAME:-default}\" -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh"
+```
+
+- 名字**带上派生名**而不是写死 `imserver-test`:多个工单目录同时跑 imserver 门禁是常态
+  (2026-12-14 实测本机 8 套 imserver 测试栈并存),固定名会让它们共用一个 mysql 容器,
+  退化成同一类撞车 —— 只是受害者从「backend 依赖栈」换成「隔壁工单」。
+- 不 source `env.sh` 的调用方(CI 的 `imserver.yml` 直接调执行器)拿不到这个变量,
+  `${…:-default}` 兜住,于是名字是 `imserver-test-default`,同样不会撞 backend 依赖栈。
+- 指向 `docker-compose.ci.yml` 的调用**不用改**:`COMPOSE_PROJECT_NAME` 本来就是它的,
+  `scripts/stacks/deps.sh` 还额外显式 `-p "$COMPOSE_PROJECT_NAME"`(拆栈时要点名拆谁)。
+
+### 撞车后怎么恢复
+
+```bash
+# 1. 看清同一个项目名下混了哪些 compose 文件(只看名字会以为是同一套)
+docker ps -a --filter "label=com.docker.compose.project=chatapp-ci" \
+  --format '{{.Names}}\t{{.Label "com.docker.compose.project.config_files"}}'
+
+# 2. 删掉 imserver 那套(没有 container_name,所以是 <项目名>-mysql-1 / -redis-1)
+docker rm -f chatapp-ci-mysql-1 chatapp-ci-redis-1
+
+# 3. 若该 compose 文件声明过命名卷,连卷一起删(否则下一个容器还挂在旧数据上)
+docker volume ls --format '{{.Name}}' | grep '^chatapp-ci_'
+docker volume rm chatapp-ci_mysql-data chatapp-ci_redis-data   # 卷名以第 3 行实际输出为准
+```
+
+- 工单目录把 `chatapp-ci` 换成自己的派生名(`chatapp-ci-s<槽>`;从 `[env]` 提示或
+  `docker ps` 的 `com.docker.compose.project` 标签看)。
+- 更稳的拆法是**按项目名整项目拆**,并指定 compose 文件:
+  `docker compose -p chatapp-ci -f imserver/docker-compose.test.yml down -v`。
+- ⚠️ `docker compose down -v` 只拆**该文件里**的服务;项目名被两套文件共用时,
+  **先看第 1 行那条 `docker ps` 的输出**再决定拆谁,别顺手把 backend 依赖栈一起拆掉
+  (别的工单可能正在用)。
+- 2026-12-14 实测:两套 compose 都**没有**命名卷(数据在匿名卷里),所以 `docker rm -f`
+  就够了,第 3 步只在「哪天有人加了命名卷」时才需要。
+
+### 自查
+
+```bash
+# 每条 docker compose 都问一句:它的项目名会不会被 COMPOSE_PROJECT_NAME 污染?
+git grep -n "docker compose" scripts/gates.toml
+# 跑完门禁后确认「我这套栈」只含一个 compose 文件
+docker ps -a --filter "label=com.docker.compose.project=${COMPOSE_PROJECT_NAME:-chatapp-ci}" \
+  --format '{{.Names}}\t{{.Label "com.docker.compose.project.config_files"}}'
+```

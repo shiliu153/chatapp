@@ -47,6 +47,20 @@ else
   printf 'FAIL contract dry-run 条数 %s != 注册表 %s\n' "$dry_n" "$list_n"
   fail=1
 fi
+# 门禁里的「另一套 compose」必须自己 `-p` 钉项目名(2026-12-14 #813):
+# `scripts/stacks/env.sh` 会 export `COMPOSE_PROJECT_NAME`(backend 依赖栈的项目名),
+# `scripts/run_gates.py` 用 `os.environ.copy()` 起门禁,于是 `gates.toml` 里任何
+# `docker compose` 都会继承它 —— 指向 `docker-compose.ci.yml` 的调用本来就用这个变量
+# (不用钉),其余 compose 文件必须显式 `-p`,否则两套栈同项目名、共用容器与卷,
+# 症状是「单独跑绿、合起来跑红、且红在数据相关断言上」。口径见 docs/pitfalls/flow.md §2。
+unpinned=$(grep -E '^command = .*docker compose' "$ROOT/scripts/gates.toml" |
+  grep -v 'docker-compose\.ci\.yml' | grep -v -- '-p ' || true)
+if [ -z "$unpinned" ]; then
+  printf 'ok   gates.toml 里非 ci 栈的 docker compose 都自带 -p\n'
+else
+  printf 'FAIL gates.toml 有未钉项目名的 docker compose(会继承 COMPOSE_PROJECT_NAME 撞 backend 依赖栈):\n%s\n' "$unpinned"
+  fail=1
+fi
 # 依赖容器的「槽位」派生(scripts/stacks/env.sh 的并发防撞车规则)。钉四个方向:
 # 母体检出沿用文档口径、非母体目录派生到槽位段、同一目录结果稳定、外部给的值优先。
 # 做法是把 env.sh 复制进临时目录再 source —— 派生只看仓库根路径,所以这样就能离线
