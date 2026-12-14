@@ -655,3 +655,20 @@ python manage.py shell -c "from config.transcode_gate import SLOT_KEY; from djan
 > `IM_REDIS_URL`,最后重启 web / worker / imserver。**仓库里的模板改动只覆盖前者**,现网那一步是
 > 手工动作,不能靠合并代码完成。
 
+
+### 10.2 二维码好友邀请(2026-12-14,B2)
+
+昵称唯一(布隆过滤器)与二维码互加好友是同一批改动拆出的两条工单。**迁移与命令的执行顺序**如下,
+跳步的后果都是「功能看起来在、其实不生效」。
+
+| 步骤 | 命令 | 期望 / 说明 |
+|---|---|---|
+| 1. 昵称唯一索引与存量清洗 | `cd /www/wwwroot/chatapp/chatapp && python manage.py migrate users` | 迁移内会先把存量重名改成 `原名-2` / `-3`(保留最早注册的那个),再建 `NULLIF(nickname,'')` 唯一索引。**执行前**可先 `python manage.py nickname_dedupe --dry-run` 看改名清单并留档(Release notes 要写明) |
+| 2. 布隆过滤器冷启动 | `python manage.py nickname_bloom_rebuild` | 幂等,可随时重跑。**不跑的表现**:昵称预检接口一直 `degraded=true`(结果仍正确,但客户端不显示「可用」绿勾) |
+| 3. 二维码签名密钥 | `grep -n '^QR_INVITE_SECRET=' /www/wwwroot/chatapp/chatapp/.env` | 可选:留空时回落到 `SECRET_KEY`(能用,但轮换 `SECRET_KEY` 会让在途二维码一起失效)。要独立轮换就填一个随机串,改完重启 `chatapp-web:*` —— 轮换会让**所有在途二维码立即失效**(用户重新打开二维码页即可,TTL 本来只有 10 分钟) |
+| 4. 迁移好友申请表 | `python manage.py migrate discovery notifications` | 新增 `discovery.FriendRequest` 与通知类型 `friend_request`;无数据回填 |
+| 5. 冒烟(两个账号) | A 打开「我的二维码」→ B 扫码 → 发起申请 → A 同意 | 同意后双方各收到一条系统灰条,`GET /api/v1/matches` 里能看到对方,且能互发消息。任一步失败先看 `python manage.py shell -c "from discovery.models import FriendRequest; print(list(FriendRequest.objects.values('status')[:5]))"` |
+
+两个开关都是 env 可调,默认值即推荐值:**`QR_INVITE_TTL=600`**(二维码有效期,秒)、
+**`FRIEND_REQUEST_DAILY_LIMIT=20`** 与 **`FRIEND_REQUEST_COOLDOWN_HOURS=24`**(防骚扰的两道闸)。
+改这些值只需要重启 `chatapp-web:*`,不需要迁移。

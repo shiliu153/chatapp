@@ -39,7 +39,7 @@ from im.tasks import transcode_profile_voice
 from im.throttles import VoiceStatusThrottle
 from moderation.services import blocked_user_ids
 
-from . import nickname_bloom, nicknames
+from . import nickname_bloom, nicknames, qr_invite
 from .exceptions import NicknameTaken
 from .models import Photo, PhotoStatus, Profile, ProfileStatus, ProfileVoice, Tag
 from .presence import PRESENCE_MAX_IDS, get_presence
@@ -50,7 +50,7 @@ from .serializers import (DeleteAccountSerializer, PhotoSerializer, PhotoUploadS
 from .services import (delete_account, get_profile, record_profile_view, sync_im_avatar,
                        sync_im_nickname)
 from .throttles import (NicknameCheckThrottle, PhotoUploadThrottle, PresenceThrottle,
-                        ProfileVoiceThrottle, PublicProfileThrottle)
+                        ProfileVoiceThrottle, PublicProfileThrottle, QrInviteThrottle)
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -140,6 +140,34 @@ def me(request):
         invalidate_pool_globally()
         invalidate_candidates(request.user.id)
     return Response(ProfileSerializer(profile, context={"request": request}).data)
+
+
+@extend_schema(responses={200: inline_serializer("MyQrPayload", fields={
+    "payload": serializers.CharField(),
+    "expires_at": serializers.IntegerField(),
+    "ttl": serializers.IntegerField(),
+})})
+@api_view(["GET"])
+@throttle_classes([QrInviteThrottle])
+def my_qr(request):
+    """签发我的好友邀请二维码内容(GET /api/v1/users/me/qr)。
+
+    参数说明:
+        request: DRF 请求对象;用户取自令牌。
+
+    返回参数:
+        ``{payload, expires_at, ttl}``;``payload`` 由客户端本地渲染成二维码图片
+        (**服务端不生成图片**:App/Web 各自用原生库画,避免给后端加重依赖)。
+
+    使用示例:
+        ``client.get("/api/v1/users/me/qr")``(见 ``users/test_qr_invite.py`` 的 ``MyQrApiTests``)
+
+    备注信息:
+        短 TTL 是设计的一部分(见 ``users.qr_invite`` 的模块注释);页面应做倒计时,
+        到期自动刷新。签名无效/过期的二维码在 ``POST /friends/qr/resolve`` 处被拒
+        (``400`` + ``40007``)。
+    """
+    return Response(qr_invite.issue(request.user.id))
 
 
 @extend_schema(parameters=[OpenApiParameter(

@@ -121,10 +121,11 @@ class NotificationPreference(models.Model):
 
 
 class NotificationKind(models.TextChoices):
-    """站内通知的事件类型(批次 H 的六类)。
+    """站内通知的事件类型。
 
-    前五类是真实业务事件;``SYSTEM`` 是预留位(账号限制 / 解封等系统消息),
-    当前没有调用方,保留是为了「新增一类事件」时不用再改模型与迁移。
+    前五类是批次 H 的真实业务事件;``SYSTEM`` 是预留位(账号限制 / 解封等系统消息);
+    ``FRIEND_REQUEST``(2026-12-14)是扫码加好友的申请提醒,偏好归 ``social`` 档 ——
+    它与「配对成功」(``MATCH``)是两件事:申请阶段双方还不能聊天,灰条只在同意后才发。
     """
 
     POST_LIKE = "post_like", "动态被赞"
@@ -133,6 +134,7 @@ class NotificationKind(models.TextChoices):
     MATCH = "match", "配对成功"
     REPORT_HANDLED = "report_handled", "举报已处理"
     SYSTEM = "system", "系统通知"
+    FRIEND_REQUEST = "friend_request", "好友申请"
 
 
 class NotificationTarget(models.TextChoices):

@@ -26,6 +26,8 @@ from .tasks import send_message_push, send_push
 
 # 事件类型 → 通知偏好开关(``NotificationPreference.allows`` 的入参)。
 # 动态互动三类共用一个开关:用户关心的是「要不要被动态互动打扰」,不是具体哪一类。
+# 好友申请(2026-12-14)归 ``social``:它是「有人来加你」的社交互动,不是配对结果 ——
+# 关掉「动态互动」的人同样不该被陌生申请打扰。
 PREFERENCE_BY_KIND = {
     NotificationKind.POST_LIKE: "social",
     NotificationKind.POST_COMMENT: "social",
@@ -33,6 +35,7 @@ PREFERENCE_BY_KIND = {
     NotificationKind.MATCH: "match",
     NotificationKind.REPORT_HANDLED: "system",
     NotificationKind.SYSTEM: "system",
+    NotificationKind.FRIEND_REQUEST: "social",
 }
 
 

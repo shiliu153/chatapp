@@ -422,6 +422,26 @@ STATS_RATE = os.getenv("STATS_RATE", _RELAXED or "240/hour")
 QUOTA_RATE = os.getenv("QUOTA_RATE", _RELAXED or "480/hour")
 DEVICES_READ_RATE = os.getenv("DEVICES_READ_RATE", _RELAXED or "480/hour")
 DEVICES_WRITE_RATE = os.getenv("DEVICES_WRITE_RATE", _RELAXED or "30/hour")
+# 二维码与好友申请(2026-12-14)三个 scope 各自成桶,不互相抢额度:
+# qr_invite:打开「我的二维码」页签一次,页面上还要按 TTL 倒计时刷新,60/h 够用;
+# friend_request_write:写申请 / 同意 / 拒绝 / 撤回,业务本身另有日额度与冷却兜底,
+# 这里只挡脚本,额度与 qr_invite 同档;
+# friend_request_read:收件箱与扫码解析,属「列表 + 角标」类读接口,与未读数同档 480/h。
+QR_INVITE_RATE = os.getenv("QR_INVITE_RATE", _RELAXED or "60/hour")
+FRIEND_REQUEST_WRITE_RATE = os.getenv("FRIEND_REQUEST_WRITE_RATE", _RELAXED or "60/hour")
+FRIEND_REQUEST_READ_RATE = os.getenv("FRIEND_REQUEST_READ_RATE", _RELAXED or "480/hour")
+
+# --- 二维码好友邀请 + 好友申请(2026-12-14)---
+# TTL 默认 10 分钟:二维码会被截图外泄,短 TTL 把窗口压到可接受范围,
+# 而刷新对用户是零成本的(打开页面就换一张)。
+QR_INVITE_TTL = int(os.getenv("QR_INVITE_TTL", "600"))
+# 密钥优先用独立 env;未配置时回落 SECRET_KEY(轮换 SECRET_KEY 会让在途二维码失效,可接受)。
+# 不新增「缺失即拒绝启动」的硬检查:二维码是非核心路径,不值得为它多一个部署事故面。
+QR_INVITE_SECRET = os.getenv("QR_INVITE_SECRET", "")
+# 防骚扰的两道闸:每日可发申请数、被拒后的冷却窗口(小时)。
+# 两者都只拦「当日总量」与「同一对」,不影响正常加人;超限分别回 429/42905 与 429/42906。
+FRIEND_REQUEST_DAILY_LIMIT = int(os.getenv("FRIEND_REQUEST_DAILY_LIMIT", "20"))
+FRIEND_REQUEST_COOLDOWN_HOURS = int(os.getenv("FRIEND_REQUEST_COOLDOWN_HOURS", "24"))
 
 # 资料抓取监控(M2):同一账号一小时内浏览「多少个不同的人」超过该值就记 WARNING。
 # 限流只能压慢抓取,这个计数是发现「正在被批量爬」的早期信号;只告警不拦截。
@@ -495,6 +515,10 @@ REST_FRAMEWORK = {
         "chat_voice": CHAT_VOICE_RATE,
         "profile_voice": PROFILE_VOICE_RATE,
         "voice_status": VOICE_STATUS_RATE,
+        # 二维码签发与好友申请读写(2026-12-14):三个 scope 的额度理由见上方 *_RATE 注释。
+        "qr_invite": QR_INVITE_RATE,
+        "friend_request_write": FRIEND_REQUEST_WRITE_RATE,
+        "friend_request_read": FRIEND_REQUEST_READ_RATE,
         "client_error": os.getenv("CLIENT_ERROR_RATE", "120/hour"),
     },
 }
