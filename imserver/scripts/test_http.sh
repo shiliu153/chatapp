@@ -54,3 +54,8 @@ python3 /src/tests/integration/test_relation_list.py
 export IM_BASE_WS="ws://127.0.0.1:19100/im/ws"
 export IM_BASE_HTTP="http://127.0.0.1:19101/im/api"
 python3 /repo/tools/im_e2e.py
+# 每 IP 认证桶(429 + 42901)的拦截断言:上面全部用例都跑在**抬高了阈值**的共享实例上
+# (见文件顶部),所以「桶会拦」这一格必须另起一个低阈值实例来打。放在最后是刻意的:
+# 它只换端口、不碰共享实例,并在结尾顺带断言共享实例仍然放行(低阈值实例没污染它)。
+export IM_TEST_WS_SHARED="ws://127.0.0.1:19100/im/ws"
+bash /src/scripts/test_auth_rate.sh

@@ -194,6 +194,15 @@ IM_MEDIA_PREFIX=https://<SERVER_IP>/media/chat/
   nginx 不在同一台机器时,把它的出口 IP/网段加进来(例如 `10.0.0.0/8`)。
   **不要显式置空**:那会让所有连接都按对端地址计数,nginx 反代时全站挤在
   `127.0.0.1` 一个 key 上(启动日志会打 `trusted_proxies_empty` 警告)。
+- **`IM_AUTH_RATE` / `IM_AUTH_BURST`(默认 1 次/秒、突发 60)是「每 IP 认证令牌桶」**:
+  WS `auth` 帧超过额度回 `error` 帧 `42901`「认证过于频繁」并断开连接。**HTTP `/im/api/*`
+  没有这一层** —— 那边只有按账号的读写桶 + 每 IP 并发连接上限 `IM_MAX_CONN_PER_IP`,
+  所以「桶真的会拦」只能从 WS 帧入口断言。e2e 里由 `imserver/scripts/test_auth_rate.sh`
+  钉住:它换端口(19200/19201)起**第二个低阈值实例**(`IM_AUTH_BURST=3`),断言第 4 次
+  连接收到 `42901`、且按 `IM_AUTH_RATE` 回血后重新放行,跑完即杀,不碰共享实例
+  (共享实例为了让几十条握手互不拖累,抬到了 1000/100000,见 `test_http.sh` 顶部)。
+  反向验证:`IM_AUTH_TEST_RATE=1 IM_AUTH_TEST_BURST=60 bash /src/scripts/test_auth_rate.sh`
+  必须**红**(阈值走独立变量名,不读共享实例已导出的 `IM_AUTH_RATE`/`IM_AUTH_BURST`)。
 - `IM_INTERNAL_ALLOW`(默认 `127.0.0.1,::1`)决定「谁可以调 `/internal/*`」,支持
   IP 与 CIDR,非法条目**启动即失败**;**来源网段只是第一道闸,HMAC 校验照旧**。
   写法按部署形态分两种:
