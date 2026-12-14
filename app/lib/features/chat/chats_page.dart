@@ -33,7 +33,9 @@ import 'widgets/conversation_tile.dart';
 ///    摘要 13、时间 13、未读 [`EmberBadge`](自绘红点退役);
 /// 3. 系统通知的「官方」标从**蓝色渐变**改 `status.info` **单色**(§18.2 删除「系统蓝」);
 /// 4. 空态 / 错误态改 [`EmberEmpty`] + unDraw 插画(灰色图标占位是 §6 明令禁止的);
-/// 5. 骨架换 [`EmberSkeleton`](`surface.sunken` 色块)。
+/// 5. 骨架换 [`EmberSkeleton`](`surface.sunken` 色块);
+/// 6. 顶部横条从「最近联系人」改成**「新配对」区**(Ember §9.1 / §9.2):只放刚配对、
+///    还没开口的会话,判据见 [`_isNewMatch`];开口之后自动落回下方列表。
 class ChatsPage extends ConsumerWidget {
   /// 构造页面。
   const ChatsPage({super.key});
@@ -153,6 +155,10 @@ class _ConversationList extends ConsumerWidget {
             others.add(item);
           }
         }
+        // 「新配对」区(Ember §9.1):判据只用会话列表现有数据 —— 最后一条消息为空、
+        // 或最后一条只是配对灰条(`matchNotice`),就是「刚配对、还没开口」。一旦谁开了口,
+        // 这条会话就退出本区、回到下方列表,所以本区不需要任何新接口或新字段。
+        final newMatches = others.where(_isNewMatch).toList();
         final ids = <int>[];
         for (final item in others) {
           final uid = userIdFromImId(item.peerId);
@@ -167,8 +173,12 @@ class _ConversationList extends ConsumerWidget {
         }
         return Column(
           children: [
-            if (others.isNotEmpty)
-              _RecentStrip(friends: others, cache: cache, presenceById: presenceById),
+            if (newMatches.isNotEmpty)
+              _NewMatchStrip(
+                matches: newMatches,
+                cache: cache,
+                presenceById: presenceById,
+              ),
             Expanded(
               child: ListView(
                 children: [
@@ -245,73 +255,124 @@ String? _timeLabelOf(ChatMessage? last) => last == null
     ? null
     : formatMessageTime(DateTime.fromMillisecondsSinceEpoch(last.timestamp));
 
-/// 最近联系人横滑条(附录 B.1;不含系统通知)。E-5.3 拍板第 4 条:**保留**。
-class _RecentStrip extends StatelessWidget {
-  const _RecentStrip({
-    required this.friends,
+/// 这条会话是不是「刚配对、还没开口」(「新配对」区的判据)。
+///
+/// Ember §9.1「对话」= 会话列表 + 顶部固定的「新配对」横向区,§9.2 配对时刻本身不进任何
+/// tab(配对成功后落到这里)。所以判据只认会话列表现有的 [ImConversation.lastMessage]:
+/// 没有最后一条(会话刚建、灰条还没落地),或最后一条只有配对灰条(`matchNotice`),
+/// 都算「刚配对、还没开口」;一旦有真人消息(文本 / 图片 / 语音 / 贴纸)就退出本区。
+///
+/// Args:
+///   conversation: 一条会话(已排除系统通知)。
+///
+/// Returns:
+///   属于「新配对」返回 true。
+bool _isNewMatch(ImConversation conversation) {
+  final last = conversation.lastMessage;
+  if (last == null) return true;
+  return last.kind == ChatMessageKind.matchNotice;
+}
+
+/// 「新配对」横向区(Ember §9.1「对话」顶部固定区 / §9.2 配对成功不是页面)。
+///
+/// 与「最近联系人」的区别:**只放还没开口的会话**([_isNewMatch]),开口之后自动落回
+/// 下方列表 —— 这一条由数据推导,不额外要后端字段。区里最多 10 个,头像 [`EmberAvatar`]
+/// 48 + `micro` 名字(§8.2 头像档 + §4.2 字阶)。
+///
+/// 高度不写死:横向滚动的 [`SingleChildScrollView`] 纵向自动收成内容高度(头像 + 4 + 一行
+/// 名字),上下内边距由 token 档位决定 —— 页标题底已给 `space12`,这里顶部再补 `space12`
+/// 使标题与内容相距 24(§5.2 区块间距);底部 `space16` 是「新配对」这一组与下方会话
+/// 列表之间的分野。
+class _NewMatchStrip extends StatelessWidget {
+  const _NewMatchStrip({
+    required this.matches,
     required this.cache,
     required this.presenceById,
   });
 
-  final List<ImConversation> friends;
+  /// 本区要展示的会话(**已经是**「刚配对、还没开口」的那些,见 [_isNewMatch])。
+  final List<ImConversation> matches;
+  final Map<String, MatchEntry> cache;
+  final Map<int, Presence> presenceById;
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = matches.take(10).toList();
+    return SingleChildScrollView(
+      key: const Key('chats.newMatches'),
+      scrollDirection: Axis.horizontal,
+      padding: EdgeInsets.fromLTRB(
+        tokens.space20,
+        tokens.space12,
+        tokens.space20,
+        tokens.space16,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < shown.length; i++) ...[
+            if (i > 0) SizedBox(width: tokens.space12),
+            _NewMatchItem(
+              conversation: shown[i],
+              cache: cache,
+              presenceById: presenceById,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 「新配对」区里的一个头像:点一下直达与 TA 的聊天页(问「开口第一句」)。
+class _NewMatchItem extends StatelessWidget {
+  const _NewMatchItem({
+    required this.conversation,
+    required this.cache,
+    required this.presenceById,
+  });
+
+  final ImConversation conversation;
   final Map<String, MatchEntry> cache;
   final Map<int, Presence> presenceById;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.ember;
-    final recent = friends.take(10).toList();
-    return SizedBox(
-      height: 88,
-      child: ListView.separated(
-        key: const Key('chats.strip'),
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(
-          tokens.space20,
-          tokens.space4,
-          tokens.space20,
-          tokens.space12,
-        ),
-        itemCount: recent.length,
-        separatorBuilder: (_, _) => SizedBox(width: tokens.space12),
-        itemBuilder: (context, index) {
-          final conversation = recent[index];
-          final name =
-              displayNameFor(cache, conversation.peerId, imName: conversation.showName);
-          final avatar =
-              avatarUrlFor(cache, conversation.peerId, imFaceUrl: conversation.faceUrl);
-          final online = _onlineOf(presenceById, conversation.peerId);
-          return EmberPressable(
-            key: Key('chats.stripItem:${conversation.peerId}'),
-            onTap: () => context.push('/chat/${conversation.peerId}'),
-            pressedScale: 0.97,
-            borderRadius: BorderRadius.circular(tokens.radiusPill),
-            semanticLabel: name,
-            builder: (context, state) => Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                EmberAvatar(
-                  image: (avatar == null || avatar.isEmpty) ? null : NetworkImage(avatar),
-                  size: EmberComponentSizes.avatarLg,
-                  name: name,
-                  online: online,
-                ),
-                SizedBox(height: tokens.space4),
-                SizedBox(
-                  width: 56,
-                  child: Text(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    textScaler: TextScaler.noScaling,
-                    style: AppText.micro.copyWith(color: colors.textSecondary),
-                  ),
-                ),
-              ],
+    final name = displayNameFor(cache, conversation.peerId, imName: conversation.showName);
+    final avatar =
+        avatarUrlFor(cache, conversation.peerId, imFaceUrl: conversation.faceUrl);
+    final online = _onlineOf(presenceById, conversation.peerId);
+    return EmberPressable(
+      key: Key('chats.newMatchesItem:${conversation.peerId}'),
+      onTap: () => context.push('/chat/${conversation.peerId}'),
+      pressedScale: 0.97,
+      borderRadius: BorderRadius.circular(tokens.radiusPill),
+      semanticLabel: name,
+      builder: (context, state) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          EmberAvatar(
+            image: (avatar == null || avatar.isEmpty) ? null : NetworkImage(avatar),
+            size: EmberComponentSizes.avatarLg,
+            name: name,
+            online: online,
+          ),
+          SizedBox(height: tokens.space4),
+          // 名字栏比头像宽一档(48 + 8 = 56):名字是整列里最长的元素,只给头像宽会截得
+          // 只剩两个字。宽度由「头像档 + 间距档」派生,不写第二个魔法数。
+          SizedBox(
+            width: EmberComponentSizes.avatarLg + tokens.space8,
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              textScaler: TextScaler.noScaling,
+              style: AppText.micro.copyWith(color: colors.textSecondary),
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
