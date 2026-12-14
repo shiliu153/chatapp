@@ -117,32 +117,11 @@ command = "python scripts/check_app_manifest.py"
 reason = "release 包只合并 app/android/app/src/main 的清单,而 Flutter 模板只在 debug/ 与 profile/ 里声明 INTERNET(热重载用):main 缺这一行,整包 socket 全 EPERM、服务端 0 请求,本地调试却完全无感。1.0.1–1.0.14 每个 release 包都是这样(见 docs/pitfalls/android-emulator.md),#483 补回了这一行,但没有任何东西防止它再次消失"
 
 [[gate]]
-id = "contract-app-manifest-internet-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_app_manifest -v"
-reason = "两个方向都会坏:漏报 = 权限又被挪回 debug/ 或合并冲突时丢掉,门禁却说合规(正是它存在的理由);误报 = 注释掉的声明被当成声明、别的 uses-permission 顶替 INTERNET、debug/profile 缺文件被当成违例 —— 人只能把门禁关掉"
-
-[[gate]]
 id = "contract-app-models"
 scope = "contract"
 kind = "python"
 command = "python scripts/check_app_models.py --verbose"
 reason = "App 手写模型读取的字段必须存在于 OpenAPI 契约,否则运行时才炸"
-
-[[gate]]
-id = "contract-app-raw-values-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_app_raw_values -v"
-reason = "裸值门禁两个方向都会坏:漏报 = 裸 hex / 裸字号 / 裸间距 / 裸圆角回到页面却判合规(它存在的理由),误报 = 注释 / 字符串 / 生成物 / tokens 派生表达式被当成裸值(人只能把门禁关掉);另钉住白名单只增不减(条目失效没红)与「找不到 token 生成物不许伪装成绿」。放在 contract 组而不是 app 组:这条轨每次 PR 都跑,而改门禁本身的改动通常只落在 scripts/"
-
-[[gate]]
-id = "contract-apply-ruleset-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_apply_ruleset -v"
-reason = "「ruleset 需要重新应用」的唯一入口此前**调用即崩**(#762 的起因):find_ruleset / main 用了裸名字 API 与 DEFAULT_REPO,模块只绑了 lib_repo ⇒ 一调用就 NameError,而它坏掉的时刻恰好是下次真要改必需检查的那天。用例纯离线(请求与 token 全打桩),但 URL 由真实常量拼、并断言桩实际收到的完整 URL —— 退回裸名字时求值那一步就抛异常(桩救不了),把域写错也判红"
 
 [[gate]]
 id = "contract-auto-merge-binding"
@@ -152,39 +131,11 @@ command = "python scripts/test_auto_merge.py --check"
 reason = "自动合并的「绑定已审头提交」(报告 S7 §2)判据本体:合并调用带 `sha=<读筛选条件那次拿到的 headRefOid>`,头变了 GitHub 回 409。此前这一条只活在 workflow 的 bash 与注释里,删掉 `-f sha=`、把 headRefOid 从 `--json` 里去掉、或改成合并前再查一次,日志都全绿 —— 于是「审的是 A、合的是 B」没人拦"
 
 [[gate]]
-id = "contract-auto-merge-binding-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_auto_merge -v"
-reason = "绑定判据的两个方向都不能静默:漏报 = 删掉 `-f sha=` / 去掉 headRefOid / 把取 SHA 挪到合并前 / 409 分支改成 break(放弃整轮)仍然判绿(它存在的理由);误报 = 换 `-F sha=`、改变量名、`--json` 字段顺序变了就红(人只能把门禁关掉)。另钉住 workflow 与注册表读不出来时必须退出码 2(不许伪装成绿)以及两条门禁已注册在 contract 轨"
-
-[[gate]]
-id = "contract-check-docs-links-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_docs_links -v"
-reason = "文档断链检测是 L4「机械一致性」信号唯一的实现,它自己坏了没人会当场发现"
-
-[[gate]]
 id = "contract-cpp-comment-gate"
 scope = "contract"
 kind = "python"
 command = "python scripts/check_cpp_comments.py --check"
 reason = "imserver 的 C++ 注释是「块」不是 docstring,此前明确没有门禁(cpp.md §8):PR #313 把整套注释块补齐之后,新增 C++ 代码没有任何东西会拦。tree-sitter 给出函数边界,所以声明 / 定义 / lambda / = delete 都能判准,当前基线零误报(文件数 / 块数不写死,现算用 --verbose)"
-
-[[gate]]
-id = "contract-cpp-comment-gate-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_cpp_comments -v"
-reason = "注释门禁的两个方向都不能静默:误报(lambda / = delete / struct / 宏 / 函数体内局部对象)会把人逼着把门禁关掉,漏报则规范退回 review 自觉"
-
-[[gate]]
-id = "contract-deploy-gate-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_deploy_gate -v"
-reason = "部署闸门防的是「main 红了还上线」,纯标准库 + 临时 git 仓库自测,不碰生产"
 
 [[gate]]
 id = "contract-design-contrast"
@@ -194,25 +145,11 @@ command = "python scripts/design_contrast.py --check"
 reason = "对比度的阈值 owner 是设计规范 §3.4 的分级表,配对映射在 design/contrast-pairs.toml:脚本把两者对撞,双模式逐对判 WCAG 比值与 APCA Lc。判据不写死在代码里,改规范即改门禁"
 
 [[gate]]
-id = "contract-design-contrast-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_design_contrast -v"
-reason = "对比度门禁最危险的失效形态是「没算却绿了」:规范被挪走 / §3.4 改名 / 表被改坏时必须 fail-closed,配对表引用不存在的档时必须报错。已有 43 条用例中的一半在钉这两面"
-
-[[gate]]
 id = "contract-design-spec-sync"
 scope = "contract"
 kind = "python"
 command = "python scripts/design_spec_sync.py --check"
 reason = "设计规范 §3.2 的色阶表与 §3.3 的语义色表是给人读的产物,owner 是 design/tokens/*.json:双向判「表里有 token 没有 / token 有表里没有 / 值或透明度不同」。首次接入就抓到一处真漂移(overlay.scrim vs surface.scrim)"
-
-[[gate]]
-id = "contract-design-spec-sync-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_design_spec_sync -v"
-reason = "双向判定的两个方向都会坏:漏报 = 规范继续承诺不存在的值,误报 = 人被逼着把门禁关掉;另外「表读不出来」必须 fail-closed(标题改名最容易踩),否则空结果会被当成通过"
 
 [[gate]]
 id = "contract-design-tokens"
@@ -222,25 +159,11 @@ command = "python scripts/design_tokens.py --check"
 reason = "design/tokens/*.json 是视觉 token 的唯一事实来源,Dart 与 CSS 两份实现由它生成(手改双份会漂移,这正是旧规范的结构性问题)。门禁按字节比对生成物,CRLF 也过不去"
 
 [[gate]]
-id = "contract-design-tokens-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_design_tokens -v"
-reason = "生成器判错的两个方向都不能静默:别名悬空/循环会产出空值(渲染成透明,比门禁红难查),色阶自然序与 8 位 alpha 分量顺序错了会静默生成「看起来对」的错误常量"
-
-[[gate]]
 id = "contract-docs-index-check"
 scope = "contract"
 kind = "python"
 command = "python scripts/docs_index.py --check"
 reason = "索引与全部计数由扫描生成,生成物必须与磁盘一致(手写计数必然过期,已过期过五次)"
-
-[[gate]]
-id = "contract-docs-index-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_docs_index -v"
-reason = "索引生成器判错的两个方向都不能静默:漏登(新文档进不了索引)与多登(把生成物自己列进去)"
 
 [[gate]]
 id = "contract-docs-lint-run"
@@ -250,13 +173,6 @@ command = "python scripts/docs_lint.py"
 reason = "上面那条只证明判定器判得对,这条才证明**当前仓库**合规(docs/ 只放文档 + 断链 + 索引覆盖)"
 
 [[gate]]
-id = "contract-docs-lint-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_docs_lint -v"
-reason = "docs_lint 漏报 = 治理成果回流(脚本又躺回 docs/),误报 = 人被逼着把它关掉"
-
-[[gate]]
 id = "contract-facts-run"
 scope = "contract"
 kind = "python"
@@ -264,53 +180,11 @@ command = "python scripts/facts.py --check"
 reason = "正文里的统计数字(workflow 条数 / 告警条数 / 接口数 / 文档份数 …)由 scripts/facts.py 计算:哨兵值过期、或者数字裸写没包哨兵,文档就与事实脱钩了 —— 实测抓到过真漂移(capacity-and-reliability.md 同一份文档里写着 10 条与 17 条告警,配置里是 17)"
 
 [[gate]]
-id = "contract-facts-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_facts -v"
-reason = "数字判定器判错的两个方向都不能静默:漏报 = 文档继续漂移,误报 = 人被逼着把门禁关掉(term 规则第一版差点红一片)"
-
-[[gate]]
-id = "contract-gh-guard-selftest"
-scope = "contract"
-kind = "shell"
-command = "sh scripts/gh-guard/selftest.sh"
-reason = "gh-guard 是 worker 唯一的机械拦截(不自合 / 不发版),此前没有任何回归,绕过口直到 P0 审计才发现"
-
-[[gate]]
 id = "contract-image-pin-gate"
 scope = "contract"
 kind = "python"
 command = "python scripts/check_image_pins.py --check"
 reason = "镜像引用必须带 @sha256: digest:裸 tag 会让「同一份 compose 文件」在下次构建时拉出另一份内容,而这种漂移不报任何错。第五轮 L-3 把 deploy 与 imserver 侧全部钉死了(#381 / #382 / #383),CI 的四处 services 镜像(backend / web-e2e 的 mysql 与 redis)随后跟上,扫描面因此含 .github/;这条门禁是让下一个新加的服务不能把纪律悄悄退回去"
-
-[[gate]]
-id = "contract-image-pin-gate-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_image_pins -v"
-reason = "门禁两个方向都会坏:少报 = 裸 tag 没人拦(等于没写);多报 = 自建镜像 / stage 别名 / 变量插值被误判,人只能加白名单把门禁关掉。另外它自己踩过一个坑 —— 按文件后缀判会把 docker-compose.yml.tmpl 整个漏掉,自测里钉住了这条"
-
-[[gate]]
-id = "contract-l4-intake-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_l4_intake -v"
-reason = "L4 是唯一替人决定做什么的一级:多判污染待办、少判真失败没人管、判不出来却开单 —— 三种都由它钉住"
-
-[[gate]]
-id = "contract-lib-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_lib -v"
-reason = "scripts/lib/ 是四个发版脚本与 GitHub 常量的唯一实现(repo / version / docs / artifacts);它坏了四个脚本会一起静默走偏,而且没有第二份实现能对照"
-
-[[gate]]
-id = "contract-mail-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_mail -v"
-reason = "发信内核是「告警能不能到人」的唯一通道,它坏掉的三种方式都不自己喊:主题格式漂了收件箱又变成每封一样、去重坏了要么每轮一封要么把真故障吞掉、失败被吞了巡检会以为自己报过而 systemd 全绿"
 
 [[gate]]
 id = "contract-observability-selftest"
@@ -327,53 +201,11 @@ command = "python scripts/gen_web_schema.py --check"
 reason = "schema.d.ts 是 openapi.yml 的派生生成物,两者由不同栈重新生成:只跑 verify.sh backend 的改动(例如改视图 docstring,它会进 openapi 的 description)能让 openapi 与 HEAD 一致而 schema.d.ts 已过期,backend 轨全绿、只有 web 轨红(2026-11-16 PR #376 实测)。这道门禁比指纹、纯 Python 不需要 Node,所以能在 contract 组立刻红"
 
 [[gate]]
-id = "contract-openapi-web-stamp-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_gen_web_schema -v"
-reason = "指纹判定器判错的两个方向都不能静默:漏报 = 改了契约不重生成仍然绿(本门禁存在的理由),误报 = CRLF/LF 让同一份契约算出两个哈希把 Windows 检出永远判红"
-
-[[gate]]
-id = "contract-pr-closes-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_pr_closes -v"
-reason = "PR 正文的 Closes #N 判定器判错的两个方向都不能静默:漏报 = 活干完了 issue 还开着(踩过两次:#102 悬一整轮、#466 写成 Refs),误报 = 声明了不关单却被判红、红线被当噪音关掉"
-
-[[gate]]
-id = "contract-proxy-selftest"
-scope = "contract"
-kind = "shell"
-command = "bash scripts/superagent-proxy/selftest.sh"
-reason = "出口代理渲染是「坏订阅」唯一防线:残配置写进 config.yaml 会让 mihomo 起不来 → worker 全断网"
-
-[[gate]]
 id = "contract-ps1-encoding"
 scope = "contract"
 kind = "python"
 command = "python scripts/check_ps1_encoding.py"
 reason = "ensure-running.ps1 是派单前的守门脚本、正文含中文:Windows PowerShell 5.1 对无 BOM 的 UTF-8 按 ANSI 解码,整片 ParserError(2026-11-11 实测)。这条缺陷在 CI / Linux 上完全看不出来(字节一样、bash 也不读它),只有人在 Windows 上让 5.1 解释时才炸 —— 而那正是「要派单、先跑守门脚本」的时刻,所以 BOM 只能靠门禁钉住(#678);顺带判 .EXAMPLE 段别示范 powershell -File"
-
-[[gate]]
-id = "contract-ps1-encoding-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_ps1_encoding -v"
-reason = "编码门禁两个方向都会坏:漏报 = BOM 被编辑器剥掉、.EXAMPLE 又改回 powershell -File 却仍判绿(它存在的理由);误报 = 帮助块正文里解释「不要用 powershell」被判违例,人只能把门禁关掉。另钉住「目录里一个 .ps1 都没有不许伪装成绿」,并直接拿仓库真文件断言前三字节 ef bb bf"
-
-[[gate]]
-id = "contract-release-apk-check-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_release_apk -v"
-reason = "release APK 体检器判错的两个方向都不能静默:漏报 = 兜里那个包没 INTERNET 权限 / 内嵌 10.0.2.2 / 版本号没跟上,装到手机上才炸(1.0.1–1.0.14 每版都犯过);误报 = 把好包判红,红线被当噪音关掉。真实 APK 的那一次要 Android SDK(aapt2),CI 的 contract 轨没装,所以只在这里跑离线自测,真跑挂在发版清单里"
-
-[[gate]]
-id = "contract-release-prep-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_release_prep -v"
-reason = "发版准备脚本的闸门 / 版本号 / notes 生成逻辑必须有回归,发版前才发现就晚了"
 
 [[gate]]
 id = "contract-releases-check"
@@ -383,12 +215,18 @@ command = "python scripts/releases.py --check"
 reason = "发版记录 owner 是 docs/releases.yml,release.md §5 是渲染物(C8):手改表格、改了 YAML 忘渲染,两种漂移都判红"
 
 [[gate]]
-id = "contract-scope-selftest"
+id = "contract-selftests"
 scope = "contract"
-kind = "shell"
-command = "bash scripts/test_ci_scope.sh"
-reason = "改动面判定器坏掉的两种后果都不能静默:把重活全跳过(门禁漏)或把每个 PR 拖成 10 分钟"
+kind = "python"
+command = "python -m unittest discover -s scripts -t . -p 'test_*.py' -v"
+reason = "全部门禁自测的**发现制**入口(2026-12-14 流程精简批次 1):此前 31 道自测各占一个 [[gate]],新增一道门禁要改三处(gates.toml 两行 + 一个 test_*.py);现在 test 文件按 scripts/test_*.py 命名就自动进组,注册表零改动。`-t .` 让 top-level 落在仓库根,`from scripts import ...` 才解析得到。顺带补上一个空头 owner:test_gates.py(执行器自己的自测)此前不在任何门禁里,sources-of-truth §2.3 却把它写成校验手段"
 
+[[gate]]
+id = "contract-shell-selftests"
+scope = "contract"
+kind = "python"
+command = "python scripts/run_shell_selftests.py"
+reason = "shell 侧自测同样走发现制(批次 1):scripts/test_*.sh 由 scripts/run_shell_selftests.py 用 Path.glob 自动纳入(新增一个 shell 自测不需要动注册表),gh-guard 与 superagent-proxy 的 selftest.sh 不在 scripts/ 顶层,显式点名。**零命中与缺文件都 fail-closed**(退出 1)—— 循环不执行时 rc 仍是 0,那正是「本地少跑一条还以为绿」的复发形态。用 Python 而不是内联 bash:`kind = \"shell\"` 走 `bash -c <整段命令>`,在 Windows 检出上 `$f` / `${#arr[@]}` 会被外层再解析一次而变空(实测 glob 永远零命中),传文件路径给 bash 才跨平台一致"
 [[gate]]
 id = "contract-shell-syntax"
 scope = "contract"
@@ -425,39 +263,11 @@ exit "$rc"
 reason = "shellcheck 抓 bash -n 抓不到的逻辑类 error(未定义命令、错误的 test 用法);只跑 error 级,避免风格项变噪音"
 
 [[gate]]
-id = "contract-start-superagent-selftest"
-scope = "contract"
-kind = "shell"
-command = "bash scripts/test_start_superagent.sh"
-reason = "启动脚本的选路判据(端口活 **且** 出网真通)是「端口活但出网 0%」唯一的机械防线;此前只有本地跑,CI 侧靠代理自测顺带"
-
-[[gate]]
 id = "contract-stickers"
 scope = "contract"
 kind = "python"
 command = "python scripts/check_stickers.py"
 reason = "贴纸是打包进两端的静态资源:文件名 / 字节 / 尺寸不一致时同一条消息在 App 与 Web 会渲染出不同的图(单测看不出来)"
-
-[[gate]]
-id = "contract-superagent-health-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_superagent_health -v"
-reason = "worker 巡检器判错的两个方向都不能静默:把正常报成异常(告警被当噪音关掉)、把异常报成正常(虚假的安全感)"
-
-[[gate]]
-id = "contract-sync-version-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_sync_version -v"
-reason = "版本号三处一致的判定器自己坏了,「三处一致」就没人守了"
-
-[[gate]]
-id = "contract-verify-selftest"
-scope = "contract"
-kind = "shell"
-command = "bash scripts/test_verify.sh"
-reason = "本地验证入口的用法 / 退出码 / 子命令清单 / dry-run 契约(sources-of-truth §2.3 写的就是它);它此前两边都没跑 —— 空头 owner"
 
 [[gate]]
 id = "contract-version-check"
@@ -471,20 +281,6 @@ scope = "contract"
 kind = "python"
 command = "python scripts/check_web_raw_values.py --check"
 reason = "Web 裸值门禁的判定器是 stylelint 配置,而配置**不会自己喊**:删一条规则、把 ignoreFiles 加宽成 src/**、去掉 .vue 的 customSyntax、拿掉 npm 脚本里的 --report-needless-disables —— 四种做法都让门禁静默变绿。这条把「判据至少还是那份」与「白名单必须逐处 + 点名规则 + 原因 + 到期」变成机械判定,纯 Python 秒级,不需要 Node"
-
-[[gate]]
-id = "contract-web-raw-values-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_check_web_raw_values -v"
-reason = "配置守卫判错的两个方向都不能静默:漏报 = 判据被悄悄削掉却仍然绿(它存在的理由),误报 = 把「加严」(多一条规则、单位列表更长)判成违规,人只能把守卫关掉;另钉住白名单四件事(整文件开关 / 未点名规则 / 没写原因 / 没写到期)与「目录写错不许零文件全绿」。放在 contract 组:web 组有 paths 过滤,只改 scripts/ 的 PR 不会触发它"
-
-[[gate]]
-id = "contract-worker-no-proxy-selftest"
-scope = "contract"
-kind = "python"
-command = "python -m unittest scripts.test_worker_no_proxy -v"
-reason = "worker 的 no_proxy(只有模型网关走直连,其余含 GitHub 各域走 mihomo)同时被启动脚本与巡检消费,而两份**只有口头约定**:2026-11-28 实测到运行时那份有五个 GitHub 域、仓库模板里没有,任何人跑一次 superagent-start/install.sh 就会把口径静默冲掉。同日口径又翻转过一次(直连 443 不通,GitHub 改走代理),所以这条同时钉两件事:两份的 GitHub 组必须相等(改一处必须改两处),且五个 GitHub 域**必须不在**清单里(两处一起加回也算红 —— 那是一次显式口径翻转,得连带改 docs §12 与启动脚本注释)"
 
 # --- imserver -------------------------------------------------------------
 

@@ -55,12 +55,15 @@ DEFAULT_WORKFLOW = ROOT / ".github" / "workflows" / "auto-merge.yml"
 #: 门禁注册表(门禁自己有没有人跑,也在这里判)。
 DEFAULT_REGISTRY = ROOT / "scripts" / "gates.toml"
 
-#: 判据本体与自测在注册表里的 id。
+#: 判据本体在注册表里的 id。
 GATE_CHECK_ID = "contract-auto-merge-binding"
-GATE_SELFTEST_ID = "contract-auto-merge-binding-selftest"
+#: 自测的注册位置(2026-12-14 流程精简批次 1):不再单独占一个 ``[[gate]]``,
+#: 而是走发现制入口 —— 本文件按 ``scripts/test_*.py`` 命名,自动被它的 discover 收进组。
+#: 这样「自测有没有人跑」仍被判定,但新增自测不必再改注册表。
+GATE_SELFTEST_ID = "contract-selftests"
 #: 两条门禁的期望命令(逐字)。
 GATE_CHECK_COMMAND = "python scripts/test_auto_merge.py --check"
-GATE_SELFTEST_COMMAND = "python -m unittest scripts.test_auto_merge -v"
+GATE_SELFTEST_COMMAND = "python -m unittest discover -s scripts -t . -p 'test_*.py' -v"
 #: 门禁归属的轨。
 EXPECTED_SCOPE = "contract"
 

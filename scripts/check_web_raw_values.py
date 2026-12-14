@@ -56,8 +56,10 @@
 同一条口径。
 
 门禁注册也必须还在:``scripts/gates.toml`` 里 ``web-raw-values``(web 组)、
-``contract-web-raw-values-check`` / ``-selftest``(contract 组)三条缺一条即红 ——
-否则这个守卫自己会变成没人跑的脚本。
+``contract-web-raw-values-check`` 与 ``contract-selftests``(contract 组)三条缺一条即红 ——
+否则这个守卫自己会变成没人跑的脚本。**自测走发现制**(2026-12-14 流程精简批次 1):
+本文件的自测按 ``scripts/test_*.py`` 命名即被 ``contract-selftests`` 的 discover 收进组,
+不再单独占一个 ``[[gate]]``。
 
 输出与退出码
 ------------
@@ -141,7 +143,9 @@ MIN_SOURCE_FILES = 30
 REQUIRED_GATES = {
     "web-raw-values": ("web", f"npm run {STYLE_SCRIPT}"),
     "contract-web-raw-values-check": ("contract", "check_web_raw_values.py --check"),
-    "contract-web-raw-values-selftest": ("contract", "test_check_web_raw_values"),
+    # 自测走发现制(2026-12-14 批次 1):只要求发现制入口在 contract 组且扫 scripts/ 下的
+    # 全部 test_*.py —— 本模块的自测文件因此必然在内,不再单独注册一条 [[gate]]。
+    "contract-selftests": ("contract", "discover -s scripts"),
 }
 
 EXIT_OK = 0
