@@ -124,6 +124,13 @@ Redis `13500`-`13599`。`MYSQL_PORT` / `REDIS_PORT` / `COMPOSE_PROJECT_NAME` 一
 (CI 就是这么注入它自己那套 service 的)。派生规则只写在 `scripts/stacks/env.sh` 一处,
 `scripts/verify.sh backend` 结束时的 `deps down -v` 只拆本项目 —— 这就是两个工单并跑不再互相拆容器的原因。
 
+> **这套派生只覆盖 `docker-compose.ci.yml` 那一套栈。** `COMPOSE_PROJECT_NAME` 是 **export 的**,
+> 子进程全看得见,所以 `scripts/gates.toml` 里任何 `docker compose …` 都会继承它 ——
+> 跑「另一套 compose」的门禁必须自己 `-p` 钉住项目名,否则会和 backend 依赖栈共用容器与卷
+> (2026-12-14 #813:imserver 的两条 compose 门禁就撞成这样,症状是「单独跑绿、合起来跑红、
+> 且红在数据相关断言上」)。现在的写法是 `-p "imserver-test-${COMPOSE_PROJECT_NAME:-default}"`;
+> 机制、恢复动作与自查见 [pitfalls/flow.md §2](../pitfalls/flow.md)。
+
 **WSL 侧跑不通 `verify.sh backend` 时,先查这三件事**(2026-11-21 一次踩全,逐条有实测):
 
 1. **WSL 太旧 → Docker Desktop 的 WSL 集成 agent 起不来**。Docker Desktop 4.94 + WSL 2.5.7 时,
