@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "machine": "阿里云 4 vCPU / 7462MB RAM / 无 swap(47.120.53.113,compose 形态,nginx 发布 8080)",
+  "source": "docs/reports/4c8g-chaos-2026-12-14.md §2.1 / §2.2 / §8 / §9(2026-12-14 实测)",
+  "note": "这是**参考读数**,不是回归判据 —— 回归判据仍然只有 perf/baseline.json 里那台 2C2G。判读口径:读路径的 worker 数是 gunicorn 的并发位而不是核数(2×4=8 位封在 ~1450 rps,4×4=16 位到 ~2450);写路径饱和点 ~220 rps,主测量里的 137 rps 是滑卡配额墙(100 账号 × 300/小时),不是容量;4000 并发那档掉到 1417 rps 是压测器自己吃满 CPU(load1 24.9),不能当容量结论。",
+  "points": [
+    {"scenario": "api_read", "conns": 20, "rps": 1488.0, "p50_ms": 11, "p99_ms": 27, "error_rate": 0, "gunicorn": "-w 2 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 50, "rps": 1478.0, "p50_ms": 25, "p99_ms": 56, "error_rate": 0, "gunicorn": "-w 2 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 100, "rps": 1450.0, "p50_ms": 68, "p99_ms": 120, "error_rate": 0, "gunicorn": "-w 2 --threads 4", "measured_at": "2026-12-14", "note": "两次 1450 / 1453(±0.2%),可当 4C8G 侧的回归探针"},
+    {"scenario": "api_read", "conns": 200, "rps": 1401.0, "p50_ms": 144, "p99_ms": 204, "error_rate": 0, "gunicorn": "-w 2 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 400, "rps": 1339.0, "p50_ms": 245, "p99_ms": 463, "error_rate": 0, "gunicorn": "-w 2 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 100, "rps": 2445.0, "p50_ms": 28, "p99_ms": 140, "error_rate": 0, "gunicorn": "-w 4 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 400, "rps": 2456.0, "p50_ms": 94, "p99_ms": 457, "error_rate": 0, "gunicorn": "-w 4 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 800, "rps": 2350.0, "p50_ms": 346, "p99_ms": 536, "error_rate": 0, "gunicorn": "-w 4 --threads 4", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 100, "rps": 2627.0, "p50_ms": 10, "p99_ms": 313, "error_rate": 0, "gunicorn": "-w 8 --threads 4 + mem_limit 1g", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 2000, "rps": 2387.0, "p50_ms": 670, "p99_ms": 2333, "error_rate": 0, "gunicorn": "-w 8 --threads 4 + mem_limit 1g", "measured_at": "2026-12-14"},
+    {"scenario": "api_read", "conns": 4000, "rps": 1417.0, "p50_ms": 766, "p99_ms": 3271, "error_rate": 0, "gunicorn": "-w 8 --threads 4 + mem_limit 1g", "measured_at": "2026-12-14", "note": "压测器自己饱和(load1 24.9),不能当容量结论"},
+    {"scenario": "api_write", "conns": 20, "rps": 95.2, "p50_ms": 224, "p95_ms": 321, "p99_ms": 362, "error_rate": 0, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "100 账号 × 300/小时配额"},
+    {"scenario": "api_write", "conns": 50, "rps": 117.0, "p50_ms": 192, "p95_ms": 953, "p99_ms": 1060, "error_rate": 0, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14"},
+    {"scenario": "api_write", "conns": 100, "rps": 134.1, "p50_ms": 779, "p95_ms": 1046, "p99_ms": 1123, "error_rate": 0, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14"},
+    {"scenario": "api_write", "conns": 200, "rps": 136.9, "p50_ms": 1478, "p95_ms": 3696, "p99_ms": 3825, "error_rate": 0.048, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "327 个 429 = 滑卡配额耗尽,不是容量"},
+    {"scenario": "api_write", "conns": 400, "rps": 125.8, "p50_ms": 2112, "p95_ms": 7596, "p99_ms": 7799, "error_rate": 0.006, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "42 个 429"},
+    {"scenario": "api_write", "conns": 200, "rps": 222.1, "p50_ms": 824, "p95_ms": 1739, "p99_ms": 1979, "error_rate": 0, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "400 账号(120k 配额)重压:这才是真饱和点,404 是 target id 池边界"},
+    {"scenario": "api_write", "conns": 400, "rps": 213.4, "p50_ms": 1648, "p95_ms": 3082, "p99_ms": 3280, "error_rate": 0.0023, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "16 个 429(轮转不均),饱和点在 200–400 并发之间"},
+    {"scenario": "api_write", "conns": 800, "rps": 189.9, "p50_ms": 1335, "p95_ms": 12929, "p99_ms": 14195, "error_rate": 0.198, "path": "/api/v1/discovery/swipe", "measured_at": "2026-12-14", "note": "过饱和区:rps 反而降、p99 14 秒;只跑 12 秒(target id 池限制)"},
+    {"scenario": "ws_burst", "conns": 500, "count": 2, "rps": null, "p99_ms": 1160, "error_rate": 0, "measured_at": "2026-12-14", "note": "998/998 ack;auth p99 27ms"},
+    {"scenario": "ws_burst", "conns": 1000, "count": 2, "rps": null, "p99_ms": 2890, "error_rate": 0, "measured_at": "2026-12-14", "note": "1998/1998 ack;auth p99 29ms"},
+    {"scenario": "ws_burst", "conns": 2000, "count": 2, "rps": null, "p99_ms": 6039, "error_rate": 0, "measured_at": "2026-12-14", "note": "4000/4000 ack;auth p99 51ms;imserver 28.5MiB"},
+    {"scenario": "ws_steady", "conns": 1000, "interval_s": 10, "p50_ms": 6.3, "p95_ms": 8.2, "p99_ms": 10.0, "error_rate": 0, "measured_at": "2026-12-14", "note": "≈50 msg/s;imserver 18.4MiB"},
+    {"scenario": "ws_steady", "conns": 2000, "interval_s": 10, "p50_ms": 6.6, "p95_ms": 8.6, "p99_ms": 10.3, "error_rate": 0, "measured_at": "2026-12-14", "note": "≈100 msg/s;imserver 28.5MiB"},
+    {"scenario": "ws_reconnect", "conns": 1000, "p50_ms": 1528, "p99_ms": 1578, "error_rate": 0, "measured_at": "2026-12-14", "note": "docker restart imserver 后 1000/1000 重新鉴权成功,全量恢复 8.26s;28 次 ConnectionRefused 落在重启窗口内"}
+  ]
+}
