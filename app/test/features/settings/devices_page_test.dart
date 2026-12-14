@@ -269,7 +269,7 @@ void main() {
     expect(posted, hasLength(1));
 
     // 回登录页 + 本地凭证已清(既有的清凭证通道)
-    expect(find.text('获取验证码'), findsOneWidget);
+    expect(find.byKey(const Key('login.phone')), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('auth.refresh'), isNull);
     await drainToast(tester); // 「所有设备已下线,请重新登录」的 2s Timer

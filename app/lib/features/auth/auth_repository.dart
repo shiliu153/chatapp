@@ -30,10 +30,11 @@ class AuthRepository {
 
   final ApiClient _api;
 
-  Future<void> sendSms(String phone) async {
-    await _api.post('/auth/sms/send', data: {'phone': phone});
-  }
-
+  /// 提交 6 位 PIN(请求体字段仍叫 `code`)换取令牌。
+  ///
+  /// 这里**没有** `sendSms`:PIN 模式下发码入口既不发东西也不占重发间隔
+  /// (恒回 `{"status": "ok"}`,见 `docs/api/auth.md` 1.1),App 不再调
+  /// `POST /auth/sms/send`。接口本身保留给网页端与运维排查。
   Future<LoginResult> verifySms(String phone, String code) async {
     try {
       return await _verify(phone, code);
