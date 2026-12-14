@@ -21,7 +21,7 @@ import uuid
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.decorators import api_view, throttle_classes
@@ -39,6 +39,8 @@ from im.tasks import transcode_profile_voice
 from im.throttles import VoiceStatusThrottle
 from moderation.services import blocked_user_ids
 
+from . import nickname_bloom, nicknames
+from .exceptions import NicknameTaken
 from .models import Photo, PhotoStatus, Profile, ProfileStatus, ProfileVoice, Tag
 from .presence import PRESENCE_MAX_IDS, get_presence
 from .serializers import (DeleteAccountSerializer, PhotoSerializer, PhotoUploadSerializer,
@@ -47,11 +49,32 @@ from .serializers import (DeleteAccountSerializer, PhotoSerializer, PhotoUploadS
                           PublicProfileSerializer, TagSerializer)
 from .services import (delete_account, get_profile, record_profile_view, sync_im_avatar,
                        sync_im_nickname)
-from .throttles import (PhotoUploadThrottle, PresenceThrottle, ProfileVoiceThrottle,
-                        PublicProfileThrottle)
+from .throttles import (NicknameCheckThrottle, PhotoUploadThrottle, PresenceThrottle,
+                        ProfileVoiceThrottle, PublicProfileThrottle)
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+
+
+def _nickname_taken(nickname: str, *, viewer) -> bool:
+    """昵称是否已被别人占用。
+
+    参数说明:
+        nickname: 已 strip 的昵称。
+        viewer: 当前用户;自己的当前昵称不算占用。
+
+    返回参数:
+        ``True`` 表示被占用。
+
+    使用示例:
+        ``if _nickname_taken(new_nickname, viewer=request.user): raise NicknameTaken()``
+        (见本模块 ``me``)
+
+    备注信息:
+        只用数据库判定(写入前必须精确),不走布隆过滤器 —— 过滤器会假阳性,
+        拿它当「拒绝理由」会误伤用户。过滤器只服务「实时提示」那条链路。
+    """
+    return Profile.objects.filter(nickname=nickname).exclude(user=viewer).exists()
 
 
 @extend_schema(methods=["GET"], responses={200: ProfileSerializer})
@@ -91,11 +114,25 @@ def me(request):
         data = dict(serializer.validated_data)
         tag_ids = data.pop("tag_ids", None)
         old_nickname = profile.nickname
-        for field, value in data.items():
-            setattr(profile, field, value)
-        profile.save()
-        if tag_ids is not None:
-            profile.tags.set(Tag.objects.filter(id__in=tag_ids))
+        new_nickname = data.get("nickname")
+        # 昵称唯一性:先精确查库(快,覆盖 99% 的冲突),并发窗口由下面的唯一索引兜底。
+        if new_nickname and _nickname_taken(new_nickname, viewer=request.user):
+            raise NicknameTaken()
+        try:
+            with transaction.atomic():
+                for field, value in data.items():
+                    setattr(profile, field, value)
+                profile.save()
+                if tag_ids is not None:
+                    profile.tags.set(Tag.objects.filter(id__in=tag_ids))
+                if new_nickname and new_nickname != old_nickname:
+                    # 写入成功后把新昵称放进过滤器(「一定没被占用」的判定靠这一步);
+                    # 失败只记日志(robust=True),由 nickname_bloom_rebuild 自愈。
+                    transaction.on_commit(
+                        lambda value=new_nickname: nickname_bloom.add(value), robust=True)
+        except IntegrityError:
+            # 并发:两个请求同时通过上面的检查,数据库唯一索引只放行一个。
+            raise NicknameTaken() from None
         profile.refresh_status()
         if profile.nickname != old_nickname:
             sync_im_nickname(profile.user)
@@ -103,6 +140,39 @@ def me(request):
         invalidate_pool_globally()
         invalidate_candidates(request.user.id)
     return Response(ProfileSerializer(profile, context={"request": request}).data)
+
+
+@extend_schema(parameters=[OpenApiParameter(
+    name="nickname", location="query", required=True,
+    description="待检查的昵称(会 strip)")],
+    responses={200: inline_serializer("NicknameAvailable", fields={
+        "nickname": serializers.CharField(),
+        "available": serializers.BooleanField(),
+        "reason": serializers.CharField(required=False, allow_null=True),
+        "degraded": serializers.BooleanField(),
+    })})
+@api_view(["GET"])
+@throttle_classes([NicknameCheckThrottle])
+def nickname_available(request):
+    """检查昵称是否可用(GET /api/v1/users/nickname/available)。
+
+    参数说明:
+        request: DRF 请求对象,query 里带 ``nickname``。
+
+    返回参数:
+        ``{nickname, available, reason, degraded}``;输入不合法也返回 200,
+        用 ``available=false`` + ``reason`` 表达(输入框要逐字提示,不弹错误页)。
+
+    使用示例:
+        ``client.get("/api/v1/users/nickname/available", {"nickname": "小明"})``
+
+    备注信息:
+        判定链条见 ``users.nicknames.availability``:格式 → 布隆过滤器 → 数据库。
+        本接口**只做提示**,硬拦截在 ``PATCH /users/me``(撞唯一索引回 409 + ``40902``)。
+    """
+    data = nicknames.availability(request.query_params.get("nickname", ""),
+                                  viewer=request.user)
+    return Response(data)
 
 
 @extend_schema(responses={200: TagSerializer(many=True)})

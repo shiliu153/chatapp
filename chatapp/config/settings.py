@@ -486,6 +486,9 @@ REST_FRAMEWORK = {
         "devices_read": DEVICES_READ_RATE,
         "devices_write": DEVICES_WRITE_RATE,
         "probe": PROBE_RATE,
+        # 昵称预检是输入框逐字触发的接口:一次打字 20 个字符、debounce 400ms,
+        # 正常用户 60/min 够够的;脚本刷接口会被这条挡住。
+        "nickname_check": os.getenv("NICKNAME_CHECK_RATE", "60/min"),
         "logout": os.getenv("LOGOUT_RATE", "60/hour"),
         "feedback": FEEDBACK_RATE,
         "chat_image": CHAT_IMAGE_RATE,

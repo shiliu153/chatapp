@@ -17,6 +17,7 @@ import secrets
 
 from django.conf import settings
 from django.db import models
+from django.db.models.functions import NullIf
 from django.utils import timezone
 
 from im.models import TranscodeStatus
@@ -171,7 +172,10 @@ class Profile(models.Model):
     BANNED_STATUSES = (ProfileStatus.BANNED_LIGHT, ProfileStatus.BANNED_HEAVY)
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile")
-    nickname = models.CharField("昵称", max_length=20, blank=True)
+    # 列级排序规则固定为 ``utf8mb4_bin``:昵称唯一是「逐字节」口径(设计文档决策 1),
+    # 表默认的 ``utf8mb4_unicode_ci`` 会把 ``Ming`` / ``ｍing`` 判成同一个值,
+    # 唯一索引与应用层 ``filter(nickname=...)`` 都会跟着放宽 —— 两边必须同口径。
+    nickname = models.CharField("昵称", max_length=20, blank=True, db_collation="utf8mb4_bin")
     gender = models.CharField("性别", max_length=10, choices=Gender.choices, blank=True)
     birthday = models.DateField("生日", null=True, blank=True)
     city = models.CharField("城市", max_length=50, blank=True)
@@ -186,6 +190,22 @@ class Profile(models.Model):
                                               db_index=True)
     # 隐身浏览:开启后自己的访问不写进任何人的访客列表(见 services.record_profile_view)
     visits_hidden = models.BooleanField("隐身浏览", default=False)
+
+    class Meta:
+        """表级约束:昵称非空时全站唯一。
+
+        Attributes:
+            constraints: 昵称唯一约束;空串经 ``NULLIF`` 变 ``NULL`` 后不参与唯一性。
+        """
+
+        constraints = [
+            # 昵称严格唯一;空串映射 NULL(否则第二个没填昵称的账号插不进去)。
+            # MySQL 不支持部分唯一索引,所以用函数索引而不是 condition=(见设计文档 §3.1)。
+            models.UniqueConstraint(
+                NullIf(models.F("nickname"), models.Value("")),
+                name="uniq_profile_nickname",
+            ),
+        ]
 
     def __str__(self):
         """后台与日志中的可读表示。

@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **67** paths / **83** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **68** paths / **84** operations。
 
-下表 **83** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **84** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -50,6 +50,7 @@
 | GET | `/api/v1/users/me` | 获取我的资料 | [users](users.md) |
 | PATCH | `/api/v1/users/me` | 修改我的资料 | [users](users.md) |
 | DELETE | `/api/v1/users/me` | 注销账号(手机号二次确认,立即硬删除) | [users](users.md) |
+| GET | `/api/v1/users/nickname/available` | 昵称可用性预检(布隆过滤器 + DB 兜底) | [users](users.md) |
 | GET | `/api/v1/users/tags` | 获取标签池 | [users](users.md) |
 | POST | `/api/v1/users/me/photos` | 上传照片 | [users](users.md) |
 | DELETE | `/api/v1/users/me/photos/{photo_id}` | 删除照片 | [users](users.md) |

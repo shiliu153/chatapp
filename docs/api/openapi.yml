@@ -3305,6 +3305,43 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/users/nickname/available:
+    get:
+      operationId: users_nickname_available_retrieve
+      description: |-
+        检查昵称是否可用(GET /api/v1/users/nickname/available)。
+
+        参数说明:
+            request: DRF 请求对象,query 里带 ``nickname``。
+
+        返回参数:
+            ``{nickname, available, reason, degraded}``;输入不合法也返回 200,
+            用 ``available=false`` + ``reason`` 表达(输入框要逐字提示,不弹错误页)。
+
+        使用示例:
+            ``client.get("/api/v1/users/nickname/available", {"nickname": "小明"})``
+
+        备注信息:
+            判定链条见 ``users.nicknames.availability``:格式 → 布隆过滤器 → 数据库。
+            本接口**只做提示**,硬拦截在 ``PATCH /users/me``(撞唯一索引回 409 + ``40902``)。
+      parameters:
+      - in: query
+        name: nickname
+        schema:
+          type: string
+        description: 待检查的昵称(会 strip)
+        required: true
+      tags:
+      - users
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NicknameAvailable'
+          description: ''
   /api/v1/users/tags:
     get:
       operationId: users_tags_list
@@ -4361,6 +4398,22 @@ components:
       - posts
       - start
       - visits
+    NicknameAvailable:
+      type: object
+      properties:
+        nickname:
+          type: string
+        available:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
+        degraded:
+          type: boolean
+      required:
+      - available
+      - degraded
+      - nickname
     NotificationActor:
       type: object
       description: |-
