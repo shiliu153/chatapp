@@ -68,12 +68,26 @@ jobs:
         env:
           L4_INTAKE: ${{ vars.L4_INTAKE }}
         run: |
-          set -uo pipefail
-          if [ "${L4_INTAKE:-off}" != "on" ]; then
-            echo "::notice title=L4 需求自动入队未启用::repo variable L4_INTAKE=${L4_INTAKE:-未设置}"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          # ── shell 前导(四步 + 「采集事实」**逐字同一份**;坑的机制见 docs/pitfalls/flow.md)──
+          # GHA 的默认 bash 是 `bash --noprofile --norc -e -o pipefail`:它自带 `-e`,
+          # 光写 `set -uo pipefail` **关不掉**它。所以这里显式 `set +e`(关掉 `-e`)、
+          # 保留 `-u` / `pipefail`;「命令非 0 但业务上正常」由本步自己判,
+          # 「判不出来 / 本步自己崩了」一律 `exit 1`(不许被吞)。
+          set +e -u -o pipefail
+
+          enabled=false
+          if [ "${L4_INTAKE:-off}" = "on" ]; then
+            enabled=true
           else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=L4 需求自动入队未启用::repo variable L4_INTAKE=${L4_INTAKE:-未设置}"
+          fi
+
+          # 允许的非 0:无(「开关不是 on」是**业务结论**,走 if 分支,不算失败)。
+          # 必须红:写不进 $GITHUB_OUTPUT —— 下游三步全靠 `enabled` 决定跑不跑,
+          # 缺了它整轮会「一个判定都没做却全绿」,那是最糟的一种假绿。
+          if ! printf 'enabled=%s\n' "$enabled" >> "$GITHUB_OUTPUT"; then
+            echo "::error title=总闸判不出来::写不进 \$GITHUB_OUTPUT(L4_INTAKE=${L4_INTAKE:-未设置})"
+            exit 1
           fi
 
       # pip 侧的事实源要 `pip-audit`(pip 没有 npm audit 那样的内置扫描器)。版本钉在
@@ -83,8 +97,18 @@ jobs:
       - name: 装外部工具(pip-audit)
         if: steps.gate.outputs.enabled == 'true'
         run: |
-          set -uo pipefail
-          if ! python -m pip install -r scripts/requirements-gates.txt; then
+          # ── shell 前导(四步 + 「采集事实」**逐字同一份**;坑的机制见 docs/pitfalls/flow.md)──
+          # GHA 的默认 bash 是 `bash --noprofile --norc -e -o pipefail`:它自带 `-e`,
+          # 光写 `set -uo pipefail` **关不掉**它。所以这里显式 `set +e`(关掉 `-e`)、
+          # 保留 `-u` / `pipefail`;「命令非 0 但业务上正常」由本步自己判,
+          # 「判不出来 / 本步自己崩了」一律 `exit 1`(不许被吞)。
+          set +e -u -o pipefail
+
+          # 允许的非 0:`pip install` 失败 —— 不在本步红。pip 那条腿随后会按 fail-closed
+          # 记成「判不出来」,整轮照样红,日志里能看出根因是装依赖而不是扫出漏洞。
+          if python -m pip install -r scripts/requirements-gates.txt; then
+            echo "pip-audit 就绪:$(pip-audit --version 2>/dev/null || echo '版本读不出来(采集步会按判不出来记)')"
+          else
             echo "::warning::装不上 scripts/requirements-gates.txt,pip 依赖信号会按 fail-closed 记成判不出来"
           fi
 
@@ -102,14 +126,18 @@ jobs:
           # 默认分支名从事件里取:2026-11-11 的 master→main 改名曾让写死 ref 的机制静默失效。
           BASE: ${{ github.event.repository.default_branch }}
         run: |
-          # GitHub Actions 的默认 bash 已经带 `-e`(即 `bash --noprofile --norc -eo pipefail`),
-          # 光写 `set -uo pipefail` **关不掉**它。于是 `npm audit` / `pip-audit` 一旦
-          # 「有漏洞」返回非零(这是它们的正常输出口径),整步就会静默中止 ——
-          # 2026-12-01~09 连续红、日志停在「规整出 0 条公告记录」之后就是这个原因。
-          # 本步骤的设计意图是「读不到就降级,把原因原样写进判定器的输入」,
-          # 所以显式 `set +e`:失败由下面的 fail_msg / fail_json 兜底;
-          # 「判不出来」在「执行」步骤仍然会红(那是故意的,判定器坏了必须有人知道)。
+          # ── shell 前导(四步 + 「采集事实」**逐字同一份**;坑的机制见 docs/pitfalls/flow.md)──
+          # GHA 的默认 bash 是 `bash --noprofile --norc -e -o pipefail`:它自带 `-e`,
+          # 光写 `set -uo pipefail` **关不掉**它。所以这里显式 `set +e`(关掉 `-e`)、
+          # 保留 `-u` / `pipefail`;「命令非 0 但业务上正常」由本步自己判,
+          # 「判不出来 / 本步自己崩了」一律 `exit 1`(不许被吞)。
           set +e -u -o pipefail
+
+          # 本步为什么必须关 `-e`:`npm audit` / `pip-audit` 一旦「有漏洞」就返回非零
+          # (那是它们的正常输出口径),旧版光写 `set -uo pipefail` 时整步会静默中止 ——
+          # 2026-12-01~09 连续红、日志停在「规整出 0 条公告记录」之后就是这个原因(#690 修)。
+          # 设计意图是「读不到就降级,把原因原样写进判定器的输入」,失败由下面的
+          # fail_msg / fail_json 兜底;「判不出来」在「执行」步骤仍然会红(故意的)。
           mkdir -p .l4
 
           # 把「读不到」的原因原样写进判定器的输入,顺带打到日志上。
@@ -201,15 +229,40 @@ jobs:
           L4_MAX_PER_DAY: ${{ vars.L4_MAX_PER_DAY }}
           L4_MIN_SEVERITY: ${{ vars.L4_MIN_SEVERITY }}
         run: |
-          set -uo pipefail
-          python scripts/l4_intake.py plan \
-            --runs .l4/runs.json \
-            --alerts .l4/alerts.json \
-            --existing .l4/issues.json \
-            --root . \
-            --json-out .l4/plan.json \
-            --summary-out .l4/summary.md
-          cat .l4/summary.md >> "$GITHUB_STEP_SUMMARY"
+          # ── shell 前导(四步 + 「采集事实」**逐字同一份**;坑的机制见 docs/pitfalls/flow.md)──
+          # GHA 的默认 bash 是 `bash --noprofile --norc -e -o pipefail`:它自带 `-e`,
+          # 光写 `set -uo pipefail` **关不掉**它。所以这里显式 `set +e`(关掉 `-e`)、
+          # 保留 `-u` / `pipefail`;「命令非 0 但业务上正常」由本步自己判,
+          # 「判不出来 / 本步自己崩了」一律 `exit 1`(不许被吞)。
+          set +e -u -o pipefail
+
+          # 允许的非 0:无。本步「命令非 0」就等于**判不出来**:判定器崩了 / 输入读不出来 /
+          # 报告解析失败 —— 一律 `exit 1`。关 `-e` 不是为了放行,是为了让失败**被写明**。
+          if ! python scripts/l4_intake.py plan \
+                --runs .l4/runs.json \
+                --alerts .l4/alerts.json \
+                --existing .l4/issues.json \
+                --root . \
+                --json-out .l4/plan.json \
+                --summary-out .l4/summary.md; then
+            echo "::error title=判定器判不出来::l4_intake.py plan 非 0(输入读不出来 / 解析失败 / 产出没落地)"
+            exit 1
+          fi
+
+          # 产出必须真的存在且可解析:`set +e` 之后没人替我们兜这一条,
+          # 「没产出」在 Summary 里与「没有命中」长得一样,必须当故障。
+          if ! jq -e '.decisions' .l4/plan.json > /dev/null 2>&1; then
+            echo "::error title=判定器判不出来::.l4/plan.json 缺失或没有 decisions(判不出来 ≠ 没有信号)"
+            exit 1
+          fi
+
+          # 日报只给人看:写不进 Summary 不改变判定结论 ⇒ 允许非 0,但必须留痕。
+          cat .l4/summary.md >> "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning title=日报缺失::.l4/summary.md 没写进 Summary;判定结论不受影响"
+
+          # 注意:「判定器判不出来(undecidable)」是一条**业务结论**,由「执行」步统一
+          # `exit 1`(fail-closed 已保证不开单)。这里不提前红 —— 否则会连带跳过执行步的
+          # 日报与 artifact,看不出「到底哪条信号判不出来」。
 
       - name: 执行(开单 / 追加评论 / 重开)
         if: steps.gate.outputs.enabled == 'true'
@@ -218,14 +271,24 @@ jobs:
           REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
         run: |
-          set -uo pipefail
+          # ── shell 前导(四步 + 「采集事实」**逐字同一份**;坑的机制见 docs/pitfalls/flow.md)──
+          # GHA 的默认 bash 是 `bash --noprofile --norc -e -o pipefail`:它自带 `-e`,
+          # 光写 `set -uo pipefail` **关不掉**它。所以这里显式 `set +e`(关掉 `-e`)、
+          # 保留 `-u` / `pipefail`;「命令非 0 但业务上正常」由本步自己判,
+          # 「判不出来 / 本步自己崩了」一律 `exit 1`(不许被吞)。
+          set +e -u -o pipefail
+
           args=(--plan .l4/plan.json --repo "$REPO")
           if [ "$DRY_RUN" = "true" ]; then
             args+=(--dry-run)
           fi
-          # 退出码 1 = 有命令失败,或判定器「判不出来」(fail-closed 已保证没开单)。
-          # 这条 red 是**故意**的:判定器坏掉不能静默。
-          python scripts/l4_intake.py apply "${args[@]}"
+
+          # 允许的非 0:无。apply 的退出码 1 = 有 gh 命令失败,或判定器「判不出来」
+          # (fail-closed 已保证没开单)—— 两者都必须红,所以显式 `exit 1` 把话写进日志。
+          if ! python scripts/l4_intake.py apply "${args[@]}"; then
+            echo "::error title=执行步非 0::有 gh 命令失败,或有信号判不出来(fail-closed 已保证不开单)"
+            exit 1
+          fi
 
       - name: 保留计划与事实快照(便于人复核这一轮凭什么开单)
         if: always() && steps.gate.outputs.enabled == 'true'
