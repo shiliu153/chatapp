@@ -54,6 +54,21 @@ class FindBrokenLinksTests(unittest.TestCase):
         self.assertEqual(broken[0]["line"], 3)
         self.assertEqual(broken[0]["target"], "../../missing.md")
 
+    def test_removed_targets_are_exempt(self):
+        """已删除、但历史文档仍引用的那几个确切路径不报(2026-12-15 L2 下线)。"""
+        self._write(
+            "specs/a.md",
+            "[auto-merge](../../.github/workflows/auto-merge.yml)\n"
+            "[token](../../scripts/set_automerge_token.py)\n",
+        )
+        self.assertEqual(check_docs_links.find_broken_links(self.root), [])
+
+    def test_exemption_does_not_widen(self):
+        """豁免只认那几个确切路径:别的缺失目标照旧报(门禁没有被放宽)。"""
+        self._write("specs/a.md", "[别的](../../.github/workflows/other.yml)\n")
+        broken = check_docs_links.find_broken_links(self.root)
+        self.assertEqual(len(broken), 1)
+
     def test_external_and_anchor_ignored(self):
         """外链、纯锚点、站点根路径都不判(需要联网或是另一种语义)。"""
         self._write(

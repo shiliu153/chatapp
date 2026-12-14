@@ -134,8 +134,9 @@
 - 规则集:保留 `Copy fixes`、`Visual fixes`;建议新增 `deps`(patch 级依赖升级且 CI 绿)。明确**不自动做**:跨栈重构、DB 迁移、imserver 协议帧、发版。
 - `blockedCommands`:`ssh`、`scp`、`rsync`、`gh pr merge`、`gh release`、以及任何生产 compose/部署脚本。**注意:shim 只按名字拦,不是安全边界**(worker 可用绝对路径绕过)。真正的边界是「WSL 里没有生产密钥」——`/root/.ssh` 现在为空,保持为空。
 - 合并:**LLM 永不自合** —— worker 没有合并能力(不给它配 `gh pr merge`,并在 `AGENTS.md` 写死禁止)。
-  白名单(`docs/**`)内的自动合并由 `.github/workflows/auto-merge.yml` 执行,**决策权在确定性规则而非模型**;
-  白名单外的 PR 仍由人 squash。见 [自动化阶梯设计](2026-11-08-superagent-automation-ladder-design.md) §4。
+  白名单内的自动合并曾由 `.github/workflows/auto-merge.yml` 执行(**决策权在确定性规则而非模型**),
+  该机制已于 2026-12-15 随 `AUTOMERGE` 长期 off 下线;PR 仍由人 / 本机会话 squash。
+  见 [自动化阶梯设计](2026-11-08-superagent-automation-ladder-design.md) §4。
 
 ### 3.8 巡检与 superagent 自身运维
 

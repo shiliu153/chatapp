@@ -124,13 +124,6 @@ command = "python scripts/check_app_models.py --verbose"
 reason = "App 手写模型读取的字段必须存在于 OpenAPI 契约,否则运行时才炸"
 
 [[gate]]
-id = "contract-auto-merge-binding"
-scope = "contract"
-kind = "python"
-command = "python scripts/test_auto_merge.py --check"
-reason = "自动合并的「绑定已审头提交」(报告 S7 §2)判据本体:合并调用带 `sha=<读筛选条件那次拿到的 headRefOid>`,头变了 GitHub 回 409。此前这一条只活在 workflow 的 bash 与注释里,删掉 `-f sha=`、把 headRefOid 从 `--json` 里去掉、或改成合并前再查一次,日志都全绿 —— 于是「审的是 A、合的是 B」没人拦"
-
-[[gate]]
 id = "contract-cpp-comment-gate"
 scope = "contract"
 kind = "python"

@@ -81,7 +81,7 @@ WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只�
   任何 issue 的写「无」。**`Refs #N` 不算** —— GitHub 只认 Closes / Fixes / Resolves。
   这条踩过两次(`#102` 悬了一整轮、`#466` 写成 `Refs`),2026-11-23 起由 `pr-body` 轨机械判定。
 - **能不能自己合 —— 按这个顺序判**:
-  1. **先看黑名单**,命中任一条就一律人工(不合并、不开 auto-merge):
+  1. **先看黑名单**,命中任一条就一律人工(不合并):
      `app/` 的 UI 可见行为、`deploy/**`、`.github/**`、生成物(`docs/api/openapi.yml` /
      `web/src/api/schema.d.ts` / `docs/README.md` 等)、版本号、依赖锁、数据迁移、
      任何安全策略口径(例如 fail-closed)、跨栈。
@@ -90,8 +90,9 @@ WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只�
      (按 paths 跳过的 `skipped` 不算红)。纯文档 PR 不触发 workflow 属正常。
   三条都过 → 本机会话自己 squash 合并,不必再占一轮确认。
   **别再开「合并 PR #N」这类便签** —— 该由人合的 PR 在正文写清「等主人拍板」,便签板只记真没做完的活。
-- **不开 auto-merge**:仓库 `allow_auto_merge=false` 且 `main` 没有 branch protection(2026-11-14
-  实测),arm auto-merge ≈ 立即合并、并不会等 CI 绿。「绿了才合」只能靠合并前自己查 check runs。
+- **没有自动合并**:仓库 `allow_auto_merge=false`(GitHub 的 auto-merge 按钮不可用),
+  且 2026-12-15 起 L2 的 `auto-merge` workflow 已删除(`AUTOMERGE` 长期 off)。
+  合并只由人 / 本机会话按上一条执行,「绿了才合」靠合并前自己查 check runs。
 - **碰 `app/` 的 UI 可见改动**:你跑不了模拟器(它只在主人的 Windows 上)。PR 开成 **draft**,
   正文写「等待模拟器验收」,**不得声称 ready**;Before/After 截图由人补。
 - 一个 PR 只解决一个 issue。顺手发现的坑写进 PR 正文的「遗留」段,不要顺手改。
@@ -113,7 +114,7 @@ WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只�
 ## 八、superagent 工单闭环(派单侧)
 
 > **本节只约束派单侧(主人 + 本机会话),不授予 worker 任何权限。** 与本文件 §五、§六 冲突时
-> 以 §五/§六 为准:worker 永不合并 PR、永不开 auto-merge。**§五 的「能不能自己合」只授予
+> 以 §五/§六 为准:worker 永不合并 PR。**§五 的「能不能自己合」只授予
 > 主人在场的本机会话,worker 不适用 —— worker 读到的永远是「不合并」。**
 
 - **先分析,后开单**:需求分析在本机会话做完再提 issue —— 改什么、属哪条栈、验收口径能否被

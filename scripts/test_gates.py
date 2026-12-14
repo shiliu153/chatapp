@@ -142,7 +142,8 @@ class RealRegistryTests(unittest.TestCase):
         ids = {gate.id for gate in self.gates if gate.scope == "contract"}
         self.assertIn("contract-shell-selftests", ids)
         self.assertIn("contract-stickers", ids)  # 只有 CI 跑
-        self.assertGreaterEqual(len(ids), 22)
+        # 22 → 21:2026-12-15 L2 自动合并下线,删了 contract-auto-merge-binding(批次 5)
+        self.assertGreaterEqual(len(ids), 21)
         shell_gate = next(g for g in self.gates if g.id == "contract-shell-selftests")
         # 判据本体在 run_shell_selftests.py:断言它确实覆盖顶层 glob 与那两个点名项。
         self.assertIn("run_shell_selftests.py", shell_gate.command)

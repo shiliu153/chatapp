@@ -58,6 +58,16 @@ EXTERNAL_PREFIXES = ("http://", "https://", "mailto:", "tel:", "ftp://", "//")
 # 找「同名文件」时跳过的目录:要么体积巨大,要么与本仓库文档无关。
 SKIP_DIRS = {".git", "node_modules", ".dart_tool", "build", "dist", "flutter", "__pycache__", ".venv"}
 
+#: 已删除、但历史文档里仍引用的目标(2026-12-15 L2 自动合并下线,流程减法批次 5)。
+#:
+#: 报告 / 安全审计 / 归档 spec 是「只增不改」的证据,里面的链接保留原样;门禁只豁免
+#: 这几个**确切路径**(仓库相对),不放宽其它断链 —— 新增条目必须写清删除日期与理由。
+REMOVED_TARGETS = frozenset({
+    ".github/workflows/auto-merge.yml",
+    "scripts/test_auto_merge.py",
+    "scripts/set_automerge_token.py",
+})
+
 
 def _iter_markdown_files(docs_dir: Path) -> Iterator[Path]:
     """按路径顺序产出 docs 目录下的全部 Markdown 文件。
@@ -235,6 +245,8 @@ def find_broken_links(repo_root: Path, docs_subdir: str = "docs") -> List[dict]:
                 shown = resolved.relative_to(repo_root).as_posix()
             except ValueError:
                 shown = os.path.relpath(str(resolved), str(repo_root))
+            if shown in REMOVED_TARGETS:
+                continue
             broken.append(
                 {
                     "file": rel_source,

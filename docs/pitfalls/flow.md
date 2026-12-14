@@ -74,7 +74,6 @@ set +e -u -o pipefail
 |---|---|---|
 | `.github/workflows/l4-intake.yml` | 「采集事实」(#690) | **实测踩过**:2026-12-01~10 的红轨(9 次 run 里 8 次红,例:run 48580013684 / 48305602215)。`npm audit` / `pip-audit` 的「有漏洞 ⇒ 非 0」被当成故障,整步静默中止 |
 | `.github/workflows/l4-intake.yml` | 「判定」/「执行」/「总闸」/「装外部工具」(#787) | **同一份前导**,旧写法里「判定器崩了就红」这件事**全靠 `-e` 兜着**;关 `-e` 后改成显式 `if ! …; then exit 1`,失败路径仍然红 |
-| `.github/workflows/auto-merge.yml` | 「扫描并合并」 | 同形前导(`set -uo pipefail`)**仍未改**:它今天没红,全靠 `if` / `[ … ] && add` / `||` 这些**结构豁免**(逐行核对过,没有第二层兜底)。要动这个文件先按本条读一遍 —— 尤其是别把 `[ 条件 ] && add …` 挪到脚本末尾 |
 | `.github/workflows/web.yml` / `backend.yml` | 「判断本次改动是否触及某栈」 | 同形前导,但调用已写成 `run=$(bash scripts/ci-scope.sh web) \|\| run="run=true"`(fail-closed),不踩 |
 
 > 一句话:**在 GHA 里,`set -uo pipefail` 是「打开更多严格开关」,不是「关掉默认的那一个」。**
