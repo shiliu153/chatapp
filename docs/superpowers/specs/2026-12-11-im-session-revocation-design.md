@@ -2,7 +2,7 @@
 
 > **上游**：`docs/reports/2026-12-10-code-security-architecture-review.md` §S2（P1）
 > **涉及栈**：`imserver`（先）+ `backend`（后），两条栈各一单，合计两单
-> **状态**：**已实现**（imserver 侧 PR #701、backend 侧 PR #723，2026-12-11）。本文保留契约原文 + 实现期的一处修正（§3.4）。
+> **状态**：**已实现**（imserver 侧 PR #701、backend 侧 PR #723，2026-12-11）。本文保留契约原文 + 实现期的一处修正（§3.4）+ 漏网入口的补齐（§3.5，issue #783）。
 
 ## 1. 现状（代码确认，2026-12-11 复核）
 
@@ -55,6 +55,21 @@ ON DUPLICATE KEY UPDATE session_version = IF(VALUES(session_version) > session_v
 3. `im_client.kick_user` / `self_client.kick_user` 增加可选 `version` 参数，序列化进请求体。
 4. **全端下线按端各踢一次、各带该端自己的版本**（2026-12-11 实现期修正常见的一处误判）：`DeviceSession.version` 是**按端独立递增**的，两端通常不相等；若用「`client_type=None` + 单个 `version`」，imserver 会把同一个值写给两端，被写高的那一端下次登录签出对不上的 `sv`，自己被 `40101` 挡住。所以 `kick_all_devices` 循环两端、各自 `version_of(...)` 后各发一条。`client_type=None` 仍然保留给封禁与注销（它们不带 `version`）。
 
+### 3.5 登录链路的两处踢旧会话也带版本（2026-12-14 补齐，issue #783）
+
+PR #723 只把版本接进了 `kick_device` / `kick_all_devices`，**登录链路上那两处漏了**，结果是「同类端旧连接被踢断后，旧 IM 令牌还能重新握手」，撤销窗口一直开着。补齐后**带 `version` 的入口共四条**，口径统一：
+
+| 入口 | 位置 | 版本来源 | 时点 |
+|---|---|---|---|
+| 单端下线 | `im/tasks.py::kick_device` | 任务体查 `device_session.version_of(...)` | 调用方已 +1 之后 |
+| 全端下线 | `im/tasks.py::kick_all_devices` | 同上，两端各查一次（§3.4） | 同上 |
+| 登录踢旧会话 | `im/views.py::user_sig` | 复用**本次刚同步给 imserver** 的那一版（`ensure_version` 的返回值） | `set_session_version` 之后、签发签名之前 |
+| 登录兜底 | `im/tasks.py::kick_pending` | 任务体查 `device_session.version_of(...)`（**不塞进任务参数**） | 登录已 +1 之后（延迟 20 秒） |
+
+- `user_sig` 的**固定顺序**：`set_session_version` → 取该端当前版本 → `kick_user(..., version=...)` → 签发签名。反过来（先踢后同步版本）或踢时不带版本，imserver 收到的仍是旧版本，等于没撤销。
+- `kick_pending` 的版本必须**在任务体里查库**取（任务参数是 id，任务体查库是 `im/tasks.py` 的既有纪律）；该端没有会话行时版本是 `None`，退化成只断连接、不发明新值。
+- **封禁 / 注销仍然不带版本**：`ban_notice`（`block=True`）与 `delete_account` 走 `client_type=None` + 无版本的旧语义，它们只断连接、各有自己的拒绝路径；用例 `test_ban_notice_heavy_kick_carries_no_version` / `test_kick_carries_no_version` 钉住这一点。
+
 ## 4. 验收口径
 
 全部用合成账号在本地隔离栈验，不碰生产：
@@ -66,6 +81,8 @@ ON DUPLICATE KEY UPDATE session_version = IF(VALUES(session_version) > session_v
 | 乱序同步 | 版本 5 之后再投递一个 version=3 的 kick：DB 里仍是 5，且不误伤当前连接 |
 | 下线与新登录并发 | 新登录版本 N+2 落地后，A 单端下线的 version=N+1 不把版本推回，新设备仍在线 |
 | 连接驱逐的版本边界 | 撤销导致断开后，用旧令牌立刻重连必须 40101（验证「先写版本、后断连接」的顺序） |
+| 登录踢旧会话（§3.5） | `user_sig` 交给 `kick_user` 的 `version` 等于该端当前版本，且这次调用**早于**签发签名（用例用同一个列表记调用顺序） |
+| 登录兜底踢（§3.5） | `kick_pending` 收到的 `version` 等于库里该端版本（把版本写到 N 就收到 N），且不是从任务参数传来的 |
 
 现有设备接口用例只断言「任务被调用」（`chatapp/accounts/test_devices.py`）；本次必须补一条跨服务用例（`imserver/tests/integration/test_multi_device.py` 已有骨架），把 IM 侧真实鉴权纳入断言。
 

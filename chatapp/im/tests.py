@@ -412,14 +412,37 @@ class UserSigApiTests(APITestCase):
         self.assertEqual(resp.status_code, 503)
         self.assertNotIn("token", resp.json())
 
-    def test_pending_kick_runs_before_issuing_sig(self):
+    def test_pending_kick_carries_version_and_runs_before_signing(self):
+        """踢旧会话带该端**当前**版本,且发生在签发之前(#783)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            两件事一起钉住:① ``version`` 必须是该端刚同步给 imserver 的那一版 —— 不带它
+            的话 ``/internal/kick`` 只断连接、不碰版本,旧 IM 令牌被踢后还能重新握手;
+            ② 踢必须早于 ``mint_im_token``,否则会把本机刚建立的会话一起踢掉(2026-09-12
+            手测回归)。这里用同一个 ``order`` 列表记录两次调用的先后,别改成只断言次数。
+        """
+        version = device_session.login(self.user, "app")   # 登录把 app 版本推到 2
+        # 抬版之后再签 JWT:鉴权按令牌的 sv 回查该端当前版本,先签会 401 + 40101。
+        token = SessionRefreshToken.for_user(self.user).access_token
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
         cache.set(kick_pending_key(self.user.id, "app"), 1, 60)
+        order = []
         with patch("im.views.ensure_account", return_value=True), \
                 patch("im.views.set_session_version", return_value=True), \
-                patch("im.views.kick_user", return_value=True) as kick:
+                patch("im.views.kick_user",
+                      side_effect=lambda *a, **k: order.append("kick") or True) as kick, \
+                patch("im.views.mint_im_token",
+                      side_effect=lambda *a, **k: order.append("mint") or "tok") as mint:
             resp = self.client.post("/api/v1/im/user_sig")
         self.assertEqual(resp.status_code, 200)
-        kick.assert_called_once_with(self.user.im_user_id, client_type="app")
+        self.assertEqual(version, 2)   # 首登建行 1 → +1
+        self.assertEqual(order, ["kick", "mint"], "踢必须在签发之前")
+        kick.assert_called_once_with(self.user.im_user_id, client_type="app",
+                                     version=version)
+        mint.assert_called_once()
         self.assertIsNone(cache.get(kick_pending_key(self.user.id, "app")))
 
     def test_requires_auth(self):
@@ -451,7 +474,9 @@ class UserSigApiTests(APITestCase):
         self.assertEqual(resp.status_code, 200)
         sync.assert_called_once_with(self.user.im_user_id, self.user.session_version,
                                      client_type="web")
-        kick.assert_called_once_with(self.user.im_user_id, client_type="web")
+        # 撤销版本 = 同步给 imserver 的那一版(同一份口径,别在这里另算一个数)
+        kick.assert_called_once_with(self.user.im_user_id, client_type="web",
+                                     version=sync.call_args.args[1])
         self.assertEqual(verify_im_token(resp.json()["token"])["ct"], "web")
         self.assertIsNone(cache.get(kick_pending_key(self.user.id, "web")))
         self.assertIsNotNone(cache.get(kick_pending_key(self.user.id, "app")))
@@ -499,10 +524,37 @@ class ImTaskTests(TestCase):
         kick.assert_not_called()
 
     def test_kick_pending_kicks_and_clears_flag(self):
+        """没有端会话行时版本是 ``None``:只断连接、不发明新值(与 ``kick_device`` 同口径)。
+
+        参数说明:
+            无。
+        """
         cache.set(kick_pending_key(self.user.id, "app"), 1, 60)
         with patch("im.client.kick_user", return_value=True) as kick:
             kick_pending.run(self.user.id)
-        kick.assert_called_once_with(self.user.im_user_id, client_type="app")
+        kick.assert_called_once_with(self.user.im_user_id, client_type="app",
+                                     version=None)
+        self.assertIsNone(cache.get(kick_pending_key(self.user.id, "app")))
+
+    def test_kick_pending_carries_version_from_db(self):
+        """兜底任务的撤销版本在**任务体里查库**得到,不塞进任务参数(#783)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            登录已经把该端版本 +1,这里读到的就是撤销边界;断言取库里那个数而不是写死的
+            常量 —— 谁把版本改成「任务参数」或写死默认值,这条就红。
+        """
+        device_session.login(self.user, "app")
+        version = device_session.login(self.user, "app")   # app 端到 3
+        cache.set(kick_pending_key(self.user.id, "app"), 1, 60)
+        with patch("im.client.kick_user", return_value=True) as kick:
+            kick_pending.run(self.user.id, "app")
+        self.assertEqual(version, 3)
+        self.assertEqual(device_session.version_of(self.user.id, "app"), version)
+        kick.assert_called_once_with(self.user.im_user_id, client_type="app",
+                                     version=version)
         self.assertIsNone(cache.get(kick_pending_key(self.user.id, "app")))
 
     def test_kick_device_kicks_only_given_client(self):
@@ -931,6 +983,23 @@ class ImSideEffectTaskTests(TestCase):
             ban_notice.run(self.b.id, "heavy", "严重违规")
         self.assertEqual(calls, ["send", "kick"])   # 顺序不能反:先说明原因再断线
 
+    def test_ban_notice_heavy_kick_carries_no_version(self):
+        """封禁只断连接、**不撤销版本**:``client_type=None`` 那条路不带 ``version``。
+
+        参数说明:
+            无。
+
+        备注信息:
+            #783 只给登录链路的踢旧会话补撤销版本;封禁有 ``block`` 键这条独立的拒绝
+            路径,带上版本反而会让「解封后重新登录」多一次版本碰撞。谁「顺手」把这里
+            也改成带版本,这条用例就红。
+        """
+        with patch("im.client.send_ban_notice", return_value=True), \
+                patch("im.client.kick_user", return_value=True) as kick:
+            ban_notice.run(self.b.id, "heavy", "严重违规")
+        kick.assert_called_once_with(self.b.im_user_id, block=True)
+        self.assertNotIn("version", kick.call_args.kwargs)
+
     def test_ban_notice_failure_raises_so_celery_retries(self):
         with patch("im.client.send_ban_notice", return_value=False):
             with self.assertRaises(RuntimeError):
@@ -990,6 +1059,23 @@ class ImDeleteAccountTaskTests(TestCase):
                       side_effect=lambda *a: calls.append("delete") or True):
             delete_account_task.run("u9")
         self.assertEqual(calls, ["kick", "delete"])   # 顺序不能反:先断在线会话再删号
+
+    def test_kick_carries_no_version(self):
+        """注销只断连接、**不撤销版本**(#783 不碰这条路)。
+
+        参数说明:
+            无。
+
+        备注信息:
+            参数只有 ``im_user_id``:用户行已删除,查不到该端版本,而且注销的拒绝路径
+            本来就是「账号不存在」。带上版本会让本任务被迫查库(纪律里唯一的例外),
+            所以这里用断言钉住「不带 version、也不带 client_type」。
+        """
+        with patch("im.client.kick_user", return_value=True) as kick, \
+                patch("im.client.delete_account", return_value=True):
+            delete_account_task.run("u9")
+        self.assertEqual(kick.call_args.args, ("u9",))
+        self.assertEqual(kick.call_args.kwargs, {})
 
     def test_kick_failure_does_not_block_delete(self):
         with patch("im.client.kick_user", return_value=False), \
