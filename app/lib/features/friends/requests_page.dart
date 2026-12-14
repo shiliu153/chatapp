@@ -275,9 +275,15 @@ class _RequestRow extends StatelessWidget {
         horizontal: tokens.space20,
         vertical: tokens.space12,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      // 版式:**信息一行、动作一行**。动作不塞进右边那一列 —— 两个 52 高的按钮竖着
+      // 叠在 `Row` 末尾既挤不出可点的热区(文字按钮的视觉只有 30dp 宽),又在窄屏上
+      // 把动作顶到行边缘;排成独立一行后每个动作都是撑满半行、52 高的真按钮。
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
           EmberAvatar(
             image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
                 ? null
@@ -315,39 +321,77 @@ class _RequestRow extends StatelessWidget {
               ],
             ),
           ),
-          SizedBox(width: tokens.space8),
-          if (sentBox)
-            EmberButton(
-              key: Key('requests.cancel.${request.id}'),
-              label: '撤回',
-              variant: EmberButtonVariant.text,
-              onPressed: busy ? null : onCancel,
-            )
-          else
-            // mainAxisSize.min 不是可有可无的样式:这一列在 ListView 的 item 里
-            // (竖直方向无界),Column 默认的 mainAxisSize.max 会去吃掉「无限高度」,
-            // 结果是这一列自身的 paint 高度塌成 0 —— 按钮画得出来、点不到
-            // (2026-12-14 模拟器实测:同页「撤回」是裸 EmberButton 能点,这一列点不动)。
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                EmberButton(
-                  key: Key('requests.accept.${request.id}'),
-                  label: '同意',
-                  variant: EmberButtonVariant.text,
-                  onPressed: busy ? null : onAccept,
-                ),
-                EmberButton(
-                  key: Key('requests.reject.${request.id}'),
-                  label: '拒绝',
-                  variant: EmberButtonVariant.text,
-                  onPressed: busy ? null : onReject,
-                ),
-              ],
-            ),
+            ],
+          ),
+          SizedBox(height: tokens.space12),
+          _RequestActions(
+            request: request,
+            busy: busy,
+            sentBox: sentBox,
+            onAccept: onAccept,
+            onReject: onReject,
+            onCancel: onCancel,
+          ),
         ],
       ),
+    );
+  }
+}
+
+/// 一行的动作区:收到的给「同意 / 拒绝」,我发出的给「撤回」。
+///
+/// 单独抽一层是为了让「按钮怎么排」只有一处:`Expanded` + 52 高的真按钮,
+/// 两个动作各占半行(热区 52×~160),不依赖任何堆叠/溢出运气。
+class _RequestActions extends StatelessWidget {
+  const _RequestActions({
+    required this.request,
+    required this.busy,
+    required this.sentBox,
+    required this.onAccept,
+    required this.onReject,
+    required this.onCancel,
+  });
+
+  final FriendRequest request;
+  final bool busy;
+  final bool sentBox;
+  final VoidCallback onAccept;
+  final VoidCallback onReject;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    if (sentBox) {
+      return EmberButton(
+        key: Key('requests.cancel.${request.id}'),
+        label: '撤回',
+        variant: EmberButtonVariant.secondary,
+        expand: true,
+        onPressed: busy ? null : onCancel,
+      );
+    }
+    return Row(
+      children: [
+        Expanded(
+          child: EmberButton(
+            key: Key('requests.reject.${request.id}'),
+            label: '拒绝',
+            variant: EmberButtonVariant.secondary,
+            expand: true,
+            onPressed: busy ? null : onReject,
+          ),
+        ),
+        SizedBox(width: tokens.space12),
+        Expanded(
+          child: EmberButton(
+            key: Key('requests.accept.${request.id}'),
+            label: '同意',
+            variant: EmberButtonVariant.primary,
+            expand: true,
+            onPressed: busy ? null : onAccept,
+          ),
+        ),
+      ],
     );
   }
 }
