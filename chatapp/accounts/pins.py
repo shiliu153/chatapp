@@ -185,8 +185,9 @@ def verify_pin(phone: str, code: str, pin_hash: str) -> None:
         由同一段代码保证。
         错误计数走 :func:`sms_codes.pin_record_failure`,与验证码共用 ``sms:lock:<phone>``
         锁定键和 ``SMS_MAX_ATTEMPTS`` / ``SMS_LOCK_TTL`` 阈值;校验通过则清零。
-        PIN 错误抛 ``SmsCodeWrong``(400 + 40002,与验证码错误同码:对客户端而言
-        「凭证不对」是同一件事),锁定抛 ``SmsLocked``(429 + 42902)。
+        PIN 错误抛 ``SmsCodeWrong``(400 + 40002,与迁移窗口内的固定码错误同码:对
+        客户端而言「凭证不对」是同一件事;文案固定为 ``PIN 不正确,请重新输入``),
+        锁定抛 ``SmsLocked``(429 + 42902)。
     """
     wait = sms_codes.pin_lock_wait(phone)
     if wait:

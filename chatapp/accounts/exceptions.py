@@ -70,7 +70,7 @@ class SmsCodeExpired(APIException):
 
 
 class SmsCodeWrong(APIException):
-    """验证码错误(尚未触发锁定)。
+    """准入凭证(PIN)不正确(尚未触发锁定)。
 
     参数说明:
         无(未自定义 ``__init__``,沿用 ``APIException(detail=None, code=None)``)。
@@ -84,10 +84,13 @@ class SmsCodeWrong(APIException):
     备注信息:
         HTTP 400 + 业务码 ``40002``(``detail_code``);错误次数未达阈值时用它,
         达到阈值改抛 ``SmsLocked``(429)。
+        文案是**面向用户的 PIN 口径**(``PIN 不正确,请重新输入``):App / Web 登录页把
+        ``message`` 原样展示,页面里只叫 PIN、没有「获取验证码」,所以这里不许再出现
+        「验证码」三个字;迁移窗口内用固定码登录输错时,用户同样看到这条文案。
     """
 
     status_code = 400
-    default_detail = "验证码错误"
+    default_detail = "PIN 不正确,请重新输入"
     detail_code = error_codes.SMS_CODE_WRONG
 
 

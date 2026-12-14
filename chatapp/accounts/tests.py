@@ -366,7 +366,7 @@ class SmsVerifyTests(APITestCase):
         self.assertIn("access", resp.json())
 
     def test_verify_wrong_code(self):
-        """验证码错误返回 40002,且不建号。
+        """凭证不对返回 40002,且不建号;文案是 PIN 口径,不含「验证码」。
 
         参数说明:
             无。
@@ -375,6 +375,7 @@ class SmsVerifyTests(APITestCase):
         resp = self.verify("000000")
         self.assertEqual(resp.status_code, 400)
         self.assertEqual(resp.json()["code"], 40002)
+        self.assertNotIn("验证码", resp.json()["message"])
         self.assertFalse(User.objects.filter(phone=self.phone).exists())
 
     def test_verify_expired_code(self):
