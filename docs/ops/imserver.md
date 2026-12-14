@@ -79,18 +79,29 @@ docker build \
   -t imserver:<短 commit> imserver
 ```
 
-**测试镜像**(`imserver/Dockerfile.dev`,也就是 `imserver-unit` / `imserver-http-e2e` /
-`imserver-integration` 三条门禁现建的那个,`docker-compose.test.yml` 的 `build.dockerfile`)
-不直接 `docker build`,换源走 compose 的 build arg —— 不传就是空串 = 官方源,行为与加这个参数之前一致:
+**测试镜像**(`imserver/Dockerfile.dev`,`imserver-unit` / `imserver-http-e2e` /
+`imserver-integration` 三条门禁现建的就是它)同样只**透传**这个 arg —— 不传就是空串 = 官方源,
+行为与加这个参数之前逐字一致。两条路都通:三条门禁一次全带上,或者单跑一条门禁时只带那一条。
 
 ```bash
-# 任选一条门禁;APT_MIRROR 只对这次 compose run 的构建生效
+# 三条门禁都会生效(imserver-unit 的裸 docker build + 另两条的 compose build 都透传了 APT_MIRROR)。
+# 本机网络不好时就用这一条;不设 APT_MIRROR 时行为与改前逐字等价(= 官方源)。
+APT_MIRROR=mirrors.tuna.tsinghua.edu.cn bash scripts/verify.sh imserver
+```
+
+```bash
+# 单跑一条;APT_MIRROR 只对这次 compose run 的构建生效
 APT_MIRROR=mirrors.aliyun.com \
   docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_integration.sh
 ```
 
 理由:测试镜像红起来的**样子**是「代码坏了」而不是「网断了」,而它一次失败即红时人会先去查 C++。
 两条镜像同一套口径,排障结论才能互推(网络问题在两边都表现为「5 轮后 `exit 1`」)。
+
+> 2026-12-14 之前 `imserver-unit` 是裸的 `docker build`,**没透传** `APT_MIRROR`(另两条走
+> `docker-compose.test.yml` 的 `build.args`,本来就有),于是本机到 `archive.ubuntu.com` 抖动时
+> 三条门禁里只有它红、看起来像「代码坏了」(#785 / #786 两次实测)。现在门禁命令里是
+> `--build-arg APT_MIRROR="${APT_MIRROR:-}"`,只透传、不改默认值。
 
 四条口径,每条都对应一次真实踩坑:
 
