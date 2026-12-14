@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **114** 份 / **14** 个目录(不含本文件)。
+共 **115** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -111,13 +111,14 @@ owner: scripts/docs_index.py
 | [security-review-onsite-checklist.md](ops/security-review-onsite-checklist.md) | 安全审查的现场核验清单（给人执行，只读优先） |
 | [superagent.md](ops/superagent.md) | superagent 运维手册(WSL) |
 
-### `docs/pitfalls/`(7 份)
+### `docs/pitfalls/`(8 份)
 
 | 文档 | 标题 |
 |---|---|
 | [README.md](pitfalls/README.md) | 踩坑手册(索引) |
 | [android-emulator.md](pitfalls/android-emulator.md) | 踩坑手册 · 模拟器与 Android 构建 |
 | [backend.md](pitfalls/backend.md) | 踩坑手册 · 后端(Django / 接口 / 数据) |
+| [flow.md](pitfalls/flow.md) | 踩坑手册 · flow(CI workflow / 工程脚本) |
 | [frontend.md](pitfalls/frontend.md) | 踩坑手册 · 前端(Flutter / Riverpod) |
 | [im.md](pitfalls/im.md) | 踩坑手册 · IM 与聊天 |
 | [testing.md](pitfalls/testing.md) | 踩坑手册 · 测试 |
