@@ -28,7 +28,15 @@ void main() {
     expect(privacyPolicyText, contains('清空全部记忆'));
   });
 
-  test('协议版本已升到 4', () {
-    expect(legalVersion, 4);
+  // #802:准入凭证自 2026-12-12 起是每账号 6 位 PIN(报告 S1 方案 A),正文不能再教用户
+  // 保管「验证码」—— 用户读完会以为登录靠短信验证码。隐私正文里「发送验证码」同类残留一并改。
+  test('协议与隐私正文是 PIN 口径,不再提验证码', () {
+    expect(userAgreementText, contains('请妥善保管手机号与 6 位 PIN'));
+    expect(userAgreementText, isNot(contains('验证码')));
+    expect(privacyPolicyText, isNot(contains('验证码')));
+  });
+
+  test('协议版本已升到 5', () {
+    expect(legalVersion, 5);
   });
 }

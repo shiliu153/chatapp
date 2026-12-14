@@ -2,6 +2,8 @@ import { mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it } from 'vitest'
 import LegalGate from '@/features/legal/LegalGate.vue'
 import { LEGAL_VERSION, isAgreed, markAgreed } from '@/features/legal/agreed'
+import { agreementText } from '@/features/legal/agreement'
+import { privacyText } from '@/features/legal/privacy'
 import { primevuePlugin } from '../support/ember'
 
 const stubs = { RouterLink: { template: '<a><slot /></a>' } }
@@ -41,10 +43,16 @@ describe('LegalGate', () => {
     expect(mount(LegalGate, { global }).find('.legal-gate').exists()).toBe(true)
   })
 
-  // 报告 S9:隐私正文加了「AI 搭子与模型供应商」一节,已同意旧版正文的人必须再看一遍,
-  // 所以版本号跟着 App 的 `legalVersion = 4` 一起抬。这条把「只改正文忘了升版」判红。
-  it('同意版本号已随 S9 正文改动抬到 4', () => {
-    expect(LEGAL_VERSION).toBe(4)
+  // #802:准入凭证是每账号 6 位 PIN(报告 S1 方案 A),协议正文不能再教用户保管「验证码」,
+  // 隐私正文里「发送验证码」同类残留一并改。这条把「只改正文忘了升版」判红。
+  it('同意版本号已随 #802 正文改动抬到 5', () => {
+    expect(LEGAL_VERSION).toBe(5)
+  })
+
+  it('协议与隐私正文是 PIN 口径,不再提验证码(与 App 逐字一致)', () => {
+    expect(agreementText).toContain('请妥善保管手机号与 6 位 PIN')
+    expect(agreementText).not.toContain('验证码')
+    expect(privacyText).not.toContain('验证码')
   })
 
   it('弹窗里有协议与隐私两个可打开的链接', () => {
