@@ -644,6 +644,10 @@ bool MessageService::pair_exists(uint64_t a, uint64_t b) {
 // 返回参数     void            无返回值
 // 使用示例     service.pair_add(a, b);
 // 备注信息     落库前按 min/max 排序 重复配对靠 ON DUPLICATE KEY 幂等 不改 created_at
+//              im_pair 只存 (小, 大) 有序对 主键是 (user_a,user_b) 库表没有 CHECK 兜底
+//              新增写路径必须经本函数 直插绕开排序会让同一对端从两侧各查出一条
+//              (页内重复 has_more 判据跟着失真) 确需直插时必须同时改 pair_list:
+//              两段查询合并成 UNION 去重 并补一条乱序行用例
 //-------------------------------------------------------------------------------------------------------------------
 void MessageService::pair_add(uint64_t a, uint64_t b) {
   const uint64_t lo = std::min(a, b);
@@ -687,6 +691,8 @@ void MessageService::pair_remove(uint64_t a, uint64_t b) {
 //              每段各自走复合索引取 fetch 条后合并排序 —— 全局第 fetch 小的对端必然出现在
 //              它所在那一侧的前 fetch 条里 所以「先截断再合并」不会漏项
 //              两段的值域天然不相交(user_a 侧的对端恒大于 uid user_b 侧恒小于 uid) 不会重复
+//              以上两条前提都来自「im_pair 只存 (小, 大) 有序对」新增写路径必须经 pair_add
+//              若有直插路径打破有序 两段值域就可能相交 这里得改成 UNION 去重并补用例
 //-------------------------------------------------------------------------------------------------------------------
 PeerPage MessageService::pair_list(uint64_t uid, uint64_t cursor, uint64_t limit) {
   const uint64_t cap = clamp_page_limit(limit);
