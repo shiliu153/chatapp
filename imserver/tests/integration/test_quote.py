@@ -10,45 +10,29 @@
 为什么第 1 条要专门发一个伪造快照的帧:客户端传快照 = 允许任何人伪造「对方说过 X」。
 这条断言守的是安全边界,不是「顺手」——所以伪造内容是**整段**不同的一串中文,
 只要服务端有一处读了客户端的 `ref`,断言立刻红。
+
+第 4 条的两处读回(历史 / 会话列表 `last_message`)走 `_support.wait_until`(#785);
+第 2 条断的是「跨会话引用**没有**落库」,是负向断言,不能轮询 —— 等下去只会把
+「真落库了」变成超时。
 """
 
 import asyncio
 import json
 import os
 import time
-import urllib.request
 
-import jwt
 import websockets
 
-from _support import ensure, pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import ensure, http_get, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
 
 #: 引用摘要的截断长度(与设计文档 §4.2 / imserver 的 kRefTextMax 一致)。
 REF_TEXT_MAX = 120
 
 #: 客户端伪造的引用内容。服务端只要有一处读了它,断言就会看到这一串。
 FORGED_TEXT = "伪造的引用内容:对方从没这么说过"
-
-
-def token(uid: int) -> str:
-    """签一个测试 JWT(与 Django 侧 `mint_im_token` 同口径)。
-
-    Args:
-        uid: 账号 id。
-
-    Returns:
-        HS256 JWT 字符串。
-    """
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 def get(path: str, uid: int):
@@ -61,11 +45,7 @@ def get(path: str, uid: int):
     Returns:
         解析后的 JSON。
     """
-    request = urllib.request.Request(
-        HTTP + path, headers={"Authorization": f"Bearer {token(uid)}"}
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())
+    return http_get(path, uid)
 
 
 async def auth(uid: int):
@@ -302,7 +282,12 @@ async def case_history_replays_ref(base: int) -> None:
     await send_quote(my_ws, peer_uid, "我引用一句", "q-5", int(target_id))
     await recv_until(peer_ws, "message")
 
-    history = get(f"/messages?peer=u{me}&limit=50", peer_uid)["items"]
+    # 两条读回断言都经过轮询(#785):消息刚落库,换一条连接读历史 / 会话列表时不赌可见性。
+    history = wait_until(
+        lambda: get(f"/messages?peer=u{me}&limit=50", peer_uid)["items"],
+        lambda items: any(item.get("text") == "我引用一句" for item in items),
+        what="引用消息进对端历史(离线补拉路径)",
+    )
     quoted = [item for item in history if item.get("text") == "我引用一句"]
     assert len(quoted) == 1, history
     ref = quoted[0]["ref"]
@@ -312,7 +297,11 @@ async def case_history_replays_ref(base: int) -> None:
     assert ref["revoked"] is False, ref
 
     # 会话列表的 last_message 走同一个序列化函数,引用也必须跟着出来
-    conversations = get("/conversations", peer_uid)["items"]
+    conversations = wait_until(
+        lambda: get("/conversations", peer_uid)["items"],
+        lambda items: bool(items) and "last_message" in items[0],
+        what="引用消息成为会话列表的 last_message",
+    )
     last = conversations[0]["last_message"]
     assert last["ref"]["text"] == "历史里的原话", last
 

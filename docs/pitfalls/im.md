@@ -107,6 +107,7 @@ print('done', len(ids))
 - **连接池必须做存活探测(2026-10-26 事故)**:MySQL `wait_timeout=28800`(8h)会掐掉空闲连接;池若只管「借出/归还」、不 ping,死连接会被反复借出,之后**每条 SQL 都报 `Lost connection`**——`readyz` 503、发消息 50001、`/internal/blacklist` 变成 422(被 catch 包成「参数不合法」),而进程、WS、鉴权全都正常,极难从表面看出来。修法:`MysqlPool::acquire()` 在连接空闲超过 `IM_DB_IDLE_PING_MS`(默认 5000)时先 `mysql_ping`,失败就 `clear_stmt_cache` + 关掉 + 重连;`Lease::query` 遇到 2006/2013/2055 立即丢弃连接(放回空槽位,下次 acquire 重连)。
 - **`readyz` 503 就是 DB 挂了**:它跑 `SELECT 1`,不是只看进程;上线后必须有人/有探针盯它(这次 503 挂了 3 天没人发现,因为没人监控)。
 - **DB 线程池里的异常会 std::terminate**:`boost::asio::post(db_pool_, ...)` 的 lambda 一旦抛异常,进程直接死。所以统一走 `WsSession::run_db()`(捕获后回一条 50001),不要在 lambda 里裸调会抛的 DB 函数。
+- **测试的构建产物不进仓库工作区(2026-12-14,#785)**:三条 imserver 门禁都把宿主仓库 bind-mount 到 `/src`,而 `imserver/scripts/test*.sh` 现在默认 `cmake -B /build`(`/build` 是容器内路径,不在任何挂载里)。此前的 `/src/build` 会往工作区造一份 ~301 MB 的 `imserver/build`(`git status` 脏、磁盘被吃),更坏的是这份**增量产物会被后面的 e2e / 集成门禁当缓存复用**,「该干净构建的时候没干净」。要复用就显式给同一个 `IM_BUILD_DIR` 并挂卷(`-e IM_BUILD_DIR=/build-cache -v im-build:/build-cache`)。**注意 `docs/standards/cpp.md` 与 `docs/ops/imserver.md` 里还有写 `-B /src/build` 的单条用例调试命令**(docs 栈,另一单收口),照抄会在工作区里重新造出 build 目录 —— 把那两条命令的 `-B` / `--test-dir` 换成同一个 `IM_BUILD_DIR` 即可。
 
 ## 聊天图片签名(2026-10-26)
 

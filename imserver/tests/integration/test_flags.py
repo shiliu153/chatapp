@@ -8,6 +8,10 @@
     5. 幂等:重复设置同值仍 `200` 且状态不变;
     6. 非置顶会话顺序不受影响,置顶组内按置顶时间倒序;
     7. 单方语义:对端看到的仍是 `pinned=false`。
+
+读回断言(会话列表顺序 / `pinned` / `muted`)走 `_support.wait_until`(#785):置顶与消息
+都是刚写进去的,换一条连接读列表有可见性窗口;桶是 `read_table_`(2 次/秒、突发 40),
+默认 0.25s×5s 的轮询撞不到 429。
 """
 
 import json
@@ -16,29 +20,10 @@ import time
 import urllib.error
 import urllib.request
 
-import jwt
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import call, ensure, pair, token, wait_until
 
-from _support import call, ensure, pair
-
-SECRET = os.environ["IM_JWT_SECRET"]
 HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
-
-
-def token(uid: int) -> str:
-    """为测试账号签一个短时 IM JWT(与 Django 侧 `user_sig` 同口径)。
-
-    Args:
-        uid: 账号 id。
-
-    Returns:
-        编码好的 HS256 JWT。
-    """
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 def request(uid, path: str, payload=None, method: str = "GET"):
@@ -150,7 +135,13 @@ def main():
     send_text(me, older, "早")
     time.sleep(0.02)
     send_text(me, newer, "晚")
-    assert peer_order(me) == [f"u{newer}", f"u{older}"], peer_order(me)
+    # 两条消息刚写进会话,列表顺序 / 新字段都靠读回来断言 —— 经过轮询(#785)。
+    # 桶:/conversations 走 read_table_(2 次/秒、突发 40),正常路径上轮询第一次就命中。
+    wait_until(
+        lambda: peer_order(me),
+        lambda order: order == [f"u{newer}", f"u{older}"],
+        what="两个会话按最近消息排序进列表",
+    )
     # 新字段对存量会话有确定的默认值(不是缺键)
     first = conversations(me)[0]
     assert first["pinned"] is False and first["muted"] is False, first
@@ -158,7 +149,11 @@ def main():
     # 4. 置顶 older(更早聊的)→ 进置顶组排到最前,两个字段都回显
     status, body = set_flags(me, older, pinned=True, muted=True)
     assert status == 200 and body == {"pinned": True, "muted": True}, (status, body)
-    items = conversations(me)
+    items = wait_until(
+        lambda: conversations(me),
+        lambda got: bool(got) and got[0]["pinned"] is True,
+        what="置顶写入后会话列表的首项 pinned=true",
+    )
     assert [item["peer"]["id"] for item in items] == [f"u{older}", f"u{newer}"], items
     assert items[0]["pinned"] is True and items[0]["muted"] is True, items[0]
     assert items[1]["pinned"] is False and items[1]["muted"] is False, items[1]
@@ -176,16 +171,27 @@ def main():
     time.sleep(0.02)
     status, body = set_flags(me, newer, pinned=True)
     assert status == 200 and body["pinned"] is True, (status, body)
-    assert peer_order(me) == [f"u{newer}", f"u{older}"], peer_order(me)
+    wait_until(
+        lambda: peer_order(me),
+        lambda order: order == [f"u{newer}", f"u{older}"],
+        what="置顶组内按置顶时间倒序(后置顶的 newer 在前)",
+    )
 
     # 8. 取消 newer 的置顶 → older 仍在置顶组最前,newer 回落到最近消息组
     status, body = set_flags(me, newer, pinned=False)
     assert status == 200 and body == {"pinned": False, "muted": False}, (status, body)
-    assert peer_order(me) == [f"u{older}", f"u{newer}"], peer_order(me)
+    wait_until(
+        lambda: peer_order(me),
+        lambda order: order == [f"u{older}", f"u{newer}"],
+        what="取消 newer 的置顶后顺序回落",
+    )
 
     # 9. 置顶是**单方**的:对端看到的仍是默认值
-    peer_items = conversations(older)
-    assert peer_items, peer_items
+    peer_items = wait_until(
+        lambda: conversations(older),
+        lambda items_now: bool(items_now),
+        what="对端 older 也能看到这个会话(单方语义下 pinned 仍为 false)",
+    )
     assert peer_items[0]["pinned"] is False and peer_items[0]["muted"] is False, peer_items[0]
 
     print("test_flags ok: 401 / 42201 / 40401 / 置顶优先 / 组内按置顶时间 / 幂等 / 单方")

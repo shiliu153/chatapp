@@ -19,6 +19,10 @@
    HMAC 错 → `401` + `40101`。
 
 `typing` / `read` 都**不新增鉴权**:沿用 `/internal/*` 的「先判来源网段、再验 HMAC」。
+
+第 4 条的交叉验证(会话列表里的 `peer_read_seq` / `unread`)走 `_support.wait_until`(#785):
+内部接口刚写完库,换一条连接读会话列表有可见性窗口;轮询有上限、超时把最后一次观察值
+一起抛出来,而且不会因为「列表里还没有这一项」就抛 `StopIteration`(见 `conversation_with`)。
 """
 
 import asyncio
@@ -30,34 +34,14 @@ import time
 import urllib.error
 import urllib.request
 
-import jwt
 import websockets
 
 from _support import call as signed_call
-from _support import ensure, pair
+from _support import ensure, http_get, pair, token, wait_until
 
 SECRET = os.environ["IM_INTERNAL_SECRET"]
-JWT_SECRET = os.environ["IM_JWT_SECRET"]
 BASE = os.environ.get("IM_INTERNAL_BASE", "http://127.0.0.1:19101")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-
-
-def token(uid: int) -> str:
-    """签一个短时 JWT(与 Django 侧 `user_sig` 同口径)。
-
-    Args:
-        uid: 账号 id。
-
-    Returns:
-        HS256 JWT 字符串。
-    """
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        JWT_SECRET,
-        algorithm="HS256",
-    )
 
 
 def internal(path: str, payload=None, secret: str = SECRET):
@@ -110,11 +94,27 @@ def conversations(uid: int):
     Returns:
         `items` 列表。
     """
-    request = urllib.request.Request(
-        HTTP + "/conversations", headers={"Authorization": f"Bearer {token(uid)}"}
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())["items"]
+    return http_get("/conversations", uid)["items"]
+
+
+def conversation_with(uid: int, peer: int):
+    """从会话列表里挑出与某人对谈的那一项。
+
+    Args:
+        uid: 请求者账号 id。
+        peer: 对端账号 id。
+
+    Returns:
+        列表项(`unread` / `peer_read_seq` / `last_seq` …);没有这一项时返回 `None`。
+
+    备注信息:
+        写成返回 `None` 而不是直接 `next(...)`,是为了让调用方能放进
+        `wait_until` 里轮询 —— 列表还没读到这一项时不该抛 `StopIteration`。
+    """
+    for item in conversations(uid):
+        if item["peer"]["id"] == f"u{peer}":
+            return item
+    return None
 
 
 async def connect(uid: int):
@@ -219,7 +219,12 @@ async def case_read_and_greatest(base: int) -> None:
     # user 先发两条,会话 last_seq = 2;bot 那行 unread = 2、read_seq = 0
     for text in ("第一条", "第二条"):
         signed_call("/internal/send", {"from": user, "to": bot, "kind": "text", "text": text})
-    item = next(i for i in conversations(bot) if i["peer"]["id"] == f"u{user}")
+    # 两条消息刚经 /internal/send 落库:换一条连接读会话列表要经过轮询(#785)。
+    item = wait_until(
+        lambda: conversation_with(bot, user),
+        lambda got: got is not None and got["unread"] == 2 and got["last_seq"] == 2,
+        what="两条内部代发的消息进 bot 的会话列表(unread=2, last_seq=2)",
+    )
     assert item["unread"] == 2 and item["last_seq"] == 2, item
 
     user_ws = await connect(user)
@@ -245,9 +250,17 @@ async def case_read_and_greatest(base: int) -> None:
         await user_ws.close()
 
     # 落库交叉验证:对端视角的 peer_read_seq = bot 的 read_seq;bot 自己的未读已清零
-    user_item = next(i for i in conversations(user) if i["peer"]["id"] == f"u{bot}")
+    user_item = wait_until(
+        lambda: conversation_with(user, bot),
+        lambda got: got is not None and got["peer_read_seq"] == 2,
+        what="对端视角的 peer_read_seq=2(内部 read 落库)",
+    )
     assert user_item["peer_read_seq"] == 2, user_item
-    bot_item = next(i for i in conversations(bot) if i["peer"]["id"] == f"u{user}")
+    bot_item = wait_until(
+        lambda: conversation_with(bot, user),
+        lambda got: got is not None and got["unread"] == 0,
+        what="bot 自己的未读清零",
+    )
     assert bot_item["unread"] == 0, bot_item
 
 

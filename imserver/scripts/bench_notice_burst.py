@@ -30,6 +30,9 @@ import pymysql
 BASE_UID = 910001
 HTTP_PORT = 9101
 PATH = "/internal/send"
+# 构建目录与 test*.sh 同口径(#785):默认 /build 是容器内裸路径,产物不落仓库工作区。
+# 先跑一次 `bash /src/scripts/test_integration.sh`(或显式给同一个 IM_BUILD_DIR)把二进制编出来。
+SERVER_BIN = os.path.join(os.environ.get("IM_BUILD_DIR", "/build"), "imserver")
 
 
 def parse_dsn(dsn: str) -> dict:
@@ -239,7 +242,7 @@ def main() -> int:
 
     server = None
     if not args.no_server:
-        server = subprocess.Popen(["/src/build/imserver"],
+        server = subprocess.Popen([SERVER_BIN],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         if not wait_ready():

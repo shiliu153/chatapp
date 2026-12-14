@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export IM_MEDIA_PREFIX="${IM_MEDIA_PREFIX:-http://cdn/media/chat/}"
-cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-cmake --build /src/build
+# 构建目录与 test.sh 同口径(理由写在那里):默认 /build 在容器内、不在仓库 bind-mount 里,
+# 产物不落工作区,而且每次门禁都是干净构建(不复用单元门禁留下的超集)。
+BUILD_DIR="${IM_BUILD_DIR:-/build}"
+cmake -S /src -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build "$BUILD_DIR"
 export IM_LISTEN_WS="127.0.0.1:19100"
 export IM_LISTEN_HTTP="127.0.0.1:19101"
 # e2e 用一个 imserver 进程跑完全部用例文件,几十条 WS 握手全部来自回环**同一个 IP**。
@@ -12,8 +15,8 @@ export IM_LISTEN_HTTP="127.0.0.1:19101"
 # 2026-12-11 加入会话撤销用例后必现(test_quote 的握手被前面文件的桶吃光)。
 export IM_AUTH_RATE="${IM_AUTH_RATE:-1000}"
 export IM_AUTH_BURST="${IM_AUTH_BURST:-100000}"
-/src/build/imserver --migrate
-/src/build/imserver &
+"$BUILD_DIR/imserver" --migrate
+"$BUILD_DIR/imserver" &
 PID=$!
 trap 'kill $PID' EXIT
 for i in $(seq 1 30); do

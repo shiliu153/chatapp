@@ -17,26 +17,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import jwt
 import websockets
 
-from _support import ensure, pair
+# 轮询(写入可见性)与 JWT 签发都走 `_support` 那一份(#785),本文件不再自带副本:
+# 搜索桶的余量有限,轮询怎么「容忍 429 又不掩盖真失败」的口径必须只有一处。
+from _support import ensure, pair, token, wait_until_searchable
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
 HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
 # 服务端 limit 的硬上限(M-2 从 50 收到 20):一次搜索的扫描成本与返回条数同阶。
 LIMIT_CAP = 20
-
-
-def token(uid: int) -> str:
-    """签发测试用 IM JWT。"""
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 def search(uid: int, keyword: str, limit: int = 20, before_id: int = 0):
@@ -50,30 +40,6 @@ def search(uid: int, keyword: str, limit: int = 20, before_id: int = 0):
     )
     with urllib.request.urlopen(request, timeout=3) as response:
         return json.loads(response.read())
-
-
-def wait_until_searchable(uid: int, keyword: str, want: int = 2, timeout: float = 5.0):
-    """轮询到搜索结果至少 `want` 条，返回最后一次结果。
-
-    为什么需要:发消息只等 WS ack，而 ack 不等于「立刻可搜到」——机器负载高时
-    写入可见性有一个很短的窗口，直接断言会把「还没可见」误判成「排序坏了」
-    (2026-12-10 实测:整组跑 verify.sh imserver 时偶发红在排序断言，单跑就绿)。
-
-    参数说明:
-        uid: 用谁的令牌搜(调用方应传**不占关键限流桶**的账号，见 main 里的用法)。
-        keyword: 搜索关键词。
-        want: 期望至少几条。
-        timeout: 最长等多久，超时就返回最后一次结果(让断言去报真实差异)。
-
-    Returns:
-        搜索接口的 JSON。
-    """
-    deadline = time.monotonic() + timeout
-    while True:
-        result = search(uid, keyword)
-        if len(result["items"]) >= want or time.monotonic() >= deadline:
-            return result
-        time.sleep(0.2)
 
 
 def search_status(uid: int, keyword: str):
