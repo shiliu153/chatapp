@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **119** 份 / **14** 个目录(不含本文件)。
+共 **120** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -183,7 +183,7 @@ owner: scripts/docs_index.py
 | [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 
-### `docs/superpowers/specs/`(30 份)
+### `docs/superpowers/specs/`(31 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -216,6 +216,7 @@ owner: scripts/docs_index.py
 | [2026-12-11-s7-merge-binding-design.md](superpowers/specs/2026-12-11-s7-merge-binding-design.md) | S7 合并与部署的提交绑定（设计） |
 | [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) | S8/S12 运营授权与网络出站 / 同步转码进程模型（设计） |
 | [2026-12-11-s9-memory-switch-semantics-design.md](superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md) | S9 记忆开关的真实语义与数据外发（设计） |
+| [2026-12-14-dev-process-slimming-design.md](superpowers/specs/2026-12-14-dev-process-slimming-design.md) | 开发流程精简设计(2026-12-14) |
 | [2026-12-14-nickname-unique-and-qr-friend-design.md](superpowers/specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | 昵称唯一(布隆过滤器实时预检)与二维码互加好友 — 设计 |
 
 ## 2. 归档

@@ -70,6 +70,10 @@ VALID_WHITELIST = (
 )
 
 #: 一份最小的合法注册表(三条门禁都在)。
+#:
+#: 自测那条自 2026-12-14(流程精简批次 1)起是**发现制入口**而不是单独一条:
+#: ``check_web_raw_values.REQUIRED_GATES`` 只要求它存在且扫 ``scripts/`` 下的
+#: ``test_*.py`` —— 本模块的自测文件因此必然被收进组。
 VALID_REGISTRY = """\
 [[gate]]
 id = "contract-web-raw-values-check"
@@ -79,11 +83,11 @@ command = "python scripts/check_web_raw_values.py --check"
 reason = "配置守卫"
 
 [[gate]]
-id = "contract-web-raw-values-selftest"
+id = "contract-selftests"
 scope = "contract"
 kind = "python"
-command = "python -m unittest scripts.test_check_web_raw_values -v"
-reason = "配置守卫的自测"
+command = "python -m unittest discover -s scripts -t . -p 'test_*.py' -v"
+reason = "全部门禁自测的发现制入口"
 
 [[gate]]
 id = "web-raw-values"

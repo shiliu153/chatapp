@@ -27,6 +27,7 @@ import unittest
 from pathlib import Path
 
 from scripts import run_gates
+from scripts import run_shell_selftests as shell_selftests
 
 #: 一条能跑通的最小门禁(用当前解释器打印一行,不依赖仓库里任何东西)。
 GATE_OK = """
@@ -131,13 +132,49 @@ class RealRegistryTests(unittest.TestCase):
         self.assertEqual(ids, sorted(ids, key=lambda value: value.encode("utf-8")))
 
     def test_contract_track_absorbed_the_orphans(self):
-        """第 4 节的三处「此前没有 owner / 只在一侧」必须在 contract 组里。"""
+        """第 4 节的三处「此前没有 owner / 只在一侧」必须在 contract 组里。
+
+        2026-12-14(流程精简批次 1):``contract-verify-selftest`` 与
+        ``contract-start-superagent-selftest`` 已并进 ``contract-shell-selftests``,
+        所以这里断言的是**合并后的入口**在组里,并钉住它确实覆盖那两个脚本 ——
+        否则「合并」可以靠把这两条直接删掉骗过验收。
+        """
         ids = {gate.id for gate in self.gates if gate.scope == "contract"}
-        self.assertIn("contract-verify-selftest", ids)  # 两边都没跑的空头 owner
-        self.assertIn("contract-start-superagent-selftest", ids)  # 只有本地跑
+        self.assertIn("contract-shell-selftests", ids)
         self.assertIn("contract-stickers", ids)  # 只有 CI 跑
-        # 第 4 节之前 CI 是 19 道;收进来的净增量是 2 道(启动脚本 + verify 自测)
-        self.assertGreaterEqual(len(ids), 21)
+        self.assertGreaterEqual(len(ids), 22)
+        shell_gate = next(g for g in self.gates if g.id == "contract-shell-selftests")
+        # 判据本体在 run_shell_selftests.py:断言它确实覆盖顶层 glob 与那两个点名项。
+        self.assertIn("run_shell_selftests.py", shell_gate.command)
+        self.assertEqual(shell_selftests.PATTERN, "test_*.sh")  # verify / start-superagent
+        for named in ("scripts/gh-guard/selftest.sh", "scripts/superagent-proxy/selftest.sh"):
+            self.assertIn(named, shell_selftests.NAMED)
+
+    def test_selftests_are_discovered_not_registered(self):
+        """自测走发现制:以 ``-selftest`` 结尾的门禁只允许两处 discover 覆盖不到的例外。
+
+        例外是 ``backend-perf-selftest``(``perf/`` 在仓库根)与
+        ``contract-observability-selftest``(``deploy/observability/``)。多出一条就说明
+        有人又回到了「一个自测一个 ``[[gate]]``」的注册制 —— 那正是本批次删掉的东西。
+        """
+        ids = sorted(gate.id for gate in self.gates if gate.id.endswith("-selftest"))
+        self.assertEqual(ids, ["backend-perf-selftest", "contract-observability-selftest"])
+
+    def test_discovery_gate_covers_every_test_module(self):
+        """``scripts/`` 下每个 ``test_*.py`` 都被 ``contract-selftests`` 覆盖(文件名即注册)。
+
+        另钉住 ``test_gates.py`` 自己在里面:它是执行器的自测,此前**不在任何门禁里**
+        (``sources-of-truth`` §2.3 把它写成校验手段,却没有一条 ``[[gate]]`` 跑它),
+        合并后才被 discover 到。
+        """
+        gate = next(g for g in self.gates if g.id == "contract-selftests")
+        argv = run_gates.build_argv(gate, "python")
+        self.assertIn("discover", argv)
+        self.assertEqual(argv[argv.index("-s") + 1], "scripts")
+        self.assertEqual(argv[argv.index("-p") + 1], "test_*.py")
+        modules = sorted(path.name for path in (run_gates.ROOT / "scripts").glob("test_*.py"))
+        self.assertIn("test_gates.py", modules)
+        self.assertGreater(len(modules), 20)
 
     def test_every_gate_is_well_formed(self):
         """每道门禁都要有 id / scope / kind / command / reason。"""
