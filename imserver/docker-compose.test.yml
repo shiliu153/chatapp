@@ -32,6 +32,12 @@ services:
       args:
         APT_MIRROR: ${APT_MIRROR:-}
     volumes:
+      # 只挂源码进来。**构建产物故意不在这儿**(#785):test*.sh 默认 `-B /build`,
+      # /build 是容器内路径,不在任何挂载里 —— 于是
+      #   ① 门禁不在仓库工作区里造那份 ~301 MB 的 imserver/build(`git status` 不脏、磁盘不涨);
+      #   ② 每次 `run --rm` 都是一个新容器,/build 从空开始 = 真·干净构建,
+      #      不会把单元门禁编出来的超集产物当增量缓存塞给 e2e / 集成门禁。
+      # 想复用就显式 `-e IM_BUILD_DIR=/build-cache -v im-build:/build-cache`(见 scripts/test.sh 注释)。
       - .:/src
       - ..:/repo
     working_dir: /src

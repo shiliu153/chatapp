@@ -10,6 +10,10 @@
 
 词表用 ``tests/fixtures/sensitive_words_test.txt``(由 docker-compose.test.yml 的
 ``IM_SENSITIVE_WORDS_FILE`` 指过去),词是 ``违禁测试词`` / ``testviolation``。
+
+第 5 条的历史回放走 `_support.wait_until`(#785):内部接口刚写进去的消息,换一条连接
+读历史有可见性窗口。第 1 条断言的是「**没有**落库」(负向断言),不能轮询 —— 等下去只
+会让「真的落库了」变成超时,反而掩盖问题。
 """
 
 import asyncio
@@ -18,29 +22,17 @@ import os
 import time
 import urllib.request
 
-import jwt
 import websockets
 
-from _support import call, ensure, pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import call, ensure, http_get, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
 METRICS = os.environ.get("IM_TEST_METRICS", "http://127.0.0.1:19101/metrics")
 
 # 与 tests/fixtures/sensitive_words_test.txt 保持一致
 HIT_TEXT = "帮我看看这个违禁测试词"
 CLEAN_TEXT = "今天天气不错,晚上一起吃饭?"
-
-
-def token(uid: int) -> str:
-    """签一枚测试用 IM token。"""
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "sensitive"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 async def auth(uid: int):
@@ -62,13 +54,16 @@ async def recv(ws, type_):
 
 
 def get_history(uid: int, peer: int):
-    """拉一段历史消息(接收方视角)。"""
-    request = urllib.request.Request(
-        f"{HTTP}/messages?peer=u{peer}&limit=50",
-        headers={"Authorization": f"Bearer {token(uid)}"},
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())["items"]
+    """拉一段历史消息(接收方视角)。
+
+    Args:
+        uid: 请求者账号 id。
+        peer: 对端账号 id。
+
+    Returns:
+        `items` 列表。
+    """
+    return http_get(f"/messages?peer=u{peer}&limit=50", uid)["items"]
 
 
 def blocked_counter() -> int:
@@ -140,7 +135,12 @@ async def main():
     call("/internal/send", {"from": sender_uid, "to": receiver_uid,
                             "kind": "text", "text": "系统代发:" + HIT_TEXT})
     await recv(receiver, "message")
-    texts = [item.get("text") for item in get_history(receiver_uid, sender_uid)]
+    # 读回断言:内部 API 刚写进去的消息,换一条连接读历史仍要经过轮询(#785)。
+    texts = wait_until(
+        lambda: [item.get("text") for item in get_history(receiver_uid, sender_uid)],
+        lambda got: any(text and HIT_TEXT in text for text in got),
+        what="内部代发的敏感文本进历史(历史回放不拦)",
+    )
     assert any(text and HIT_TEXT in text for text in texts), texts
 
     # 6) 指标:这次至少拦了 2 条(中文 1 + 英文 1)

@@ -6,41 +6,36 @@
     3. B 离线期间 A 继续发,B 重连后从 `GET /im/api/conversations` 的
        `peer_read_seq` 补拉(**不是** A 后来发的那条);
     4. `read` 帧有条数限制(每次都会给对端推一帧,不限流就能打爆对端)。
+
+两处「HTTP 补拉」断言走 `_support.wait_until`(#785):帧先到、HTTP 读回是另一条连接,
+直接断言等于赌「刚落库的已读位置立刻读得到」。轮询有上限(默认 5 秒)、超时把最后一次观察值
+一起抛出来;桶用会话列表那条 `read_table_`(2 次/秒、突发 40),本文件每个 uid 的观察次数
+远小于突发。
 """
 
 import asyncio
 import json
 import os
 import time
-import urllib.request
 
-import jwt
 import websockets
 
-from _support import ensure, pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import ensure, http_get, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
-
-
-def token(uid: int) -> str:
-    """为测试账号签一个短时 JWT(与 Django 侧 `user_sig` 同口径)。"""
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 def conversations(uid: int):
-    """取某账号的会话列表(走 HTTP,补拉已读态的入口)。"""
-    request = urllib.request.Request(
-        HTTP + "/conversations", headers={"Authorization": f"Bearer {token(uid)}"}
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())["items"]
+    """取某账号的会话列表(走 HTTP,补拉已读态的入口)。
+
+    Args:
+        uid: 账号 id。
+
+    Returns:
+        `items` 列表。
+    """
+    return http_get("/conversations", uid)["items"]
 
 
 async def auth(uid: int):
@@ -118,7 +113,12 @@ async def main():
     await mark_read(reader, writer_uid, 0, "r-1")
     receipt = await recv_until(writer, "read")
     assert receipt["data"] == {"peer": f"u{reader_uid}", "seq": 3}, receipt
-    assert conversations(writer_uid)[0]["peer_read_seq"] == 3
+    # 补拉值是**刚落库**的已读位置:轮询到 3 再断言(#785;帧先到、HTTP 读回是另一条路)。
+    wait_until(
+        lambda: conversations(writer_uid),
+        lambda items: bool(items) and items[0]["peer_read_seq"] == 3,
+        what="writer 视角的 peer_read_seq=3(已读回执落库)",
+    )
 
     # 3. 乱序/旧值不回退:再发一个 seq=1,writer 收到的仍是 3(GREATEST + 回读)
     await mark_read(reader, writer_uid, 1, "r-2")
@@ -133,7 +133,11 @@ async def main():
 
     reader = await auth(reader_uid)
     # reader 自己视角的 unread 应该是 1(第 4 条没读)
-    assert conversations(reader_uid)[0]["unread"] == 1
+    wait_until(
+        lambda: conversations(reader_uid),
+        lambda items: bool(items) and items[0]["unread"] == 1,
+        what="重连后 reader 视角的 unread=1(离线那条没读)",
+    )
     # writer 视角的 peer_read_seq 仍是 3 —— 第 4 条**没有被读**
     assert conversations(writer_uid)[0]["peer_read_seq"] == 3
 

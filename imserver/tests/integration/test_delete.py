@@ -12,6 +12,10 @@
 
 设计要点:每个场景用**独立账号对**,因为该接口按账号限流(令牌桶 1/s、突发 10),
 一组用例连打十几次会被自己的限流挡成 `429`(那不是被测行为)。
+
+读回断言(历史 / 未读 / 会话摘要 / 搜索命中)全部经过 `_support.wait_until`(#785):
+发送与删除都是**写**,换一条连接读回来有可见性窗口 —— 轮询有上限(默认 5s)、超时把
+最后一次观察值一起抛出来,所以慢机器上不会再表现成「未读数算错了」。
 """
 
 import asyncio
@@ -22,31 +26,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-import jwt
 import websockets
 
-from _support import call, ensure, pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import call, ensure, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
 HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
-
-
-def token(uid: int) -> str:
-    """为测试账号签一个短时 IM JWT(与 Django 侧 `user_sig` 同口径)。
-
-    Args:
-        uid: 账号 id。
-
-    Returns:
-        编码好的 HS256 JWT。
-    """
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
 
 
 def request(uid, path: str, payload=None, method: str = "GET"):
@@ -110,14 +96,18 @@ def conversation_of(uid: int, peer: int):
         peer: 对端账号 id。
 
     Returns:
-        列表项(含 `unread` / `last_message` / `last_seq`)。
+        列表项(含 `unread` / `last_message` / `last_seq`);列表里还没有这一项时返回 `None`。
+
+    备注信息:
+        返回 `None` 而不是直接抛,是为了能放进 `wait_until` 里轮询(#785):刚落库的会话
+        在别的连接上可能还看不到,那时该等而不是当场失败。
     """
     status, body = request(uid, "/conversations")
     assert status == 200, body
     for item in body["items"]:
         if item["peer"]["id"] == f"u{peer}":
             return item
-    raise AssertionError(f"会话列表里没有 u{peer}: {body['items']}")
+    return None
 
 
 def unread(uid: int, peer: int) -> int:
@@ -130,7 +120,9 @@ def unread(uid: int, peer: int) -> int:
     Returns:
         未读条数。
     """
-    return conversation_of(uid, peer)["unread"]
+    item = conversation_of(uid, peer)
+    assert item is not None, f"会话列表里没有 u{peer}"
+    return item["unread"]
 
 
 def search(uid: int, keyword: str):
@@ -176,7 +168,7 @@ def prepare(a: int, b: int) -> None:
 
 
 def msg_id_of(uid: int, peer: int, text: str) -> str:
-    """按正文找我这边历史里的那条消息,返回它的 `msg_id`。
+    """按正文找我这边历史里的那条消息,返回它的 `msg_id`(等它出现)。
 
     Args:
         uid: 请求者账号 id。
@@ -185,11 +177,20 @@ def msg_id_of(uid: int, peer: int, text: str) -> str:
 
     Returns:
         `msg_id` 字符串。
+
+    备注信息:
+        所有调用点都在 ``push()`` 之后,而 push 只是把消息写进库。读历史是另一条连接,
+        所以这里轮询到「能读到这条」为止(#785),超时会把最后一次读到的历史条目一起抛出来。
     """
-    for item in history(uid, peer):
+    items = wait_until(
+        lambda: history(uid, peer),
+        lambda got: any(item.get("text") == text for item in got),
+        what=f"「{text}」出现在 u{uid} 的历史里",
+    )
+    for item in items:
         if item.get("text") == text:
             return item["msg_id"]
-    raise AssertionError(f"历史里没有「{text}」")
+    raise AssertionError(f"历史里没有「{text}」: {items}")  # pragma: no cover
 
 
 async def mark_read(uid: int, peer: int, seq: int) -> None:
@@ -225,12 +226,20 @@ def scenario_single_sided(base: int) -> None:
     a, b = base, base + 1
     prepare(a, b)
     push(a, b, ["一", "二", "三"])
-    assert [item["text"] for item in history(b, a)] == ["一", "二", "三"]
+    wait_until(
+        lambda: [item["text"] for item in history(b, a)],
+        lambda texts: texts == ["一", "二", "三"],
+        what="三条消息进 b 的历史",
+    )
 
     status, body = delete(b, [msg_id_of(b, a, "二")])
     assert status == 200 and body == {"deleted": 1}, (status, body)
 
-    assert [item["text"] for item in history(b, a)] == ["一", "三"]
+    wait_until(
+        lambda: [item["text"] for item in history(b, a)],
+        lambda texts: texts == ["一", "三"],
+        what="删掉「二」之后 b 的历史只剩 一 / 三",
+    )
     # 对端历史一个字都不能少:这是「只删我这边」
     assert [item["text"] for item in history(a, b)] == ["一", "二", "三"]
 
@@ -243,14 +252,15 @@ def scenario_unread(base: int) -> None:
     """
     a, b = base, base + 1
     prepare(a, b)
+    # 未读数是「刚写进来的三条」算出来的:读回一律经过轮询(#785)。
     push(a, b, ["一", "二", "三"])
-    assert unread(b, a) == 3, unread(b, a)
+    wait_until(lambda: unread(b, a), lambda got: got == 3, what="三条未读进 b 的会话")
 
     # 标到 seq=2(未读清零、read_seq=2),再让对端发两条 → 未读 2 条(seq 4、5)
     asyncio.run(mark_read(b, a, 2))
-    assert unread(b, a) == 0, unread(b, a)
+    wait_until(lambda: unread(b, a), lambda got: got == 0, what="标记已读后 b 的未读清零")
     push(a, b, ["四", "五"])
-    assert unread(b, a) == 2, unread(b, a)
+    wait_until(lambda: unread(b, a), lambda got: got == 2, what="再来两条后 b 的未读=2")
 
     # 删**已读**的那条(seq=2):它本来就没算进未读里,减它就是把计数搞坏
     status, body = delete(b, [msg_id_of(b, a, "二")])
@@ -260,10 +270,14 @@ def scenario_unread(base: int) -> None:
     # 删**未读**的那条(seq=4)→ 未读 2 → 1
     status, body = delete(b, [msg_id_of(b, a, "四")])
     assert status == 200 and body == {"deleted": 1}, (status, body)
-    assert unread(b, a) == 1, unread(b, a)
+    wait_until(lambda: unread(b, a), lambda got: got == 1, what="删掉一条未读后未读=1")
 
     # 历史口径与未读口径必须一致:剩下的可见消息 = 一 / 三 / 五
-    assert [item["text"] for item in history(b, a)] == ["一", "三", "五"]
+    wait_until(
+        lambda: [item["text"] for item in history(b, a)],
+        lambda texts: texts == ["一", "三", "五"],
+        what="删完之后 b 的历史剩 一 / 三 / 五",
+    )
 
 
 def scenario_last_message_and_search(base: int) -> None:
@@ -276,25 +290,42 @@ def scenario_last_message_and_search(base: int) -> None:
     prepare(a, b)
     push(a, b, ["火锅一", "火锅二", "火锅三"])
 
-    before = conversation_of(b, a)
-    assert before["last_message"]["text"] == "火锅三", before
+    before = wait_until(
+        lambda: conversation_of(b, a),
+        lambda item: item is not None and item["last_message"]["text"] == "火锅三",
+        what="三条火锅消息进 b 的会话(last_message=火锅三)",
+    )
     assert before["last_seq"] == 3, before
 
     status, body = delete(b, [msg_id_of(b, a, "火锅三")])
     assert status == 200 and body == {"deleted": 1}, (status, body)
 
-    after = conversation_of(b, a)
-    assert after["last_message"]["text"] == "火锅二", after
+    after = wait_until(
+        lambda: conversation_of(b, a),
+        lambda item: item is not None and item["last_message"]["text"] == "火锅二",
+        what="删掉末条后 last_message 落到 火锅二",
+    )
     # `last_seq` 是会话全局的语义,删自己的副本不该动它
     assert after["last_seq"] == 3, after
     # 对端看到的摘要仍是原来那条
     peer_view = conversation_of(a, b)
+    assert peer_view is not None, "对端 a 的会话列表里没有这个会话"
     assert peer_view["last_message"]["text"] == "火锅三", peer_view
     assert peer_view["last_seq"] == 3, peer_view
 
-    # 搜索口径同历史:删了就不能再被搜到,对端仍能搜到
-    assert search(b, "火锅") == ["火锅二", "火锅一"], search(b, "火锅")
-    assert search(a, "火锅") == ["火锅三", "火锅二", "火锅一"], search(a, "火锅")
+    # 搜索口径同历史:删了就不能再被搜到,对端仍能搜到。
+    # 这两条是本文件唯一走 *搜索* 的读回:搜索桶只有 10 次/分钟、突发 5,这里的轮询
+    # 每个账号只用 1 次正常调用(顶到 429 说明真出问题了,断言会带 429 报出来)。
+    assert wait_until(
+        lambda: search(b, "火锅"),
+        lambda texts: texts == ["火锅二", "火锅一"],
+        what="被删的那条不再命中 b 的搜索",
+    ) == ["火锅二", "火锅一"]
+    assert wait_until(
+        lambda: search(a, "火锅"),
+        lambda texts: texts == ["火锅三", "火锅二", "火锅一"],
+        what="对端 a 仍能搜到三条",
+    ) == ["火锅三", "火锅二", "火锅一"]
 
 
 def scenario_validation(base: int) -> None:
@@ -324,7 +355,11 @@ def scenario_validation(base: int) -> None:
         status, body = delete(other, bad)
         assert status == 400 and body["code"] == 42201, (bad, status, body)
     # 这些请求一条都不该落隐藏行:历史仍是那一条
-    assert [item["text"] for item in history(b, a)] == ["甲"]
+    wait_until(
+        lambda: [item["text"] for item in history(b, a)],
+        lambda texts: texts == ["甲"],
+        what="参数被拒的请求没在 b 的历史里留下隐藏行",
+    )
 
 
 def scenario_idempotency_and_foreign(base: int) -> None:
@@ -341,13 +376,20 @@ def scenario_idempotency_and_foreign(base: int) -> None:
     push(other_a, other_b, ["丙"])
 
     # ⑥ 同一批删两次:第一次 = 条数,第二次 = 0,历史条数不变
-    batch = [item["msg_id"] for item in history(b, a)]
-    assert len(batch) == 2, batch
+    batch = wait_until(
+        lambda: [item["msg_id"] for item in history(b, a)],
+        lambda ids: len(ids) == 2,
+        what="两条消息进 b 的历史(取 msg_id 批量删除)",
+    )
     status, body = delete(b, batch)
     assert status == 200 and body == {"deleted": 2}, (status, body)
     status, body = delete(b, batch)
     assert status == 200 and body == {"deleted": 0}, (status, body)
-    assert history(b, a) == []
+    wait_until(
+        lambda: history(b, a),
+        lambda items: items == [],
+        what="批量删掉两条之后 b 的历史为空",
+    )
     assert [item["text"] for item in history(a, b)] == ["甲", "乙"]
 
     # ⑦ 别人的 msg_id 混在批量里 → 不报错、不计入、那条消息对谁都还在
@@ -355,7 +397,11 @@ def scenario_idempotency_and_foreign(base: int) -> None:
     foreign = msg_id_of(other_b, other_a, "丙")
     status, body = delete(b, [msg_id_of(b, a, "丁"), foreign])
     assert status == 200 and body == {"deleted": 1}, (status, body)
-    assert history(b, a) == []
+    wait_until(
+        lambda: history(b, a),
+        lambda items: items == [],
+        what="只删掉自己的「丁」,别人的 id 被静默忽略",
+    )
     assert [item["text"] for item in history(other_b, other_a)] == ["丙"]
     assert [item["text"] for item in history(other_a, other_b)] == ["丙"]
 

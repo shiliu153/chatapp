@@ -16,6 +16,10 @@
 
 量级用例的 2100 条关系用 `pymysql` 一条 `INSERT` 直接造:逐条走 `/internal/pair` 会让这条
 用例从毫秒级变成十几秒(每条约一次 TCP + HMAC + INSERT),而本用例验证的是**读**接口。
+
+两处读回断言(配对 / 拉黑刚写完就列举、清理完再列举)走 `_support.wait_until`(#785):
+`/internal/*` 没有限流桶,轮询次数不受 read / search 那两张表约束,超时会把最后一次
+观察值一起抛出来。
 """
 
 import os
@@ -24,7 +28,7 @@ from urllib.parse import urlsplit
 
 import pymysql
 
-from _support import call, ensure, pair
+from _support import call, ensure, pair, wait_until
 
 LIMIT_DEFAULT = 500
 LIMIT_MAX = 2000
@@ -98,6 +102,15 @@ def case_pair_list_pages(base: int) -> None:
         pair(uid, peer)
     expected = sorted(peers)
 
+    # 七条配对是**刚写进去**的:先轮询到「一次问全能看到这七条」再走分页断言,
+    # 否则分页走到一半读到「少一条」会表现成「分页不重不漏坏了」(#785)。
+    # /internal/* 没有限流桶,轮询次数不受 read/search 那两张表约束。
+    wait_until(
+        lambda: pair_list(uid, limit=100)["peers"],
+        lambda peers_now: peers_now == expected,
+        what=f"u{uid} 的七条配对进 pair_list",
+    )
+
     walked = []
     cursor = 0
     pages = 0
@@ -140,7 +153,11 @@ def case_blacklist_direction(base: int) -> None:
     block(a, b)
     block(c, b)
 
-    owners = blacklist_list(b, limit=100)
+    owners = wait_until(
+        lambda: blacklist_list(b, limit=100),
+        lambda body: body.get("owners") == [a, c],
+        what=f"两条拉黑关系进 blacklist_list(u{b})",
+    )
     assert owners["ok"] is True, owners
     assert set(owners) == {"ok", "owners", "next_cursor"}, owners
     assert owners["owners"] == [a, c], owners
@@ -188,8 +205,11 @@ def case_limit_bounds(base: int) -> None:
                 f"INSERT INTO im_pair (user_a,user_b,created_at) VALUES {values}"
             )
 
-        capped = pair_list(uid, limit=5000)
-        assert len(capped["peers"]) == LIMIT_MAX, len(capped["peers"])
+        capped = wait_until(
+            lambda: pair_list(uid, limit=5000),
+            lambda body: len(body["peers"]) == LIMIT_MAX,
+            what="2100 条关系进 pair_list(上限收到 2000)",
+        )
         assert capped["peers"][0] == first_peer, capped["peers"][:1]
         assert capped["peers"][-1] == first_peer + LIMIT_MAX - 1, capped["peers"][-1:]
         assert capped["next_cursor"] == capped["peers"][-1], capped["next_cursor"]
@@ -204,7 +224,11 @@ def case_limit_bounds(base: int) -> None:
         connection.close()
 
     # 造的数据清掉之后回到空页:确认上面吃到的不是别的用例留下的行
-    assert pair_list(uid, limit=10)["peers"] == []
+    wait_until(
+        lambda: pair_list(uid, limit=10)["peers"],
+        lambda peers_now: peers_now == [],
+        what=f"清理后 u{uid} 的 pair_list 回到空页",
+    )
 
 
 def main() -> None:

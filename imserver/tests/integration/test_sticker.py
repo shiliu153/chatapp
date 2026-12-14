@@ -9,39 +9,35 @@
 为什么要有这条测试:``custom`` 原本是服务端专用消息类型(灰条/系统通知只走
 ``/internal/send``),批次 J 为了贴纸把上行放开了。放开的边界必须被测试钉住,
 否则以后有人把白名单改成「照单全收」时没人会发现。
+
+两处历史读回走 `_support.wait_until`(#785):ack 只说明落库了,换一条连接读历史有
+可见性窗口。
 """
 
 import asyncio
 import json
 import os
 import time
-import urllib.request
 
-import jwt
 import websockets
 
-from _support import ensure, pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import ensure, http_get, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
 
 
-def token(uid: int) -> str:
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "sticker"},
-        SECRET,
-        algorithm="HS256",
-    )
+def history(uid: int, peer: int):
+    """取我和某人的历史消息(旧 → 新)。
 
+    Args:
+        uid: 请求者账号 id。
+        peer: 对端账号 id。
 
-def get(path: str, uid: int):
-    request = urllib.request.Request(
-        HTTP + path, headers={"Authorization": f"Bearer {token(uid)}"}
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())
+    Returns:
+        `items` 列表。
+    """
+    return http_get(f"/messages?peer=u{peer}&limit=50", uid)["items"]
 
 
 async def auth(uid: int):
@@ -95,10 +91,14 @@ async def main():
     assert pushed["data"]["custom"] == {"type": "sticker", "id": "sticker_01"}, pushed
 
     # 2) 历史接口同样带回 custom(离线补拉路径)
-    history = get(f"/messages?peer=u{sender_uid}&limit=50", receiver_uid)["items"]
-    assert len(history) == 1, history
-    assert history[0]["kind"] == "custom", history
-    assert history[0]["custom"] == {"type": "sticker", "id": "sticker_01"}, history
+    # 读回断言:ack 只说明落库了,换一条连接读历史仍要经过轮询(#785)。
+    items = wait_until(
+        lambda: history(receiver_uid, sender_uid),
+        lambda got: len(got) == 1,
+        what="贴纸消息进 receiver 的历史(离线补拉路径)",
+    )
+    assert items[0]["kind"] == "custom", items
+    assert items[0]["custom"] == {"type": "sticker", "id": "sticker_01"}, items
 
     # 3) 伪造系统灰条:必须被拒(否则任何账号都能冒充系统通知)
     await sender.send(json.dumps(send_frame(
@@ -118,7 +118,12 @@ async def main():
         {"type": "sticker", "id": "sticker_12", "desc": "夹带", "data": {"x": 1}})))
     await recv(sender, "ack")
     await recv(receiver, "message")
-    latest = get(f"/messages?peer=u{sender_uid}&limit=50", receiver_uid)["items"][-1]
+    items = wait_until(
+        lambda: history(receiver_uid, sender_uid),
+        lambda got: len(got) == 2,
+        what="第二条贴纸(带夹带字段)进历史",
+    )
+    latest = items[-1]
     assert latest["custom"] == {"type": "sticker", "id": "sticker_12"}, latest
 
     await sender.close()

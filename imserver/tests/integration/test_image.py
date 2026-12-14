@@ -1,4 +1,8 @@
-"""图片消息:落库存规范 URL、推送与历史里读时签名、签名可被独立复算。"""
+"""图片消息:落库存规范 URL、推送与历史里读时签名、签名可被独立复算。
+
+两条读回断言(历史 / 会话列表的 `last_message`)走 `_support.wait_until`(#785):
+消息刚落库,换一条连接读回来有可见性窗口。
+"""
 
 import asyncio
 import hashlib
@@ -6,53 +10,16 @@ import hmac
 import json
 import os
 import time
-import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
-import jwt
 import websockets
 
-from _support import pair
+# JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
+from _support import http_get, pair, token, wait_until
 
-SECRET = os.environ["IM_JWT_SECRET"]
 SIGN_SECRET = os.environ["IM_MEDIA_SIGN_SECRET"]
 MEDIA_PREFIX = os.environ["IM_MEDIA_PREFIX"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
-HTTP = os.environ.get("IM_TEST_HTTP", "http://127.0.0.1:19101/im/api")
-
-
-def token(uid: int) -> str:
-    """签发测试用 IM JWT。
-
-    Args:
-        uid: 用户数字 id。
-
-    Returns:
-        HS256 JWT 字符串。
-    """
-    now = int(time.time())
-    return jwt.encode(
-        {"sub": f"u{uid}", "uid": uid, "iat": now, "exp": now + 3600, "jti": "test"},
-        SECRET,
-        algorithm="HS256",
-    )
-
-
-def get(path: str, uid: int):
-    """带鉴权发 GET 请求并解析 JSON。
-
-    Args:
-        path: 相对 ``/im/api`` 的路径。
-        uid: 用户数字 id。
-
-    Returns:
-        解析后的 JSON。
-    """
-    request = urllib.request.Request(
-        HTTP + path, headers={"Authorization": f"Bearer {token(uid)}"}
-    )
-    with urllib.request.urlopen(request, timeout=3) as response:
-        return json.loads(response.read())
 
 
 async def auth(uid: int):
@@ -130,11 +97,20 @@ async def main():
     assert_signed(pushed["data"]["image"]["thumb_url"])
     assert "stale" not in pushed["data"]["image"]["url"]
 
-    history = get(f"/messages?peer=u{sender_uid}&limit=50", receiver_uid)["items"]
+    # 历史读回:消息刚落库,换一条连接读回要经过轮询(#785),否则慢机器上会读到空列表。
+    history = wait_until(
+        lambda: http_get(f"/messages?peer=u{sender_uid}&limit=50", receiver_uid)["items"],
+        lambda items: len(items) == 1,
+        what="图片消息进 receiver 的历史",
+    )
     assert_signed(history[0]["image"]["url"])
     assert history[0]["image"]["url"].count("?") == 1
 
-    conversations = get("/conversations", receiver_uid)["items"]
+    conversations = wait_until(
+        lambda: http_get("/conversations", receiver_uid)["items"],
+        lambda items: bool(items) and "last_message" in items[0],
+        what="图片消息成为 receiver 会话列表的 last_message",
+    )
     assert_signed(conversations[0]["last_message"]["image"]["url"])
 
     await sender.close()
