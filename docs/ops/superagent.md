@@ -156,9 +156,8 @@ pwsh -File scripts\superagent-start\ensure-running.ps1
 5. 纯文档 PR(只动 `docs/**`):**2026-11-12 起也有 check** —— `contract` 必跑,`backend` / `web` 通常被
    `scope` 判定为 `skipped`(required 语义里视为满足)。本地 `scripts/verify.sh contract` 绿 + `contract` 轨绿
    即可 squash 合并,不必再单独占一轮确认。
-   2026-11-08 起这一步在**白名单内**(`docs/api/`、`docs/milestones.md`)已由
-   `.github/workflows/auto-merge.yml` 自动完成(见 §8);`docs/superpowers/`、`docs/ops/`、`docs/pitfalls/`
-   等仍在 `DENY_PREFIXES`,必须人合。
+   (2026-11-08 ~ 2026-12-15 期间,白名单内的纯文档 PR 曾由 L2 自动合并;该机制已随 `AUTOMERGE`
+   长期 off 下线,见 §8 —— 现在这一步同样由本机会话按 `AGENTS.md` §五 判定。)
 
 **派工与关单的两条硬规矩(2026-11-07 补,两条都是「不报错、只沉默」的坑)**:
 
@@ -278,71 +277,13 @@ wsl -e bash /root/start-superagent.sh status
   `/root/.ssh` 保持为空 + 人合 PR + 面板不配 merge CLI。
 - agent 以自己的账号(`shiliu655`)提交与评论,所有动作都在仓库可见。
 
-## 8. 自动合并(L2,2026-11-08 起)
+## 8. 自动合并(L2,2026-11-08 起;**2026-12-15 已下线**)
 
-> 设计见 [自动化阶梯 spec](../superpowers/specs/2026-11-08-superagent-automation-ladder-design.md) §4。
-> 一句话:**worker 没有「被授予」合并能力**;合并由 GitHub Actions 里的**确定性脚本**按白名单执行。
-> 注意口径(2026-11-12 P0 审计后修正):worker 的 PAT 有 `repo` 权限,`gh-guard` 只是
-> 按命令名拦的 shim —— 技术上它仍能绕过(见 §9)。真正的边界是 **ruleset(禁直推 + 必须走 PR)
-> + required status checks + 每天的对账/告警**,不是「worker 不会」。
-
-| 事 | 命令 / 位置 |
-|---|---|
-| 开关(唯一总闸) | `gh variable set AUTOMERGE --body on\|off --repo shiliu153/chatapp` |
-| 白名单(唯一事实来源) | `.github/workflows/auto-merge.yml` 里的 `WHITELIST_PREFIXES`,当前是 `docs/api/`、`docs/milestones.md`(2026-11-12 再收窄:移除了 `docs/security/` 与 `docs/reviews/`,它们的审计报告里有「验收/建议批次」这类强指令语义);`docs/superpowers/`、`docs/pitfalls/`、`docs/ops/`、`docs/security/`、`docs/reviews/` 都在 `DENY_PREFIXES` 里 |
-| 手动跑一轮(不合并) | `gh workflow run auto-merge.yml -f dry_run=true --repo shiliu153/chatapp` |
-| 看日报 | Actions → `自动合并（白名单）` → 每次运行的 **Summary**(合并了谁 / 跳过了谁 / 为什么) |
-| 看审计痕迹 | 被合并的 PR 上有一条评论(命中白名单、checks 结论、revert 命令) |
-| 紧急停 | 把 `AUTOMERGE` 设为 `off`;下一轮扫描直接退出 0,不合并任何东西 |
-| 回滚一次自动合并 | `git revert --no-edit <sha> && git push origin main`(人做) |
-
-**启用记录**:2026-11-08 `AUTOMERGE=on` 并当场验证两件事 —— ①`workflow_dispatch` 干跑一轮(exit 0,无 PR 时只写「没有开着的 PR」);
-②首个真实样本就是本文这次改动所在的 PR:它只动 `docs/`,在 checks 通过后被 workflow 自己合并,PR 上留下了
-「自动合并(L2)」审计评论与合并 SHA。此后 `docs/**` 的 PR 不需要人点合并。
-
-**合并条件**(全部满足才合):开关开 · base=<默认分支,当前 `main`> · 非 draft · 作者是 `shiliu655` · 1–20 个文件**全部**命中白名单 ·
-无 `no-auto-merge`/`blocked`/`needs-human` 标签 · checks 无未完成且无失败 · **至少有 1 个 check 结论是 SUCCESS**(2026-11-12 起:
-旧版把「0 个 check」当成通过,于是 workflow 没触发 / paths 不匹配 / GitHub 抖动时,PR 会在零验证下被合进默认分支)·
-`mergeable=MERGEABLE` · 近 24h 的 `[auto]` 合并数 < 8。
-
-> **为什么现在纯文档 PR 也有 check**:contract / backend / web 三条轨已在 2026-11-12 去掉
-> `paths` 过滤并被设为默认分支的 required status checks(见 §8.1),所以任何 PR 都会产生它们。
-
-**头提交绑定**(2026-12-12,报告 S7 §2):合并调用带 `sha=`,值是**读筛选条件那一次**
-`gh pr view --json` 响应的 `headRefOid`。GitHub 在它跟当前头不一致时回 **409**(「审的是 A、
-合的是 B」的那段空窗由 API 关掉);
-409 记一行「跳过:头提交已变(读时 X、现为 Y),下轮重试」并**继续下一个 PR**,不是放弃整轮,
-下一轮重新读 checks 再判。审计评论与 `dry_run=true` 的扫描表里都写着被绑定的 SHA 前缀,事后可对账。
-判据由门禁 `contract-auto-merge-binding`(`scripts/test_auto_merge.py`)兜住 —— 删掉 `-f sha=` 即红。
-
-**人的否决票**:给 PR 打 `no-auto-merge` 标签即可永久拦住它(比关总闸精确)。
-
-**已知偏差(出现异常先看这里)**:
-- 用 `GITHUB_TOKEN` 合并**不会**触发默认分支上的 `push` 轨。仓库里**没有** `AUTOMERGE_TOKEN`
-  secret(2026-11-12 核对),所以这条偏差现在**一直成立**。补偿是 PR 轨本身已经全量跑过
-  (contract/backend/web 不再按 paths 跳过),且 worker 巡检每 15 分钟兜底检查默认分支的 CI 红轨
-  (§15 的第五项;2026-11-16 之前这件事由 `main-health.yml` 建 issue 承担)。
-  **补法**(2026-11-12):建 fine-grained PAT(只对 `shiliu153/chatapp`,Contents 读写 +
-  Pull requests 读写,90 天过期),然后:
-
-  ```powershell
-  $env:AUTOMERGE_TOKEN = "github_pat_..."
-  python scripts/set_automerge_token.py --dry-run   # 只验证 admin 权限
-  python scripts/set_automerge_token.py             # 真写(sealed box 加密)
-  ```
-
-  不要复用 `~/.dsh/github-mcp-token.txt` 那个 classic PAT(`repo` 全权限):把它放进
-  Actions secret 等于给每条 workflow 发「能改 workflow / 能发 Release」的凭据。
-- 纯文档 PR 现在**也有 check**(三条必跑轨),「没有 check」不再是正常形态。
-- `gh` 在 worker 的 PATH 里,shim 只按命令名拦 ⇒ **技术上**它能绕过。2026-11-08 起有
-  `scripts/gh-guard`(见 §9),2026-11-12 补上了 `gh api` 的 REST 合并 / Release 端点;
-  但它**不是安全边界**,真正的边界见 §8.1。
-- ~~默认分支目前没有任何分支保护~~ → **2026-11-08 已开 ruleset**(`默认分支(main): 必须走 PR + 禁强推`):禁删除、禁强推、
-  必须走 PR(0 个 approval 即可合,以兼容自动合并);`shiliu153` 在 bypass 名单里,worker 账号不在。
-  实测:worker 账号直推默认分支被拒(`push declined due to repository rule violations`),推特性分支照常。
-  **2026-11-11 默认分支由 `master` 改名成 `main`,而 ruleset 的 include 仍写着 `refs/heads/master`**
-  —— 规则对 `main` 不生效,等于裸奔了约 20 小时。2026-11-12 已把 include 改成
-  `refs/heads/main` + `refs/heads/master`(过渡期两个都保)。**改名后必须同步检查 ruleset 的 ref_name。**
+> **2026-12-15**:`AUTOMERGE` 长期 off(主人确认),L2 整套已删除 ——
+> `.github/workflows/auto-merge.yml`、`scripts/test_auto_merge.py`(判据 + 自测)、
+> `scripts/set_automerge_token.py`、门禁 `contract-auto-merge-binding`。
+> 合并现在只由人 / 本机会话按 `AGENTS.md` §五 执行;worker 永不合并(§9 的 `gh-guard` 仍拦)。
+> 设计留档见 [自动化阶梯 spec](../superpowers/specs/2026-11-08-superagent-automation-ladder-design.md) §4。
 
 ### 8.1 默认分支的 required status checks(2026-11-12,P0 审计)
 
@@ -1071,7 +1012,7 @@ cd <任一检出目录> && bash scripts/verify.sh deps   # 只起依赖;要拆�
 
 > 为什么不是 `eval.mode=observe`:那是 worker 的 **LLM proactive** 设置,打开 `active` 等于让模型
 > 自己决定开什么单 —— 恰好是 L4 唯一要防的事。L4 的总闸是仓库 variable `L4_INTAKE`,
-> 与 L2 的 `AUTOMERGE` 同构。详见 spec §6.2。
+> (L2 的 `AUTOMERGE` 已于 2026-12-15 下线;L4 的总闸 `L4_INTAKE` 是独立开关。)详见 spec §6.2。
 
 ### 14.3 误开单怎么撤
 
@@ -1245,4 +1186,3 @@ journalctl -u superagent-health -n 50 --no-pager
 ```
 
 细节、通道配法与自测见 [`scripts/superagent-health/README.md`](../../scripts/superagent-health/README.md)。
-

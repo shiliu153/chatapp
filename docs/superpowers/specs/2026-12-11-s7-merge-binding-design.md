@@ -4,6 +4,7 @@
 > **栈**：`flow`（`.github/workflows/auto-merge.yml`、`scripts/deploy_gate.py`）；若需改 job 名还会牵动
 > `scripts/apply_ruleset.py` 与 `docs/`
 > **状态**：§2 已实现（#751：自动合并带 `sha=<读到的 headRefOid>`，409 记跳过并继续，门禁 `contract-auto-merge-binding*`）；§3 已实现、§4 经实测**无需改名**（#737，见 §7）。**`.github/**` 的 PR 合并由主人拍板**（§五「永远不算低风险」），本会话只做设计、审 diff 与验证。
+> **2026-12-15**：L2 自动合并已整体下线（`AUTOMERGE` 长期 off）—— §2 的判据门禁随 `auto-merge.yml` 一并删除；本文留档。
 
 ## 1. 现状（代码确认）
 
@@ -103,4 +104,3 @@
 
 结论：**不满足「同一 name 在不同 workflow、且同一 PR 都可能触发」**，因此本轮不改 job `name`、
 不动 `scripts/apply_ruleset.py`，也不需要在 GitHub 重新应用 ruleset。
-

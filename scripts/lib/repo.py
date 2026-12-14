@@ -5,6 +5,7 @@
 2026-11-14 实测:``DEFAULT_REPO`` / ``DEFAULT_TOKEN_FILE`` / ``API`` 三个常量在
 ``apply_ruleset`` / ``create_release`` / ``deploy_gate`` / ``set_automerge_token``
 **各抄了 4 份**,token 解析逻辑(环境变量两个名字 → ``~/.dsh`` 的 token 文件)也抄了 4 份。
+(``set_automerge_token`` 已于 2026-12-15 随 L2 自动合并下线删除;上面的 4 份是当时的历史账。)
 ``sources-of-truth.md`` §4 C7 把这件事记成「常量重复」,但重复的其实是**四组**同性质的东西 ——
 只收 spec 点名的 ``DEFAULT_REPO`` 等于只修了四分之一。
 
@@ -16,7 +17,7 @@
 错误处理口径
 ------------
 本模块**不 print、不 exit**:调用方的退出码语义各不相同(``create_release`` 用 1,
-``deploy_gate`` 用 2,``apply_ruleset`` / ``set_automerge_token`` 用 2),由它们各自把
+``deploy_gate`` 用 2,``apply_ruleset`` 用 2),由它们各自把
 :class:`TokenError` 翻译成自己的口径。lib 只负责「找不到」这个事实与那句提示。
 """
 

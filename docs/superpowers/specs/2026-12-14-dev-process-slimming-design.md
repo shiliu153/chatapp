@@ -20,6 +20,7 @@
 | 2 | 删 `docs_lint` 的 `metadata` / `term` 两条规则 | 规则 6 → 4 条,`docs_lint.py` 782 → 554 行 | 每份新文档少两个字段 | 低(只失去「文档内部一致性」) | ✅ 已执行 |
 | 3 | `CLAUDE.md` / `AGENTS.md` 只留「门禁抓不到的」 | 282 → **232** 行 | **每次会话**少注入 18% | 中(改的是纪律文件) | ✅ 已执行 |
 | 4 | 自合判定由两套条件表合成一条 | §五 3 段 → 1 条 + 1 张黑名单 | 判定成本 | 中(判错会合错 PR) | ✅ 已执行 |
+| **5** | 摘掉 L2 自动合并(`AUTOMERGE` 长期 off;`L4_INTAKE` 开着,保留) | 删 3 个文件 + 1 道门禁;`contract` 22 → 21,注册表 38 → 37 | 死重量清零 | 低(机制从未启用) | ✅ 已执行 |
 
 ---
 
@@ -222,9 +223,11 @@ python scripts/run_shell_selftests.py                    # 7 个 shell 自测全
 
 ---
 
-## 7. 一个待主人回答的问题
+## 7. 一个待主人回答的问题(已答复)
 
-`AUTOMERGE` 与 `L4_INTAKE` 两个仓库 Actions variable 现在是 **on** 吗?
-若长期 `off`,则 `auto-merge.yml` + `l4-intake.yml` + 相关判据
-(`contract-auto-merge-binding`、`scripts/l4_intake.py` 及其自测)+ 两节文档是纯死重量,
-可整块摘掉。(批次 1 之后 `contract-l4-intake-selftest` 已并入 `contract-selftests`。)
+> **2026-12-15 主人答复**:`AUTOMERGE` **没有开**,`L4_INTAKE` **开着**。
+>
+> 结论:**L4 整套保留**;L2 自动合并整块摘除(批次 5)—— 删 `.github/workflows/auto-merge.yml`、
+> `scripts/test_auto_merge.py`、`scripts/set_automerge_token.py`、门禁 `contract-auto-merge-binding`,
+> 并把 `AGENTS.md` / `docs/ops/superagent.md` §8 / `docs/architecture.md` 等处的活口径改掉。
+> `§8.1 required status checks` 不随 L2 下线(它与人合 PR 无关,仍在用)。

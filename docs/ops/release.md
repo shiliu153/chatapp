@@ -120,8 +120,8 @@ python scripts/release_prep.py --version <版本> --topic "<一句话主题>"   
   `--check` 退出码 0 一致 / 1 不一致 / 2 判不出来(YAML 语法错、字段拼错、标记缺失)。
 - **共用层**:`lib/repo.py`(仓库名 / token 文件 / API 基址 / token 解析)、`lib/version.py`
   (三处版本号的读 / 写 / 比对)、`lib/docs.py`(发版记录解析 / 渲染 / 校验)、
-  `lib/artifacts.py`(「生成物 == HEAD」的比对语义)。四个脚本 + `apply_ruleset` /
-  `set_automerge_token` 的 GitHub 常量都从这里来,**不再各抄一份**。
+  `lib/artifacts.py`(「生成物 == HEAD」的比对语义)。四个脚本 + `apply_ruleset` 的
+  GitHub 常量都从这里来,**不再各抄一份**。
 - **`create_release.py` 没有单测**(第 5 节拍板:验收里明确排除并写理由)—— 它是四个脚本里
   唯一有外部副作用的,可测面几乎全是 `urllib` 胶水,而真风险在副作用顺序;现状登记在
   `sources-of-truth.md` §7,不在这里悄悄消失。
