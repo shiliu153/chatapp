@@ -11,7 +11,10 @@ import '../../core/theme/ember_theme_context.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
 import '../profile/models.dart';
+import '../profile/nickname_availability.dart';
 import '../profile/profile_controller.dart';
+import '../profile/profile_repository.dart';
+import '../profile/widgets/nickname_hint.dart';
 import '../profile/widgets/photo_grid.dart';
 import '../profile/widgets/profile_form_fields.dart';
 import '../profile/widgets/tag_selector.dart';
@@ -61,8 +64,30 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
   bool _busy = false;
   int _step = 0;
 
+  /// 昵称实时预检(400ms 防抖,计划 Task 12)。
+  ///
+  /// 生命周期跟着页面走:离开引导页就该停掉定时器,所以建在这里、在 [dispose] 里收。
+  late final NicknameCheckController _nicknameCheck;
+
+  @override
+  void initState() {
+    super.initState();
+    _nicknameCheck = NicknameCheckController(
+      check: (value) => ref.read(profileRepositoryProvider).checkNickname(value),
+    );
+    // 控制器不是 provider:它自己 notify,这里把通知翻成一次重建(提示行与按钮态)。
+    _nicknameCheck.addListener(_onNicknameCheckChanged);
+  }
+
+  void _onNicknameCheckChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _nicknameCheck
+      ..removeListener(_onNicknameCheckChanged)
+      ..dispose();
     _pageController.dispose();
     _nickname.dispose();
     _city.dispose();
@@ -179,6 +204,8 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
         data: (_) => _BottomActions(
           step: _step,
           busy: _busy,
+          // 昵称被占用时「下一步」置灰(§8.3 disabled = 不可点);其余步骤不受影响。
+          canSubmit: _step != 0 || _nicknameCheck.state.canSubmit,
           onBack: () => _goToStep(_step - 1),
           onNext: _next,
         ),
@@ -231,6 +258,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
                   children: [
                     _StepBasic(
                       nickname: _nickname,
+                      nicknameCheck: _nicknameCheck,
                       gender: _gender,
                       birthday: _birthday,
                       onGenderChanged: (value) => setState(() => _gender = value),
@@ -298,12 +326,16 @@ class _BottomActions extends StatelessWidget {
   const _BottomActions({
     required this.step,
     required this.busy,
+    required this.canSubmit,
     required this.onBack,
     required this.onNext,
   });
 
   final int step;
   final bool busy;
+
+  /// 当前步骤能否提交(第 1 步还要过昵称预检这一关)。
+  final bool canSubmit;
   final VoidCallback onBack;
   final VoidCallback onNext;
 
@@ -324,7 +356,7 @@ class _BottomActions extends StatelessWidget {
             key: const Key('onboarding.next'),
             label: step == 2 ? '完成' : '下一步',
             loading: busy,
-            onPressed: onNext,
+            onPressed: canSubmit ? onNext : null,
           ),
         ),
       ],
@@ -395,6 +427,7 @@ class _WarmGeometryIllustration extends StatelessWidget {
 class _StepBasic extends StatelessWidget {
   const _StepBasic({
     required this.nickname,
+    required this.nicknameCheck,
     required this.gender,
     required this.birthday,
     required this.onGenderChanged,
@@ -402,6 +435,9 @@ class _StepBasic extends StatelessWidget {
   });
 
   final TextEditingController nickname;
+
+  /// 昵称预检控制器(提示行与「下一步」可用性都读它)。
+  final NicknameCheckController nicknameCheck;
   final String? gender;
   final DateTime? birthday;
   final ValueChanged<String> onGenderChanged;
@@ -414,7 +450,14 @@ class _StepBasic extends StatelessWidget {
           _SectionCard(
             title: '基本信息',
             children: [
-              NicknameField(controller: nickname),
+              NicknameField(
+                controller: nickname,
+                onChanged: nicknameCheck.onChanged,
+                helper: NicknameHint(
+                  state: nicknameCheck.state,
+                  onRetry: () => nicknameCheck.retry(nickname.text),
+                ),
+              ),
               GenderSelector(value: gender, onChanged: onGenderChanged),
               BirthdayField(value: birthday, onChanged: onBirthdayChanged),
             ],

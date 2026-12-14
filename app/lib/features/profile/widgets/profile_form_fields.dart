@@ -100,8 +100,19 @@ class _FieldError extends StatelessWidget {
 }
 
 /// 昵称(≤ 20 字)。
+///
+/// 除了「必填 / ≤20 字」这类提交态校验([errorText]),昵称还有一条**实时预检**
+/// (后端 `GET /users/nickname/available`,docs/api/users.md §2.14):逐字查「这个昵称
+/// 还能不能用」。预检结果通过 [helper] 传进来 —— 提示行的文案与配色归
+/// `NicknameHint` 一处管,本组件只负责把它摆在输入框下方。
 class NicknameField extends StatelessWidget {
-  const NicknameField({super.key, required this.controller, this.errorText});
+  const NicknameField({
+    super.key,
+    required this.controller,
+    this.errorText,
+    this.helper,
+    this.onChanged,
+  });
 
   /// 文本控制器。
   final TextEditingController controller;
@@ -109,16 +120,30 @@ class NicknameField extends StatelessWidget {
   /// 校验失败的中文说明;非空即 error 态(描边转红 + 下方红字)。
   final String? errorText;
 
+  /// 输入框下方的提示行(通常是 `NicknameHint`);`null` 时与改造前完全一致。
+  final Widget? helper;
+
+  /// 文本变化回调;页面据此把值转给 `NicknameCheckController.onChanged`。
+  final ValueChanged<String>? onChanged;
+
   @override
   Widget build(BuildContext context) => _FieldShell(
         label: '昵称',
-        child: EmberField(
-          fieldKey: const Key('edit.nickname'),
-          controller: controller,
-          placeholder: '20 字以内',
-          label: _reading(label: '昵称', errorText: errorText),
-          errorText: errorText,
-          maxLength: 20,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            EmberField(
+              fieldKey: const Key('edit.nickname'),
+              controller: controller,
+              placeholder: '20 字以内',
+              label: _reading(label: '昵称', errorText: errorText),
+              errorText: errorText,
+              maxLength: 20,
+              onChanged: onChanged,
+            ),
+            ?helper,
+          ],
         ),
       );
 }
