@@ -34,11 +34,31 @@ const tags = [
   { id: 2, name: '电影', icon: 'film' },
 ]
 
+/**
+ * 昵称预检的假后端(users.md §2.14):输入不合法也是 200,所以这里永远回 200。
+ * 默认「可用」,个别用例自己 `server.use` 覆盖成 taken / degraded。
+ */
+function nicknameAvailableHandler(
+  body: (nickname: string) => Record<string, unknown> = (nickname) => ({
+    nickname,
+    available: true,
+    reason: null,
+    degraded: false,
+  }),
+) {
+  return mswHttp.get('/api/v1/users/nickname/available', ({ request }) => {
+    const nickname = new URL(request.url).searchParams.get('nickname') ?? ''
+    return HttpResponse.json(body(nickname))
+  })
+}
+
 async function mountPage(me: Record<string, unknown> = emptyMe) {
   server.use(
     mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
     // 页面里嵌了 TagPicker,它会拉标签池
     mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+    // 昵称框是 NicknameField(实时预检),用户输入后会打这条接口
+    nicknameAvailableHandler(),
   )
   const pinia = freshPinia()
   const store = useProfileStore()
@@ -63,6 +83,7 @@ describe('OnboardingPage', () => {
     server.use(
       mswHttp.get('/api/v1/users/me', () => HttpResponse.json(emptyMe)),
       mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+      nicknameAvailableHandler(),
       mswHttp.patch('/api/v1/users/me', async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>
         return HttpResponse.json({ ...emptyMe, nickname: '阿泽', status: 'complete' })
@@ -86,6 +107,7 @@ describe('OnboardingPage', () => {
     server.use(
       mswHttp.get('/api/v1/users/me', () => HttpResponse.json(emptyMe)),
       mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+      nicknameAvailableHandler(),
       mswHttp.patch('/api/v1/users/me', () =>
         HttpResponse.json(
           { code: 40001, message: '未满 18 岁不能使用', request_id: 'r' },
@@ -102,5 +124,21 @@ describe('OnboardingPage', () => {
 
     expect(w.find('.ember-auth-card__error').text()).toContain('未满 18 岁不能使用')
     expect(push).not.toHaveBeenCalled()
+  })
+
+  it('昵称框接入实时预检:输入后 400ms 内给出提示,degraded 时不显示「可用」', async () => {
+    // 1) 正常:可用 → 绿色提示行
+    const { w } = await mountPage()
+    await nicknameInput(w).setValue('阿泽')
+    await vi.waitFor(() => expect(w.find('.nickname-field__hint--success').exists()).toBe(true))
+    expect(w.find('.nickname-field__hint').text()).toContain('可以用')
+
+    // 2) 降级(degraded=true):文案换成「暂不可用」,不再是 success 色
+    server.use(nicknameAvailableHandler((nickname) => ({ nickname, available: true, reason: null, degraded: true })))
+    await nicknameInput(w).setValue('阿泽2')
+    await vi.waitFor(() =>
+      expect(w.find('.nickname-field__hint').text()).toContain('暂不可用'),
+    )
+    expect(w.find('.nickname-field__hint--success').exists()).toBe(false)
   })
 })

@@ -37,6 +37,9 @@ const REQUIRED_ROUTES = [
   'profile-edit',
   'preference',
   'notifications',
+  // W1(2026-12-14):好友申请收件箱 + 我的邀请二维码(web 只展示、不扫码)
+  'friends-requests',
+  'friends-qr',
   'legal-agreement',
   'legal-privacy',
   'mobile-guard',
@@ -103,6 +106,8 @@ describe('路由表', () => {
       'favorites',
       'user-profile',
       'onboarding',
+      'friends-requests',
+      'friends-qr',
       'banned',
       'mobile-guard',
     ]
