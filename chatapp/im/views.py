@@ -9,6 +9,9 @@
 注意事项:
     踢旧会话必须发生在**签发新签名之前**,顺序不能反 —— 反了会把本机刚建立的会话
     一起踢掉,客户端收到 KickOffline 会误报「账号已在其他设备登录」(2026-09-12 手测回归)。
+    **并且必须带撤销版本**:踢时把该端当前版本当 ``version`` 传给 imserver,否则
+    ``/internal/kick`` 只断连接、不碰版本,旧 IM 令牌被踢后还能重新握手,撤销窗口一直
+    开着(#783)。固定顺序是「版本同步 → 取该端版本 → 带版本踢 → 签发」。
     多端在线后「踢旧会话」只踢**本端**,端类型取**已验证 JWT 的 ``ct`` claim**(不看
     ``X-Client`` 请求头),另一端的在线会话必须留着 —— 否则一个网页登录就把手机踢下线了。
     请求头只在登录签发时判端,这里再判一次会让两边口径漂移
@@ -97,6 +100,9 @@ def user_sig(request):
         这里刻意**不**加「建过就跳过」的缓存标记:签发本就是「一次会话一次」的量级,
         每次发一次 ``ensure_account`` 换来「imserver 重建过库也能自愈」,而且只剩一条口径。
         踢旧会话必须发生在签发新凭证之前,顺序反了会把本机刚建立的会话一起踢掉。
+        **踢时还要带撤销版本**:``version`` 取上面刚同步给 imserver 的那一版,imserver
+        先单调写版本、再断连接,旧令牌重连即 40101;不带版本则只断连接,旧令牌还能
+        重新握手(``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §3)。
         会话版本同步失败时不签发 token,直接返回 503。
         「令牌 ``ct=web`` + 请求头 ``X-Client: app``」必须落到 web 那端 —— 这条口径
         与鉴权同一份,不随请求头漂移。
@@ -104,16 +110,12 @@ def user_sig(request):
     # 重封禁由全局权限类 IsNotHeavyBanned 拦下,这里不再重复检查
     user = request.user
 
-    # 多端:本次登录只作废**本端**旧会话(verify 时打了按端的标记)→ 先踢本端旧 IM
-    # 会话再发凭证,另一端的在线会话必须留着。
-    # 顺序不能反:踢必须发生在新会话建立之前,否则会把本机刚建的会话一起踢掉,
-    # 客户端收到 KickOffline 会误报「账号已在其他设备登录」(2026-09-12 手测回归)
     # 端类型只认令牌的 ct:与鉴权同一口径,读请求头会让「Web 漏带头」被当成 app,
     # 把真 App 顶掉(S2 的漂移点,2026-12-11)。
     client_type = device_session.client_type_of_token(request.auth or {})
+    # 「待踢旧会话」标记(按端,登录时置位);真正的踢往下挪到**版本同步之后** ——
+    # 撤销边界就是刚同步给 imserver 的那一版,顺序反了等于没撤销(#783)。
     kick_flag = kick_pending_key(user.id, client_type)
-    if cache.get(kick_flag) and kick_user(user.im_user_id, client_type=client_type):
-        cache.delete(kick_flag)
 
     # IM 账号供给归 IM 域自己保证:一次签发只在这里建一次号,带昵称,失败不阻断签发
     # (下一次签发会再试,失败不留任何状态)。
@@ -129,6 +131,23 @@ def user_sig(request):
     version = device_session.ensure_version(user, client_type)
     if not set_session_version(user.im_user_id, version, client_type=client_type):
         return Response({"code": 503, "message": "IM 暂不可用,请稍后重试"}, status=503)
+
+    # 多端:本次登录只作废**本端**旧会话(登录时打了按端的标记)→ 在**签发之前**踢
+    # 本端旧 IM 会话,另一端的在线会话必须留着。
+    # 两件事一起做,缺一不可:
+    #   ① 时点:踢必须发生在新会话建立之前,否则会把本机刚建的会话一起踢掉,客户端
+    #      收到 KickOffline 会误报「账号已在其他设备登录」(2026-09-12 手测回归);
+    #   ② 撤销边界:必须把上面刚同步给 imserver 的那一版作为 ``version`` 带上 ——
+    #      ``/internal/kick`` 不带它只断连接、不碰版本,旧 IM 令牌踢完还能重新握手,
+    #      窗口一直开到下次登录(#783)。带上后 imserver 先单调写版本再断连接,旧令牌
+    #      重连即 40101。
+    # 固定顺序:**版本同步 → 取该端版本 → 带版本踢 → 签发**。反了(先踢后同步版本,
+    # 或踢时不带版本)都等于没撤销 —— imserver 收到的还是旧版本。
+    # 封禁 / 注销走的是 ``client_type=None`` 那条路(``im/tasks.py``),它们只断连接、
+    # 不撤销版本,别把那两处也改成带 ``version``。
+    if cache.get(kick_flag) and kick_user(user.im_user_id, client_type=client_type,
+                                          version=version):
+        cache.delete(kick_flag)
     return Response({
         "backend": "self",
         "token": mint_im_token(user.id, settings.IM_SELF_TOKEN_TTL,

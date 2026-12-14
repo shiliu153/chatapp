@@ -14,6 +14,9 @@
     4. 多端在线后「踢谁」要分清:按端踢(同类互顶 / 登录 / 设备页下线)带
        ``client_type``,踢全部端(封禁 / 注销)不带它;「退出所有设备」两端都要踢,
        但按端各踢一次 —— 因为每端要带**自己**的会话版本(见 ``kick_all_devices``);
+       **按端踢的每一条都要带撤销版本**(``kick_device`` / ``kick_pending`` 在任务体里
+       查 ``device_session.version_of``),只有封禁 / 注销这两条 ``client_type=None``
+       的路不带 —— 它们只断连接、不撤销版本;
     5. 配对灰条**一个方向一个任务**(``send_match_notice_one``),且任务体内先幂等同步一次
        聊天权限再发 —— 两条灰条不能互相拖累重发,也不能排在「聊天权限同步」前面,原因见
        ``send_match_notice_one`` 的备注;
@@ -584,6 +587,10 @@ def kick_pending(user_id: int, client_type: str = CLIENT_APP) -> None:
         永远是新会话建立之前的旧会话);本任务只覆盖「App 从未登 IM」的情况,因此唯一
         入队点带 ``KICK_BACKSTOP_DELAY`` 秒延迟,不用 ``delay``。标记不存在时直接返回,
         踢成功即清标记。
+        **撤销版本在任务体里查库**(``device_session.version_of``),不放进任务参数:
+        登录已经把该端版本 +1,这里读到的就是撤销边界;不带它的话只断连接,旧 IM 令牌
+        还能重新握手,撤销窗口一直开着(#783)。该端没有会话行时版本是 ``None``,
+        退化成只断连接、不发明新值(与 ``kick_device`` 同口径)。
         RuntimeError: 踢下线失败,交给 ``RETRY_POLICY`` 重试(标记保留,下次再踢)。
     """
     key = kick_pending_key(user_id, client_type)
@@ -593,7 +600,8 @@ def kick_pending(user_id: int, client_type: str = CLIENT_APP) -> None:
     if user is None:
         cache.delete(key)
         return
-    if im_client.kick_user(user.im_user_id, client_type=client_type):
+    version = device_session.version_of(user.id, client_type)
+    if im_client.kick_user(user.im_user_id, client_type=client_type, version=version):
         cache.delete(key)
     else:
         raise RuntimeError("IM kick 失败")

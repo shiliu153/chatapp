@@ -1873,7 +1873,7 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 |---|---|---|
 | `uid` | 是 | 账号 id |
 | `client_type` | 否 | `app` / `web`。给了就只驱逐该端;缺省驱逐全部端 |
-| `version` | 否 | **撤销边界**。给了就先把它单调写进 `im_device_session`,再驱逐连接;缺省时不写版本 —— 行为与旧版**完全一致**(封禁 / 注销 / 同端互顶都不带它) |
+| `version` | 否 | **撤销边界**。给了就先把它单调写进 `im_device_session`,再驱逐连接;缺省时不写版本 —— 行为与旧版**完全一致**(封禁 / 注销不带它;同端互顶的登录踢旧会话自 backend #783 起也带它) |
 | `block` | 否 | 仍是「封禁」标记(Redis `im:block:<uid>`,24 小时)。与 `version` 相互独立 |
 
 - `version` 给了、`client_type` 缺省 ⇒ **全端撤销**:`app` / `web` 两行各写一次(与

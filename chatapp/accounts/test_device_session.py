@@ -224,8 +224,11 @@ class KickChainTests(DeviceSessionTestCase):
         备注信息:
             端类型取自已验证令牌的 ``ct`` claim(不看 ``X-Client`` 请求头),与鉴权同一
             口径;这里令牌由 app 端登录签出,故即使请求头写 web 也落到 app。
+            踢还要带该端**当前版本**(撤销边界,#783):版本取库里那一行,与签发的 ``sv``
+            同源,不带它只断连接、旧令牌还能重新握手。
         """
         access_app = self.login(CLIENT_APP).data["access"]
+        version = version_of(self.user.id, CLIENT_APP)
         cache.set(kick_pending_key(self.user.id, CLIENT_WEB), 1, 300)
         cache.set(kick_pending_key(self.user.id, CLIENT_APP), 1, 300)
         with patch("im.views.ensure_account", return_value=True), \
@@ -234,7 +237,8 @@ class KickChainTests(DeviceSessionTestCase):
             response = self.client.post("/api/v1/im/user_sig", HTTP_X_CLIENT=CLIENT_WEB,
                                         HTTP_AUTHORIZATION=f"Bearer {access_app}")
         self.assertEqual(response.status_code, 200)
-        kick.assert_called_once_with(self.user.im_user_id, client_type=CLIENT_APP)
+        kick.assert_called_once_with(self.user.im_user_id, client_type=CLIENT_APP,
+                                     version=version)
         self.assertIsNone(cache.get(kick_pending_key(self.user.id, CLIENT_APP)))
         self.assertIsNotNone(cache.get(kick_pending_key(self.user.id, CLIENT_WEB)))
 
