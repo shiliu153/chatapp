@@ -78,7 +78,7 @@ describe('chat store:多标签互顶', () => {
     client.login.mockClear()
 
     // 第二个标签用同一账号登录 → 服务端按同类端互顶,第一个标签收到 kicked
-    emit({ type: 'kickedOffline', reason: 'multiAccount' })
+    emit({ type: 'kickedOffline', reason: 'multi_device' })
 
     expect(store.status).toBe('inactive')
     expect(expired).not.toHaveBeenCalled() // 凭证不能清,否则两个标签一起掉线
@@ -105,7 +105,7 @@ describe('chat store:多标签互顶', () => {
     const store = useChatStore()
     await store.loadConversations()
 
-    emit({ type: 'kickedOffline', reason: 'multiAccount' })
+    emit({ type: 'kickedOffline', reason: 'multi_device' })
     expect(userSigCalls).toBe(1)
 
     await store.reconnect()
@@ -114,15 +114,16 @@ describe('chat store:多标签互顶', () => {
     expect(store.status).toBe('ready')
   })
 
-  it('被「别的端」顶掉(不是同类标签)仍走全屏提示,与上一条区分开', () => {
+  it('封禁 / 注销 / 退出所有设备(不是同类标签互顶)走全屏提示,与上一条区分开', () => {
     const { client, emit } = fakeClient()
     setImClientFactory(() => client as unknown as ImClient)
     const expired = vi.fn()
     sessionEvents.onKickedOffline(expired)
     useChatStore()
 
-    emit({ type: 'kickedOffline', reason: 'multiDevice' })
+    emit({ type: 'kickedOffline', reason: 'revoked' })
 
     expect(expired).toHaveBeenCalledTimes(1)
+    expect(expired).toHaveBeenCalledWith('revoked')
   })
 })

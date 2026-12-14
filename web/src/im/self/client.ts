@@ -13,6 +13,7 @@ import {
   type SendVoiceOptions,
 } from '../types'
 import { type UploadedImage, uploadChatImage } from './image'
+import { readKickReason } from '../kick-reason'
 import { conversationFromJson, messageFromJson } from './map'
 import { BrowserWebSocketTransport, type SelfTransport } from './transport'
 import { awaitChatVoice, type ChatVoiceUpload, type UploadedVoice, uploadChatVoice } from './voice'
@@ -192,7 +193,10 @@ export class SelfImClient implements ImClient {
       // 服务端随后会用 4001 关连接:那是被顶号,不是断线,不能让 store 自动重连
       this.suppressClose = true
       this.stopHeartbeat()
-      this.emit({ type: 'kickedOffline', reason: 'multiAccount' })
+      // reason 一律读帧里的值(issue 789):别再写死 —— 封禁 / 注销 / 退出所有设备 / 同端互顶
+      // 是四种不同的事,文案与「要不要清凭证」都由 store 按它分流。
+      // 认识不了的值归一成 unknown(文案回落通用那句,行为按真踢处理)。
+      this.emit({ type: 'kickedOffline', reason: readKickReason(data.reason) })
       return
     }
     if (type === 'error') {

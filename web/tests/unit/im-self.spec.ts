@@ -182,10 +182,28 @@ describe('SelfImClient', () => {
     transport.emit('{"v":1,"type":"auth_ok","data":{"uid":9}}')
     await login
 
-    transport.emit('{"v":1,"type":"kicked","data":{"reason":"multiAccount"}}')
+    transport.emit('{"v":1,"type":"kicked","data":{"reason":"multi_device"}}')
     transport.emitClose(4001, '')
 
     expect(events.map((event) => event.type)).toEqual(['kickedOffline'])
+  })
+
+  it('kicked 帧里的 reason 原样透传;不认识的值归一成 unknown(不空白不崩)', async () => {
+    const transport = new FakeTransport()
+    const client = new SelfImClient(() => transport)
+    const events: ImEvent[] = []
+    client.onEvent((event) => events.push(event))
+    await client.init(bootstrap)
+    const login = client.login('u9', 'tok')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    transport.emit('{"v":1,"type":"auth_ok","data":{"uid":9}}')
+    await login
+
+    // 服务端将来加的新 reason:老客户端必须还能活,归一成 unknown 后走通用文案
+    transport.emit('{"v":1,"type":"kicked","data":{"reason":"whatever"}}')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(events).toContainEqual({ type: 'kickedOffline', reason: 'unknown' })
   })
 
   it('断线时挂起的发送立即失败,不干等 10 秒 × 3 次', async () => {

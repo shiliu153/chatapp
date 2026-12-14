@@ -515,10 +515,11 @@ class DeviceLoggedOutTests(DeviceApiTestCase):
         with patch("im.client.kick_user", return_value=True) as kick:
             kick_all_devices.run(self.user.id)
         self.assertEqual(kick.call_count, 2)
+        # 下线原因固定 revoked(#789):客户端据此出「你已退出所有设备」而不是「已被封禁」
         kick.assert_any_call(self.user.im_user_id, client_type=CLIENT_APP,
-                             version=app_version)
+                             version=app_version, reason="revoked")
         kick.assert_any_call(self.user.im_user_id, client_type=CLIENT_WEB,
-                             version=web_version)
+                             version=web_version, reason="revoked")
 
 
 class LastActiveTests(TestCase):

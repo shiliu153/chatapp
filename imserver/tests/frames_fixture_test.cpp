@@ -201,7 +201,7 @@ void expect_client_frame(const std::string& name, const json& frame) {
 // 参数说明     无
 // 返回参数     void             无返回值
 // 使用示例     ctest -R ProtocolFixture.ServerToClientFramesMatchRealSerialization
-// 备注信息     用真实构造函数生成 17 种下行帧 与 fixtures/ws/server_to_client.json 逐条比对 比对前递归剥掉媒体 URL
+// 备注信息     用真实构造函数生成 18 种下行帧 与 fixtures/ws/server_to_client.json 逐条比对 比对前递归剥掉媒体 URL
 //              的 ?e= 与 s= 签名 query 覆盖 ack message read revoked self_read conversation_deleted
 //              typing 断言 protocol_version 为 1 且 fixture 新增帧必须在服务端生成表里有对应构造
 //-------------------------------------------------------------------------------------------------------------------
@@ -274,7 +274,9 @@ TEST(ProtocolFixture, ServerToClientFramesMatchRealSerialization) {
   const std::map<std::string, std::string> generated = {
       {"auth_ok", auth_ok_frame(9, 1720000000000)},
       {"pong", pong_frame(1720000000000)},
-      {"kicked", kicked_frame("kicked")},
+      // 被顶下线(#789):reason 只用契约里的合法值,「退出所有设备」是 revoked 不是 banned。
+      {"kicked", kicked_frame("multi_device")},
+      {"kicked_revoked", kicked_frame("revoked")},
       {"error_40101", error_frame(40101, "登录已过期")},
       {"error_42201", error_frame(42201, "未知帧类型")},
       {"ack_send", send_ack_frame("c-1", 900124, 42, 1720000000000)},
@@ -304,6 +306,37 @@ TEST(ProtocolFixture, ServerToClientFramesMatchRealSerialization) {
     strip_media_queries(actual);
     strip_media_queries(expected);
     EXPECT_EQ(actual, expected) << "下行帧与 fixture 不一致: " << name;
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证 kicked 帧的 reason 只取契约里的四个合法值
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R ProtocolFixture.KickReasonOnlyAcceptsContractValues
+// 备注信息     合法值集合 = frames.h::is_legal_kick_reason 与 App / Web / fixture 是同一份跨栈契约(#789)
+//              fixture 里每一条 kicked 帧的 reason 都必须在集合内 且至少覆盖 multi_device 与 revoked
+//              未知值(拼错的文案)一律不合法 服务端宁可按 422 拒绝 也不要让三端各自猜一份
+//-------------------------------------------------------------------------------------------------------------------
+TEST(ProtocolFixture, KickReasonOnlyAcceptsContractValues) {
+  const auto document = load_fixture("server_to_client.json");
+  size_t kicked_frames = 0;
+  for (const auto& item : document.at("frames")) {
+    if (item.at("frame").at("type") != "kicked") {
+      continue;
+    }
+    ++kicked_frames;
+    const auto reason = item.at("frame").at("data").at("reason").get<std::string>();
+    EXPECT_TRUE(is_legal_kick_reason(reason))
+        << "fixture 里的 kicked reason 不在契约集合: " << reason;
+  }
+  EXPECT_GE(kicked_frames, 2U) << "fixture 至少要覆盖 multi_device 与 revoked 两条 kicked 帧";
+
+  for (const auto* legal : {"multi_device", "banned", "deleted", "revoked"}) {
+    EXPECT_TRUE(is_legal_kick_reason(legal)) << legal;
+  }
+  for (const auto* illegal : {"kicked", "multipleAccount", "", "REVOKED"}) {
+    EXPECT_FALSE(is_legal_kick_reason(illegal)) << illegal;
   }
 }
 

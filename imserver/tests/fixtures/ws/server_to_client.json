@@ -17,8 +17,13 @@
     },
     {
       "name": "kicked",
-      "frame": {"v": 1, "type": "kicked", "data": {"reason": "kicked"}},
-      "note": "被同账号新登录顶下线;服务端随后以 4001 关闭连接"
+      "frame": {"v": 1, "type": "kicked", "data": {"reason": "multi_device"}},
+      "note": "被同账号在同一类端的另一台设备顶下线(reason=multi_device);服务端随后以 4001 关闭连接。reason 合法值只有 multi_device / banned / deleted / revoked,见同目录 README.md"
+    },
+    {
+      "name": "kicked_revoked",
+      "frame": {"v": 1, "type": "kicked", "data": {"reason": "revoked"}},
+      "note": "「退出所有设备」(#789):服务端不下发「封禁」而是 revoked,客户端文案是「你已退出所有设备」;同样以 4001 关闭连接"
     },
     {
       "name": "error_40101",

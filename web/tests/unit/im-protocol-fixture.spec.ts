@@ -263,15 +263,27 @@ describe('IM 协议 fixture', () => {
     })
     await expired.client.logout()
 
+    // reason 必须原样读进来(#789):写死一句会把封禁 / 注销 / 退出全部设备都报成顶号
     const kicked = await loginClient()
     kicked.events.length = 0
     kicked.transport.emit(JSON.stringify(frameOf(server, 'kicked')))
     await flush()
     expect(kicked.events).toContainEqual({
       type: 'kickedOffline',
-      reason: 'multiAccount',
+      reason: 'multi_device',
     })
     await kicked.client.logout()
+
+    // 「退出所有设备」是独立的 reason,服务端不产出 kicked 那个不存在的旧值
+    const revoked = await loginClient()
+    revoked.events.length = 0
+    revoked.transport.emit(JSON.stringify(frameOf(server, 'kicked_revoked')))
+    await flush()
+    expect(revoked.events).toContainEqual({
+      type: 'kickedOffline',
+      reason: 'revoked',
+    })
+    await revoked.client.logout()
   })
 
   it('上行 fixture:客户端发出的帧与契约一致', async () => {

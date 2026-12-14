@@ -401,7 +401,8 @@ def blacklist_list(identifier: str, cursor: int = 0, limit: int = 0) -> tuple[li
 
 def kick_user(identifier: str, block: bool = False,
               client_type: str | None = None,
-              version: int | None = None) -> bool:
+              version: int | None = None,
+              reason: str | None = None) -> bool:
     """踢下线;``block=True`` 同时写入封禁键,``version`` 给定时顺带撤销旧令牌。
 
     请求体里的 ``client_type`` 只在按端踢时出现:不带它 = **踢全部端**
@@ -414,13 +415,18 @@ def kick_user(identifier: str, block: bool = False,
         version: 可选的撤销边界。给定时 imserver **先**把它单调写进
             ``im_device_session``、再断连接,旧令牌随即 40101;``None`` 表示只断连接、
             不碰版本(封禁 / 注销走这个语义)。
+        reason: 可选的 kicked 帧下线原因,取值只有 ``multi_device`` / ``banned`` /
+            ``deleted`` / ``revoked`` 四个(imserver 对其它值回 422)。``None`` 表示
+            沿用 imserver 的缺省推导(有 ``client_type`` → ``multi_device``,无 → ``banned``)。
 
     返回参数:
         成功返回 ``True``;网络/HTTP 错误返回 ``False``。
 
     使用示例:
         ``kick_user(user.im_user_id, client_type=client_type, version=version)``
-        (见 ``im/tasks.py`` 的 ``kick_device``)
+        (见 ``im/tasks.py`` 的 ``kick_device``);
+        ``kick_user(user.im_user_id, client_type=client_type, version=version,
+        reason="revoked")``(见 ``im/tasks.py`` 的 ``kick_all_devices``)
 
     备注信息:
         封禁与注销走 ``block=True`` + ``client_type=None``(踢全部端);同类端顶号只传
@@ -428,14 +434,19 @@ def kick_user(identifier: str, block: bool = False,
         只有下线撤销(``im/tasks.py`` 的 ``kick_device`` / ``kick_all_devices``)带
         ``version``,用来关掉「连接被踢、旧令牌还能重连」的窗口,见
         ``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §1。
-        不带 ``version`` 时请求体与加这个参数之前逐字一致:未知键在旧 imserver 上按
-        ``body.value`` 的取法被忽略,滚动升级期间新旧调用方可以并存。
+        ``reason`` 只在「用户自己退出所有设备」时传 ``revoked``(#789):那条路径以前复用
+        ``banned``,客户端会把它报成「账号已被封禁」。封禁 / 注销**不要**传它,让 imserver
+        按老规则产出 ``banned`` / ``deleted``,旧的运营语义才不会变。
+        不带 ``version`` / ``reason`` 时请求体与加这两个参数之前逐字一致:未知键在旧
+        imserver 上按 ``body.value`` 的取法被忽略,滚动升级期间新旧调用方可以并存。
     """
     body = {"uid": _uid(identifier), "block": block}
     if client_type is not None:
         body["client_type"] = client_type
     if version is not None:
         body["version"] = int(version)
+    if reason is not None:
+        body["reason"] = reason
     return _post("/internal/kick", body)
 
 

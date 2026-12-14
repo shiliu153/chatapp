@@ -20,6 +20,7 @@
 * 修改记录
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
+* 2026-12-14        shiliu655          固定 kicked reason 合法值集合(is_legal_kick_reason)
 ********************************************************************************************************************/
 #pragma once
 #include <nlohmann/json.hpp>
@@ -306,11 +307,27 @@ inline std::string revoked_frame(uint64_t msg_id, uint64_t seq, const std::strin
 /// 被顶下线通知(随后服务端以 4001 关闭连接)。
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     构造被顶下线通知帧
-// 参数说明     reason           下线原因文案 如 multi_device / banned / deleted
+// 参数说明     reason           下线原因 取值见 is_legal_kick_reason 的四个合法值
 // 返回参数     std::string      JSON 文本 形状为 {v,type:kicked,data:{reason}}
 // 使用示例     kicked_frame("multi_device");
 // 备注信息     发完本帧服务端随即以关闭码 4001 关闭连接 reason 原样取自调用方
 //-------------------------------------------------------------------------------------------------------------------
 inline std::string kicked_frame(const std::string& reason) {
   return nlohmann::json{{"v", 1}, {"type", "kicked"}, {"data", {{"reason", reason}}}}.dump();
+}
+
+/// kicked 帧 reason 的合法值集合(#789,2026-12-14)。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     校验 kicked 帧的 reason 是否合法
+// 参数说明     reason           待校验的下线原因
+// 返回参数     bool             true 合法(可原样放进 kicked 帧) false 不是契约值
+// 使用示例     if (!is_legal_kick_reason(reason)) return 422;
+// 备注信息     四个合法值与 App / Web / tests/fixtures/ws/server_to_client.json 是同一份跨栈契约
+//              multi_device 同端互顶 banned 封禁 deleted 注销 revoked 退出所有设备
+//              客户端遇到未知值必须回落通用文案(前向兼容) 所以服务端只产这四个值
+//              新增值必须三端同一次改动内一起改 见 tests/fixtures/ws/README.md
+//-------------------------------------------------------------------------------------------------------------------
+inline bool is_legal_kick_reason(const std::string& reason) {
+  return reason == "multi_device" || reason == "banned" || reason == "deleted" ||
+         reason == "revoked";
 }

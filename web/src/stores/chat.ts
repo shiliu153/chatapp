@@ -365,19 +365,20 @@ export const useChatStore = defineStore('chat', () => {
       return
     }
     if (event.type === 'kickedOffline') {
-      // ⚠️ 分流一:被同端的另一个标签页顶掉。
+      // ⚠️ 分流一:被**同一类端**(另一个网页标签页)顶掉 —— 服务端 reason=multi_device。
       //    绝不能清凭证(localStorage 共享,清掉会把所有标签页一起登出,
       //    违反 spec §5.3 / T9.4 的验收);也**不能自动重连** ——
       //    两个标签页会自动互相踢,实测 10 秒内打了 27 次 user_sig 并被 IM 限流。
       //    正确做法:置为 inactive,等用户显式接管(reconnect)。
-      if (event.reason === 'multiAccount') {
+      if (event.reason === 'multi_device') {
         cancelReconnect()
         status.value = 'inactive'
         return
       }
-      // 分流二:真的被别的设备顶掉 → 全屏提示 + 清凭证
+      // 分流二:封禁 / 注销 / 退出所有设备 / 未知 reason → 全屏提示 + 清凭证。
+      // reason 必须原样传给 session(它按 reason 出文案),别在这里写死一句。
       cancelReconnect()
-      sessionEvents.emitKickedOffline()
+      sessionEvents.emitKickedOffline(event.reason)
       return
     }
     if (event.type === 'disconnected') {
@@ -492,7 +493,7 @@ export const useChatStore = defineStore('chat', () => {
     await connect()
   }
 
-  /** 被同端顶掉后由用户显式接管(见 multiAccount 分流注释)。 */
+  /** 被同端顶掉后由用户显式接管(见 `multi_device` 分流注释)。 */
   async function reconnect(): Promise<void> {
     cancelReconnect()
     reconnectAttempt = 0

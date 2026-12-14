@@ -114,7 +114,9 @@ class SelfImClient extends ImClient {
         if (!(_auth?.isCompleted ?? true)) _auth!.complete();
       case 'kicked':
         _stopped = true;
-        _events.add(const ImKickedOffline());
+        // 原因必须读帧里的值(#789):文案由 `ImManager` 按 reason 映射,别在这里写死一句
+        // 「其他设备登录」——「退出所有设备」/ 封禁 / 注销都会被报成顶号。
+        _events.add(ImKickedOffline(reason: data['reason'] as String?));
         unawaited(_transport?.close());
       case 'error':
         final code = data['code'] as int? ?? 0;

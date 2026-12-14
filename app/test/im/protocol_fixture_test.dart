@@ -280,8 +280,19 @@ void main() {
     final kickedSub = kickedClient.events.listen(kickedEvents.add);
     kickedTransport.emit(jsonEncode(frameOf(server, 'kicked')));
     await pumpEventQueue();
-    expect(kickedEvents.whereType<ImKickedOffline>(), hasLength(1));
+    // reason 必须原样读进来(#789):写死「其他设备登录」会把封禁 / 注销 / 退出全部
+    // 设备都报成顶号。
+    expect(kickedEvents.whereType<ImKickedOffline>().single.reason, 'multi_device');
     await kickedSub.cancel();
+
+    // 「退出所有设备」是独立的 reason,服务端不产出 kicked 那个不存在的旧值。
+    final (revokedClient, revokedTransport) = await loginClient();
+    final revokedEvents = <ImEvent>[];
+    final revokedSub = revokedClient.events.listen(revokedEvents.add);
+    revokedTransport.emit(jsonEncode(frameOf(server, 'kicked_revoked')));
+    await pumpEventQueue();
+    expect(revokedEvents.whereType<ImKickedOffline>().single.reason, 'revoked');
+    await revokedSub.cancel();
   });
 
   test('上行 fixture:客户端发出的帧与契约一致', () async {
