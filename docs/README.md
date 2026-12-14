@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **115** 份 / **14** 个目录(不含本文件)。
+共 **118** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -124,12 +124,13 @@ owner: scripts/docs_index.py
 | [testing.md](pitfalls/testing.md) | 踩坑手册 · 测试 |
 | [web.md](pitfalls/web.md) | 踩坑手册 · Web 端(Vue 网页端、构建与部署) |
 
-### `docs/reports/`(10 份)
+### `docs/reports/`(11 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-12-10-code-security-architecture-review.md](reports/2026-12-10-code-security-architecture-review.md) | Chat App 代码安全与架构审查 2026-12-10 |
 | [2026-12-12-code-security-review-remediation-status.md](reports/2026-12-12-code-security-review-remediation-status.md) | 代码安全与架构审查的整改台账（2026-12-10 报告 → 逐条状态） |
+| [2026-12-14-personalized-recommendation-analysis.md](reports/2026-12-14-personalized-recommendation-analysis.md) | ChatApp 个性化推荐可行性分析（2026-12-14） |
 | [README.md](reports/README.md) | docs/reports/ — 一次性测量报告 |
 | [cache-win-2026-11-05.md](reports/cache-win-2026-11-05.md) | 候选池缓存的真实收益:开/关对比实测(2026-11-05,E-7) |
 | [imserver-throughput.md](reports/imserver-throughput.md) | 自建 IM 吞吐优化记录(2026-10-22) |
@@ -173,14 +174,15 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(2 份)
+### `docs/superpowers/plans/`(3 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
+| [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 
-### `docs/superpowers/specs/`(29 份)
+### `docs/superpowers/specs/`(30 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -213,6 +215,7 @@ owner: scripts/docs_index.py
 | [2026-12-11-s7-merge-binding-design.md](superpowers/specs/2026-12-11-s7-merge-binding-design.md) | S7 合并与部署的提交绑定（设计） |
 | [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) | S8/S12 运营授权与网络出站 / 同步转码进程模型（设计） |
 | [2026-12-11-s9-memory-switch-semantics-design.md](superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md) | S9 记忆开关的真实语义与数据外发（设计） |
+| [2026-12-14-nickname-unique-and-qr-friend-design.md](superpowers/specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | 昵称唯一(布隆过滤器实时预检)与二维码互加好友 — 设计 |
 
 ## 2. 归档
 
