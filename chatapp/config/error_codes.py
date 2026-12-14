@@ -6,11 +6,11 @@
 
 SESSION_CONFLICT = 40101          # 单设备登录冲突
 SMS_CODE_EXPIRED = 40001          # 验证码过期/不存在
-SMS_CODE_WRONG = 40002            # 验证码错误
-# 批次 O(滑卡增强):撤销滑卡失败。不复用 40001(验证码过期)/ 40002(验证码错误)。
+SMS_CODE_WRONG = 40002            # 凭证(PIN)不正确
+# 批次 O(滑卡增强):撤销滑卡失败。不复用 40001(验证码过期)/ 40002(凭证不正确)。
 SWIPE_UNDO_UNAVAILABLE = 40003    # 滑卡撤销:没有可撤销的那一次(超时 / 已配对 / 无记录)
 # 端类型只能是 app / web(`DELETE /api/v1/devices/{client_type}`)。**一码一义**:
-# 不复用 40001(验证码过期)、40002(验证码错误),也不占批次 O 的 40003(无可撤销滑卡)。
+# 不复用 40001(验证码过期)、40002(凭证不正确),也不占批次 O 的 40003(无可撤销滑卡)。
 INVALID_CLIENT_TYPE = 40004
 SMS_SEND_TOO_FREQUENT = 42901     # 重发间隔未到
 SMS_TOO_MANY_ATTEMPTS = 42902     # 错误次数过多被锁

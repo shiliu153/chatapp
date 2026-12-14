@@ -243,8 +243,9 @@ def check_code(phone: str, code: str) -> None:
         2. 没有 PIN 但迁移窗口还开着 ⇒ 走下面验证码那段(含 60 秒重放窗口);
         3. 没有 PIN 且窗口已关 ⇒ 抛 ``AdmissionPinNotIssued``(400 + 40006),
            这种情况只可能发生在「停用后重新启用但没生成 PIN」这类名单操作之后。
-        验证码分支里:验证码已过期或不存在抛 ``SmsCodeExpired``;验证码错误抛
-        ``SmsCodeWrong``;连错次数超限抛 ``SmsLocked``。
+        验证码分支里:验证码已过期或不存在抛 ``SmsCodeExpired``;凭证对不上抛
+        ``SmsCodeWrong``(40002,文案是 PIN 口径,见 ``exceptions.SmsCodeWrong``);
+        连错次数超限抛 ``SmsLocked``。
     """
     mode, entry = pins.resolve(phone)
     if mode == pins.MODE_PIN:

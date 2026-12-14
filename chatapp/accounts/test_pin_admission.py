@@ -222,6 +222,29 @@ class PinVerifyTests(PinTestBase):
         self.assertEqual(resp.json()["code"], 40002)
         self.assertFalse(User.objects.filter(phone=PHONE).exists())
 
+    def test_wrong_pin_message_is_pin_worded(self):
+        """PIN 输错时 ``message`` 是 PIN 口径,不含「验证码」三个字(#800)。
+
+        为什么断言在这层:App / Web 登录页把后端 ``message`` **原样展示**,页面里
+        只叫 PIN、也没有「获取验证码」;文案一旦退回「验证码错误」,用户看到的字
+        就跟页面口径打架。断言放在响应体上,别只靠 grep 源码。
+        """
+        self.entry_with_pin()
+        resp = self.verify("999999")
+        message = resp.json()["message"]
+        self.assertEqual(message, "PIN 不正确,请重新输入")
+        self.assertNotIn("验证码", message)
+        # 形状不变:仍是 {code, message, request_id} 三段,没有多出字段
+        self.assertEqual(set(resp.json()), {"code", "message", "request_id"})
+
+    def test_wrong_fixed_code_message_same_wording(self):
+        """迁移窗口内固定码输错看到的是同一条文案(同一个业务码一码一义)。"""
+        PhoneAllowlist.objects.create(phone=PHONE)      # 名单内、但还没生成 PIN
+        sms_codes.store(PHONE, FIXED_CODE)              # 窗口内该号码照旧发码
+        resp = self.verify("000000")
+        self.assertEqual(resp.json()["code"], 40002)
+        self.assertNotIn("验证码", resp.json()["message"])
+
     def test_fixed_code_is_useless_once_pin_exists(self):
         """有 PIN 的号码用固定码登录被拒 —— 这就是本单的判据。"""
         self.entry_with_pin()
