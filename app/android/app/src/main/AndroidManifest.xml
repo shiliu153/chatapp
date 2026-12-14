@@ -6,6 +6,12 @@
          permissions 无 INTERNET,debug 包有)。不要把它挪到 debug/ 里。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 扫码加好友(mobile_scanner):不加这一行,相机预览会以
+         MobileScannerErrorCode.permissionDenied 直接失败,扫码页只能显示引导文案。
+         与 INTERNET 同理,**必须**在 main 里(合并进 release 包的只有这一份)。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- 相机不是必需硬件:平板 / 模拟器无相机时仍应能装、能用其它功能。 -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
         android:label="chatapp_app"
         android:name="${applicationName}"

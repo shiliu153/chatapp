@@ -163,12 +163,19 @@ class _ProfileBody extends StatelessWidget {
                 icon: PhosphorIconsRegular.bookmark,
                 onTap: () => context.push('/favorites'),
               ),
-              // 二维码互加好友(计划 Task 13):把码给对方扫,是本期唯一的加好友入口。
+              // 二维码互加好友(计划 Task 13 / 14):把码给对方扫,是本期唯一的加好友入口;
+              // 反方向(我扫别人)是「扫一扫」,两行挨着放,一眼看出是一对。
               ProfileInfoRow(
                 key: const Key('my.row.qr'),
                 label: '我的二维码',
                 icon: PhosphorIconsRegular.qrCode,
                 onTap: () => context.push('/friends/qr'),
+              ),
+              ProfileInfoRow(
+                key: const Key('my.row.scan'),
+                label: '扫一扫',
+                icon: PhosphorIconsRegular.scan,
+                onTap: () => context.push('/friends/scan'),
               ),
               ProfileInfoRow(
                 key: const Key('my.row.preference'),

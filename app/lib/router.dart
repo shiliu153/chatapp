@@ -11,7 +11,9 @@ import 'features/chat/chat_page.dart';
 import 'features/chat/search_page.dart';
 import 'features/discovery/likes_received_page.dart';
 import 'features/discovery/visits_page.dart';
+import 'features/friends/friend_request_page.dart';
 import 'features/friends/qr_page.dart';
+import 'features/friends/scan_page.dart';
 import 'features/legal/legal_page.dart';
 import 'features/notifications/notifications_page.dart';
 import 'features/onboarding/onboarding_page.dart';
@@ -122,6 +124,20 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/friends/qr',
         pageBuilder: (context, state) => subPageRoute(context, state, const MyQrPage()),
+      ),
+      GoRoute(
+        path: '/friends/scan',
+        pageBuilder: (context, state) => subPageRoute(context, state, const ScanPage()),
+      ),
+      // 申请页的 payload 走查询参数(二维码内容里可能有 `?` / `&`,所以扫码页会先
+      // `Uri.encodeComponent` 再拼;这里原样取出,不再解码一次)。
+      GoRoute(
+        path: '/friends/request',
+        pageBuilder: (context, state) => subPageRoute(
+          context,
+          state,
+          FriendRequestPage(payload: state.uri.queryParameters['payload'] ?? ''),
+        ),
       ),
       GoRoute(path: '/likes', builder: (context, state) => const LikesReceivedPage()),
       GoRoute(path: '/visits', builder: (context, state) => const VisitsPage()),
