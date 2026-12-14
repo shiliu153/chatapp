@@ -150,6 +150,7 @@ print('done', len(ids))
 - **`IM_ALLOWED_ORIGINS` 不配 ≠ 全放行**:没配白名单时按同源兜底(`Origin` 的 host[:port] 必须等于 `Host` 头),跨站页面在 WS 握手阶段被 `403 40301 origin not allowed` 拒掉;原生 App 不发 `Origin`,仍放行。站点换域名/上 HTTPS 后要同步改这个值,否则浏览器 WS 会直接握手失败(前端表现是「连不上聊天」,不是 401)。
 - **监听 `0.0.0.0` 会直接启动失败**:`IM_LISTEN_WS`/`IM_LISTEN_HTTP` 是非回环地址时必须显式 `IM_ALLOW_PUBLIC_BIND=1`。这是防止部署时手滑把 9101 内部接口(HMAC + 回环保护)暴露到公网的最后一道闸;容器与测试脚本都用 `127.0.0.1`,不受影响。
 - **「内部接口只允许回环」在容器里不成立**(2026-11-03,H-1):Compose 部署时 Django 从 `172.28.0.x` 访问 `imserver:9101`,源地址不是回环,旧逻辑让 `/internal/*` 全 403 —— 表现是 `user_sig` 503、配对/封禁/踢人静默失败、发消息 40302「聊天全挂」。现在来源判定改为 `IM_INTERNAL_ALLOW`(默认 `127.0.0.1,::1`,支持 CIDR),**HMAC 照旧校验**;容器部署写 compose 子网。救火时千万别直接删掉来源校验或把 9101 发布到宿主机。
+- **e2e 的共享实例认证桶是 1000/100000,不是生产默认值**:`scripts/test_http.sh` 为了让几十条 WS 握手互不拖累,把 `IM_AUTH_RATE`/`IM_AUTH_BURST` 抬上去了(#701),所以**别拿共享实例验证「桶会拦」** —— 那个口径下永远拦不住。「每 IP 认证桶真的回 42901」由 `scripts/test_auth_rate.sh` 另起的低阈值实例(`IM_AUTH_BURST=3`,端口 19200/19201)钉住,它跑完即杀,不碰共享实例;改动这个用例后务必做一次反向验证(`IM_AUTH_TEST_RATE=1 IM_AUTH_TEST_BURST=60` 跑必须红;阈值走独立变量名,别读共享实例已导出的 `IM_AUTH_RATE`/`IM_AUTH_BURST`),否则很可能写出一条恒绿断言。认证桶只在 WS `auth` 帧上,`/im/api/*` 没有这一层。
 - **`auth_buckets_` / `profiles_` 有上限**:前者 2 万条(先淘汰 10 分钟空闲桶,再整体清空),后者 10 万条;整体清空只丢一个限流窗口,日志里会出现 `auth_buckets_reset`,属于预期兜底,不是故障。启动日志里的 `trusted_proxies_empty` 则相反 —— 说明可信代理被显式置空,nginx 反代时全站会挤在 `127.0.0.1` 一个 key 上,单 IP 连接数/鉴权限流会误伤正常用户。
 
 ## 第二轮安全整改(2026-10-29)
