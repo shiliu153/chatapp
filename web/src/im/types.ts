@@ -140,7 +140,28 @@ export interface ImConversationFlagsResult {
   muted: boolean
 }
 
-export type KickReason = 'multiDevice' | 'multiAccount' | 'sigExpired' | 'restApi'
+/**
+ * 被踢下线的原因。
+ *
+ * 前四个是服务端 `kicked` 帧的合法 reason 值(与 imserver / fixture 同一份跨栈契约);
+ * `sigExpired`(IM 令牌过期)与 `restApi`(HTTP 层 401 顶号)是网页端本地产生的;
+ * `unknown` 是「帧里给了不认识的 reason」的回落 —— 文案按 `multi_device` 那句出,
+ * 但**不**走同端多标签那条不清凭证的分流。
+ */
+export type KickReason =
+  | 'multi_device'
+  | 'banned'
+  | 'deleted'
+  | 'revoked'
+  | 'sigExpired'
+  | 'restApi'
+  | 'unknown'
+
+/** 被顶下线全屏遮罩的文案(标题 + 说明),由 reason 决定(见 `im/kick-reason.ts`)。 */
+export interface KickNotice {
+  title: string
+  desc: string
+}
 
 export interface ImBootstrap {
   token: string

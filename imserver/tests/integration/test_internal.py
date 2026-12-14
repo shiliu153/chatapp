@@ -161,5 +161,19 @@ async def main():
     assert bad_to["data"]["code"] == 42201, bad_to
     await sender.close()
 
+    # #789:显式 reason 必须原样落进 kicked 帧(「退出所有设备」= revoked,不是 banned);
+    # 拼错的值一律 422 + 42201 —— 静默用默认值会让客户端把用户主动下线报成封禁。
+    victim = await auth(uid, sv=6)
+    call("/internal/kick", {"uid": uid, "reason": "revoked"})
+    kicked = await recv(victim, "kicked")
+    assert kicked["data"]["reason"] == "revoked", kicked
+    await victim.close()
+    try:
+        call("/internal/kick", {"uid": uid, "reason": "revoked!"})
+        raise AssertionError("非法 reason 应该 422")
+    except urllib.error.HTTPError as error:
+        assert error.code == 422, error.code
+        assert json.loads(error.read())["code"] == 42201
+
 
 asyncio.run(main())

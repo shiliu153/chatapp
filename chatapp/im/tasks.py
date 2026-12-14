@@ -627,6 +627,10 @@ def kick_all_devices(user_id: int) -> None:
         登录会签出对不上的 ``sv``,自己被 40101 挡住(见 ``im/client.py::kick_user``)。
         版本在任务体里查(``device_session.version_of``),不放进任务参数。
         账号不存在则静默跳过。
+        ``reason="revoked"`` 是**下线原因契约**(#789):这条路径是「用户自己退出所有
+        设备」,不是被封禁 —— 以前不带 reason,imserver 按缺省推出 ``multi_device``,
+        客户端于是弹「账号已在其他设备登录」。封禁 / 注销**不走这里**,它们的
+        ``banned`` / ``deleted`` 由 imserver 按缺省产出,运营语义不变。
         RuntimeError: 踢下线失败,交给 ``RETRY_POLICY`` 重试(版本写入单调,重跑无害)。
     """
     user = _user(user_id)
@@ -635,7 +639,8 @@ def kick_all_devices(user_id: int) -> None:
     for client_type in CLIENT_TYPES:
         version = device_session.version_of(user.id, client_type)
         _require(im_client.kick_user(user.im_user_id, client_type=client_type,
-                                     version=version), "kick_all_devices")
+                                     version=version, reason="revoked"),
+                 "kick_all_devices")
 
 
 @shared_task(**RETRY_POLICY)

@@ -40,6 +40,11 @@
 - 客户端:`im_manager.dart` 对 **6206/70001** 重拉签名重试一次;被顶设备三条退出路径互为兜底——① `ImKickedOffline` 事件(即时,但腾讯下发不稳定)② 45s 登录态心跳 40101 ③ 下一次业务请求 40101。
 - ⚠️ **40101 不能一刀切强退**:登录竞态中,旧令牌的在途请求会被拒——令牌 ≠ 本机当前令牌时,应**换新令牌重试**;凭证已空时收到 401 也要按被顶号收尾(否则前端兜底成「网络不给力」误导排查)。细节见 `app/lib/core` 与 [frontend.md](frontend.md)。
 - 退出提示:`TokenStore.forceLogout(reason)` 记一次性原因,登录页首帧 SnackBar「账号已在其他设备登录,请重新登录」。
+- ⚠️ **客户端必须读 `kicked` 帧里的 `reason`,别硬编码那句文案**(#789,2026-12-14):合法值只有
+  `multi_device`(同端互顶)/ `banned`(封禁)/ `deleted`(注销)/ `revoked`(退出所有设备),
+  文案映射见 `im_client.dart::kickedOfflineMessageFor` 与 `web/src/im/kick-reason.ts`;
+  **未知值一律回落「其他设备登录」**,不许空白或崩(前向兼容)。改动前 App 完全不读 reason、
+  Web 写死 `multiAccount`,于是「退出所有设备」被报成顶号 —— 光在服务端加值没用,三端要一起读。
 
 ## 消息类型(自定义消息白名单)
 

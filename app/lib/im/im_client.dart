@@ -19,7 +19,42 @@ int? userIdFromImId(String imUserId) {
 }
 
 /// 账号在另一台设备登录(被 imserver 踢下线)时给用户的提示。
+///
+/// 也是 `kicked` 帧**未知 reason** 的兜底文案:服务端将来加新 reason 时,老客户端
+/// 必须落到这句话,而不是空白或崩溃(前向兼容,见 [kickedOfflineMessageFor])。
 const kickedOfflineMessage = '账号已在其他设备登录,请重新登录';
+
+/// `kicked` 帧的合法 reason 值(与 imserver `kicked_frame` / `imserver/tests/fixtures/ws`
+/// 是同一份跨栈契约,改值必须四端同一次改动内一起改)。
+///
+/// 只有这四个值会出现在线上帧里;客户端**不认识的任何值**都按 [kickedOfflineMessage]
+/// 处理,所以服务端加新值不会让老客户端显示空白。
+const kickedReasonMultiDevice = 'multi_device';
+const kickedReasonBanned = 'banned';
+const kickedReasonDeleted = 'deleted';
+const kickedReasonRevoked = 'revoked';
+
+/// 把 `kicked` 帧的 reason 翻成登录页提示文案。
+///
+/// 参数说明:
+///   reason: 服务端 `kicked` 帧里的 `reason`;缺字段 / 空串 / 未知值都算未知。
+///
+/// 返回参数:
+///   给用户看的中文提示。[kickedReasonMultiDevice] 与**未知值**共用同一句通用文案。
+///
+/// 使用示例:
+///   `forceLogout(kickedOfflineMessageFor(event.reason))`(见 `im_manager.dart`)
+///
+/// 备注信息:
+///   未知值必须回落到 [kickedOfflineMessage](审查口径:新 reason 上线时老客户端只难看
+///   一点,不能空白)。`banned` / `deleted` 各自独立,别合并成一句 —— 封禁与注销对用户
+///   的意义不同(见 issue #789 的纪律 1)。
+String kickedOfflineMessageFor(String? reason) {
+  if (reason == kickedReasonRevoked) return '你已退出所有设备,请重新登录';
+  if (reason == kickedReasonBanned) return '账号已被封禁';
+  if (reason == kickedReasonDeleted) return '账号已注销';
+  return kickedOfflineMessage;
+}
 
 /// 引用快照(批次 L-2):被引用消息的**服务端摘要**。
 ///
@@ -323,8 +358,15 @@ class ImSigExpired extends ImEvent {
   const ImSigExpired();
 }
 
+/// 被 imserver 踢下线(同端互顶 / 封禁 / 注销 / 退出所有设备)。
+///
+/// [reason] 原样来自 `kicked` 帧的 `data.reason`,文案映射走 [kickedOfflineMessageFor];
+/// 为空或未知值一律按「其他设备登录」处理(前向兼容)。
 class ImKickedOffline extends ImEvent {
-  const ImKickedOffline();
+  const ImKickedOffline({this.reason});
+
+  /// 服务端给的下线原因(见 `kickedReason*` 常量);老服务端不给时为 `null`。
+  final String? reason;
 }
 
 /// IM 调用返回非零错误码时抛;code 是 imserver 的业务码(如 40101 登录过期)。

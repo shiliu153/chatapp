@@ -6,8 +6,12 @@ import { useSessionStore } from '@/stores/session'
 /**
  * 被顶下线遮罩(W-5.6b page spec §3.2;spec §3.3「被顶下线」/ §9.3)。
  *
- * 全屏 `overlay.scrim` + 居中 `.ember-card`:标题 17/w600「账号已在其他设备登录」+
- * 说明 13 `text.secondary` + 主按钮「重新登录」+ 文字按钮「知道了」。
+ * 全屏 `overlay.scrim` + 居中 `.ember-card`:标题 17/w600 + 说明 13 `text.secondary` +
+ * 主按钮「重新登录」+ 文字按钮「知道了」。
+ *
+ * 标题与说明**不再写死**:由 `session.kickedNotice` 按服务端给的 reason 出(issue 789)——
+ * 「其他设备登录」只是 `multi_device` / 未知 reason 的那一句,封禁 / 注销 / 退出所有设备
+ * 各有自己的文案(映射表在 `im/kick-reason.ts`)。
  *
  * **没有关闭 X**(保留原 `AppKickedOverlay` 的语义):此时会话已被
  * `session.resetSession(true)` 清空,遮罩下面就是登录页 —— 关掉不等于「恢复」,
@@ -31,10 +35,8 @@ const descId = `ember-kicked-desc-${uid}`
     :aria-describedby="descId"
   >
     <div class="ember-kicked-overlay__panel ember-card">
-      <h2 :id="titleId" class="ember-kicked-overlay__title">账号已在其他设备登录</h2>
-      <p :id="descId" class="ember-kicked-overlay__desc">
-        为保障账号安全,同一账号只能在一台设备上使用。当前设备已退出,请重新登录。
-      </p>
+      <h2 :id="titleId" class="ember-kicked-overlay__title">{{ session.kickedNotice.title }}</h2>
+      <p :id="descId" class="ember-kicked-overlay__desc">{{ session.kickedNotice.desc }}</p>
       <div class="ember-kicked-overlay__actions">
         <EmberButton block size="lg" @click="session.acknowledgeKicked()">
           重新登录

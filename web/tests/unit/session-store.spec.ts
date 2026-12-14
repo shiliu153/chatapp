@@ -167,6 +167,26 @@ describe('session store', () => {
     expect(tokenStore.access).toBeNull()
   })
 
+  it('被顶下线的遮罩文案按服务端 reason 出(未知值回落通用那句)', async () => {
+    tokenStore.access = 'a'
+    server.use(meHandler())
+    const store = useSessionStore()
+    await store.restore()
+
+    // 「退出所有设备」不是被顶号:提示必须是「你已退出所有设备」
+    sessionEvents.emitKickedOffline('revoked')
+    expect(store.kicked).toBe(true)
+    expect(store.kickedNotice.title).toBe('你已退出所有设备')
+
+    // 未知 reason(前向兼容):回落通用文案,不空白
+    sessionEvents.emitKickedOffline('unknown')
+    expect(store.kickedNotice.title).toBe('账号已在其他设备登录')
+
+    // HTTP 层 401 顶号没有 reason,同样走通用文案
+    sessionEvents.emitKickedOffline()
+    expect(store.kickedNotice.title).toBe('账号已在其他设备登录')
+  })
+
   it('会话过期(刷新失败)只退出登录,不置 kicked', async () => {
     tokenStore.access = 'a'
     server.use(meHandler())

@@ -56,10 +56,13 @@ class ImManager extends Notifier<ImStatus> {
       case ImSigExpired():
         unawaited(_run(_doLogin)); // 在线期间签名过期:重新拉一张再登
       case ImKickedOffline():
-        // 同号互踢:本地凭证一并丢弃,走「清凭证 → SessionController 强退」通道
-        // (产品规则是单设备在线,被顶下线的这台不能继续用旧会话)。IM 登出由强退通道统一做。
+        // 同号互踢 / 封禁 / 注销 / 退出所有设备:本地凭证一并丢弃,走「清凭证 →
+        // SessionController 强退」通道(产品规则是单设备在线,被顶下线的这台不能继续用
+        // 旧会话)。IM 登出由强退通道统一做。
+        // 文案按服务端给的 reason 出(#789),未知值回落通用文案。
         state = const ImLoggedOut();
-        unawaited(ref.read(tokenStoreProvider).forceLogout(kickedOfflineMessage));
+        unawaited(ref.read(tokenStoreProvider)
+            .forceLogout(kickedOfflineMessageFor(event.reason)));
       case ImNewMessage() ||
             ImConversationsChanged() ||
             ImMessageRevoked() ||

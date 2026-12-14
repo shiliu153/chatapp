@@ -6,6 +6,8 @@ import { sessionEvents } from '@/api/session-events'
 import { tokenStore } from '@/api/token-store'
 import * as usersApi from '@/api/users'
 import { bindDraftAccount, resetDrafts } from '@/features/chat/draft'
+import { kickNotice } from '@/im/kick-reason'
+import type { KickNotice, KickReason } from '@/im/types'
 
 export type SessionStatus = 'loading' | 'loggedOut' | 'loggedIn'
 
@@ -13,6 +15,8 @@ export const useSessionStore = defineStore('session', () => {
   const status = ref<SessionStatus>('loading')
   const userId = ref<number | null>(tokenStore.userId)
   const kicked = ref(false)
+  /** 被顶下线遮罩的文案:按服务端给的 reason 出(issue 789),未知值回落通用文案。 */
+  const kickedNotice = ref<KickNotice>(kickNotice(undefined))
 
   /**
    * 被顶号 / 刷新失败 / 主动退出:清凭证回登录态。kicked 只在被顶号时为 true。
@@ -21,16 +25,20 @@ export const useSessionStore = defineStore('session', () => {
    * 账号会在会话列表里看到上一个号的「[草稿] 」。磁盘上属于原账号的草稿保留,
    * 他重新登录还能接着写。
    */
-  function resetSession(isKicked: boolean): void {
+  function resetSession(isKicked: boolean, reason?: KickReason): void {
     tokenStore.clear()
     resetDrafts()
     userId.value = null
     status.value = 'loggedOut'
-    if (isKicked) kicked.value = true
+    if (isKicked) {
+      kicked.value = true
+      // 文案在这里定下来交给遮罩渲染:遮罩只是壳,不该自己写死「其他设备登录」
+      kickedNotice.value = kickNotice(reason)
+    }
   }
 
   // http 层只发事件,不反向依赖 store
-  sessionEvents.onKickedOffline(() => resetSession(true))
+  sessionEvents.onKickedOffline((reason) => resetSession(true, reason))
   sessionEvents.onSessionExpired(() => resetSession(false))
 
   /**
@@ -94,5 +102,15 @@ export const useSessionStore = defineStore('session', () => {
     kicked.value = false
   }
 
-  return { status, userId, kicked, verify, deleteAccount, logout, restore, acknowledgeKicked }
+  return {
+    status,
+    userId,
+    kicked,
+    kickedNotice,
+    verify,
+    deleteAccount,
+    logout,
+    restore,
+    acknowledgeKicked,
+  }
 })

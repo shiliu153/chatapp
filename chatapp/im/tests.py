@@ -158,10 +158,10 @@ class ClientFacadeTests(SimpleTestCase):
         avatar.assert_called_once_with("u9", "https://x/a.png")
         sync.assert_called_once_with("u9", 3, "web")
         pair.assert_called_once_with("u1", "u2")
-        kick.assert_called_once_with("u9", True, "app", None)
+        kick.assert_called_once_with("u9", True, "app", None, None)
 
     def test_kick_user_serializes_version_only_when_given(self):
-        """``/internal/kick`` 的 ``version`` 只在给定时出现(缺省报文与旧版逐字一致)。
+        """``/internal/kick`` 的 ``version`` / ``reason`` 只在给定时出现(缺省报文与旧版逐字一致)。
 
         参数说明:
             无。
@@ -171,10 +171,14 @@ class ClientFacadeTests(SimpleTestCase):
             post.return_value.json.return_value = {"ok": True}
             self.assertTrue(self_client.kick_user("u9", client_type="web", version=5))
             self.assertTrue(self_client.kick_user("u9"))
+            self.assertTrue(self_client.kick_user("u9", client_type="app", reason="revoked"))
         bodies = [json.loads(call.kwargs["data"]) for call in post.call_args_list]
         self.assertEqual(bodies[0], {"uid": 9, "block": False, "client_type": "web",
                                      "version": 5})
+        # 封禁 / 注销走这条缺省报文:不带 reason,imserver 按 client_type 推导(multi_device / banned)
         self.assertEqual(bodies[1], {"uid": 9, "block": False})
+        self.assertEqual(bodies[2], {"uid": 9, "block": False, "client_type": "app",
+                                     "reason": "revoked"})
 
     def test_system_notices_use_system_identity(self):
         """封禁/举报/评论通知都以 ``system_notice`` 身份发出,文案不变。"""
@@ -599,8 +603,11 @@ class ImTaskTests(TestCase):
         with patch("im.client.kick_user", return_value=True) as kick:
             kick_all_devices.run(self.user.id)
         self.assertEqual(kick.call_count, 2)
-        kick.assert_any_call(self.user.im_user_id, client_type="app", version=app_version)
-        kick.assert_any_call(self.user.im_user_id, client_type="web", version=web_version)
+        # 下线原因固定 revoked(#789):用户自己退出所有设备,不是被封禁
+        kick.assert_any_call(self.user.im_user_id, client_type="app", version=app_version,
+                             reason="revoked")
+        kick.assert_any_call(self.user.im_user_id, client_type="web", version=web_version,
+                             reason="revoked")
 
     def test_kick_all_devices_failure_raises_so_celery_retries(self):
         """全端下线里任一端失败都要抛异常(Celery 才会重试)。"""
@@ -1139,8 +1146,9 @@ class SelfNoticeTests(SimpleTestCase):
             ban_notice.run(9, "heavy", "违规")
         send.assert_called_once()
         # 第三个 None 是 client_type(封禁 = 踢全部端),第四个 None 是 version(封禁不带
-        # 撤销边界:它有独立的拒绝路径,不需要版本)
-        kick.assert_called_once_with("u9", True, None, None)
+        # 撤销边界:它有独立的拒绝路径,不需要版本);第五个 None 是 reason —— 封禁必须
+        # 走 imserver 的缺省推导(banned),不许传 revoked 之类的覆盖值(#789 纪律 1)。
+        kick.assert_called_once_with("u9", True, None, None, None)
 
     @patch("im.client.self_client.send_ban_lifted", return_value=True)
     def test_ban_lifted_unblocks(self, lifted):

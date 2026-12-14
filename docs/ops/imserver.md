@@ -1909,6 +1909,7 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 | `uid` | 是 | 账号 id |
 | `client_type` | 否 | `app` / `web`。给了就只驱逐该端;缺省驱逐全部端 |
 | `version` | 否 | **撤销边界**。给了就先把它单调写进 `im_device_session`,再驱逐连接;缺省时不写版本 —— 行为与旧版**完全一致**(封禁 / 注销不带它;同端互顶的登录踢旧会话自 backend #783 起也带它) |
+| `reason` | 否 | **下线原因**(#789,见 §26)。进 `kicked` 帧的 `data.reason`,只认 `multi_device` / `banned` / `deleted` / `revoked`,别的值回 `422 + 42201`;缺省按 `client_type` 推导(有 → `multi_device`,无 → `banned`) |
 | `block` | 否 | 仍是「封禁」标记(Redis `im:block:<uid>`,24 小时)。与 `version` 相互独立 |
 
 - `version` 给了、`client_type` 缺省 ⇒ **全端撤销**:`app` / `web` 两行各写一次(与
@@ -2017,3 +2018,55 @@ scripts/verify.sh imserver
 | 对账说「IM 多了一批黑名单」但库里没有 | 先确认调的是 `blacklist_list(被拉黑方)` 而不是 `blacklist_list(拉黑方)` —— 方向反了整批都会对不上 |
 | 两个接口都 `422` | 迁移 010 没跑时接口仍可用(查表不依赖索引),`422` 只会来自请求体;若是 MySQL 连接池挂了,`message_service_test` 的其它用例会一起红 |
 | 大账号翻页慢 | 确认迁移 010 已应用:`SHOW INDEX FROM im_pair` 应含 `idx_pair_user_b` |
+
+## 26. `kicked` 帧的下线原因 `reason`(2026-12-14,#789)
+
+**背景**:`POST /auth/logout/all`(「退出所有设备」)以前复用 `banned` —— `/internal/kick` 在
+`client_type` 缺省时一律发 `reason=banned`,于是**用户自己下线**被客户端报成「账号被封禁」。
+而三端其实还各丢了一层:App 收到 `kicked` **完全不读 reason**(固定文案),Web **硬编码**
+`multiAccount`,fixture 里那条 `{"reason":"kicked"}` 服务端根本不产出。所以这是一张**跨端契约单**:
+服务端产值 + 三端读值 + fixture 钉形状,四处一起改。
+
+### 26.1 合法值与调用方
+
+`kicked` 帧的 `data.reason` **只有四个合法值**(`imserver/src/net/frames.h::is_legal_kick_reason`):
+
+| reason | imserver 何时发 | 谁触发 |
+|---|---|---|
+| `multi_device` | 同一类端被另一台设备顶下线(同类互顶) | 登录踢旧会话(`/internal/kick` 带 `client_type`)、兜底任务 `kick_pending` |
+| `banned` | 封禁 | `/internal/kick` **不带** `client_type`(运营封禁、`block=true`) |
+| `deleted` | 注销 | `/internal/delete_account` |
+| `revoked` | 「退出所有设备」 | `POST /api/v1/auth/logout/all` → `im.tasks.kick_all_devices`,显式传 `reason="revoked"` |
+
+`/internal/kick` 的 `reason` 是**可选**字段:缺省时按老规则推导(有 `client_type` →
+`multi_device`,无 → `banned`),所以滚动升级期间新旧调用方并存、旧报文逐字不变;给了非契约值
+一律 `422 + 42201` —— 静默产一个错字等于把问题推给三端去猜。
+
+### 26.2 三端各自的映射(改文案只改这两处)
+
+| 端 | reason → 文案 | 未知值 |
+|---|---|---|
+| App | `im_client.dart::kickedOfflineMessageFor`:`multi_device` →「账号已在其他设备登录,请重新登录」;`revoked` →「你已退出所有设备,请重新登录」;`banned` →「账号已被封禁」;`deleted` →「账号已注销」 | 回落 `multi_device` 那句 |
+| Web | `src/im/kick-reason.ts::kickNotice`:同上四句;`multi_device` **另有一层行为分流**(同端多标签顶号 → `inactive`,不清凭证、不自动重连,见 `stores/chat.ts`) | 归一成 `unknown`:文案回落通用那句,但按「真被踢」清凭证 |
+
+**前向兼容**:客户端遇到不认识的 reason 必须回落到「其他设备登录」那句通用文案 —— 服务端将来
+加新值时老客户端只难看一点,不能空白或崩溃(App `test/im/kick_reason_test.dart`、Web
+`tests/unit/kick-reason.spec.ts` 都钉了 `whatever` 这条)。
+
+### 26.3 验证
+
+```bash
+# 帧形状 + 合法值集合:tests/frames_fixture_test.cpp
+#   (ServerToClientFramesMatchRealSerialization / KickReasonOnlyAcceptsContractValues)
+# HTTP 集成:tests/integration/test_internal.py(显式 reason 原样进帧 / 非法值 422)
+scripts/verify.sh imserver     # 三端 fixture 测试分别由 app / web / imserver 三条轨跑
+```
+
+### 26.4 排查
+
+| 现象 | 先查 |
+|---|---|
+| 「退出所有设备」还是弹「账号已在其他设备登录」 | `kick_all_devices` 有没有传 `reason="revoked"`;部署的是不是旧 imserver(旧版不认 `reason`,按 `client_type` 仍发 `multi_device`) |
+| 封禁弹成「你已退出所有设备」 | 有人把封禁路径也传了 `revoked` —— 封禁必须走缺省(无 `client_type` → `banned`) |
+| 客户端收到 `kicked` 但提示是空白 | 客户端还在用旧文案逻辑(不读 reason);或服务端发了个契约外的值(查 `/internal/kick` 是否回 422) |
+| 两个网页标签页互踢成风暴 | Web 是否把 `multi_device` 当成「真被踢」(清凭证 + 重连)—— 那条必须走 `inactive` 分支 |

@@ -241,7 +241,8 @@ def black_list_delete(owner_identifier: str, other_identifier: str) -> bool:
 
 def kick_user(identifier: str, block: bool = False,
               client_type: str | None = None,
-              version: int | None = None) -> bool:
+              version: int | None = None,
+              reason: str | None = None) -> bool:
     """把账号的在线 IM 会话踢下线(重封禁/同类端顶号/退出所有设备)。
 
     参数说明:
@@ -252,6 +253,9 @@ def kick_user(identifier: str, block: bool = False,
         version: 可选的撤销边界(该端刚递增后的会话版本)。给定时 imserver 先单调
             写入该版本再断连接,旧令牌重连会被 40101 拒绝;``None`` = 只断连接、
             不碰版本(封禁 / 注销走这个语义)。
+        reason: 可选的下线原因,进 kicked 帧给客户端出文案。只有「用户自己退出所有
+            设备」传 ``revoked``;``None`` = 让 imserver 按缺省推导(有 ``client_type``
+            → ``multi_device``,无 → ``banned``),封禁与注销都走这个缺省。
 
     返回参数:
         成功返回 ``True``,失败返回 ``False``。
@@ -267,8 +271,10 @@ def kick_user(identifier: str, block: bool = False,
         版本写给两端,而两端的 ``DeviceSession.version`` 各自独立递增、通常并不相等,
         写高了会让那一端下次登录签出对不上的 ``sv``(自己被 40101 挡住)。所以
         ``kick_all_devices`` 按端各踢一次、各带自己的版本。
+        ``reason`` 合法值只有 ``multi_device`` / ``banned`` / ``deleted`` / ``revoked``
+        (imserver 对其它值回 422),别顺手把封禁 / 注销合并成 ``revoked``。
     """
-    return self_client.kick_user(identifier, block, client_type, version)
+    return self_client.kick_user(identifier, block, client_type, version, reason)
 
 
 def set_session_version(identifier: str, version: int,

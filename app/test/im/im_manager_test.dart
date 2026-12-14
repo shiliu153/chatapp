@@ -143,4 +143,27 @@ void main() {
     expect(await store.refreshToken, isNull); // 凭证已清(会话唯一强退通道)
     expect(store.takeForceLogoutReason(), contains('其他设备'));
   });
+
+  test('被踢下线的文案按服务端 reason 出:revoked / banned / deleted 各归各位', () async {
+    for (final (reason, expected) in [
+      ('revoked', '退出所有设备'),
+      ('banned', '封禁'),
+      ('deleted', '注销'),
+      // 前向兼容:未知 reason 回落「其他设备登录」,不许空白
+      ('whatever', '其他设备'),
+    ]) {
+      SharedPreferences.setMockInitialValues(
+          {'auth.access': 'a', 'auth.refresh': 'r', 'auth.user_id': 7});
+      stubUserSig();
+      final container = makeContainer();
+      await container.read(imStatusProvider.notifier).login();
+
+      fake.emit(ImKickedOffline(reason: reason));
+      await pumpEventQueue();
+
+      expect(container.read(imStatusProvider), isA<ImLoggedOut>());
+      final store = container.read(tokenStoreProvider);
+      expect(store.takeForceLogoutReason(), contains(expected), reason: reason);
+    }
+  });
 }

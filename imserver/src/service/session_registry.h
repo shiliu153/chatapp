@@ -96,6 +96,7 @@ class SessionRegistry {
 // 返回参数     void             无返回值
 // 使用示例     registry.kick(uid, "banned");
 // 备注信息     封禁与注销账号用 等价 kick_user 传 client_type=None 锁内只收集目标 锁外踢
+//              reason 取 frames.h::is_legal_kick_reason 的合法值 封禁 banned 注销 deleted
 //-------------------------------------------------------------------------------------------------------------------
   void kick(uint64_t uid, const std::string& reason);
   /// 只踢该账号**某一端**的在线会话(同类互顶 / 按端下线)。
@@ -112,6 +113,7 @@ class SessionRegistry {
 // 返回参数     void             无返回值
 // 使用示例     registry.kick_client(uid, "web", "multi_device");
 // 备注信息     同类互顶与按端下线用 只影响指定端 另一端保持在线 锁内收集 锁外踢
+//              reason 缺省 multi_device(同类互顶) 「退出所有设备」显式传 revoked(#789)
 //-------------------------------------------------------------------------------------------------------------------
   void kick_client(uint64_t uid, std::string_view ct, const std::string& reason);
   /// 向该账号**所有端**投递一帧。

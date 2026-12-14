@@ -21,6 +21,7 @@
 * 2026-11-14        shiliu153          补齐文件头与函数注释
 * 2026-12-11        shiliu655          /internal/kick 新增可选 version(先写版本后断连接)
 * 2026-12-11        shiliu655          新增只读 /internal/pair_list 与 /internal/blacklist_list
+* 2026-12-14        shiliu655          /internal/kick 新增可选 reason(下线原因由调用方指定)
 ********************************************************************************************************************/
 #include "net/http_api.h"
 
@@ -593,6 +594,7 @@ bool HttpApi::verify_internal(const http::request<http::string_body>& req) {
 //              请求体非 JSON 或字段缺失回 422 + 42201 发送失败回 400 加消息服务业务码 未匹配回 404 + 40401
 //              typing 与 read 是给服务端(如 bot)用的「替某人打字 / 替某人标已读」 与 WS 同名上行帧同口径
 //              kick 的可选 version 是撤销边界 先单调写会话版本再断连接(S2,2026-12-11) 缺省时不写
+//              kick 的可选 reason 指定 kicked 帧的下线原因(#789) 缺省按 client_type 推导 非法值 422
 //-------------------------------------------------------------------------------------------------------------------
 HttpApi::response_type HttpApi::internal_route(
     const http::request<http::string_body>& req, const Target& target) {
@@ -704,6 +706,22 @@ HttpApi::response_type HttpApi::internal_route(
       // 多端(K-2):带 client_type 只踢该端 —— 这条只来自「同端换设备登录」(同类互顶),
       // 所以原因用 multi_device;缺省踢全部,保持封禁 / 注销的语义与原因(banned)不变。
       const auto client_type = body.value("client_type", std::string());
+      // 下线原因(#789):允许调用方**显式指定** kicked 帧里的 reason —— 「退出所有设备」
+      // 是用户自己下线,不是被封禁,以前复用 banned 会让客户端弹「账号已被封禁」。
+      // 缺省仍走老规则(有 client_type → multi_device,无 → banned),旧调用方报文逐字不变;
+      // 只认契约里的四个合法值(见 frames.h::is_legal_kick_reason),拼错一律 422 ——
+      // 客户端遇到未知值只会回落通用文案,让服务端静默产一个错字等于把问题推给三端去猜。
+      std::string reason = client_type.empty() ? "banned" : "multi_device";
+      if (body.contains("reason")) {
+        const auto explicit_reason = body["reason"].is_string()
+                                         ? body["reason"].get<std::string>()
+                                         : std::string();
+        if (!is_legal_kick_reason(explicit_reason)) {
+          return error_response(req, http::status::unprocessable_entity, 42201,
+                                "reason 不合法");
+        }
+        reason = explicit_reason;
+      }
       // 会话撤销(S2,2026-12-11):可选的 version 是撤销边界。给了就先把它单调写进
       // im_device_session,再断连接 —— **顺序固定「先写版本、后断连接」**。反过来的话,
       // 连接断开的那一瞬间旧令牌还能重新握手成功,撤销窗口重新打开。
@@ -721,9 +739,9 @@ HttpApi::response_type HttpApi::internal_route(
         }
       }
       if (client_type.empty()) {
-        registry_.kick(uid, "banned");
+        registry_.kick(uid, reason);
       } else {
-        registry_.kick_client(uid, normalize_client_type(client_type), "multi_device");
+        registry_.kick_client(uid, normalize_client_type(client_type), reason);
       }
       if (body.value("block", false)) {
         redis_.setex("im:block:" + std::to_string(uid), 86400, "1");

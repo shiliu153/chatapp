@@ -176,16 +176,18 @@ describe('chat store', () => {
     expect(store.messagesOf('u9').map((m) => m.msgId)).toEqual(['m9'])
   })
 
-  it('多端被顶 → 触发会话失效(全屏提示)', async () => {
+  it('被踢下线(封禁 / 注销 / 退出所有设备 / 未知)→ 触发会话失效(全屏提示)', async () => {
     const { client, emit } = fakeClient()
     setImClientFactory(() => client as unknown as ImClient)
     const expired = vi.fn()
     sessionEvents.onKickedOffline(expired)
     useChatStore()
 
-    emit({ type: 'kickedOffline', reason: 'multiDevice' })
+    // reason 原样传给 session(它按 reason 出文案),store 只负责分流
+    emit({ type: 'kickedOffline', reason: 'banned' })
 
     expect(expired).toHaveBeenCalledTimes(1)
+    expect(expired).toHaveBeenCalledWith('banned')
   })
 
   it('同端第二个标签页被顶 → 不清凭证、不自动重连(否则两个标签页会互相踢成风暴)', async () => {
@@ -195,7 +197,7 @@ describe('chat store', () => {
     sessionEvents.onKickedOffline(expired)
     const store = useChatStore()
 
-    emit({ type: 'kickedOffline', reason: 'multiAccount' })
+    emit({ type: 'kickedOffline', reason: 'multi_device' })
 
     expect(expired).not.toHaveBeenCalled() // 凭证必须留着(否则所有标签页一起掉线)
     expect(store.status).toBe('inactive')
@@ -206,7 +208,7 @@ describe('chat store', () => {
     const { client, emit } = fakeClient()
     setImClientFactory(() => client as unknown as ImClient)
     const store = useChatStore()
-    emit({ type: 'kickedOffline', reason: 'multiAccount' })
+    emit({ type: 'kickedOffline', reason: 'multi_device' })
 
     await store.reconnect()
 
@@ -283,7 +285,7 @@ describe('chat store', () => {
     await store.loadConversations()
     client.login.mockClear()
 
-    emit({ type: 'kickedOffline', reason: 'multiAccount' })
+    emit({ type: 'kickedOffline', reason: 'multi_device' })
     emit({ type: 'disconnected' })
 
     expect(store.status).toBe('inactive')
