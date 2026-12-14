@@ -672,3 +672,20 @@ python manage.py shell -c "from config.transcode_gate import SLOT_KEY; from djan
 两个开关都是 env 可调,默认值即推荐值:**`QR_INVITE_TTL=600`**(二维码有效期,秒)、
 **`FRIEND_REQUEST_DAILY_LIMIT=20`** 与 **`FRIEND_REQUEST_COOLDOWN_HOURS=24`**(防骚扰的两道闸)。
 改这些值只需要重启 `chatapp-web:*`,不需要迁移。
+
+### 10.3 从零部署的资源画像与 nginx 上游(2026-12-14)
+
+`deploy/oneclick.sh` 这条路径(新机 / 灾备 / 压测机)**不再把 2C2G 的口径写死**。
+2026-12-14 在 4C8G 上从零部署时实测到四个出货缺陷,已在同一批里修掉
+(证据见 [4c8g 报告](../reports/4c8g-chaos-2026-12-14.md) §4):
+
+| 事 | 现在的口径 | 怎么核对 |
+|---|---|---|
+| **内存限额与 gunicorn 并发位** | oneclick 按 `MemTotal` 与核数选画像(`2c2g` / `4c8g` / `large`),写进 `/opt/chatapp/.env` 的 `MEM_*` / `GUNICORN_*`,compose 模板用 `${VAR:-缺省}` 插值 —— 缺省值就是旧的 2C2G 口径 | `grep -E 'MEM_\|GUNICORN\|PROFILE' /opt/chatapp/.env`;`docker compose -f /opt/chatapp/docker-compose.yml config \| grep -E 'mem_limit\|worker-class'` |
+| **gunicorn 必须是 gthread** | 模板固定 `--worker-class gthread --threads 4`:sync worker 不支持 keep-alive,keep-alive 客户端每条连接只能发 1 个请求 | `docker exec chatapp-web-1 ps -o args= -C gunicorn \| head -2` 里能看到 `gthread` 与 `--threads` |
+| **web / imserver 的 IP 钉死** | nginx 只在**启动时**解析一次 `proxy_pass` 的主机名并永久缓存,容器重建换 IP 就永久 502。现在 web=`172.28.0.11`、imserver=`172.28.0.12`、nginx=`172.28.0.10` 都写在 compose 里,**重建不换地址** | `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' chatapp-web-1`;改这三个地址要同时改 `deploy/oneclick.sh` 的 `NGINX_IP` / `WEB_IP` / `IMSERVER_IP` 与可信代理清单 |
+| **systemd 单元不带引号** | `WorkingDirectory=` / `ExecStart=` 一律裸路径(systemd 不剥引号,带引号 = bad-setting、定时器永远起不来);装不上只 `warn`,不再让整条 oneclick 以退出码 1 结束 | `systemctl is-active chatapp-maintenance.timer` 期望 `active`;`systemctl status chatapp-maintenance.service` 无 `bad-setting` |
+
+> **仍然是硬性动作的一条**:如果哪天有人手工改回动态 IP(或直接 `docker run` 起了第二个 web),
+> 那么重建 web/imserver 之后必须 `docker compose -f /opt/chatapp/docker-compose.yml restart nginx`。
+> oneclick 自己会在重建 web 之后顺手重启 nginx,手工操作没有这层保护。
