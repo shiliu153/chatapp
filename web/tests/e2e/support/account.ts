@@ -25,13 +25,29 @@ export async function acceptLegalGate(page: Page): Promise<void> {
   await expect(gate).toHaveCount(0)
 }
 
-/** 用手机号 + 开发期固定验证码登录(未注册自动建号)。 */
+/**
+ * 用手机号 + 6 位 PIN 登录(未注册自动建号)。
+ *
+ * 准入凭证自 2026-12-12 起是每账号独立的 PIN(报告 S1),但 e2e 库里没有名单行,
+ * 所以这个号码落在**迁移窗口**里:走的是固定码 `123456`(`docs/api/conventions.md`
+ * 「测试环境专用行为」)。固定码存在 Redis 里、只有 `POST /auth/sms/send` 会写它,
+ * 而登录页已经没有那个按钮了(PIN 模式下它什么都不做,见 #741)—— 所以这里直接调接口
+ * 把码备好,再在界面上填 PIN 提交。
+ *
+ * 真实用户不需要这一步:他们的 PIN 由运营在 `/ops/allowlist/` 生成、当面交付,
+ * 校验走 `accounts.pins.verify_pin`,根本不查 Redis。
+ */
 export async function login(page: Page, phone: string): Promise<void> {
+  const primed = await page.request.post('/api/v1/auth/sms/send', { data: { phone } })
+  expect(
+    primed.ok(),
+    `备码失败(POST /auth/sms/send):${primed.status()} ${await primed.text()}`,
+  ).toBeTruthy()
+
   await page.goto('/login')
   await acceptLegalGate(page)
   await page.getByPlaceholder('手机号').fill(phone)
-  await page.getByRole('button', { name: /获取验证码/ }).click()
-  await page.getByPlaceholder('6 位验证码').fill('123456')
+  await page.getByPlaceholder('PIN（6 位数字）').fill('123456')
   await page.getByRole('button', { name: '登录' }).click()
 }
 

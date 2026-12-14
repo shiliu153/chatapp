@@ -33,69 +33,102 @@ async function mountLogin() {
   return { w, router }
 }
 
+/** PIN 输入框:按占位符找,占位符就是新文案本身(顺带把文案钉住)。 */
+const PIN_PLACEHOLDER = 'PIN（6 位数字）'
+
 describe('LoginPage', () => {
-  it('手机号格式不合法时不发码并给出提示', async () => {
+  it('第二个输入框是 PIN 而不是验证码,并写清 PIN 的来源', async () => {
+    const { w } = await mountLogin()
+
+    expect(w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).exists()).toBe(true)
+    // 报告 S1:不能再说「验证码」,也不能暗示「已发送」
+    expect(w.text()).not.toContain('验证码')
+    expect(w.text()).not.toContain('已发送')
+    // 来源提示与 App 侧 issue 740 同一句
+    expect(w.text()).toContain('找邀请你的人索取 6 位 PIN（PIN 不会通过短信下发）')
+  })
+
+  it('没有「获取验证码 / 重新发送」按钮(PIN 模式下它什么都不做)', async () => {
+    const { w } = await mountLogin()
+
+    expect(w.find('.login__send').exists()).toBe(false)
+    expect(w.text()).not.toContain('获取验证码')
+    expect(w.text()).not.toContain('秒后重发')
+  })
+
+  it('手机号格式不合法时不提交并给出提示', async () => {
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('138')
-    await w.find('.login__send').trigger('click')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('123456')
+    await w.find('.login__submit').trigger('click')
     await flushPromises()
 
     expect(w.text()).toContain('请输入 11 位手机号')
+    expect(tokenStore.access).toBeNull()
   })
 
-  it('发码成功后进入 60 秒倒计时且按钮禁用', async () => {
-    server.use(mswHttp.post('/api/v1/auth/sms/send', () => HttpResponse.json({ status: 'ok' })))
+  it('PIN 位数不足时不提交', async () => {
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('.login__send').trigger('click')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('12')
+    await w.find('.login__submit').trigger('click')
     await flushPromises()
 
-    expect(w.find('.login__send').text()).toContain('秒后重发')
-    expect(w.find('.login__send').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('请输入 6 位数字 PIN')
+    expect(tokenStore.access).toBeNull()
   })
 
-  it('42901 时按 Retry-After 提示等待', async () => {
+  it('PIN 含非数字时本地挡下,不发请求', async () => {
+    let hits = 0
     server.use(
-      mswHttp.post('/api/v1/auth/sms/send', () =>
+      mswHttp.post('/api/v1/auth/sms/verify', () => {
+        hits += 1
+        return HttpResponse.json({ access: 'a1', refresh: 'r1', is_new_user: false, user_id: 9 })
+      }),
+    )
+    const { w } = await mountLogin()
+    await w.find('input[type="tel"]').setValue('13800000001')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('12ab56')
+    await w.find('.login__submit').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('请输入 6 位数字 PIN')
+    expect(hits).toBe(0)
+    expect(tokenStore.access).toBeNull()
+  })
+
+  it('PIN 错误(40002)时原样展示后端文案', async () => {
+    server.use(
+      mswHttp.post('/api/v1/auth/sms/verify', () =>
+        HttpResponse.json({ code: 40002, message: '验证码错误', request_id: 'r' }, { status: 400 }),
+      ),
+    )
+    const { w } = await mountLogin()
+    await w.find('input[type="tel"]').setValue('13800000001')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('000000')
+    await w.find('.login__submit').trigger('click')
+    await flushPromises()
+
+    expect(w.text()).toContain('验证码错误')
+    expect(tokenStore.access).toBeNull()
+  })
+
+  it('40006(该号还没开通 PIN)时原样展示后端文案', async () => {
+    server.use(
+      mswHttp.post('/api/v1/auth/sms/verify', () =>
         HttpResponse.json(
-          { code: 42901, message: '发送过于频繁,请稍后再试', request_id: 'r' },
-          { status: 429, headers: { 'Retry-After': '45' } },
+          { code: 40006, message: '该账号尚未开通 PIN,请联系管理员', request_id: 'r' },
+          { status: 400 },
         ),
       ),
     )
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('.login__send').trigger('click')
-    await flushPromises()
-
-    expect(w.text()).toContain('发送过于频繁')
-    expect(w.find('.login__send').text()).toContain('45')
-  })
-
-  it('验证码位数不足时不提交', async () => {
-    const { w } = await mountLogin()
-    await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[placeholder="6 位验证码"]').setValue('12')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('123456')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
-    expect(w.text()).toContain('请输入 6 位验证码')
-    expect(tokenStore.access).toBeNull()
-  })
-
-  it('验证码错误时展示后端文案', async () => {
-    server.use(
-      mswHttp.post('/api/v1/auth/sms/verify', () =>
-        HttpResponse.json({ code: 40003, message: '验证码错误', request_id: 'r' }, { status: 400 }),
-      ),
-    )
-    const { w } = await mountLogin()
-    await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[placeholder="6 位验证码"]').setValue('000000')
-    await w.find('.login__submit').trigger('click')
-    await flushPromises()
-
-    expect(w.text()).toContain('验证码错误')
+    expect(w.text()).toContain('该账号尚未开通 PIN')
     expect(tokenStore.access).toBeNull()
   })
 
@@ -107,7 +140,7 @@ describe('LoginPage', () => {
     )
     const { w, router } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[placeholder="6 位验证码"]').setValue('123456')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('123456')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -123,7 +156,7 @@ describe('LoginPage', () => {
     )
     const { w, router } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[placeholder="6 位验证码"]').setValue('123456')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('123456')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
@@ -141,7 +174,7 @@ describe('LoginPage', () => {
     )
     const { w } = await mountLogin()
     await w.find('input[type="tel"]').setValue('13800000001')
-    await w.find('input[placeholder="6 位验证码"]').setValue('000000')
+    await w.find(`input[placeholder="${PIN_PLACEHOLDER}"]`).setValue('000000')
     await w.find('.login__submit').trigger('click')
     await flushPromises()
 
