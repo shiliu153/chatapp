@@ -11,6 +11,7 @@ import 'features/chat/chat_page.dart';
 import 'features/chat/search_page.dart';
 import 'features/discovery/likes_received_page.dart';
 import 'features/discovery/visits_page.dart';
+import 'features/friends/qr_page.dart';
 import 'features/legal/legal_page.dart';
 import 'features/notifications/notifications_page.dart';
 import 'features/onboarding/onboarding_page.dart';
@@ -116,6 +117,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/settings/stats', builder: (context, state) => const StatsPage()),
       GoRoute(path: '/settings/feedback',
           builder: (context, state) => const FeedbackPage()),
+      // 二维码互加好友(计划 Task 13):我的码 / 扫别人的码 / 发申请 / 收件箱。
+      // 都是二级页(§9.3「需要专注完成的流程」),统一右滑入。
+      GoRoute(
+        path: '/friends/qr',
+        pageBuilder: (context, state) => subPageRoute(context, state, const MyQrPage()),
+      ),
       GoRoute(path: '/likes', builder: (context, state) => const LikesReceivedPage()),
       GoRoute(path: '/visits', builder: (context, state) => const VisitsPage()),
       GoRoute(path: '/notifications',
