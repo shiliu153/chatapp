@@ -161,7 +161,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 | 7 | `docs/superpowers/` 工作面 1 份 / 归档 85 份 → 实际 3 份 / 105 份 | 归档 **105**(40 spec + 65 plan)✅;工作面 `specs/` 现 **5 份**(README §2 登记 4 组,`2026-11-13-aws-*` 未登记) | ⚠️ 成立,数量已变(3 → 5) |
 | 8 | `docs/security/` 写「三轮」,实际四轮 | README §9 仍写「三轮」;目录实有 **4 份**(round1–4) | ✅ 成立 |
 | 9 | 「六轨」在 9 份文档出现 19 次 | **19 次 / 12 个文件**;其中非归档 **9 个文件 10 次**(其余在 `archive/`) | ⚠️ **口径需修正**:19 是总数、9 是非归档文件数,不能并列 |
-| 10 | `.github/workflows/` 下 10 个文件 | 10 个:`app-ui` / `app` / `auto-merge` / `backend` / `contract` / `imserver` / `l4-intake` / `main-health` / `web-e2e` / `web` | ✅ 成立 |
+| 10 | `.github/workflows/` 下 10 个文件 | 10 个(**2026-11-14 复核时**):`app-ui` / `app` / `auto-merge` / `backend` / `contract` / `imserver` / `l4-intake` / `main-health` / `web-e2e` / `web`;**现为 <!-- num:workflows -->11<!-- /num --> 个**(#422 删 `main-health`,#477 / #646 增 `pr-body` / `release-apk`) | ✅ 当时成立;**数字此后漂了,现归哨兵 `num:workflows`**(owner = `scripts/facts.py` 的 `workflows` 事实),复跑命令见本节开头代码块 |
 | 11 | 15 份非归档文档不被任何索引链接 | 实测**正好 15**:`docs/ops/` 10 + `docs/security/` 4 + `specs/2026-11-13-aws-*.md` | ✅ 成立 |
 | 12 | `docs/learning/` 16 份在根导航没有入口 | 17 份 md(16 份内容 + 1 份目录 README);`README.md` / `CLAUDE.md` / `AGENTS.md` 确实无入口 | ✅ 成立(16 指内容页) |
 | 13 | `docs/standards/README.md` 与 4 份安全报告只被 `archive/` 引用 | `standards/README.md` ✅;安全报告是 **3 份**只被 archive 引用,round1 另在 `docs/ops/imserver.md` 以**行内代码**被提到(不是链接) | ⚠️ **需修正**:3 份,且 round1 有非链接引用 |
@@ -180,6 +180,12 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 **复核结论**:§2 的**方向全部成立**(根因判断、六类症状、可复现),但 **9 条数字或口径需要修正**,
 其中 §2.4 的「空目录」一条**完全不成立**。以上修正值已回填本文 §2 与 §4,治理方案 §2 的原文按本文为准。
 
+> **本节数字的时效(#801)**:表里「复核实测」列是 **2026-11-14 当天**的数,不是今天的事实 ——
+> 会随仓库变化的那些(workflow 个数、门禁条数、文档份数……)现在由 `scripts/facts.py` 的哨兵承载,
+> 引用时以 `python scripts/facts.py --report` 为准。**注意本文件是 `facts.py` 的整文件豁免项**
+> (口径页故意保留历史数字与裁决过程),所以本文里的哨兵**不参与** `contract` 轨的机械判定 ——
+> 它在这里是「指向 owner 的记法」,不是门禁。
+
 ---
 
 ## 4. 当前冲突清单与裁决(0 条未裁决)
@@ -191,7 +197,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 | **C1** | 接口 / 分册数量五处不一致 | README §9「14 分册 / 54 操作」、README 徽章「51 operations」、README 英文摘要「13 volumes, 51 operations」、`docs/api/README.md`「63 个接口」「53 paths / 63 operations」;实际 15 分册 / 58 paths / 70 operations;其「接口一览」表只有 68 行(缺 `users/me/voice` 两个) | **`openapi.yml` 说了算**。所有计数都是它的派生量,**禁止手写** | **第 1 节**修了 5 处手写数字 + 补齐派生表缺失的 2 行;**第 3 节已落地**:计数改为生成,表的操作集合与 `openapi.yml` **集合相等**由 `docs_index --check` 判定。表本身**仍手写** —— `openapi.yml` 没有 `summary` 字段,「说明」列是人写的要点,整表生成会丢 43 行的括号补充说明(拍板 3a′) |
 | **C2** | `docs/superpowers/` 工作面与归档计数过期 | README §9「工作面 1 份 / 归档 85 份」;实际 5 份 spec(README §2 只登记 4 组)+ 105 归档;`2026-11-13-aws-*.md` 不在任何索引 | **目录说了算**(`specs/` 即工作面)。计数由 `docs_index` 生成 | **第 1 节**修 README §9 手写数字;aws spec 登记**提前到第 2 节**(索引覆盖规则一开就必须先登记,否则 `docs_lint` 自己红);**第 3 节已落地**:§4 的 105 行手写表删除,归档清单改由 `scripts/docs_index.py` 生成 —— 当年漏登的 **7 份** R–W plan 由生成物自动补齐,漏登从此即红 |
 | **C3** | 安全审计轮次:三 vs 四 | 复核时 README §9 与 `CLAUDE.md` 导航表都写「三轮」;`docs/security/` 实有 4 份 | **`docs/security/` 目录说了算** = 四轮 | **已收口**(2026-11-14):第 1/2 节修 README §9 并新增 `docs/security/README.md` 索引;第 3 节把 `CLAUDE.md` 导航表改成「轮次以目录为准」,不再写数字;第 6 节把「三轮安全审计」列入禁用词(作用域内 0 处;归档与一次性报告按 §6 红线不改) |
-| **C4** | 术语「六轨」与事实脱钩 | 19 次 / 12 个文件(非归档 9 个文件 10 次);workflows 实有 10 个 | **废止该词**。改说「workflow(当前 10 个)」或直接点名轨;由 `docs_lint` 术语规则拦截 | **已收口**(2026-11-14 第 6 节):`term` 规则(作用域 = 活文档,白名单 = 本文件,行内豁免 `<!-- lint:allow:term -->`);活文档 4 处已清(`AGENTS.md` / backlog ×2 / `release.md`);归档 9 处、常驻 spec 3 处、一次性审计报告 1 处按 §6 红线**不改写历史** |
+| **C4** | 术语「六轨」与事实脱钩 | 19 次 / 12 个文件(非归档 9 个文件 10 次);workflows 当时实有 10 个(现 <!-- num:workflows -->11<!-- /num --> 个) | **废止该词**。改说「workflow(当前 <!-- num:workflows -->11<!-- /num --> 个)」或直接点名轨;由 `docs_lint` 术语规则拦截 | **已收口**(2026-11-14 第 6 节):`term` 规则(作用域 = 活文档,白名单 = 本文件,行内豁免 `<!-- lint:allow:term -->`);活文档 4 处已清(`AGENTS.md` / backlog ×2 / `release.md`);归档 9 处、常驻 spec 3 处、一次性审计报告 1 处按 §6 红线**不改写历史** |
 | **C5** | `verify.sh` 自称「CI 的镜像」但两边门禁集不同 | 复核时本地 **11** 条 / CI **15** 条;CI 独有 5 条,本地独有 1 条。第 2 节两边各加 2 条、第 3 节各加 2 条后为 **15 / 19**(差额仍是 4)。第 4 节实测差异账:CI 独有 5、本地独有 1、两边都没跑 1(`test_verify.sh`)、**写法不同 14**(逐字相同的命令 **0** 条) | **`scripts/gates.toml` 说了算**(2026-11-14 第 4 节起);workflow 与 `verify.sh` 只调执行器 | **已落地**(第 4 节):两边跑同一份清单 + 同一个执行器,**21 / 21**(2026-11-15 起 `contract` 组 27 道,现 **51 / 51**),差额 4 → **0**;「命令不再出现在两边接线文件里」由 `scripts/test_gates.py` 机械判定 |
 | **C6** | 「改什么 → 跑什么」表维护两份 | `AGENTS.md` §三 与 `CONTRIBUTING.md` 各一张,内容近乎重复 | **`AGENTS.md` §三 说了算**;`CONTRIBUTING.md` 收成指针 | **已收口**(2026-11-14 第 6 节):`CONTRIBUTING.md` 的「提交前必须通过」表与「硬性约束」10 条都收成指针,owner 只有 `AGENTS.md` §三/§四 |
 | **C7** | 脚本有 7 处家 + 常量重复 | `scripts/`(52 含子目录)/ `tools/` 3 / `perf/` 2 / `deploy/observability/` 2 / `imserver/scripts/` 9 / `docs/ops/stress/` 7 / `docs/ops/check_ssl_expiry.sh`;`DEFAULT_REPO` 4 处 | **`scripts/` 是唯一家**(域内子目录);`DEFAULT_REPO` 等常量收敛到 `scripts/lib/` | **已收口**(2026-11-14 第 2 + 5 节):7 处 → `docs/` 侧清零(第 2 节)→ 剩余 `tools/` `perf/` `imserver/scripts/` **三处按 D2-A 裁决为例外**(理由见 §2.7,搬了会断容器路径与历史报告的「当时命令」);常量 **4 → 1**(`DEFAULT_REPO` / `DEFAULT_TOKEN_FILE` / `API` / token 解析逻辑一并收进 `scripts/lib/repo.py`) |
@@ -206,7 +212,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 
 | 禁用写法 | 为什么 | 替代写法 |
 |---|---|---|
-| 「六轨」「CI 四轨」 | 与 10 个 workflow 的事实脱钩,且数字会继续变 | 「workflow(当前 10 个)」或点名具体轨(`contract` / `backend` …) |
+| 「六轨」「CI 四轨」 | 与 workflow 个数(现 <!-- num:workflows -->11<!-- /num --> 个)的事实脱钩,且数字会继续变 | 「workflow(当前 <!-- num:workflows -->11<!-- /num --> 个)」或点名具体轨(`contract` / `backend` …) |
 | 「N 份分册 / M 个操作」手写 | 手写计数必然过期(C1 已有 5 个版本) | 引用 `openapi.yml`,或让 `scripts/facts.py` 的哨兵写(`api_operations` / `api_paths`) |
 | 活文档里写**具体测试用例数**(「659 条自动化测试」「1096 个单元测试」) | `contract` 轨算不出来(要跑全量测试),写进去必然过期且没有门禁会发现 | 给命令(`scripts/verify.sh backend`)或不写数字;确需引用当时的证据时在那行行尾加 `<!-- lint:allow:number -->`(`number` 规则 B 半) |
 | 「工作面 N 份 / 归档 M 份」手写 | 目录本身即事实(C2) | 由 `docs_index` 生成后引用 |
