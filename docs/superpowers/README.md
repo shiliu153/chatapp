@@ -32,7 +32,7 @@
 | [plans/2026-12-03-emotion-bot.md](plans/2026-12-03-emotion-bot.md) | **待开工**(P0→P3 已拆好) | 上面那份 spec 的实施计划:T1–T14 每个 Task 带改动面与验收命令;P0/P1 是 `backend`,T12 是 `imserver`,P2 是 `app`/`web` |
 | [specs/2026-12-14-nickname-unique-and-qr-friend-design.md](specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | **设计已定,待开工**(2026-12-14 拍板) | 昵称全站唯一(MySQL 表达式唯一索引兜底 + 布隆过滤器承担实时预检)与二维码互加好友(扫码 → 好友申请 → 对方同意 → 建配对)。四个岔路口已逐条拍板,含存量重名自动改名规则与 MySQL 无部分唯一索引的绕法 |
 | [plans/2026-12-14-nickname-unique-and-qr-friend.md](plans/2026-12-14-nickname-unique-and-qr-friend.md) | **待开工** | 上面那份 spec 的实施计划:拆成 **B1 / B2(backend)、A1(app)、W1(web)** 四张工单,每个 Task 带文件、关键代码与验收命令;顺序固定 `B1 → B2 → (A1 ∥ W1)` |
-| [specs/2026-12-14-dev-process-slimming-design.md](specs/2026-12-14-dev-process-slimming-design.md) | **批次 1–2 已落地**(2026-12-14) | 流程减法。批次 1:门禁自测从「注册制」改「发现制」——`contract` 组 51 → 22 道,新增一个自测只需加 `scripts/test_*.py`(注册表零改动),顺带补上 `test_gates.py` 这个空头 owner。批次 2:`docs_lint` 从六条规则减到四条,删掉 `metadata`(强制 front-matter)与 `term`(禁用词)。批次 3–4(`CLAUDE.md` 只留门禁抓不到的、自合判定合成一条)**待主人逐批放行** |
+| [specs/2026-12-14-dev-process-slimming-design.md](specs/2026-12-14-dev-process-slimming-design.md) | **四批全部落地**(2026-12-14 ~ 12-15) | 流程减法。批次 1:门禁自测从「注册制」改「发现制」——`contract` 组 51 → 22 道,新增一个自测只需加 `scripts/test_*.py`(注册表零改动),顺带补上 `test_gates.py` 这个空头 owner。批次 2:`docs_lint` 从六条规则减到四条,删掉 `metadata`(强制 front-matter)与 `term`(禁用词)。批次 3:`CLAUDE.md` + `AGENTS.md` 282 → 232 行,只留「门禁抓不到的」。批次 4:自合判定由两套条件表合成「一条默认规则 + 一张黑名单」 |
 
 `specs/` 中的 [dual-server-load-balancing](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 已在
 2026-11-04 拍板「不做双机、暂不升配」,转为历史设计。批次 F–J 已于 2026-11-07 全部交付,
