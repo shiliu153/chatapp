@@ -49,7 +49,7 @@
    代价是每次改代码都连带一次「修文档数字」的提交(最近 40 条提交里至少 6 条)。
 3. **规则写两遍**:`CLAUDE.md` 里大量条目**已被机械门禁覆盖**(接口要改分册、openapi 要重生成、
    版本三处一致、`.py` 要有 docstring、WS 帧四处同改)。这违反
-   [`sources-of-truth.md`](../../standards/sources-of-truth.md) §1 自己的判据 ——
+   [`sources-of-truth.md`](../../../standards/sources-of-truth.md) §1 自己的判据 ——
    有机械校验 = 有 owner,第二处手写就是漂移源,而且**人还要记**。
 4. **判定比动作贵**:「这个 PR 我能不能自己合」要读三段(§五 4 条件 + `flow` 栈 4 条件 +
    「永远不算低风险」黑名单),三段的交集才是答案。

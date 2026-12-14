@@ -34,7 +34,7 @@
 
 原先要求非归档文档在开头写 `状态` / `复核` 两个字段,由 `docs_lint` 的 `metadata`
 规则机械判定。**该规则已删除**(流程减法批次 2,见
-[设计](../superpowers/specs/2026-12-14-dev-process-slimming-design.md))。
+[设计](../superpowers/archive/specs/2026-12-14-dev-process-slimming-design.md))。
 
 理由:它判的是**文档内部一致性**,而这类不一致的代价只是「读到一句措辞旧的话」,不是
 「线上故障」;更直接的是,这两个字段**至今没有被真正消费过** —— 没有人按 `复核` 去复核过
