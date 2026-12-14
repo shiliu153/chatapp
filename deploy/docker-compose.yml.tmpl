@@ -53,7 +53,9 @@ services:
     volumes:
       - chatapp_mysql:/var/lib/mysql
     networks: [backend]
-    mem_limit: 700m
+    # 内存限额按机器规格给(2C2G / 4C8G / 更大),由 oneclick.sh 写进 .env;
+    # 缺省值 = 2C2G 口径,与加参数之前逐字等价。见 docs/reports/4c8g-chaos-2026-12-14.md §4.4。
+    mem_limit: "${MEM_MYSQL:-700m}"
     pids_limit: 300
     security_opt: ["no-new-privileges:true"]
     healthcheck:
@@ -115,7 +117,7 @@ services:
       - "__APP_DIR__/redis/redis.conf:/usr/local/etc/redis/redis.conf:ro"
     # M-6:只接 backend,nginx/certbot 没有到 6379 的路由
     networks: [backend]
-    mem_limit: 320m
+    mem_limit: "${MEM_REDIS:-320m}"
     pids_limit: 128
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -183,10 +185,23 @@ services:
       network: host
       args:
         PIP_INDEX_URL: "${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}"
-    command: ["gunicorn", "config.wsgi:application", "-b", "0.0.0.0:8000", "-w", "2", "--timeout", "120", "--access-logfile", "-"]
-    # default 供 nginx 反代,backend 供 MySQL/Redis
-    networks: [default, backend]
-    mem_limit: 384m
+    # gthread + --threads 是**必须的**:sync worker 不支持 keep-alive,客户端复用连接时
+    # 每条连接只能发 1 个请求(2026-12-14 实测 100 并发 30 秒只服务 100 个请求、
+    # error_rate 1.0,见 docs/reports/4c8g-chaos-2026-12-14.md §4.2)。
+    # worker 数与限额按机器规格给(oneclick.sh 写进 .env),缺省 = 2C2G 口径。
+    command: ["gunicorn", "config.wsgi:application", "-b", "0.0.0.0:8000",
+              "--worker-class", "gthread",
+              "-w", "${GUNICORN_WORKERS:-2}", "--threads", "${GUNICORN_THREADS:-4}",
+              "--timeout", "120", "--access-logfile", "-"]
+    # default 供 nginx 反代,backend 供 MySQL/Redis。
+    # default 上钉固定 IP:nginx **只在启动时**解析一次上游地址并永久缓存,web 容器
+    # 重建换了 IP 就会永久 502(2026-12-14 实测,见 docs/reports/4c8g-chaos-2026-12-14.md §4.3)。
+    # 地址钉死之后,重建不会再换 IP。
+    networks:
+      default:
+        ipv4_address: "__WEB_IP__"
+      backend: {}
+    mem_limit: "${MEM_WEB:-384m}"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -205,7 +220,7 @@ services:
     command: ["celery", "-A", "config", "worker", "-l", "info", "--concurrency=1"]
     # default 保留出站(接短信商/腾讯 IM 时要用),backend 接 Redis/MySQL
     networks: [default, backend]
-    mem_limit: 256m
+    mem_limit: "${MEM_WORKER:-256m}"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -221,8 +236,12 @@ services:
     env_file:
       - "__APP_DIR__/secrets/imserver.env"
     # nginx 经 default 反代 /im/ws、/im/api;MySQL/Redis 在 backend
-    networks: [default, backend]
-    mem_limit: 320m
+    # default 上钉固定 IP,理由与 web 相同(nginx 只在启动时解析一次上游,见 §4.3)
+    networks:
+      default:
+        ipv4_address: "__IMSERVER_IP__"
+      backend: {}
+    mem_limit: "${MEM_IMSERVER:-320m}"
     pids_limit: 256
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -251,7 +270,7 @@ services:
     networks:
       default:
         ipv4_address: "__NGINX_IP__"
-    mem_limit: 96m
+    mem_limit: "${MEM_NGINX:-96m}"
     pids_limit: 256
     # E-6①:nginx 以非 root(uid 101)运行,容器内监听 8080/8443,
     # 宿主机 80/443 由 ports 映射进来 —— 不再需要 root 与 NET_BIND_SERVICE。
