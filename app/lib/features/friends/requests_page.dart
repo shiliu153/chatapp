@@ -324,7 +324,12 @@ class _RequestRow extends StatelessWidget {
               onPressed: busy ? null : onCancel,
             )
           else
+            // mainAxisSize.min 不是可有可无的样式:这一列在 ListView 的 item 里
+            // (竖直方向无界),Column 默认的 mainAxisSize.max 会去吃掉「无限高度」,
+            // 结果是这一列自身的 paint 高度塌成 0 —— 按钮画得出来、点不到
+            // (2026-12-14 模拟器实测:同页「撤回」是裸 EmberButton 能点,这一列点不动)。
             Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 EmberButton(

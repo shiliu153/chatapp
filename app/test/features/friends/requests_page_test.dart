@@ -74,6 +74,31 @@ void main() {
     await drainToast(tester);
   });
 
+  testWidgets('收到的:同意/拒绝两个按钮真的有尺寸且落在行内(2026-12-14 回归)', (tester) async {
+    // 为什么单独钉这一条:这两个按钮包在一个 Column 里,而 Column 在 ListView 的
+    // item(竖直无界)里默认 mainAxisSize.max,会把自身 paint 高度吃掉 —— 按钮
+    // 画得出来、hit-test 落不到(模拟器实测点不动,而同一行布局里的裸按钮能点)。
+    // tester.tap(find.byKey(...)) 按 widget 中心命中、绕过祖先 bounds,所以那种写法
+    // 在这条 bug 上永远绿;这里改钉「按钮有真实高度」+「按钮中心落在行矩形内」。
+    await pumpRequests(tester, {
+      'GET /friends/requests': (options) => ok(cursorPageJson([friendRequestJson()])),
+    });
+
+    for (final key in const ['requests.accept.12', 'requests.reject.12']) {
+      final finder = find.byKey(Key(key));
+      expect(finder, findsOneWidget);
+      final size = tester.getSize(finder);
+      expect(size.height, greaterThan(24), reason: '$key 的高度塌了(Column 无界高度的老坑)');
+      expect(size.width, greaterThan(24), reason: '$key 的宽度塌了');
+
+      final center = tester.getCenter(finder);
+      final buttonRect = tester.getRect(finder);
+      final rowRect = tester.getRect(find.byKey(const Key('requests.row.12')));
+      expect(buttonRect.contains(center), isTrue, reason: '$key 的中心不在自己矩形内');
+      expect(rowRect.contains(center), isTrue, reason: '$key 的中心落在行外(看得见点不到)');
+    }
+  });
+
   testWidgets('收到的:拒绝只改状态,不跳转', (tester) async {
     var listCalls = 0;
     var opened = 0;
