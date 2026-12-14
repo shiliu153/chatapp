@@ -511,10 +511,10 @@ kind = "shell"
 requires = ["docker"]
 command = '''
 set -euo pipefail
-docker build -f imserver/Dockerfile.dev -t imserver-dev imserver
+docker build --build-arg APT_MIRROR="${APT_MIRROR:-}" -f imserver/Dockerfile.dev -t imserver-dev imserver
 docker run --rm -v "$PWD/imserver:/src" imserver-dev bash /src/scripts/test.sh
 '''
-reason = "imserver 单元测试(AC 匹配 / config / metrics …);用 Dockerfile.dev 现建镜像,不依赖本机工具链"
+reason = "imserver 单元测试(AC 匹配 / config / metrics …);用 Dockerfile.dev 现建镜像,不依赖本机工具链。`--build-arg APT_MIRROR=\"${APT_MIRROR:-}\"` **只做透传**:没设这个环境变量时展开成空串 = 官方源,与加参数之前逐字等价(默认值绝不许写成某个镜像站,那会让 CI 与生产都走第三方源)。另两条 imserver 门禁走 docker-compose.test.yml,`build.args` 里已经透传同一个 arg;此前只有这条永远走官方源,本机 archive.ubuntu.com 抖动时(2026-12-14 之前 #785 / #786 两次)三条里只有它红,看起来像「代码坏了」。口径见 docs/ops/imserver.md §1.2.1"
 
 # --- web ------------------------------------------------------------------
 
