@@ -69,17 +69,17 @@ class FriendsRepository {
   /// - [before]:游标,首页不传。
   ///
   /// 返回参数:一页申请。
-  Future<FriendRequestPage> requests({
+  Future<FriendRequestList> requests({
     required String direction,
     String status = 'pending',
     int limit = 20,
     String? before,
   }) async =>
-      FriendRequestPage.fromJson(await _api.get('/friends/requests', query: {
+      FriendRequestList.fromJson(await _api.get('/friends/requests', query: {
         'direction': direction,
         'status': status,
         'limit': limit,
-        if (before != null) 'before': before,
+        'before': ?before,
       }) as Map<String, dynamic>);
 
   /// 同意一条待处理申请(`POST /friends/requests/{id}/accept`)。

@@ -1,0 +1,348 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../core/api_exception.dart';
+import '../../core/format.dart';
+import '../../core/theme/app_typography.dart';
+import '../../core/theme/ember_theme_context.dart';
+import '../../core/theme/tokens.g.dart' as tokens;
+import '../../core/ui/ember_ui.dart';
+import '../profile/widgets/profile_illustration.dart';
+import 'friends_repository.dart';
+import 'models.dart';
+
+/// 收件箱的两段:别人申请我 / 我申请别人。
+enum _Box { received, sent }
+
+/// 好友申请收件箱(`/friends/requests`,计划 Task 15)。
+///
+/// 两段列表(收到的 / 我发出的),按 `GET /friends/requests?direction=…&status=pending`
+/// 各拉一页:
+/// - **收到的**可「同意 / 拒绝」—— 同意即建立配对,直接跳聊天页(与配对通知的跳转一致);
+/// - **我发出的**可「撤回」—— 撤回不触发对方冷却(服务端口径),所以只刷新列表。
+///
+/// 空态文案按段给:收到的说「还没有人申请加你,把你的二维码发给朋友吧」(引导去发码),
+/// 发出的说「你还没申请过别人」。
+class FriendRequestsPage extends ConsumerStatefulWidget {
+  /// 构造收件箱。
+  ///
+  /// 参数说明:
+  /// - [onOpenChat]:同意成功后打开与对方的聊天,缺省跳 `/chat/u<peerId>`;
+  ///   测试注入回调,免得为一次跳转搭整棵路由。
+  const FriendRequestsPage({super.key, this.onOpenChat});
+
+  /// 打开聊天的回调;`null` 时用 go_router 跳转。
+  final void Function(int peerId)? onOpenChat;
+
+  @override
+  ConsumerState<FriendRequestsPage> createState() => _FriendRequestsPageState();
+}
+
+class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
+  _Box _box = _Box.received;
+
+  FriendRequestList? _page;
+  Object? _error;
+  bool _loading = true;
+
+  /// 正在同意 / 拒绝 / 撤回的那条;非空时该行按钮置灰,防连点。
+  int? _busyId;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  /// 拉当前这一段(`status=pending`:收件箱只看待处理)。
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final page = await ref.read(friendsRepositoryProvider).requests(
+            direction: _box == _Box.received ? 'in' : 'out',
+          );
+      if (!mounted) return;
+      setState(() {
+        _page = page;
+        _loading = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = error;
+        _loading = false;
+      });
+    }
+  }
+
+  /// 切段:清掉上一段的列表,避免闪一眼别人的数据。
+  void _switchBox(_Box box) {
+    if (box == _box) return;
+    setState(() {
+      _box = box;
+      _page = null;
+    });
+    _load();
+  }
+
+  /// 同意:建配对 → 跳聊天。失败按契约给中文文案(40903 关系变了 / 404 已处理)。
+  Future<void> _accept(FriendRequest request) async {
+    if (_busyId != null) return;
+    setState(() => _busyId = request.id);
+    try {
+      await ref.read(friendsRepositoryProvider).accept(request.id);
+      if (!mounted) return;
+      EmberToast.show(context, '你们已经是好友');
+      final onOpenChat = widget.onOpenChat;
+      if (onOpenChat != null) {
+        onOpenChat(request.fromUser.userId);
+      } else {
+        context.push('/chat/u${request.fromUser.userId}');
+      }
+      await _load();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      EmberToast.show(context, error.message);
+      // 404(已处理)/ 40903(关系变了)都意味着列表过期了:重拉一次。
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  /// 拒绝 / 撤回:都只改状态(204),成功后重拉列表。
+  Future<void> _rejectOrCancel(FriendRequest request, {required bool cancel}) async {
+    if (_busyId != null) return;
+    setState(() => _busyId = request.id);
+    try {
+      final repository = ref.read(friendsRepositoryProvider);
+      if (cancel) {
+        await repository.cancel(request.id);
+      } else {
+        await repository.reject(request.id);
+      }
+      if (!mounted) return;
+      EmberToast.show(context, cancel ? '已撤回' : '已拒绝');
+      await _load();
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      EmberToast.show(context, error.message);
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busyId = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return EmberPageScaffold(
+      title: '好友申请',
+      backKey: const Key('requests.back'),
+      // 列表行整行铺满,横向 20 由行自己给。
+      contentPadding: EdgeInsets.zero,
+      body: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space20,
+              vertical: tokens.space12,
+            ),
+            child: Row(
+              children: [
+                EmberChip(
+                  key: const Key('requests.tab.received'),
+                  label: '收到的',
+                  selected: _box == _Box.received,
+                  onTap: () => _switchBox(_Box.received),
+                ),
+                SizedBox(width: tokens.space8),
+                EmberChip(
+                  key: const Key('requests.tab.sent'),
+                  label: '我发出的',
+                  selected: _box == _Box.sent,
+                  onTap: () => _switchBox(_Box.sent),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: _buildList()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    if (_loading && _page == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final error = _error;
+    if (error != null) {
+      return Center(
+        child: Padding(
+          padding: EdgeInsets.all(tokens.space20),
+          child: EmberEmpty(
+            illustration: const ProfileIllustration(ProfileIllustrationKind.loadFailed),
+            title: '申请列表没能加载出来',
+            description: apiMessageOf(error),
+            actionLabel: '重试',
+            actionKey: const Key('requests.retry'),
+            onAction: _load,
+          ),
+        ),
+      );
+    }
+    final items = _page?.items ?? const <FriendRequest>[];
+    if (items.isEmpty) return _buildEmpty();
+
+    return RefreshIndicator(
+      onRefresh: _load,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.only(bottom: tokens.space32),
+        itemCount: items.length,
+        separatorBuilder: (context, index) => Divider(
+          height: 1,
+          thickness: 1,
+          indent: tokens.space20,
+          endIndent: tokens.space20,
+          color: context.ember.borderDivider,
+        ),
+        itemBuilder: (context, index) {
+          final item = items[index];
+          return _RequestRow(
+            key: Key('requests.row.${item.id}'),
+            request: item,
+            busy: _busyId == item.id,
+            sentBox: _box == _Box.sent,
+            onAccept: () => _accept(item),
+            onReject: () => _rejectOrCancel(item, cancel: false),
+            onCancel: () => _rejectOrCancel(item, cancel: true),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildEmpty() {
+    final received = _box == _Box.received;
+    return Center(
+      child: Padding(
+        padding: EdgeInsets.all(tokens.space20),
+        child: EmberEmpty(
+          illustration: const ProfileIllustration(ProfileIllustrationKind.notFound),
+          title: received ? '还没有人申请加你' : '你还没申请过别人',
+          description: received ? '把你的二维码发给朋友吧' : '扫对方的二维码就能发申请',
+          actionLabel: received ? '我的二维码' : null,
+          actionKey: const Key('requests.empty.qr'),
+          onAction: received ? () => context.push('/friends/qr') : null,
+        ),
+      ),
+    );
+  }
+}
+
+/// 一行申请:头像 + 昵称 + 附言 + 时间 + 右侧动作。
+class _RequestRow extends StatelessWidget {
+  const _RequestRow({
+    super.key,
+    required this.request,
+    required this.busy,
+    required this.sentBox,
+    required this.onAccept,
+    required this.onReject,
+    required this.onCancel,
+  });
+
+  final FriendRequest request;
+  final bool busy;
+  final bool sentBox;
+  final VoidCallback onAccept;
+  final VoidCallback onReject;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.ember;
+    // 收到的看申请人,我发出的看被申请人。
+    final peer = sentBox ? request.toUser : request.fromUser;
+    final createdAt = request.createdAt;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space20,
+        vertical: tokens.space12,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          EmberAvatar(
+            image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
+                ? null
+                : NetworkImage(peer.avatarUrl!),
+            name: peer.nickname,
+            size: EmberComponentSizes.avatarMd,
+          ),
+          SizedBox(width: tokens.space12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  peer.nickname,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.subtitle.copyWith(color: colors.textPrimary),
+                ),
+                if (request.message.isNotEmpty) ...[
+                  SizedBox(height: tokens.space4),
+                  Text(
+                    '「${request.message}」',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.caption.copyWith(color: colors.textSecondary),
+                  ),
+                ],
+                if (createdAt != null) ...[
+                  SizedBox(height: tokens.space4),
+                  Text(
+                    formatPostTime(createdAt),
+                    style: AppText.micro.copyWith(color: colors.textTertiary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          SizedBox(width: tokens.space8),
+          if (sentBox)
+            EmberButton(
+              key: Key('requests.cancel.${request.id}'),
+              label: '撤回',
+              variant: EmberButtonVariant.text,
+              onPressed: busy ? null : onCancel,
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                EmberButton(
+                  key: Key('requests.accept.${request.id}'),
+                  label: '同意',
+                  variant: EmberButtonVariant.text,
+                  onPressed: busy ? null : onAccept,
+                ),
+                EmberButton(
+                  key: Key('requests.reject.${request.id}'),
+                  label: '拒绝',
+                  variant: EmberButtonVariant.text,
+                  onPressed: busy ? null : onReject,
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

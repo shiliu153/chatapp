@@ -177,6 +177,13 @@ class _ProfileBody extends StatelessWidget {
                 icon: PhosphorIconsRegular.scan,
                 onTap: () => context.push('/friends/scan'),
               ),
+              // 好友申请收件箱(计划 Task 15):别人扫我的码之后的落点。
+              ProfileInfoRow(
+                key: const Key('my.row.requests'),
+                label: '好友申请',
+                icon: PhosphorIconsRegular.userPlus,
+                onTap: () => context.push('/friends/requests'),
+              ),
               ProfileInfoRow(
                 key: const Key('my.row.preference'),
                 label: '想找的人',

@@ -199,8 +199,10 @@ class FriendRequest {
 }
 
 /// 好友申请列表的一页(`GET /friends/requests`,游标分页)。
-class FriendRequestPage {
-  const FriendRequestPage({
+///
+/// 名字刻意不叫 `FriendRequestPage`:那是「发送好友申请」页的 widget 名(`friend_request_page.dart`)。
+class FriendRequestList {
+  const FriendRequestList({
     required this.items,
     required this.count,
     required this.hasMore,
@@ -213,11 +215,11 @@ class FriendRequestPage {
   /// - [json]:`{count, next_cursor, has_more, results}`。
   ///
   /// 返回参数:解析结果。
-  factory FriendRequestPage.fromJson(Map<String, dynamic> json) {
+  factory FriendRequestList.fromJson(Map<String, dynamic> json) {
     final results = (json['results'] as List<dynamic>? ?? const [])
         .map((item) => FriendRequest.fromJson(item as Map<String, dynamic>))
         .toList();
-    return FriendRequestPage(
+    return FriendRequestList(
       items: results,
       count: (json['count'] as num?)?.toInt() ?? results.length,
       hasMore: json['has_more'] == true,
