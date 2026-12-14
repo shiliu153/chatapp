@@ -79,7 +79,7 @@
 
 | 事实 | 唯一 owner | 校验手段 | 状态 |
 |---|---|---|---|
-| 文档目录结构规则(`docs/` 只放文档)+ 命名 / 元信息 / 归档口径 | [`scripts/docs_lint.py`](../../scripts/docs_lint.py)(结构判定)+ [`docs/standards/writing.md`](writing.md)(写作规范) | 机械:`python scripts/docs_lint.py`(注册表 `contract-docs-lint-run`,本地与 CI 同一份):六条规则 structure / broken-link / unindexed / metadata / term / number(`number` 含两半:分册首句的接口数 + 禁写不可保真的计数) | **已落地**(2026-11-14 第 2 节结构 + 第 6 节写作规范):`docs/` 下非 md 只剩 `openapi.yml` 1 个,合规 |
+| 文档目录结构规则(`docs/` 只放文档)+ 命名 / 归档口径 | [`scripts/docs_lint.py`](../../scripts/docs_lint.py)(结构判定)+ [`docs/standards/writing.md`](writing.md)(写作规范) | 机械:`python scripts/docs_lint.py`(注册表 `contract-docs-lint-run`,本地与 CI 同一份):四条规则 structure / broken-link / unindexed / number(`number` 含两半:分册首句的接口数 + 禁写不可保真的计数) | **已落地**(2026-11-14 第 2 节结构 + 第 6 节写作规范):`docs/` 下非 md 只剩 `openapi.yml` 1 个,合规。**2026-12-14 从六条减到四条**(流程减法批次 2):删掉 `metadata`(强制 front-matter)与 `term`(禁用词),它们只判文档内部一致性,代价与「让人找不到东西」不同级 |
 | **正文里的统计数字**(workflow / 门禁 / 接口操作数与路径数 / 文档份数 / 告警规则 / 抓取目标 / 看板 panel / C++ 注释块 / 业务码) | [`scripts/facts.py`](../../scripts/facts.py) 的 `FACTS` 注册表(**唯一计算源**);正文用哨兵 `<!-- num:<id> -->值<!-- /num -->` 表达 | 机械:`python scripts/facts.py --check`(注册表 `contract-facts-run`)+ `python -m unittest scripts.test_facts`(自测 `contract-facts-selftest`):哨兵值过期、或数字**裸写**(即使当时数值正确)即红 | **已落地**(2026-11-16):13 个事实,两批迁移 19 处 / 6 份文件;第一批抓到一处真漂移 —— `docs/ops/capacity-and-reliability.md` 同一份文档写着「10 条告警」与「17 条告警」,配置里是 17 |
 | 文档索引与**全部计数** | [`docs/README.md`](../README.md)(**生成物**,`scripts/docs_index.py`)+ 归档清单 [`docs/superpowers/archive/INDEX.md`](../superpowers/archive/INDEX.md)(**生成物**) | 机械:`python scripts/docs_index.py --check`(注册表 `contract-docs-index-check`,本地与 CI 同一份):生成物逐字节比对 + 归档完整性 + 入口完整性 + 接口表 ≡ 契约 | **已落地**(2026-11-14 第 3 节):`docs/README.md` 是唯一目录入口,索引数字 0 处手写;**索引覆盖**另由 `docs_lint` 机械判定(第 2 节) |
 | 相对链接是否断 | [`scripts/check_docs_links.py`](../../scripts/check_docs_links.py) | 机械:`python scripts/check_docs_links.py`;PR 上由 `python scripts/docs_lint.py` **真跑**(`contract` 轨) | **已落地**(2026-11-14 第 2 节起进 PR 轨;此前只有 L4 定时轨与自测) |
@@ -209,6 +209,10 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 ---
 
 ## 5. 术语与写法禁用表
+
+> **2026-12-14 起本表只是写作建议,不再有机械门禁** —— `docs_lint` 的 `term` 规则已删除
+> (流程减法批次 2,理由见[开发流程精简设计](../superpowers/specs/2026-12-14-dev-process-slimming-design.md))。
+> 表本身保留:它记录的是「这些写法为什么曾经被禁」,而那个理由仍然成立。
 
 | 禁用写法 | 为什么 | 替代写法 |
 |---|---|---|

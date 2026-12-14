@@ -17,7 +17,7 @@
 | 批次 | 改什么 | 条目 / 行数变化 | 收益性质 | 风险 | 本轮 |
 |---|---|---|---|---|---|
 | **1** | 门禁自测从「注册制」改「发现制」 | `contract` 组 51 → **22** 道,注册表 67 → **38** 条 | **结构性**:新增门禁不再需要动 `gates.toml` | 极低 | ✅ 已执行 |
-| 2 | 删 `docs_lint` 的 `metadata` / `term` 两条规则 | 规则 6 → 4 条 | 每份新文档少两个字段 | 低(只失去「文档内部一致性」) | 待放行 |
+| 2 | 删 `docs_lint` 的 `metadata` / `term` 两条规则 | 规则 6 → 4 条,`docs_lint.py` 782 → 554 行 | 每份新文档少两个字段 | 低(只失去「文档内部一致性」) | ✅ 已执行 |
 | 3 | `CLAUDE.md` / `AGENTS.md` 只留「门禁抓不到的」 | 两文件约 280 → 150 行 | **每次会话**少注入一半纪律 | 中(改的是纪律文件) | 待拍板 |
 | 4 | 自合判定由两套条件表合成一条 | §五 3 段 → 1 条 + 1 张黑名单 | 判定成本 | 中(判错会合错 PR) | 待拍板 |
 
@@ -123,7 +123,7 @@ python scripts/run_shell_selftests.py                    # 7 个 shell 自测全
 
 ---
 
-## 3. 批次 2(待放行):删 `docs_lint` 的 `metadata` / `term` 两条规则
+## 3. 批次 2(已执行):删 `docs_lint` 的 `metadata` / `term` 两条规则
 
 | 删什么 | 现在守什么 | 删了会怎样 |
 |---|---|---|
@@ -138,8 +138,18 @@ python scripts/run_shell_selftests.py                    # 7 个 shell 自测全
 **代价**:文档头部元信息失去强制。诚实说:这两个字段**至今没有任何一次被真正消费过** ——
 没人按 `复核` 字段去复核过任何文档。
 
-改动面:`scripts/docs_lint.py`(删 3 个函数 + `lint()` 摘 2 行)、`scripts/test_docs_lint.py`、
-`docs/standards/writing.md` §2。仍是 `flow` 栈。
+**实际落地(2026-12-14)**:
+
+| 文件 | 改动 |
+|---|---|
+| `scripts/docs_lint.py` | 782 → 554 行。删 **6** 个函数(`parse_front_matter` / `review_value_ok` / `find_metadata_violations` / `term_scope_files` / `find_term_violations` / `count_workflows`)+ 15 个常量;`lint()` 摘掉两处调用;`main()` 的 description 与模块 docstring 改口径 |
+| `scripts/docs_lint.py` | **新增** `live_doc_files()` + `LIVE_DOC_ROOT_FILES` / `LIVE_DOC_DIRS`:number 规则的 B 半原本复用 `term_scope_files` 的「活文档作用域」,`term` 删掉后这个作用域概念仍需要,于是独立成一个函数(不再挂在 term 名下) |
+| `scripts/test_docs_lint.py` | 删 `MetadataRuleTests` / `TermRuleTests` 两个类(14 个用例);`CombinedLintTests` 的规则集合断言改为三条;`GOOD_HEADER` 保留(样本文档带 front-matter 更接近真实) |
+| `docs/standards/writing.md` | §2(元信息)与 §5.2(术语)改为「已停用」的短说明;§4 的「禁用表必须同时进 lint」一句改口径;§6 机械校验表删两行 |
+| `docs/standards/sources-of-truth.md` | §2.4 六条 → 四条;§5 禁用表加「只是建议,已无门禁」的说明 |
+| `docs/standards/README.md`、`docs/superpowers/README.md` | 规则数与批次状态同步 |
+
+栈归属 `flow`(`scripts/**` + 附带 `docs/**`)。
 
 ---
 
