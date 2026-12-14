@@ -8,6 +8,7 @@ import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
 import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
 import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
+import NicknameField from './NicknameField.vue'
 import ProfileVoiceCard from './ProfileVoiceCard.vue'
 import { useProfileStore } from '@/stores/profile'
 
@@ -21,6 +22,9 @@ import { useProfileStore } from '@/stores/profile'
  * 两处与迁移前不同的表达:
  * - 性别换成 `EmberRadioChip`(与完善资料页同一套控件:radio + 胶囊,读屏可念);
  * - 提交失败落**卡片内错误条**(page spec §5「保存失败」),不再挤在昵称框下面。
+ *
+ * W1(2026-12-14)起昵称框换成 `NicknameField`:与完善资料页同一份实时预检
+ * (`users.md` §2.14,400ms 防抖 + 六态提示)。预检只是提示,提交仍由后端唯一索引兜底。
  */
 const store = useProfileStore()
 
@@ -76,7 +80,7 @@ async function onSubmit() {
 <template>
   <EmberFormCard title="编辑资料" description="资料越完整,越容易被喜欢" :error="error">
     <div class="profile-edit__form">
-      <EmberField
+      <NicknameField
         v-model="nickname"
         label="昵称"
         placeholder="昵称(最多 20 字)"
