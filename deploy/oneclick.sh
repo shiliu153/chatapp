@@ -50,6 +50,11 @@ BACKEND_SUBNET="172.29.0.0/16"
 # nginx 在 compose 网络里的固定地址:H-2 要求可信代理只写这一个地址,
 # 而不是整个 /16(否则任何容器都能伪造 X-Real-IP)。
 NGINX_IP="172.28.0.10"
+# web / imserver 也钉固定地址:nginx **只在启动时**解析一次 `proxy_pass` 里的主机名
+# 并永久缓存,容器重建换了 IP 就永久 502(2026-12-14 在 4C8G 上实测到,
+# 见 docs/reports/4c8g-chaos-2026-12-14.md §4.3)。地址钉死之后重建不会换 IP。
+WEB_IP="172.28.0.11"
+IMSERVER_IP="172.28.0.12"
 # L-9:MySQL root 只允许来自「mysql 实际所在的那张网」,不是 "%"。按 /16 取前三段。
 # 注意是 BACKEND_SUBNET 而不是 DOCKER_SUBNET —— mysql 只接 backend(见上面)。
 MYSQL_ROOT_HOST=$(printf '%s' "$BACKEND_SUBNET" | awk -F'[./]' '{print $1"."$2"."$3".%"}')
@@ -659,6 +664,8 @@ render_tmpl "$SCRIPT_DIR/docker-compose.yml.tmpl" "$APP_DIR/docker-compose.yml" 
     "DOCKER_SUBNET=$DOCKER_SUBNET" \
     "BACKEND_SUBNET=$BACKEND_SUBNET" \
     "NGINX_IP=$NGINX_IP" \
+    "WEB_IP=$WEB_IP" \
+    "IMSERVER_IP=$IMSERVER_IP" \
     "MYSQL_ROOT_HOST=$MYSQL_ROOT_HOST"
 chmod 644 "$APP_DIR/docker-compose.yml"
 
@@ -679,6 +686,37 @@ write_imserver_env
 write_mysql_init
 write_redis_conf
 
+# --- 机器规格画像:mem_limit 与 gunicorn 并发位 ---------------------------------
+# 出货模板原来把 2C2G 的口径写死(mysql 700m / web 384m / gunicorn -w 2):
+# 4C8G 上 web 加到 8 个 worker 会被自己的 cgroup 反复 OOM(memcg 杀掉 232 次,
+# 见 docs/reports/4c8g-chaos-2026-12-14.md §4.4)。这里按 MemTotal 与核数选一套画像,
+# 写进 $APP_DIR/.env 供 compose 插值 —— 之后手动跑 `docker compose up` 也读同一份,
+# 不会悄悄退回 2C2G 的默认值。
+MEM_TOTAL_MB=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 2048)
+CPU_CORES=$(nproc 2>/dev/null || echo 2)
+if [ "$MEM_TOTAL_MB" -ge 15000 ]; then
+    MEM_PROFILE=large
+    MEM_MYSQL=3072m; MEM_REDIS=768m; MEM_WEB=1536m
+    MEM_WORKER=1536m; MEM_IMSERVER=1024m; MEM_NGINX=192m
+elif [ "$MEM_TOTAL_MB" -ge 5000 ]; then
+    MEM_PROFILE=4c8g
+    MEM_MYSQL=1600m; MEM_REDIS=512m; MEM_WEB=1024m
+    MEM_WORKER=768m; MEM_IMSERVER=768m; MEM_NGINX=128m
+else
+    MEM_PROFILE=2c2g
+    MEM_MYSQL=700m; MEM_REDIS=320m; MEM_WEB=384m
+    MEM_WORKER=256m; MEM_IMSERVER=320m; MEM_NGINX=96m
+fi
+# gunicorn(gthread):2×vCPU+1 是常规起点,封顶 8 —— 再多只是互相抢 CPU
+# (4C8G 实测 -w 8 与 -w 4 在读吞吐上没有差别,只是把内存推过限额)。
+# 2C2G 保持 -w 2,与宝塔生产口径一致。
+GUNICORN_WORKERS=$(( CPU_CORES * 2 + 1 ))
+if [ "$GUNICORN_WORKERS" -gt 8 ]; then GUNICORN_WORKERS=8; fi
+if [ "$GUNICORN_WORKERS" -lt 2 ]; then GUNICORN_WORKERS=2; fi
+if [ "$MEM_PROFILE" = "2c2g" ]; then GUNICORN_WORKERS=2; fi
+GUNICORN_THREADS=4
+log "机器规格画像 ${MEM_PROFILE}(内存 ${MEM_TOTAL_MB}MB / ${CPU_CORES} 核)→ gunicorn -w ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS},web 限额 ${MEM_WEB}"
+
 cat > "$APP_DIR/.env" <<EOF
 # 由 deploy/oneclick.sh 生成;供 docker compose 插值,不要手改
 COMPOSE_PROJECT_NAME=chatapp
@@ -694,6 +732,16 @@ REDIS_PASSWORD=$REDIS_PASSWORD
 IMSERVER_TAG=local
 PIP_INDEX_URL=$PIP_INDEX_URL
 NPM_REGISTRY=$NPM_REGISTRY
+# 机器规格画像(见上方 MEM_PROFILE 推导):改这里等于换一套限额,重跑 oneclick 会覆盖
+CHATAPP_MEM_PROFILE=$MEM_PROFILE
+MEM_MYSQL=$MEM_MYSQL
+MEM_REDIS=$MEM_REDIS
+MEM_WEB=$MEM_WEB
+MEM_WORKER=$MEM_WORKER
+MEM_IMSERVER=$MEM_IMSERVER
+MEM_NGINX=$MEM_NGINX
+GUNICORN_WORKERS=$GUNICORN_WORKERS
+GUNICORN_THREADS=$GUNICORN_THREADS
 EOF
 chmod 600 "$APP_DIR/.env"
 
@@ -966,8 +1014,11 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory="$APP_DIR"
-ExecStart="$APP_DIR/bin/certbot-renew.sh"
+# systemd **不剥引号**:WorkingDirectory= 里带引号会被判成「不是绝对路径」,
+# 单元直接 bad-setting、定时器永远起不来(2026-12-14 实测,见
+# docs/reports/4c8g-chaos-2026-12-14.md §4.1)。路径里不含空格,一律不加引号。
+WorkingDirectory=$APP_DIR
+ExecStart=$APP_DIR/bin/certbot-renew.sh
 EOF
         cat > /etc/systemd/system/chatapp-certbot-renew.timer <<'EOF'
 [Unit]
@@ -982,8 +1033,13 @@ RandomizedDelaySec=600
 WantedBy=timers.target
 EOF
         systemctl daemon-reload
-        systemctl enable --now chatapp-certbot-renew.timer >/dev/null
-        ok "已安装证书续期定时器(chatapp-certbot-renew.timer)"
+        # 单元写错不该让整条部署以退出码 1 结束:栈其实已经起好了,人看到
+        # 「oneclick 失败」只会去查错方向。装不上就明确喊一声,让人去 systemctl status。
+        if systemctl enable --now chatapp-certbot-renew.timer >/dev/null 2>&1; then
+            ok "已安装证书续期定时器(chatapp-certbot-renew.timer)"
+        else
+            warn "证书续期定时器没装上:systemctl status chatapp-certbot-renew.timer 看原因(栈本身已就绪)"
+        fi
     else
         warn "当前环境没有 systemd;请自行加 cron 每天执行 $APP_DIR/bin/certbot-renew.sh"
     fi
@@ -999,8 +1055,9 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory="$APP_DIR"
-ExecStart="$APP_DIR/bin/maintenance.sh"
+# 同 chatapp-certbot-renew.service:systemd 不剥引号,带引号 = bad-setting
+WorkingDirectory=$APP_DIR
+ExecStart=$APP_DIR/bin/maintenance.sh
 EOF
     cat > /etc/systemd/system/chatapp-maintenance.timer <<'EOF'
 [Unit]
@@ -1015,8 +1072,11 @@ RandomizedDelaySec=600
 WantedBy=timers.target
 EOF
     systemctl daemon-reload
-    systemctl enable --now chatapp-maintenance.timer >/dev/null
-    ok "已安装每日维护定时器(chatapp-maintenance.timer)"
+    if systemctl enable --now chatapp-maintenance.timer >/dev/null 2>&1; then
+        ok "已安装每日维护定时器(chatapp-maintenance.timer)"
+    else
+        warn "每日维护定时器没装上:systemctl status chatapp-maintenance.timer 看原因(栈本身已就绪)"
+    fi
 else
     warn "当前环境没有 systemd;请自行加 cron 每天执行 $APP_DIR/bin/maintenance.sh"
 fi
