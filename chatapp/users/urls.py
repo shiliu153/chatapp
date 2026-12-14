@@ -19,6 +19,7 @@ from . import views
 
 urlpatterns = [
     path("me", views.me),
+    path("nickname/available", views.nickname_available),
     path("me/photos", views.upload_photo),
     path("me/photos/<int:photo_id>", views.delete_photo),
     path("me/voice", views.my_voice),

@@ -1,6 +1,6 @@
 """资料相关接口的限流。
 
-照片上传、他人资料卡、在线状态与资料语音(批次 R)都按账号计数,额度统一配在
+照片上传、他人资料卡、在线状态、资料语音(批次 R)与昵称预检都按账号计数,额度统一配在
 ``settings.DEFAULT_THROTTLE_RATES`` 里;在线状态的额度说明见
 ``settings.PRESENCE_RATE``(一个前台页面约每小时轮询 80 次)。
 """
@@ -52,6 +52,12 @@ class ProfileVoiceThrottle(UserScopedThrottle):
         if request.method not in ("POST", "DELETE"):
             return True
         return super().allow_request(request, view)
+
+
+class NicknameCheckThrottle(UserScopedThrottle):
+    """按用户限流昵称可用性预检;额度见 ``settings.DEFAULT_THROTTLE_RATES["nickname_check"]``。"""
+
+    scope = "nickname_check"
 
 
 class PresenceThrottle(SimpleRateThrottle):

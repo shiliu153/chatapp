@@ -27,6 +27,7 @@ from moderation.text_check import find_blocked_word
 
 from .models import (Gender, Photo, PhotoStatus, Preference, Profile, ProfileVoice, Tag,
                      calculate_age)
+from .nicknames import nickname_problem
 
 
 class TagSerializer(serializers.ModelSerializer):
@@ -449,7 +450,7 @@ class ProfileUpdateSerializer(serializers.Serializer):
     visits_hidden = serializers.BooleanField(required=False)
 
     def validate_nickname(self, value):
-        """校验昵称:违禁词检查 + 去首尾空白。
+        """校验昵称:违禁词 + 长度 + 不可打印字符 + 去首尾空白。
 
         参数说明:
             value: 提交的昵称。
@@ -461,12 +462,21 @@ class ProfileUpdateSerializer(serializers.Serializer):
             ``serializer = ProfileUpdateSerializer(data=request.data); serializer.is_valid(raise_exception=True)``(见 ``users/views.py`` 的 ``me``)
 
         备注信息:
-            命中违禁词时抛 ``serializers.ValidationError``;违禁词表由
-            ``moderation.text_check.find_blocked_word`` 提供。
+            格式判定与预检接口共用 ``users.nicknames.nickname_problem``,两处口径不会漂。
+            唯一性**不在这里**判:字段级校验查库会拖慢序列化并被并发绕过;唯一性由
+            ``users/views.py::me`` 的提交检查 + 数据库唯一索引兜底(409 + ``40902``)。
         """
-        if find_blocked_word(value):
+        cleaned = (value or "").strip()
+        problem = nickname_problem(cleaned)
+        if problem == "blocked_word":
             raise serializers.ValidationError("昵称包含违规内容,请修改")
-        return value.strip()
+        if problem == "too_short":
+            raise serializers.ValidationError("昵称不能为空")
+        if problem == "too_long":
+            raise serializers.ValidationError("昵称最多 20 个字")
+        if problem == "invalid_char":
+            raise serializers.ValidationError("昵称包含不可见字符")
+        return cleaned
 
     def validate_bio(self, value):
         """校验简介:违禁词检查 + 去首尾空白。
