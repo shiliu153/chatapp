@@ -30,6 +30,8 @@
 | [specs/2026-11-13-aws-distributed-deployment-design.md](specs/2026-11-13-aws-distributed-deployment-design.md) | **设计稿,待拍板**(无实施计划) | AWS 两台悉尼机的分布式部署设计:把「单机 + 宝塔」换成「两台机 + 托管数据库」。输入是 [双机 v2 设计](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 与 [双机 vs 升配决策](../ops/dual-server-vs-upgrade-2026-11-04.md)。**未改任何业务代码**,是否实施等主人拍板 |
 | [specs/2026-12-03-emotion-bot-design.md](specs/2026-12-03-emotion-bot-design.md) | **v2.1,设计已拍板**(§12 只剩输入清单) | 「感情 bot」:复用现有 IM 与离线事件、零 imserver 改动接入 DeepSeek;16 个人设、真人感、防破甲、字符记忆(Qdrant 文档库、零 embedding)、在线跟随模型健康。**未改任何业务代码** |
 | [plans/2026-12-03-emotion-bot.md](plans/2026-12-03-emotion-bot.md) | **待开工**(P0→P3 已拆好) | 上面那份 spec 的实施计划:T1–T14 每个 Task 带改动面与验收命令;P0/P1 是 `backend`,T12 是 `imserver`,P2 是 `app`/`web` |
+| [specs/2026-12-14-nickname-unique-and-qr-friend-design.md](specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | **设计已定,待开工**(2026-12-14 拍板) | 昵称全站唯一(MySQL 表达式唯一索引兜底 + 布隆过滤器承担实时预检)与二维码互加好友(扫码 → 好友申请 → 对方同意 → 建配对)。四个岔路口已逐条拍板,含存量重名自动改名规则与 MySQL 无部分唯一索引的绕法 |
+| [plans/2026-12-14-nickname-unique-and-qr-friend.md](plans/2026-12-14-nickname-unique-and-qr-friend.md) | **待开工** | 上面那份 spec 的实施计划:拆成 **B1 / B2(backend)、A1(app)、W1(web)** 四张工单,每个 Task 带文件、关键代码与验收命令;顺序固定 `B1 → B2 → (A1 ∥ W1)` |
 
 `specs/` 中的 [dual-server-load-balancing](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 已在
 2026-11-04 拍板「不做双机、暂不升配」,转为历史设计。批次 F–J 已于 2026-11-07 全部交付,
