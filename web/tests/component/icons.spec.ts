@@ -40,6 +40,8 @@ import IconThumbsUp from '@/components/icons/IconThumbsUp.vue'
 import IconThumbsUpFill from '@/components/icons/IconThumbsUpFill.vue'
 import IconUser from '@/components/icons/IconUser.vue'
 import IconUserFill from '@/components/icons/IconUserFill.vue'
+import IconUsersThree from '@/components/icons/IconUsersThree.vue'
+import IconUsersThreeFill from '@/components/icons/IconUsersThreeFill.vue'
 import IconWaves from '@/components/icons/IconWaves.vue'
 import IconWarning from '@/components/icons/IconWarning.vue'
 import IconWavesFill from '@/components/icons/IconWavesFill.vue'
@@ -91,6 +93,8 @@ const ICONS: { file: string; component: Component }[] = [
   { file: 'IconThumbsUpFill', component: IconThumbsUpFill },
   { file: 'IconUser', component: IconUser },
   { file: 'IconUserFill', component: IconUserFill },
+  { file: 'IconUsersThree', component: IconUsersThree },
+  { file: 'IconUsersThreeFill', component: IconUsersThreeFill },
   { file: 'IconWarning', component: IconWarning },
   { file: 'IconWaves', component: IconWaves },
   { file: 'IconWavesFill', component: IconWavesFill },

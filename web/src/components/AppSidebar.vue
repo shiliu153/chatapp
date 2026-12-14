@@ -11,6 +11,8 @@ import IconHeart from './icons/IconHeart.vue'
 import IconHeartFill from './icons/IconHeartFill.vue'
 import IconUser from './icons/IconUser.vue'
 import IconUserFill from './icons/IconUserFill.vue'
+import IconUsersThree from './icons/IconUsersThree.vue'
+import IconUsersThreeFill from './icons/IconUsersThreeFill.vue'
 import IconWaves from './icons/IconWaves.vue'
 import IconWavesFill from './icons/IconWavesFill.vue'
 import { useProfileStore } from '@/stores/profile'
@@ -82,6 +84,8 @@ const currentSection = computed(() => {
     return 'square'
   }
   if (name === 'user-profile' || name === 'profile-edit' || name === 'preference') return 'mine'
+  // 好友申请与「我的二维码」同属好友链路:两个二级页都高亮侧栏「好友」这一行(W1)
+  if (name === 'friends-requests' || name === 'friends-qr') return 'friends-requests'
   if (name === 'settings' || name === 'settings-blocks') return 'settings'
   return name
 })
@@ -130,6 +134,19 @@ function onHandleDown(event: PointerEvent): void {
     </nav>
 
     <div class="app-sidebar__foot">
+      <!--
+        好友(W1,2026-12-14):二级入口,**不进 §9.1 的四项主轴** —— 主轴是产品主动词
+        (遇见 / 对话 / 回声 / 我),好友申请是「有人来敲门」的收件箱,和设置一样放在底部。
+        它同时是「我的二维码」的入口(该页右上角再互相跳)。
+      -->
+      <EmberNavItem
+        to="friends-requests"
+        :icon="IconUsersThree"
+        :icon-active="IconUsersThreeFill"
+        label="好友"
+        :active="currentSection === 'friends-requests'"
+        :icon-only="props.iconOnly"
+      />
       <EmberNavItem
         to="settings"
         :icon="IconGear"

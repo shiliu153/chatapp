@@ -4,6 +4,7 @@ import type {
   CursorPage,
   DailyCandidates,
   DiscoveryFilters,
+  FriendRequestEntry,
   LikeReceived,
   MatchSummary,
   ProfileVisit,
@@ -148,4 +149,55 @@ export async function fetchVisits(
 export async function fetchVisitsCount(): Promise<number> {
   const { data } = await http.get('/discovery/visits/count')
   return Number(data.count)
+}
+
+/** 好友申请列表的方向:收到的(默认)/ 我发出的(discovery.md §3.14)。 */
+export type FriendRequestDirection = 'in' | 'out'
+
+/** 好友申请列表的状态口径:`pending` 只看待处理(默认)/ `all` 含历史。 */
+export type FriendRequestStatus = 'pending' | 'all'
+
+/**
+ * 好友申请列表(discovery.md §3.14)。
+ *
+ * 游标分页,首页 `cursor` 传 `null`,之后原样回传上一页的 `next_cursor`。
+ * **已配对或后来被拉黑的人不会被过滤**:那是历史记录,由页面按 `status` 展示。
+ *
+ * 参数说明:
+ *   direction: `in` 收到的 / `out` 我发出的。
+ *   status: `pending` 待处理 / `all` 全部状态。
+ *   limit: 每页条数,默认 20,上限 100。
+ *   cursor: 上一页的 `next_cursor`;首页传 `null`。
+ */
+export async function fetchFriendRequests(
+  direction: FriendRequestDirection = 'in',
+  status: FriendRequestStatus = 'pending',
+  limit = 20,
+  cursor: string | null = null,
+): Promise<CursorPage<FriendRequestEntry>> {
+  const { data } = await http.get('/friends/requests', {
+    params: { direction, status, limit, before: cursor ?? undefined },
+  })
+  return data as CursorPage<FriendRequestEntry>
+}
+
+/**
+ * 同意一条待处理申请(discovery.md §3.15):`200` + 已变为 `accepted` 的申请体。
+ *
+ * 同意即建立配对(双方各收一条系统灰条 + 站内通知),之后就能直接聊天。
+ * 只有被申请人能同意,其他人一律 `404`(不泄漏「这条申请存在」)。
+ */
+export async function acceptFriendRequest(requestId: number): Promise<FriendRequestEntry> {
+  const { data } = await http.post(`/friends/requests/${requestId}/accept`)
+  return data as FriendRequestEntry
+}
+
+/** 拒绝一条待处理申请(discovery.md §3.16):`204`,不通知申请人。 */
+export async function rejectFriendRequest(requestId: number): Promise<void> {
+  await http.post(`/friends/requests/${requestId}/reject`)
+}
+
+/** 撤回自己发出的待处理申请(discovery.md §3.17):`204`,不触发对方冷却。 */
+export async function cancelFriendRequest(requestId: number): Promise<void> {
+  await http.post(`/friends/requests/${requestId}/cancel`)
 }

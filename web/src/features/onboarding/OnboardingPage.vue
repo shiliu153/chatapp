@@ -10,6 +10,7 @@ import EmberField from '@/components/ember/EmberField.vue'
 import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
 import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
 import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
+import NicknameField from '@/features/profile/NicknameField.vue'
 import { useProfileStore } from '@/stores/profile'
 
 /**
@@ -17,6 +18,9 @@ import { useProfileStore } from '@/stores/profile'
  * 照片格与标签选择在 W-5.5a 换成了 `EmberPhotoGrid` / `EmberTagPicker`(旧组件已删),
  * 这里只改 import 与标签名 —— props / emits 与旧组件一一对应,行为不变。
  * **`.photo-grid__input` 这个类名是 e2e 契约**(`ci-smoke` 靠它上传照片并等过审)。
+ *
+ * W1(2026-12-14)起昵称框换成 `NicknameField`:多一条 400ms 防抖的实时预检提示
+ * (`users.md` §2.14)。提示是**建议**不是拦截,提交口径与文案一行未改。
  */
 const router = useRouter()
 const store = useProfileStore()
@@ -88,7 +92,7 @@ async function onSubmit(): Promise<void> {
       />
     </div>
     <template v-else>
-      <EmberField
+      <NicknameField
         v-model="nickname"
         placeholder="昵称"
         :maxlength="20"

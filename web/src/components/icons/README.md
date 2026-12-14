@@ -46,6 +46,7 @@
 | 图片 | `IconImage.vue` | `image` | 聊天输入栏「发送图片」入口(W-5.4b;原先这里是 🖼️ emoji。page spec §3.4 的输入栏清单没列这一项,但发图是已上线功能、e2e 主干流程也在用 `chat__picker`,删掉就是功能回归 —— 图标按 §6 换成 Phosphor) |
 | 竖大拇指 | `IconThumbsUp.vue` / `IconThumbsUpFill.vue` | `thumbs-up` | bot 会话「这条回复有帮助」评价钮(#616;未评 Regular / 已评 Fill) |
 | 倒大拇指 | `IconThumbsDown.vue` / `IconThumbsDownFill.vue` | `thumbs-down` | bot 会话「这条回复没帮助」评价钮(#616;未评 Regular / 已评 Fill) |
+| 三人 | `IconUsersThree.vue` / `IconUsersThreeFill.vue` | `users-three` | 侧栏底部「好友」入口(W1 / #820;好友申请收件箱与我的二维码都归它) |
 
 `*Fill.vue` 是**同一个图标的 Fill 字重**,只用于选中态;两者是两份实物,不是一份加参数,
 这样每个组件的 path 都能与上游文件逐字对上(审 diff 时能直接搜)。

@@ -7,6 +7,8 @@ import {
 } from './idempotency'
 import { pollVoiceStatus } from './voice-status'
 import type {
+  MyQrPayload,
+  NicknameAvailable,
   Page,
   Photo,
   Preference,
@@ -21,6 +23,43 @@ import type {
 export async function fetchMe(): Promise<Profile> {
   const { data } = await http.get('/users/me')
   return data as Profile
+}
+
+/**
+ * 昵称实时预检(users.md §2.14)。
+ *
+ * **输入不合法也是 200**:用 `available=false` + `reason` 表达,调用方按 `reason` 逐字提示,
+ * 不要当错误页处理。`signal` 由调用方传(防抖窗口里来了新输入要能取消在途请求),取消后
+ * axios 抛的 `CanceledError` 由调用方忽略。
+ *
+ * 参数说明:
+ *   nickname: 待检查的昵称;首尾空白服务端会 strip,本地也按 strip 后的值比较。
+ *   signal: 可选的取消信号(`AbortController.signal`)。
+ *
+ * 返回参数:
+ *   预检结果(`nickname` / `available` / `reason` / `degraded`),形状见 `NicknameAvailable`。
+ */
+export async function checkNickname(
+  nickname: string,
+  signal?: AbortSignal,
+): Promise<NicknameAvailable> {
+  const { data } = await http.get('/users/nickname/available', {
+    params: { nickname },
+    signal,
+  })
+  return data as NicknameAvailable
+}
+
+/**
+ * 我的邀请二维码内容(users.md §2.15)。
+ *
+ * 服务端**只给字符串**(`payload` + `expires_at` + `ttl`),图片由前端用 `qrcode` 渲染 ——
+ * 所以这里只负责把字符串拿回来,不碰任何图像 API。限流 60 次/小时:页面按 `expires_at`
+ * 到期才重拉,不要每次渲染都打一次。
+ */
+export async function fetchMyQr(): Promise<MyQrPayload> {
+  const { data } = await http.get('/users/me/qr')
+  return data as MyQrPayload
 }
 
 /** 只需传要改的字段;tag_ids 是全量替换。 */

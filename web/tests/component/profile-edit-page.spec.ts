@@ -31,11 +31,20 @@ const tags = [
   { id: 2, name: '电影', icon: 'film' },
 ]
 
+/** 昵称框是 NicknameField:用户改昵称会打预检接口(users.md §2.14),这里给个「可用」。 */
+function nicknameAvailableHandler() {
+  return mswHttp.get('/api/v1/users/nickname/available', ({ request }) => {
+    const nickname = new URL(request.url).searchParams.get('nickname') ?? ''
+    return HttpResponse.json({ nickname, available: true, reason: null, degraded: false })
+  })
+}
+
 async function mountPage() {
   server.use(
     mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
     // 表单里嵌了 EmberTagPicker,它挂载时自己拉标签池(users.md §2.3)
     mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+    nicknameAvailableHandler(),
   )
   const pinia = freshPinia() // 预置状态的 pinia 必须与挂载时用的是同一个
   const store = useProfileStore()
@@ -60,6 +69,7 @@ describe('ProfileEditPage', () => {
     server.use(
       mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
       mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+      nicknameAvailableHandler(),
       mswHttp.patch('/api/v1/users/me', async ({ request }) => {
         body = (await request.json()) as Record<string, unknown>
         return HttpResponse.json({ ...me, nickname: '阿泽' })
