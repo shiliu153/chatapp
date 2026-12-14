@@ -128,6 +128,29 @@ void main() {
     await drainToast(tester);
   });
 
+  testWidgets('收到的:同意/拒绝两个按钮真的有尺寸且落在行内(2026-12-14 回归)', (tester) async {
+    // 这条是 lead 在模拟器上抓到「看得见点不到」后补的第一版回归(原提交 7580e51):
+    // 钉「按钮有真实尺寸」+「按钮中心落在行矩形内」。版式改成动作独立一行后,
+    // 断言原样保留 —— 它守的正是「视觉可见 ≠ 可点」这一类退化。
+    await pumpRequests(tester, {
+      'GET /friends/requests': (options) => ok(cursorPageJson([friendRequestJson()])),
+    });
+
+    for (final key in const ['requests.accept.12', 'requests.reject.12']) {
+      final finder = find.byKey(Key(key));
+      expect(finder, findsOneWidget);
+      final size = tester.getSize(finder);
+      expect(size.height, greaterThan(24), reason: '$key 的高度塌了');
+      expect(size.width, greaterThan(24), reason: '$key 的宽度塌了');
+
+      final center = tester.getCenter(finder);
+      final buttonRect = tester.getRect(finder);
+      final rowRect = tester.getRect(find.byKey(const Key('requests.row.12')));
+      expect(buttonRect.contains(center), isTrue, reason: '$key 的中心不在自己矩形内');
+      expect(rowRect.contains(center), isTrue, reason: '$key 的中心落在行外(看得见点不到)');
+    }
+  });
+
   testWidgets('动作按钮落在行内:同意 / 拒绝 都在行的可见 bounds 里', (tester) async {
     await pumpRequests(tester, {
       'GET /friends/requests': (options) => ok(cursorPageJson([friendRequestJson()])),

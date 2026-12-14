@@ -284,43 +284,43 @@ class _RequestRow extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-          EmberAvatar(
-            image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
-                ? null
-                : NetworkImage(peer.avatarUrl!),
-            name: peer.nickname,
-            size: EmberComponentSizes.avatarMd,
-          ),
-          SizedBox(width: tokens.space12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  peer.nickname,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppText.subtitle.copyWith(color: colors.textPrimary),
+              EmberAvatar(
+                image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
+                    ? null
+                    : NetworkImage(peer.avatarUrl!),
+                name: peer.nickname,
+                size: EmberComponentSizes.avatarMd,
+              ),
+              SizedBox(width: tokens.space12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      peer.nickname,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppText.subtitle.copyWith(color: colors.textPrimary),
+                    ),
+                    if (request.message.isNotEmpty) ...[
+                      SizedBox(height: tokens.space4),
+                      Text(
+                        '「${request.message}」',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.caption.copyWith(color: colors.textSecondary),
+                      ),
+                    ],
+                    if (createdAt != null) ...[
+                      SizedBox(height: tokens.space4),
+                      Text(
+                        formatPostTime(createdAt),
+                        style: AppText.micro.copyWith(color: colors.textTertiary),
+                      ),
+                    ],
+                  ],
                 ),
-                if (request.message.isNotEmpty) ...[
-                  SizedBox(height: tokens.space4),
-                  Text(
-                    '「${request.message}」',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppText.caption.copyWith(color: colors.textSecondary),
-                  ),
-                ],
-                if (createdAt != null) ...[
-                  SizedBox(height: tokens.space4),
-                  Text(
-                    formatPostTime(createdAt),
-                    style: AppText.micro.copyWith(color: colors.textTertiary),
-                  ),
-                ],
-              ],
-            ),
-          ),
+              ),
             ],
           ),
           SizedBox(height: tokens.space12),
