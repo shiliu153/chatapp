@@ -4,7 +4,10 @@
 以及「输入不合法也返回 200」这条客户端最依赖的行为。
 """
 
+from unittest.mock import patch
+
 from django.db import IntegrityError
+from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework.test import APITestCase
 
 from accounts.models import User
@@ -85,6 +88,39 @@ class NicknameAvailableApiTests(APITestCase):
         resp = self.client.get(self.url, {"nickname": "  "})
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["reason"], "too_short")
+
+
+class NicknameAvailableRedisDownTests(APITestCase):
+    """Redis 真的挂掉时,接口必须「慢但正确」,而不是 500。"""
+
+    url = "/api/v1/users/nickname/available"
+
+    def setUp(self):
+        """``other`` 占着「小红」;所有 Redis 调用都抛连接错误(等价于 Redis 挂掉)。"""
+        self.me = User.objects.create_user(phone="13900000301")
+        self.other = User.objects.create_user(phone="13900000302")
+        Profile.objects.create(user=self.other, nickname="小红")
+        self.client.force_authenticate(self.me)
+        patcher = patch("users.nickname_bloom._client",
+                        side_effect=RedisConnectionError("redis down"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_redis_down_still_reports_taken(self):
+        """Redis 挂了也答得出「已被占用」,并标 degraded。"""
+        resp = self.client.get(self.url, {"nickname": "小红"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["available"], False)
+        self.assertEqual(resp.json()["reason"], "taken")
+        self.assertEqual(resp.json()["degraded"], True)
+
+    def test_redis_down_still_reports_free(self):
+        """Redis 挂了也答得出「可用」—— 不会退化成「一律不可用」。"""
+        resp = self.client.get(self.url, {"nickname": "小明"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["available"], True)
+        self.assertIsNone(resp.json()["reason"])
+        self.assertEqual(resp.json()["degraded"], True)
 
 
 class NicknamePatchConflictTests(APITestCase):

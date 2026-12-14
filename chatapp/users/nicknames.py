@@ -10,12 +10,18 @@
     - 接口契约:docs/api/users.md(昵称可用性)
 """
 
+import logging
+
+from redis.exceptions import RedisError
+
 from moderation.text_check import find_blocked_word
 
 from . import nickname_bloom
 from .models import Profile
 
 MAX_LENGTH = 20
+
+logger = logging.getLogger(__name__)
 
 
 def nickname_problem(value: str) -> str | None:
@@ -65,6 +71,8 @@ def availability(nickname: str, *, viewer) -> dict:
         但客户端不应展示「可用」绿勾(降级期不做乐观暗示)。
         **过滤器说「有」时一律回查数据库**:假阳性只允许表现为「多查一次 DB」,
         绝不允许表现为「昵称被误判为不可用」。
+        Redis 抛 ``RedisError``(挂掉 / 超时 / 连不上)与哨兵键缺失同一条降级路径:
+        回查 DB 并标 ``degraded=True``,绝不 500。
     """
     value = (nickname or "").strip()
     problem = nickname_problem(value)
@@ -73,12 +81,25 @@ def availability(nickname: str, *, viewer) -> dict:
 
     occupancy = Profile.objects.filter(nickname=value).exclude(user=viewer)
 
-    if not nickname_bloom.is_ready():
+    # Redis 挂掉 / 连接超时也必须走 DB 兜底(降级是「慢但正确」,不是 500)。
+    # 过滤器说「一定没被占用」才允许跳过 DB;其余一切情况(含 Redis 异常)都回查。
+    bloom_ready = False
+    bloom_miss = False
+    try:
+        bloom_ready = nickname_bloom.is_ready()
+        if bloom_ready:
+            bloom_miss = not nickname_bloom.exists(value)
+    except RedisError:
+        logger.warning("昵称布隆过滤器不可用,本次走数据库兜底 nickname=%s", value)
+        bloom_ready = False
+        bloom_miss = False
+
+    if not bloom_ready:
         taken = occupancy.exists()
         return {"nickname": value, "available": not taken,
                 "reason": "taken" if taken else None, "degraded": True}
 
-    if not nickname_bloom.exists(value):
+    if bloom_miss:
         # 无假阴性 ⇒ 一定没人用,连 DB 都不用查
         return {"nickname": value, "available": True, "reason": None, "degraded": False}
 
