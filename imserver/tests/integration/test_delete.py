@@ -1,6 +1,6 @@
 """`POST /im/api/messages/delete`(多选删除,批次 T)的 HTTP 集成测试。
 
-覆盖验收口径(设计见 `docs/superpowers/plans/2026-11-10-batch-t-chat-polish.md` Task 1):
+覆盖验收口径(设计见 `docs/superpowers/archive/plans/2026-11-10-batch-t-chat-polish.md` Task 1):
     1. 删后**我的**历史不含、**对端历史仍含**(单方语义);
     2. 删未读 → 未读减少;删已读 → 未读**不变**;
     3. 删掉最后一条后**我的** `last_message` 落到上一条可见、对端不变、`last_seq` 不变;
