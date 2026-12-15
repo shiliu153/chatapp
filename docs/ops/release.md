@@ -980,6 +980,54 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 **留给人验**:App 端逐页手测(模拟器点击/长连接的老问题见 `docs/pitfalls/android-emulator.md`);
 白名单账号的登录链路本次**未**跑 —— 登录会顶掉该账号现有端(多端在线语义),留主人自测时验。
 
+## 6.10 2026-12-15 生产部署 `origin/main`(`8e038ae6`,纯服务端,不升版本)
+
+**不升版本**(§1:纯服务端;线上 App 仍是 1.0.16,12-11 之后的 App 改动随下一版发)。
+
+- **目标**:`origin/main` `8e038ae6`(自 1.0.16 的 `81e2b1d` 起 83 个提交)。
+  `python scripts/deploy_gate.py` →「改动面 43 个文件;必跑:contract、backend、web;必跑轨全绿 ✓」。
+- **回滚点(先记录后动手)**:后端 `81e2b1d`;imserver 镜像 `imserver:9271f13`;
+  `.env` `/www/backup/chatapp-env-pre-8e038ae6-20261215-180322.bak`;
+  imserver `.env` `/www/backup/imserver-env-pre-8e038ae6-20261215-180322.bak`;
+  Web dist `/www/backup/chatapp-web-dist-pre-8e038ae6-20261215-180322.tar.gz`;
+  两库 + 媒体 + 配置 + Qdrant 全量 `/www/wwwroot/chatapp/backups/*-20261215-180327.*`
+  (汇总 `/www/backup/chatapp-rollback-pre-8e038ae6.txt`)。
+- **顺序:先 imserver,再后端,最后 Web。**
+  - imserver:本地 `docker build --build-arg APT_MIRROR=mirrors.aliyun.com -t imserver:8e038ae6 imserver`
+    → `docker save` → gzip → scp → `docker load` → `.env` 的 `IMSERVER_IMAGE=imserver:8e038ae6`
+    → `docker compose up -d`(entrypoint 自动迁移:1–9 skipped,10 applied)→
+    `internal/healthz` / `internal/readyz` 200。
+  - 后端:`git reset --hard 8e038ae6` → `pip install -r requirements.lock`(Django 5.2.20 等 9 个包升级)
+    → `manage.py check` 0 issues → `nickname_dedupe --dry-run` 待改名 0 → 11 个迁移
+    (accounts 0009/0010、bot 0004–0007、discovery 0004、im 0005、notifications 0003、users 0010/0011)
+    → `migrate --check` clean → `nickname_bloom_rebuild`(25 条)→ `voice_staging_migrate --dry-run`(0 个残留)
+    → `collectstatic`(155 copied)→ 重启 `chatapp-web:*` / `chatapp-celery:*`。
+  - `.env`:补 `BOT_LLM_ALLOWED_HOSTS=wb.shiliu153.me`(S8 fail-closed;当前 `chat_base_url` 是
+    `https://wb.shiliu153.me/v1`);其余版本三键未动(1.0.1 / 1.0.16 / `chatapp-1.0.16.apk`)。
+  - Web:`npm ci` → `npm run build` → `dist` 打包上传 → 旧 `assets` / `fonts` 改名
+    `*.old.20261215-181934`、`index.html` 另存 → 解压覆盖站点根 `/www/wwwroot/chatapp-web`
+    (`index-DohsGCbq.js` / `index-CgIotJmi.css`)。
+- **部署后运维命令(全绿)**:`im_sync_pairs` 成功 3 / 失败 0;`session_version_audit` 两处 0;
+  `im_reconcile --dry-run --only pairs|blacklist` 差异 0(账号 31);`bot_memory_orphans` 0 个;
+  `bot_probe_llm` → ok(证明 `BOT_LLM_ALLOWED_HOSTS` 生效)。
+- **新增 cron(root crontab)**:`5 4 * * * … manage.py im_reconcile >> /www/wwwlogs/chatapp-cron.log`
+  —— 服务器没有常驻 beat,`CELERY_BEAT_SCHEDULE` 的 `im-reconcile-relations` 要靠这条 cron 才有调度入口。
+- **冒烟**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.16","download_url":"https://chat.shiliu153.cn/chatapp-1.0.16.apk"}`(纯服务端部署,版本不变) |
+| `/health` `/readyz` `/api/v1/readyz` | 200 / 200 / `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| 站点根 / 新 chunk / CSS / 插画 / 贴纸 | 200 / 200(`index-DohsGCbq.js`)/ 200 / 200 / 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206** |
+| imserver `internal/{healthz,readyz}` | 200 / 200(容器 `imserver:8e038ae6`) |
+| 真账号登录后新接口(13900000001) | `/friends/requests` 200;`/users/me/qr` 200(二维码 payload);`/users/nickname/available` → `available:true,degraded:false`;`/users/me` 200;`/posts?limit=1` 200;测完 `POST /auth/logout` 204 |
+| `/media/tmp/voice/probe.webm` `/media/chat/probe.webm` | 404 / 403 |
+| 日志 | web stderr 重启后 0 个 `ERROR`;celery 启动日志 `[queues]` 五行(bot / bulk / critical / default / notify);cron 日志 `模型探针:ok` |
+
+- **留给人验(未做)**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`,窗口内固定码仍有效)、
+  nginx `/media/tmp/` deny(S5 纵深防御,`deploy/**` 归主人);见 `security-review-onsite-checklist.md`。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
