@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **121** 份 / **14** 个目录(不含本文件)。
+共 **94** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -176,53 +176,26 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(3 份)
+### `docs/superpowers/plans/`(2 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
-| [2026-12-03-emotion-bot.md](superpowers/plans/2026-12-03-emotion-bot.md) | 感情 bot 实施计划 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 
-### `docs/superpowers/specs/`(31 份)
+### `docs/superpowers/specs/`(5 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-07-superagent-dev-workflow-design.md](superpowers/specs/2026-11-07-superagent-dev-workflow-design.md) | Superagent 本地开发流程设计(v1) |
 | [2026-11-08-superagent-automation-ladder-design.md](superpowers/specs/2026-11-08-superagent-automation-ladder-design.md) | Superagent 自动化阶梯设计(L0–L4) |
 | [2026-11-13-aws-distributed-deployment-design.md](superpowers/specs/2026-11-13-aws-distributed-deployment-design.md) | AWS 两台悉尼机的分布式部署设计 |
-| [2026-11-16-facts-numbers-design.md](superpowers/specs/2026-11-16-facts-numbers-design.md) | 文档关键数字的机械化(生成 + 判定)设计 |
-| [2026-11-23-e5-1-shell-nav-page-spec.md](superpowers/specs/2026-11-23-e5-1-shell-nav-page-spec.md) | E-5.1 页面规格：底栏 shell + 四个 Tab（骨架） |
 | [2026-11-23-ui-redesign-ember-design.md](superpowers/specs/2026-11-23-ui-redesign-ember-design.md) | UI 设计语言「余烬 Ember」— 从零重建的设计规范 |
-| [2026-11-24-e5-2-discovery-page-spec.md](superpowers/specs/2026-11-24-e5-2-discovery-page-spec.md) | E-5.2 页面规格：遇见（发现）页 —— 滑卡、操作钮与配对编排 |
-| [2026-11-24-e5-3-chat-page-spec.md](superpowers/specs/2026-11-24-e5-3-chat-page-spec.md) | E-5.3 页面规格：对话（会话列表 + 聊天页）—— 气泡、输入栏、时间条 |
-| [2026-11-24-e5-4-profile-page-spec.md](superpowers/specs/2026-11-24-e5-4-profile-page-spec.md) | E-5.4 页面规格：我（我的主页）+ 资料页（他人资料） |
-| [2026-11-24-e5-5-square-page-spec.md](superpowers/specs/2026-11-24-e5-5-square-page-spec.md) | E-5.5 页面规格：回声（广场）—— 动态流与详情 |
-| [2026-11-24-e5-6-secondary-pages-spec.md](superpowers/specs/2026-11-24-e5-6-secondary-pages-spec.md) | E-5.6 页面规格：二级页 —— 登录/引导、设置、表单与列表 |
-| [2026-11-30-w5-0-shell-page-spec.md](superpowers/specs/2026-11-30-w5-0-shell-page-spec.md) | W-5.0 页面规格：Web 壳与侧栏 —— 侧栏 Ember 化、四个一级入口对齐、图标体系落地 |
-| [2026-11-30-w5-1-auth-page-spec.md](superpowers/specs/2026-11-30-w5-1-auth-page-spec.md) | W-5.1 页面规格：Web 准入 —— 登录、完善资料、协议闸门、强制更新 |
-| [2026-11-30-w5-2-discovery-page-spec.md](superpowers/specs/2026-11-30-w5-2-discovery-page-spec.md) | W-5.2 页面规格：Web「遇见」（发现）页 —— 卡面、滑卡、筛选、今日精选与配对编排 |
-| [2026-11-30-w5-3-square-page-spec.md](superpowers/specs/2026-11-30-w5-3-square-page-spec.md) | W-5.3 页面规格：Web「回声」（广场）—— 列表、动态详情、评论与发帖 |
-| [2026-11-30-w5-4-chat-page-spec.md](superpowers/specs/2026-11-30-w5-4-chat-page-spec.md) | W-5.4 页面规格：Web「对话」—— 会话列表、聊天页、气泡与搜索 |
-| [2026-11-30-w5-5-profile-settings-page-spec.md](superpowers/specs/2026-11-30-w5-5-profile-settings-page-spec.md) | W-5.5 页面规格：Web「我」—— 我的资料、资料编辑、照片/标签/语音与设置 |
-| [2026-11-30-w5-6-final-cleanup-page-spec.md](superpowers/specs/2026-11-30-w5-6-final-cleanup-page-spec.md) | W-5.6 页面规格：Web 收尾 —— 二级与公共页、Toast 补口、删掉兼容层 |
-| [2026-12-03-emotion-bot-design.md](superpowers/specs/2026-12-03-emotion-bot-design.md) | 感情 bot:接入外部大模型 —— 架构、对话 loop 与记忆系统设计 |
-| [2026-12-06-bot-pages-spec.md](superpowers/specs/2026-12-06-bot-pages-spec.md) | 感情 bot 的入口与记忆页（P2 页面规范） |
-| [2026-12-11-im-session-revocation-design.md](superpowers/specs/2026-12-11-im-session-revocation-design.md) | IM 会话撤销契约（S2 整改设计） |
-| [2026-12-11-s1-admission-credential-options.md](superpowers/specs/2026-12-11-s1-admission-credential-options.md) | S1 准入凭证：方案 A「每账号独立 PIN」（已拍板） |
-| [2026-12-11-s10-s11-session-and-draft-design.md](superpowers/specs/2026-12-11-s10-s11-session-and-draft-design.md) | S10/S11 会话生命周期与草稿隔离（设计） |
-| [2026-12-11-s3-relation-sync-reconcile-design.md](superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md) | S3 关系同步的可靠收敛（设计） |
-| [2026-12-11-s4-ai-memory-deletion-design.md](superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md) | S4 AI 记忆的删除与注销（设计） |
-| [2026-12-11-s5-s6-voice-pipeline-design.md](superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md) | S5/S6 语音管线：暂存隔离与并发覆盖（设计） |
-| [2026-12-11-s7-merge-binding-design.md](superpowers/specs/2026-12-11-s7-merge-binding-design.md) | S7 合并与部署的提交绑定（设计） |
-| [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) | S8/S12 运营授权与网络出站 / 同步转码进程模型（设计） |
-| [2026-12-11-s9-memory-switch-semantics-design.md](superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md) | S9 记忆开关的真实语义与数据外发（设计） |
-| [2026-12-14-dev-process-slimming-design.md](superpowers/specs/2026-12-14-dev-process-slimming-design.md) | 开发流程精简设计(2026-12-14) |
 | [2026-12-14-nickname-unique-and-qr-friend-design.md](superpowers/specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | 昵称唯一(布隆过滤器实时预检)与二维码互加好友 — 设计 |
 
 ## 2. 归档
 
-`docs/superpowers/archive/` 共 **107** 份 = **42** spec + **65** plan。
+`docs/superpowers/archive/` 共 **134** 份 = **68** spec + **66** plan。
 
 逐份清单(日期 / 主题 / plan ↔ spec 对照)见 **[superpowers/archive/INDEX.md](superpowers/archive/INDEX.md)**。
 

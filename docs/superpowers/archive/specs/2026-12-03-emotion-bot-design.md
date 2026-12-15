@@ -2,7 +2,7 @@
 
 > **立项**:2026-12-03 · **状态**:设计稿,待主人拍板(§12 有六个待定项)
 > **栈**:`backend`(P0 / P1);入口页与记忆管理页另开 `app` / `web` 单
-> **上游事实**:[IM 内部事件](../../ops/push.md) · [imserver 运维手册](../../ops/imserver.md) · [余烬 Ember](2026-11-23-ui-redesign-ember-design.md)(入口页视觉)
+> **上游事实**:[IM 内部事件](../../../ops/push.md) · [imserver 运维手册](../../../ops/imserver.md) · [余烬 Ember](../../specs/2026-11-23-ui-redesign-ember-design.md)(入口页视觉)
 
 ---
 

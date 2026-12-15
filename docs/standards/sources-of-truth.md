@@ -211,7 +211,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 ## 5. 术语与写法禁用表
 
 > **2026-12-14 起本表只是写作建议,不再有机械门禁** —— `docs_lint` 的 `term` 规则已删除
-> (流程减法批次 2,理由见[开发流程精简设计](../superpowers/specs/2026-12-14-dev-process-slimming-design.md))。
+> (流程减法批次 2,理由见[开发流程精简设计](../superpowers/archive/specs/2026-12-14-dev-process-slimming-design.md))。
 > 表本身保留:它记录的是「这些写法为什么曾经被禁」,而那个理由仍然成立。
 
 | 禁用写法 | 为什么 | 替代写法 |
@@ -249,7 +249,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 > `scripts/test_auto_merge.py`(判据 + 自测)、`scripts/set_automerge_token.py`。
 > `L4_INTAKE` 开着,`l4-intake` 与 `scripts/l4_intake.py` 整套保留。
 > `docs/ops/superagent.md` §8 压成「已下线」短说明(§8.1 required status checks 不随 L2 下线)。
-> 设计见 [开发流程精简设计](../superpowers/specs/2026-12-14-dev-process-slimming-design.md) §7。
+> 设计见 [开发流程精简设计](../superpowers/archive/specs/2026-12-14-dev-process-slimming-design.md) §7。
 >
 > **2026-12-14(门禁自测改「发现制」)**:`contract` 组 **51 → 22** 道
 > (注册表总数 **67 → 38**),删的是 **31** 道 `*-selftest` —— 它们此前各占一个 `[[gate]]`,
@@ -262,7 +262,7 @@ git -c core.quotepath=false grep -c 'DEFAULT_REPO =' -- 'scripts/*.py'       # 4
 > 由 `test_gates.py::test_selftests_are_discovered_not_registered` 钉住「例外只有这两条」。
 > 顺带补上一个**空头 owner**:`scripts/test_gates.py` 是执行器自己的自测,此前**没有任何
 > 一条 `[[gate]]` 跑它**(本节 §2.3 却把它写成校验手段),合并后才被 discover 到。
-> 设计与取舍见 [开发流程精简设计](../superpowers/specs/2026-12-14-dev-process-slimming-design.md)
+> 设计与取舍见 [开发流程精简设计](../superpowers/archive/specs/2026-12-14-dev-process-slimming-design.md)
 > 批次 1。条数口径仍以 `python scripts/run_gates.py --list` 为准。
 >
 > **2026-12-13(`apply_ruleset` 离线自测)**:`contract` 组 **50 → 51** 道

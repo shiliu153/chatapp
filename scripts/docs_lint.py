@@ -16,7 +16,7 @@
 不能是「大家记得」的纪律。写作规范的 owner 是 `docs/standards/writing.md`。
 
 **2026-12-14 起从六条减到四条**(流程减法批次 2,见
-`docs/superpowers/specs/2026-12-14-dev-process-slimming-design.md`):删掉的是
+`docs/superpowers/archive/specs/2026-12-14-dev-process-slimming-design.md`):删掉的是
 `metadata`(强制每份文档写 `状态` / `复核` front-matter)与 `term`(禁用「六轨」这类
 措辞)。两条都只判**文档内部的一致性**,而这两类不一致的代价是「读到一句措辞旧的话」,
 不是「线上故障」—— 与 `structure` / `broken-link` / `unindexed`(让人找不到东西)

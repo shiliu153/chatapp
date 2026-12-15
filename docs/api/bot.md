@@ -314,7 +314,7 @@ GET /api/v1/bots/status
 ## 4. 记忆
 
 > 记忆分**三层**,只有后两层算「记住你以前说过什么」,也只有后两层受记忆开关控制(口径见
-> 设计与决策 `docs/superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md` §2.1)。
+> 设计与决策 `docs/superpowers/archive/specs/2026-12-11-s9-memory-switch-semantics-design.md` §2.1)。
 > 下文的「记忆」默认指层 C(长期记忆),它的正文只存在 Qdrant 文档库里,**MySQL 里没有长期记忆
 > 内容**(设计稿 §0.2)。路径里依然不带 bot id(一个用户同时只有一个 active bot)。列表、单条
 > 删除与清空都是**立即生效**的:下一轮生成时就读不到它了。

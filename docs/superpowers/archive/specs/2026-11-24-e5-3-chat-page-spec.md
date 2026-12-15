@@ -1,8 +1,8 @@
 # E-5.3 页面规格：对话（会话列表 + 聊天页）—— 气泡、输入栏、时间条
 
 > **立项**：2026-11-24 · **状态**：page spec，**已确认**（2026-11-24 主人拍板，结论见 §7）
-> **上游**：[Ember 规范](../specs/2026-11-23-ui-redesign-ember-design.md)（v1.0）§5 / §7 / §8.2 / §8.3 / §9.3 / §9.4 / §18
-> **实施计划**：[E-5 逐页迁移](../plans/2026-11-23-ui-redesign-ember.md) 第 3 单（App 线）
+> **上游**：[Ember 规范](../../specs/2026-11-23-ui-redesign-ember-design.md)（v1.0）§5 / §7 / §8.2 / §8.3 / §9.3 / §9.4 / §18
+> **实施计划**：[E-5 逐页迁移](../../plans/2026-11-23-ui-redesign-ember.md) 第 3 单（App 线）
 > **模板**：[E-5.1 底栏 shell](2026-11-23-e5-1-shell-nav-page-spec.md) / [E-5.2 遇见页](2026-11-24-e5-2-discovery-page-spec.md)
 > **栈**：`app`（单一栈；不碰 `web`、不碰 `chatapp/**`、不碰 `imserver/**`）
 

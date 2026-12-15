@@ -1,8 +1,8 @@
 # 文档关键数字的机械化(生成 + 判定)设计
 
 > **立项**:2026-11-16 · **状态**:已实现并合并(`scripts/facts.py` + 13 个事实 + 2 道门禁;
-> **上游口径**:[`docs/standards/sources-of-truth.md`](../../standards/sources-of-truth.md)(谁说了算)、
-> [`docs/standards/writing.md`](../../standards/writing.md) §5(数字与术语怎么写)
+> **上游口径**:[`docs/standards/sources-of-truth.md`](../../../standards/sources-of-truth.md)(谁说了算)、
+> [`docs/standards/writing.md`](../../../standards/writing.md) §5(数字与术语怎么写)
 
 ---
 

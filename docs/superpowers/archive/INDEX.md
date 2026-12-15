@@ -1,11 +1,11 @@
 # docs/superpowers/archive/ — 归档清单
 
 > **本文件由 `scripts/docs_index.py` 生成,勿手改。**
-> 共 **107** 份 = **42** spec + **65** plan(扫描 `specs/` 与 `plans/`)。
+> 共 **134** 份 = **68** spec + **66** plan(扫描 `specs/` 与 `plans/`)。
 > 机器判定:每份归档文件在本表**以链接形式出现且仅出现一次**(`python scripts/docs_index.py --check`)。
 > 「哪天交付了什么、结论是什么」看 [../../milestones.md](../../milestones.md);归档流程见 [../README.md](../README.md)。
 
-## 1. specs(42 份)
+## 1. specs(68 份)
 
 | 日期 | 主题 | 文档 |
 |---|---|---|
@@ -51,8 +51,34 @@
 | 2026-11-09 | batch-r-w-design | [2026-11-09-batch-r-w-design.md](specs/2026-11-09-batch-r-w-design.md) |
 | 2026-11-12 | ci-flow-gates-design | [2026-11-12-ci-flow-gates-design.md](specs/2026-11-12-ci-flow-gates-design.md) |
 | 2026-11-14 | docs-and-scripts-governance-design | [2026-11-14-docs-and-scripts-governance-design.md](specs/2026-11-14-docs-and-scripts-governance-design.md) |
+| 2026-11-16 | facts-numbers-design | [2026-11-16-facts-numbers-design.md](specs/2026-11-16-facts-numbers-design.md) |
+| 2026-11-23 | e5-1-shell-nav-page-spec | [2026-11-23-e5-1-shell-nav-page-spec.md](specs/2026-11-23-e5-1-shell-nav-page-spec.md) |
+| 2026-11-24 | e5-2-discovery-page-spec | [2026-11-24-e5-2-discovery-page-spec.md](specs/2026-11-24-e5-2-discovery-page-spec.md) |
+| 2026-11-24 | e5-3-chat-page-spec | [2026-11-24-e5-3-chat-page-spec.md](specs/2026-11-24-e5-3-chat-page-spec.md) |
+| 2026-11-24 | e5-4-profile-page-spec | [2026-11-24-e5-4-profile-page-spec.md](specs/2026-11-24-e5-4-profile-page-spec.md) |
+| 2026-11-24 | e5-5-square-page-spec | [2026-11-24-e5-5-square-page-spec.md](specs/2026-11-24-e5-5-square-page-spec.md) |
+| 2026-11-24 | e5-6-secondary-pages-spec | [2026-11-24-e5-6-secondary-pages-spec.md](specs/2026-11-24-e5-6-secondary-pages-spec.md) |
+| 2026-11-30 | w5-0-shell-page-spec | [2026-11-30-w5-0-shell-page-spec.md](specs/2026-11-30-w5-0-shell-page-spec.md) |
+| 2026-11-30 | w5-1-auth-page-spec | [2026-11-30-w5-1-auth-page-spec.md](specs/2026-11-30-w5-1-auth-page-spec.md) |
+| 2026-11-30 | w5-2-discovery-page-spec | [2026-11-30-w5-2-discovery-page-spec.md](specs/2026-11-30-w5-2-discovery-page-spec.md) |
+| 2026-11-30 | w5-3-square-page-spec | [2026-11-30-w5-3-square-page-spec.md](specs/2026-11-30-w5-3-square-page-spec.md) |
+| 2026-11-30 | w5-4-chat-page-spec | [2026-11-30-w5-4-chat-page-spec.md](specs/2026-11-30-w5-4-chat-page-spec.md) |
+| 2026-11-30 | w5-5-profile-settings-page-spec | [2026-11-30-w5-5-profile-settings-page-spec.md](specs/2026-11-30-w5-5-profile-settings-page-spec.md) |
+| 2026-11-30 | w5-6-final-cleanup-page-spec | [2026-11-30-w5-6-final-cleanup-page-spec.md](specs/2026-11-30-w5-6-final-cleanup-page-spec.md) |
+| 2026-12-03 | emotion-bot-design | [2026-12-03-emotion-bot-design.md](specs/2026-12-03-emotion-bot-design.md) |
+| 2026-12-06 | bot-pages-spec | [2026-12-06-bot-pages-spec.md](specs/2026-12-06-bot-pages-spec.md) |
+| 2026-12-11 | im-session-revocation-design | [2026-12-11-im-session-revocation-design.md](specs/2026-12-11-im-session-revocation-design.md) |
+| 2026-12-11 | s1-admission-credential-options | [2026-12-11-s1-admission-credential-options.md](specs/2026-12-11-s1-admission-credential-options.md) |
+| 2026-12-11 | s10-s11-session-and-draft-design | [2026-12-11-s10-s11-session-and-draft-design.md](specs/2026-12-11-s10-s11-session-and-draft-design.md) |
+| 2026-12-11 | s3-relation-sync-reconcile-design | [2026-12-11-s3-relation-sync-reconcile-design.md](specs/2026-12-11-s3-relation-sync-reconcile-design.md) |
+| 2026-12-11 | s4-ai-memory-deletion-design | [2026-12-11-s4-ai-memory-deletion-design.md](specs/2026-12-11-s4-ai-memory-deletion-design.md) |
+| 2026-12-11 | s5-s6-voice-pipeline-design | [2026-12-11-s5-s6-voice-pipeline-design.md](specs/2026-12-11-s5-s6-voice-pipeline-design.md) |
+| 2026-12-11 | s7-merge-binding-design | [2026-12-11-s7-merge-binding-design.md](specs/2026-12-11-s7-merge-binding-design.md) |
+| 2026-12-11 | s8-s12-ops-auth-and-transcode-design | [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) |
+| 2026-12-11 | s9-memory-switch-semantics-design | [2026-12-11-s9-memory-switch-semantics-design.md](specs/2026-12-11-s9-memory-switch-semantics-design.md) |
+| 2026-12-14 | dev-process-slimming-design | [2026-12-14-dev-process-slimming-design.md](specs/2026-12-14-dev-process-slimming-design.md) |
 
-## 2. plans(65 份)
+## 2. plans(66 份)
 
 > `spec` 列写**文件名而不是链接**:这样每份归档文件在本表里只以链接形式出现**一次**
 > (它自己那一行),「出现且仅出现一次」才能被机械判定,而不是靠格式约定。
@@ -128,3 +154,4 @@
 | 2026-11-10 | batch-u-w-handoff | [2026-11-10-batch-u-w-handoff.md](plans/2026-11-10-batch-u-w-handoff.md) | — |
 | 2026-11-10 | batch-v-ops-metrics-dashboard | [2026-11-10-batch-v-ops-metrics-dashboard.md](plans/2026-11-10-batch-v-ops-metrics-dashboard.md) | — |
 | 2026-11-11 | batch-w-l3-golden | [2026-11-11-batch-w-l3-golden.md](plans/2026-11-11-batch-w-l3-golden.md) | — |
+| 2026-12-03 | emotion-bot | [2026-12-03-emotion-bot.md](plans/2026-12-03-emotion-bot.md) | `2026-12-03-emotion-bot-design.md` |

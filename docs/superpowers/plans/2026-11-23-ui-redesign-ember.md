@@ -155,37 +155,37 @@
 
 1. **W-5.1 登录 + 引导**：`auth/LoginPage`、`auth/FormCard`、`onboarding/OnboardingPage`、
    `legal/LegalGate`、`legal/LegalPage`、`app/ForceUpdate` —— **page spec 已定稿**（2026-11-30，
-   [W-5.1 准入页规格](../specs/2026-11-30-w5-1-auth-page-spec.md)），同单先落地 Web 组件层
+   [W-5.1 准入页规格](../archive/specs/2026-11-30-w5-1-auth-page-spec.md)），同单先落地 Web 组件层
    `web/src/components/ember/`（五个组件）+ `ember-components.css`，W-5.2–5.6 只消费
 2. **W-5.0 壳与侧栏**（编号先于 5.1，**执行顺序排在 5.1 之后**）：`layouts/DesktopShell`、
    `components/AppSidebar` + 新增 `components/icons/`（Phosphor 内联组件，**零新依赖**）与
    `EmberNavItem`；四个一级入口改名对齐 §9.1（发现/消息/广场/我的 → 遇见/对话/回声/我，路由 `name` 不动）。
-   spec：[W-5.0 壳与侧栏规格](../specs/2026-11-30-w5-0-shell-page-spec.md)。**为什么补这一单**：
+   spec：[W-5.0 壳与侧栏规格](../archive/specs/2026-11-30-w5-0-shell-page-spec.md)。**为什么补这一单**：
    App 线是 E-5.1 先做壳，Web 线原本直接从页面开始，而侧栏是每页都在里面渲染的东西 ——
    不做它，后面每单的截图基线都在变；顺带解决「Web 没有图标库」这个所有页单都会卡的问题
 3. **W-5.2 发现（遇见）**：`discovery/DiscoveryPage`、`CandidateCard`、`SwipeDeck`、`MatchMoment`、`DailyStrip`、
    `UndoButton`、`MatchesList`、`TopEntry`（+`Likes/VisitsEntry`）、`DiscoveryFilterPanel` —— **page spec 已定稿**
-   （2026-11-30，[W-5.2 遇见页规格](../specs/2026-11-30-w5-2-discovery-page-spec.md)），**拆两单**：
+   （2026-11-30，[W-5.2 遇见页规格](../archive/specs/2026-11-30-w5-2-discovery-page-spec.md)），**拆两单**：
    **W-5.2a 主流程**（含新增 `EmberActionButton` / `EmberChip` / `EmberAvatar` / `EmberBadge` / `EmberEmpty`
    + 复用 App 的 unDraw 插画 + 三个 Phosphor 图标）→ **W-5.2b 配对编排**（`MatchMoment` 的 `emberGlow`
    扩散与碰撞，动效验收方式与主流程不同，混一单压不住）。`LikesPage` / `VisitsPage` 两个二级列表页归 W-5.6
    （与 App E-5.2 同口径）
 4. **W-5.3 回声（广场）**：`square/SquarePage`、`PostCard`、`PostDetailPage`、`CommentList`、`PostComposePage` ——
-   **page spec 已定稿**（2026-11-30，[W-5.3 回声页规格](../specs/2026-11-30-w5-3-square-page-spec.md)）：
+   **page spec 已定稿**（2026-11-30，[W-5.3 回声页规格](../archive/specs/2026-11-30-w5-3-square-page-spec.md)）：
    标题改「回声」对齐 §9.1、卡容器只加 `.ember-card` 类（不建第二个卡组件）、删除确认换 Dialog、
    头像 36/24 收敛到规范档位；`Favorites/MyPosts/PostLikes` 三个二级列表页归 W-5.6
 5. **W-5.4 对话**：`chat/ChatsPage`、`ConversationRow/Menu`、`SearchPage`、`ChatPage`、气泡 / 输入栏 / 语音 / 弹窗 ——
-   **page spec 已定稿**（2026-11-30，[W-5.4 对话页规格](../specs/2026-11-30-w5-4-chat-page-spec.md)），**拆三单**：
+   **page spec 已定稿**（2026-11-30，[W-5.4 对话页规格](../archive/specs/2026-11-30-w5-4-chat-page-spec.md)），**拆三单**：
    **a 会话列表 + 搜索** → **b 聊天页主体**（气泡 / 输入栏 / 语音 / 表情 / 图片查看器 / 批量选择）→
    **c 收尾**（贴纸面板与 `ChatMoreMenu`，与 W-5.6 合并评估）。**不做左右分栏**（属 IA 与状态机改动，记入遗留）
 6. **W-5.5 我**：`profile/MyProfilePage`、`UserProfilePage`、`ProfileEditPage`、`PreferencePage`、`PhotoGrid`、`TagPicker`、
    `ProfileVoiceCard` + `settings/` 七页 —— **page spec 已定稿**（2026-11-30，
-   [W-5.5 我页规格](../specs/2026-11-30-w5-5-profile-settings-page-spec.md)），**拆两单**：
+   [W-5.5 我页规格](../archive/specs/2026-11-30-w5-5-profile-settings-page-spec.md)），**拆两单**：
    **a 我 + 资料**（含 `PhotoGrid` / `TagPicker` 改名重写为 `EmberPhotoGrid` / `EmberTagPicker`，了结 W-5.1 起的中间态）
    → **b 设置七页**；同批落地 `.ember-page-header`（§9.4 二级页 shell）与 `EmberSettingsTile` / `EmberSwitch`
 7. ~~**W-5.6 二级与公共（收尾）**~~ ✅ **三单全部交付**：通知 / 统计 / 喜欢我的人 / 谁看过我 /
    收藏 / 我的动态 / 点赞列表、举报弹窗、被顶下线遮罩、`MobileGuard`、`dev/ComponentsPage`。
-   page spec：[W-5.6 收尾规格](../specs/2026-11-30-w5-6-final-cleanup-page-spec.md)。
+   page spec：[W-5.6 收尾规格](../archive/specs/2026-11-30-w5-6-final-cleanup-page-spec.md)。
    **a `docs`** token 口径整改（`overlay.on` 早在 [#475](https://github.com/shiliu153/chatapp/pull/475) 就已存在，只需改 §8.3 里写错的
    `surface.scrim`；[#569](https://github.com/shiliu153/chatapp/pull/569)）→ **b `web`** 页面与公共组件（`EmberToast` / `EmberKickedOverlay`；
    [#577](https://github.com/shiliu153/chatapp/pull/577)）→ **c `web`** 删 `ember-compat.css`（70 条别名）与退役 10 个存量组件（[#579](https://github.com/shiliu153/chatapp/pull/579)）。
@@ -245,7 +245,7 @@ worker 只交付待审 PR，不声称 ready。App 侧口径不变（UI 可见改
   同轮还确认了 [#513](https://github.com/shiliu153/chatapp/issues/513) 那条读屏缺陷的真实表现:
   真机上 `全部已读` / `退出登录` 这类 Ember 按钮的标签确实是「动词 + 换行 + 动词」。
 - 2026-11-30：**Web 线开工** —— W-5.1 准入页 page spec 定稿（
-  [W-5.1 准入页规格](../specs/2026-11-30-w5-1-auth-page-spec.md)），同批把 Ember 规范升到 **v1.1**
+  [W-5.1 准入页规格](../archive/specs/2026-11-30-w5-1-auth-page-spec.md)），同批把 Ember 规范升到 **v1.1**
   （新增 §7.4「Web 实现映射」：CSS 没有弹簧，spring 三档 → 时长 + 缓动四档，取值收敛到
   `web/src/styles/ember-components.css` 一处，并保留 `prefers-reduced-motion` 降级）。
   口径变更一处：**Web 线的审核与合并改由 root 会话做**（主人当轮授权「修改由你审核后合并、无需经手」），

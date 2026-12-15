@@ -1898,7 +1898,7 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scrip
 **背景**:下线(单端 / 全端)以前只断连接、**不写** `im_device_session.session_version`,
 于是旧 IM 令牌在连接被踢之后仍能重新握手读历史 —— 窗口一直开到下次登录触发
 `/internal/session_version` 同步。契约见
-[`2026-12-11-im-session-revocation-design.md`](../superpowers/specs/2026-12-11-im-session-revocation-design.md) §2。
+[`2026-12-11-im-session-revocation-design.md`](../superpowers/archive/specs/2026-12-11-im-session-revocation-design.md) §2。
 
 ### 24.1 请求字段
 
@@ -1950,7 +1950,7 @@ scripts/verify.sh imserver
 **背景**:拉黑 / 配对的 IM 侧同步此前只发「动作」(add / remove),而丢投递、乱序、重复重试
 都会让 IM 侧停在**过时**状态,没有任何路径能按数据库真相把它收敛回来 —— 因为 IM 侧
 **枚举不出**自己有哪些关系。本单补的是这台「读数」的入口,契约见
-[`2026-12-11-s3-relation-sync-reconcile-design.md`](../superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md) §2。
+[`2026-12-11-s3-relation-sync-reconcile-design.md`](../superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md) §2。
 两个接口都是**只读**,不加任何写路径,旧调用方不受影响,可独立上线。
 
 ### 25.1 请求与响应
