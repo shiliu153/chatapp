@@ -789,6 +789,67 @@ class PipAuditSourceTests(unittest.TestCase):
         self.assertEqual(first["html_url"], "https://github.com/advisories/GHSA-587H-7WMJ-H5PM")
         self.assertEqual(records[1]["html_url"], "https://osv.dev/vulnerability/PYSEC-2024-60")
 
+    def test_duplicate_advisory_in_same_batch_is_deduped(self):
+        """同一 `(包名, 公告号)` 重复列出 → 只留一条(2026-12-15 pip-audit 真实重复形态)。"""
+        repeated = self._default_vulns()
+        # 同一 id 再塞三条(含大小写变体):不去重会产出 5 条同指纹候选
+        vulns = repeated + [dict(repeated[0]), dict(repeated[0]), dict(repeated[1], id="pysec-2024-60")]
+        records = l4_intake.normalize_pip_audit(self._report(vulns))
+        self.assertEqual(
+            [r["security_advisory"]["ghsa_id"] for r in records],
+            ["GHSA-587H-7WMJ-H5PM", "PYSEC-2024-60"],
+        )
+        # 包名大小写不同也视为同一包(PEP 503 归一化)
+        report = {
+            "dependencies": [
+                {"name": "Django", "version": "5.2.1", "vulns": [repeated[0]]},
+                {"name": "django", "version": "5.2.1", "vulns": [dict(repeated[0])]},
+            ]
+        }
+        self.assertEqual(len(l4_intake.normalize_pip_audit(report)), 1)
+
+    def test_same_advisory_on_different_packages_is_kept(self):
+        """同一个公告号命中两个不同包 → 两条(去重键是 `(包名, 公告号)`,不是公告号)。"""
+        vuln = {"id": "PYSEC-2024-60", "fix_versions": ["4.2.15"], "description": "共有公告"}
+        report = {
+            "dependencies": [
+                {"name": "Django", "version": "5.2.1", "vulns": [dict(vuln)]},
+                {"name": "requests", "version": "2.32.3", "vulns": [dict(vuln)]},
+            ]
+        }
+        records = l4_intake.normalize_pip_audit(report)
+        self.assertEqual(len(records), 2)
+        self.assertEqual(
+            {r["dependency"]["package"]["name"] for r in records}, {"Django", "requests"}
+        )
+
+    def test_end_to_end_duplicate_advisory_opens_one_ticket(self):
+        """同一公告重复列出 → 规整去重 → plan 只开一张 backend 单。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chatapp").mkdir()
+            (root / "web").mkdir()
+            (root / "docs").mkdir()
+            (root / "web/package-lock.json").write_text(
+                '{"packages": {}}', encoding="utf-8"
+            )
+            (root / "chatapp/requirements.lock").write_text(
+                "Django==5.2.1\n", encoding="utf-8"
+            )
+            vuln = {"id": "PYSEC-2026-50", "fix_versions": ["5.2.2"], "description": "重复公告"}
+            records = l4_intake.normalize_pip_audit(self._report([vuln, vuln, vuln]))
+            plan = l4_intake.build_plan(
+                runs={"workflow_runs": []},
+                alerts=records,
+                issues=[],
+                repo_root=root,
+                judged_at=NOW,
+                today="2026-11-13",
+            )
+            creates = [d for d in plan["decisions"] if d["action"] == "create"]
+            self.assertEqual(len(creates), 1)
+            self.assertEqual(creates[0]["detector"], l4_intake.SIG_DEP)
+
     def test_multiple_fix_branches_take_the_lowest(self):
         """`fix_versions` 有多个分支(`4.2.15` / `5.2.2`)→ 取最低的那个(「升到它或更高」)。"""
         records = l4_intake.normalize_pip_audit(self._report(self._default_vulns()))
@@ -1138,6 +1199,40 @@ class DedupAndQuotaTests(unittest.TestCase):
         out = l4_intake.apply_dedup([self._decision()], {}, 0, 0, NOW)
         self.assertEqual(out[0].action, "defer")
 
+    def test_same_batch_duplicate_fingerprint_only_creates_one(self):
+        """同一轮两条同指纹 create → 只留一张,后一条合并为 skip。"""
+        out = l4_intake.apply_dedup([self._decision(), self._decision()], {}, 0, 5, NOW)
+        self.assertEqual([d.action for d in out], ["create", "skip"])
+        self.assertIn("同批重复", out[1].reason)
+        # 配额也只扣 1:第二条不占名额,下一个不同指纹仍能开
+        out = l4_intake.apply_dedup(
+            [self._decision(), self._decision(), self._decision("fedcba9876543210")],
+            {},
+            0,
+            1,
+            NOW,
+        )
+        self.assertEqual([d.action for d in out], ["create", "skip", "defer"])
+
+    def test_same_batch_duplicate_emits_one_create_command(self):
+        """同批重复在 gh 命令层也只产出一次 `issue create`(不会去 comment 一个不存在的号)。"""
+        out = l4_intake.apply_dedup([self._decision(), self._decision()], {}, 0, 5, NOW)
+        plan = {"decisions": [l4_intake.asdict(decision) for decision in out]}
+        commands = l4_intake.build_gh_commands(plan, "o/r")
+        creates = [argv for argv in commands if argv[:2] == ["issue", "create"]]
+        comments = [argv for argv in commands if argv[:2] == ["issue", "comment"]]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(comments, [])
+
+    def test_same_batch_duplicate_still_joins_existing_issue(self):
+        """同批重复不影响既有 issue 的去重:有 #42 时两条都走 comment,不新建。"""
+        existing = {self._decision().fingerprint: {"number": 42, "state": "open", "title": "t"}}
+        out = l4_intake.apply_dedup(
+            [self._decision(), self._decision()], existing, 0, 5, NOW
+        )
+        self.assertEqual([d.action for d in out], ["comment", "comment"])
+        self.assertEqual([d.issue for d in out], [42, 42])
+
     def test_existing_fingerprint_extraction(self):
         """能从 issue 正文里认出指纹;没有指纹的 issue 被忽略。"""
         issues = [
@@ -1196,6 +1291,21 @@ class PlanTests(unittest.TestCase):
         actions = sorted(d["action"] for d in plan["decisions"])
         self.assertEqual(actions, ["create", "create", "skip"])
         self.assertEqual(plan["summary"]["create"], 2)
+
+    def test_duplicate_fingerprint_in_same_plan_creates_once(self):
+        """同批两条同指纹告警 → 整条 plan 只给这一指纹开一张单。"""
+        alert = alert_fixture(
+            package="vite",
+            vulnerable=">= 8.3.0, <= 8.3.9",
+            patched="8.3.10",
+        )
+        plan = self._plan(alerts=[alert, dict(alert)])
+        dep_creates = [
+            d for d in plan["decisions"]
+            if d["action"] == "create" and d["detector"] == l4_intake.SIG_DEP
+        ]
+        self.assertEqual(len(dep_creates), 1)
+        self.assertEqual(plan["summary"]["create"], 3)
 
     def test_disabled_gate_does_nothing(self):
         """`L4_INTAKE=off` → 空计划(总闸)。"""
