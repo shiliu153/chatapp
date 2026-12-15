@@ -32,6 +32,23 @@ Map<String, dynamic> friendRequestJson({
       'to_user': {'user_id': toUserId, 'nickname': '小明', 'avatar_url': null},
     };
 
+/// 按屏幕坐标点一个动作按钮:先断言命中链里真有它自己,再在**该坐标**上点。
+///
+/// 为什么不用 `tester.tap(find.byKey(...))` —— 那只是「按 widget 中心调一次 tapAt」的
+/// 简化写法,断言粒度到不了「这个坐标上到底盖着谁」。2026-12-14 那轮「视觉可见但点不动」
+/// 就靠这里的两步才抓得住:命中链里没有它 ⇒ 视觉可见但不接收指针。
+Future<void> tapActionAt(WidgetTester tester, Finder finder) async {
+  final rect = tester.getRect(finder);
+  final hit = tester.hitTestOnBinding(rect.center);
+  expect(
+    hit.path.any((entry) => entry.target == tester.renderObject(finder)),
+    isTrue,
+    reason: '$finder 的中心 ${rect.center} 命中链里没有它自己(视觉可见但点不到)',
+  );
+  await tester.tapAt(rect.center);
+  await pumpFrames(tester);
+}
+
 void main() {
   /// 起收件箱页;返回 adapter 便于断言请求。
   Future<ScriptedAdapter> pumpRequests(
@@ -66,8 +83,7 @@ void main() {
     expect(find.text('Bob'), findsOneWidget);
     expect(find.text('「你好」'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('requests.accept.12')));
-    await pumpFrames(tester);
+    await tapActionAt(tester, find.byKey(const Key('requests.accept.12')));
 
     expect(adapter.log.where((r) => r.path == '/friends/requests/12/accept'), hasLength(1));
     // 同意 → 打开与申请人的聊天(peer 是 from_user)
@@ -113,8 +129,7 @@ void main() {
       'POST /friends/requests/12/reject': (options) => ok(const {}, status: 204),
     }, onOpenChat: (_) => opened += 1);
 
-    await tester.tap(find.byKey(const Key('requests.reject.12')));
-    await pumpFrames(tester);
+    await tapActionAt(tester, find.byKey(const Key('requests.reject.12')));
 
     expect(adapter.log.where((r) => r.path == '/friends/requests/12/reject'), hasLength(1));
     expect(opened, 0);
@@ -142,8 +157,7 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.byKey(const Key('requests.cancel.12')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('requests.cancel.12')));
-    await pumpFrames(tester);
+    await tapActionAt(tester, find.byKey(const Key('requests.cancel.12')));
 
     expect(adapter.log.where((r) => r.path == '/friends/requests/12/cancel'), hasLength(1));
     await drainToast(tester);
@@ -201,5 +215,48 @@ void main() {
     expect(find.byKey(const Key('requests.cancel.2')), findsOneWidget,
         reason: '过期响应把列表刷回「收到的」了');
     expect(find.byKey(const Key('requests.accept.1')), findsNothing);
+  });
+
+  testWidgets('切到「我发出的」再切回「收到的」,同意仍然点得到(lead 手测未覆盖路径)', (tester) async {
+    // 2026-12-15 复测:收到的 tab 点「同意」正常;lead 指出「切 tab 后的状态」还没测,
+    // 并怀疑「点不动」只在某条路径下出现。这里把这条路径钉在 CI 上。
+    final adapter = await pumpRequests(tester, {
+      'GET /friends/requests': (options) {
+        if (options.queryParameters['direction'] == 'out') {
+          return ok(cursorPageJson([friendRequestJson(id: 9, fromUserId: 7, toUserId: 8)]));
+        }
+        return ok(cursorPageJson([friendRequestJson(id: 1)]));
+      },
+      'POST /friends/requests/1/accept': (options) => ok(friendRequestJson(id: 1, status: 'accepted')),
+    }, onOpenChat: (_) {});
+
+    await tester.tap(find.byKey(const Key('requests.tab.sent')));
+    await pumpFrames(tester);
+    expect(find.byKey(const Key('requests.cancel.9')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('requests.tab.received')));
+    await pumpFrames(tester);
+    expect(find.byKey(const Key('requests.accept.1')), findsOneWidget);
+
+    await tapActionAt(tester, find.byKey(const Key('requests.accept.1')));
+    expect(adapter.log.where((r) => r.path == '/friends/requests/1/accept'), hasLength(1));
+    await drainToast(tester);
+  });
+
+  testWidgets('多条待处理申请:第二条的同意也点得到', (tester) async {
+    final adapter = await pumpRequests(tester, {
+      'GET /friends/requests': (options) => ok(cursorPageJson([
+            friendRequestJson(id: 1),
+            friendRequestJson(id: 2, fromUserId: 9, message: '我也来'),
+          ])),
+      'POST /friends/requests/2/accept': (options) => ok(friendRequestJson(id: 2, status: 'accepted')),
+    }, onOpenChat: (_) {});
+
+    expect(find.byKey(const Key('requests.row.1')), findsOneWidget);
+    expect(find.byKey(const Key('requests.row.2')), findsOneWidget);
+
+    await tapActionAt(tester, find.byKey(const Key('requests.accept.2')));
+    expect(adapter.log.where((r) => r.path == '/friends/requests/2/accept'), hasLength(1));
+    await drainToast(tester);
   });
 }
