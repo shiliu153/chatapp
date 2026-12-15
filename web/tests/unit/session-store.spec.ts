@@ -11,6 +11,7 @@ import {
   resetDrafts,
   saveDraft,
 } from '@/features/chat/draft'
+import { readPostDraft, savePostDraft } from '@/features/square/postDraft'
 import { useSessionStore } from '@/stores/session'
 import { server } from '../support/server'
 
@@ -210,7 +211,7 @@ describe('session store', () => {
     expect(store.kicked).toBe(false)
   })
 
-  it('deleteAccount 只调接口,不自己清会话(清会话由页面编排)', async () => {
+  it('deleteAccount 只清本账号动态草稿，清会话由页面编排', async () => {
     tokenStore.access = 'a'
     tokenStore.userId = 5
     server.use(
@@ -219,7 +220,11 @@ describe('session store', () => {
     )
     const store = useSessionStore()
 
+    savePostDraft(5, '待删除')
+    savePostDraft(6, '另一个账号')
     await store.deleteAccount('13800138000')
+    expect(readPostDraft(5)).toBe('')
+    expect(readPostDraft(6)).toBe('另一个账号')
 
     expect(store.status).toBe('loading') // 未被自己改掉
     expect(tokenStore.access).toBe('a')
@@ -235,9 +240,12 @@ describe('session store', () => {
       ),
     )
 
+    tokenStore.userId = 5
+    savePostDraft(5, '保留')
     await expect(useSessionStore().deleteAccount('13900139000')).rejects.toMatchObject({
       code: 400,
     })
+    expect(readPostDraft(5)).toBe('保留')
   })
 
   // --- 草稿跟随会话(报告 §S11 / issue #714 验收 2–5)---

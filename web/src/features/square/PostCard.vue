@@ -24,6 +24,7 @@ import IconChatCircle from '@/components/icons/IconChatCircle.vue'
 import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import type { Post } from '@/api/types'
+import PostContent from './PostContent.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -42,26 +43,12 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ like: []; favorite: []; delete: []; report: [] }>()
 
-const imagesClass = computed(() => {
-  const n = props.post.images.length
-  if (n === 1) return 'post-card__images--1'
-  if (n === 2) return 'post-card__images--2'
-  return 'post-card__images--many'
-})
-
 /** 列表里只显示到分钟,避免每张卡都像秒表 */
 const createdAtText = computed(() => {
   const date = new Date(props.post.created_at)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 })
-
-/** 加载失败的图不显示破图,退成 `surface.sunken` 占位(§4「图片」行) */
-const failedImages = ref<Record<number, boolean>>({})
-
-function onImageError(index: number): void {
-  failedImages.value = { ...failedImages.value, [index]: true }
-}
 
 /** 删除确认弹层:弹层的 `id` 决定 `aria-labelledby`,下面那个标题必须用同一个值拼 */
 const dialogId = `post-card-delete-${useId()}`
@@ -121,19 +108,7 @@ function onConfirmDelete(): void {
       class="post-card__body"
       :to="{ name: 'post-detail', params: { id: props.post.id } }"
     >
-      <p v-if="props.post.text" class="post-card__text">{{ props.post.text }}</p>
-      <div v-if="props.post.images.length" class="post-card__images" :class="imagesClass">
-        <template v-for="(url, i) in props.post.images" :key="i">
-          <div v-if="failedImages[i]" class="post-card__image-fallback" aria-hidden="true" />
-          <img
-            v-else
-            :src="url"
-            alt=""
-            class="post-card__image"
-            @error="onImageError(i)"
-          />
-        </template>
-      </div>
+      <PostContent :text="props.post.text" :images="props.post.images" />
     </RouterLink>
 
     <footer class="post-card__foot">
@@ -264,41 +239,6 @@ function onConfirmDelete(): void {
 .post-card__body:focus-visible {
   outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
   outline-offset: var(--ember-focus-ring-width);
-}
-.post-card__text {
-  margin: 0;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-body);
-  line-height: var(--font-line-height-body);
-  white-space: pre-wrap;
-}
-.post-card__images {
-  display: grid;
-  gap: var(--space-4);
-}
-.post-card__images--1 {
-  grid-template-columns: 1fr;
-}
-.post-card__images--2 {
-  grid-template-columns: 1fr 1fr;
-}
-.post-card__images--many {
-  grid-template-columns: repeat(3, 1fr);
-}
-.post-card__image,
-.post-card__image-fallback {
-  width: 100%;
-  aspect-ratio: 1;
-  border-radius: var(--radius-sm);
-  object-fit: cover;
-}
-/* 加载失败:surface.sunken 占位,不显示破图(§4「图片」行) */
-.post-card__image-fallback {
-  background-color: var(--color-surface-sunken);
-}
-.post-card__images--1 .post-card__image,
-.post-card__images--1 .post-card__image-fallback {
-  aspect-ratio: 4 / 3;
 }
 .post-card__foot {
   display: flex;

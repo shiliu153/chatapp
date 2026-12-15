@@ -6,6 +6,7 @@ import { sessionEvents } from '@/api/session-events'
 import { tokenStore } from '@/api/token-store'
 import * as usersApi from '@/api/users'
 import { bindDraftAccount, resetDrafts } from '@/features/chat/draft'
+import { savePostDraft } from '@/features/square/postDraft'
 import { kickNotice } from '@/im/kick-reason'
 import type { KickNotice, KickReason } from '@/im/types'
 
@@ -70,11 +71,13 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   /**
-   * 注销账号:**只调接口**,失败向上抛。
+   * 注销成功后删除当前账号的本机动态草稿。接口失败时保留草稿并向上抛。
    * 清会话与跳转留在页面编排(与 onLogout 同一条路径:先断 IM 再清会话)。
    */
   async function deleteAccount(phone: string): Promise<void> {
+    const owner = userId.value
     await usersApi.deleteAccount(phone)
+    if (owner !== null) savePostDraft(owner, '')
     // 账号行已删,拉黑 refresh 必然失败;这里只为把 HttpOnly Cookie 清掉。
     await authApi.logout().catch(() => {})
   }
