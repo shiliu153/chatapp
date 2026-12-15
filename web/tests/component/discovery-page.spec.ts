@@ -100,14 +100,21 @@ describe('DiscoveryPage', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
   it('没有候选时展示空态', async () => {
+    let calls = 0
     server.use(
-      mswHttp.get('/api/v1/discovery/candidates', () => HttpResponse.json([])),
+      mswHttp.get('/api/v1/discovery/candidates', () => HttpResponse.json(calls++ ? [card] : [])),
       mswHttp.get('/api/v1/matches', () => HttpResponse.json(emptyMatches)),
     )
     const w = mountPage()
     await flushPromises()
 
     expect(w.find('.ember-empty').exists()).toBe(true)
+    expect(w.text()).toContain('去回声看看')
+    expect(w.find('.discovery__reset').exists()).toBe(false)
+    await w.get('.discovery__refresh').trigger('click')
+    await flushPromises()
+    expect(w.find('.swipe-deck').exists()).toBe(true)
+    w.unmount()
   })
 
   it('有候选时渲染滑卡台', async () => {
@@ -370,12 +377,12 @@ describe('DiscoveryPage', () => {
     w.unmount()
   })
 
-  it('筛选后候选为空:给「这个范围里暂时没人」的空态,不崩', async () => {
-    let calls = 0
+  it('筛选空态能查看条件、继续调整,恢复偏好后请求不携带临时参数', async () => {
+    const queries: URLSearchParams[] = []
     server.use(
-      mswHttp.get('/api/v1/discovery/candidates', () => {
-        calls += 1
-        return HttpResponse.json(calls === 1 ? [card] : [])
+      mswHttp.get('/api/v1/discovery/candidates', ({ request }) => {
+        queries.push(new URL(request.url).searchParams)
+        return HttpResponse.json(queries.length === 2 ? [] : [card])
       }),
       mswHttp.get('/api/v1/matches', () => HttpResponse.json(emptyMatches)),
       mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
@@ -385,13 +392,24 @@ describe('DiscoveryPage', () => {
 
     await w.find('.discovery__filter').trigger('click')
     await flushPromises()
+    await w.findAll('.filter-panel__body input')[0].setValue('28')
     await w.findAll('.filter-panel__body input')[2].setValue('杭州')
+    await w.get('.ember-tag-picker button').trigger('click')
     await w.find('.filter-panel__apply').trigger('click')
     await flushPromises()
 
     expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.text()).toContain('这个范围里暂时没人')
+    expect(w.text()).toContain('本次筛选 · 28–35 岁 · 杭州 · 运动')
     expect(w.find('.discovery__filter').classes()).toContain('discovery__filter--active')
+    await w.get('.discovery__adjust').trigger('click')
+    await flushPromises()
+    expect((w.findAll('.filter-panel__body input')[2].element as HTMLInputElement).value).toBe('杭州')
+    await w.get('.filter-panel__close').trigger('click')
+    await w.get('.discovery__reset').trigger('click')
+    await flushPromises()
+    expect([...queries[2].keys()]).toEqual(['limit'])
+    expect(w.find('.swipe-deck').exists()).toBe(true)
     w.unmount()
   })
 

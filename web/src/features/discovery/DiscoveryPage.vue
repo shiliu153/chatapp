@@ -6,9 +6,7 @@
  * 加载 = 卡面形骨架;空态 / 错误态 = `EmberEmpty` + unDraw 插画(明暗各一份);
  * 区块间距 24、页面水平内边距 20(spec §5.2)。
  *
- * **业务逻辑零改动**:store(`discovery` / `likes` / `visits` / `presence` / `profile`)、
- * 筛选口径、额度与撤销窗口语义一行未改;提示走 `EmberToast`(W-5.6b 补齐
- * `overlay.scrim` + `overlay.on` 这一对之后,它不再是被 `overlay.on` 卡住的那半页)。
+ * 空态仅列出本次临时筛选。恢复偏好复用筛选面板的重置操作。
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -62,6 +60,20 @@ const filterPreference = computed<Preference>(
 )
 
 const showEmpty = computed(() => !store.loading && !store.error && store.exhausted)
+const filterSummary = computed(() => {
+  const { age_min, age_max, city, tag_ids } = store.filters
+  const parts: string[] = []
+  if (age_min !== undefined || age_max !== undefined) {
+    const pref = filterPreference.value
+    parts.push(`${age_min ?? pref.age_min}–${age_max ?? pref.age_max} 岁`)
+  }
+  if (city?.trim()) parts.push(city.trim())
+  if (tag_ids?.length) {
+    const names = profileStore.tags.filter((tag) => tag_ids.includes(tag.id)).map((tag) => tag.name)
+    parts.push(names.length === tag_ids.length ? names.join(' 或 ') : `${tag_ids.length} 个兴趣标签`)
+  }
+  return parts.join(' · ')
+})
 const currentOnline = computed(() => {
   const id = store.current?.user_id
   return id ? presence.isOnline(id) : false
@@ -174,17 +186,23 @@ function onChat() {
       :illustration="EMPTY_ART"
       :title="store.filtersActive ? '这个范围里暂时没人' : '附近的卡都滑完了'"
       :description="
-        store.filtersActive ? '把年龄、城市或标签放宽一点' : '过一会儿再来看看,或者去回声逛逛'
+        store.filtersActive ? `本次筛选 · ${filterSummary}` : '过一会儿再来看看，或者去回声逛逛'
       "
     >
-      <EmberButton
-        v-if="store.filtersActive"
-        class="discovery__reset"
-        variant="primary"
-        @click="onResetFilters"
-      >
-        重置筛选
-      </EmberButton>
+      <div class="discovery__options">
+        <template v-if="store.filtersActive">
+          <EmberButton class="discovery__adjust" @click="filterOpen = true">调整筛选</EmberButton>
+          <EmberButton class="discovery__reset" variant="secondary" @click="onResetFilters">
+            恢复我的偏好
+          </EmberButton>
+        </template>
+        <template v-else>
+          <EmberButton class="discovery__refresh" @click="store.loadCandidates()">刷新</EmberButton>
+          <EmberButton variant="secondary" @click="router.push({ name: 'square' })">
+            去回声看看
+          </EmberButton>
+        </template>
+      </div>
     </EmberEmpty>
 
     <SwipeDeck
@@ -270,5 +288,12 @@ function onChat() {
 }
 .discovery__empty {
   margin-block: auto;
+  overflow-wrap: anywhere;
+}
+.discovery__options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-12);
 }
 </style>
