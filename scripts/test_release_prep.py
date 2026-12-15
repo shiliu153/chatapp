@@ -312,6 +312,10 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("docs/releases.yml", text)
         self.assertIn('version: "1.0.13"', text)
         self.assertIn("releases.py --render", text)
+        # 构建步骤里必须带 APK 体检(便签「发版脚本加 INTERNET 权限检查」):
+        # 构建完不体检,1.0.1–1.0.14 那种「release 包没网」还能发出去
+        self.assertIn("check_release_apk.py", text)
+        self.assertIn("app/build/app/outputs/flutter-apk/app-release.apk", text)
 
     def test_main_dry_run_exit_zero(self):
         """--dry-run 走完全流程且退出码 0。"""
