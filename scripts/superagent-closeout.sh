@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 合并后收尾:把本机同步到 origin/<默认分支>(main),再清工单 worktree。
 #
-# 解决两个已实测的坑(见 docs/superpowers/plans/2026-11-07-superagent-dev-workflow.md §6/§8):
+# 解决两个已实测的坑(见 docs/superpowers/archive/plans/2026-11-07-superagent-dev-workflow.md §6/§8):
 #   1. WSL 母体 /root/src/chatapp **不会**自动跟随 origin/<默认分支>,而 superagent-prune.sh 就住在母体里
 #      —— 不同步就用旧脚本,把 squash 合并判成 merged=no,worktree 清不掉。
 #   2. 人跑 `wsl -e bash -c` 的 shell **不继承** worker 的代理,直连 github:443 会卡约 130 秒后失败。
