@@ -1,6 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { HttpResponse, http } from 'msw'
+import { server } from '../support/server'
+import { useDiscoveryStore } from '@/stores/discovery'
 import ChatsPage from '@/features/chat/ChatsPage.vue'
 import { useChatStore, type ChatStatus } from '@/stores/chat'
 import { usePresenceStore } from '@/stores/presence'
@@ -30,7 +33,7 @@ function mountPage(pinia: ReturnType<typeof freshPinia>) {
   return mount(ChatsPage, {
     global: {
       plugins: [pinia, primevuePlugin],
-      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      stubs: { RouterLink: { props: ['to'], template: '<a :data-to="JSON.stringify(to)"><slot /></a>' } },
     },
   })
 }
@@ -92,6 +95,72 @@ describe('ChatsPage', () => {
     await flushPromises()
     expect(w.find('.ember-empty').exists()).toBe(true)
     expect(w.find('.chats__tools').exists()).toBe(false)
+  })
+
+  it('没有会话也能从配对里搜索到下一页的人,重开会移除失效的配对', async () => {
+    const { pinia } = stubChatStore([])
+    const before: (string | null)[] = []
+    const first = {
+      user_id: 1, im_user_id: 'u1', nickname: '小雨', avatar_url: null,
+      matched_at: '2026-12-01T08:00:00Z', shared_tags: [],
+    }
+    const next = { ...first, user_id: 8, im_user_id: 'u8', nickname: '阿泽 Alex' }
+    server.use(http.get('/api/v1/matches', ({ request }) => {
+      before.push(new URL(request.url).searchParams.get('before'))
+      if (before.length > 2) return HttpResponse.json({ count: 0, next_cursor: null, results: [] })
+      const more = before.length === 1
+      return HttpResponse.json({ count: 2, next_cursor: more ? 'p2' : null, results: [more ? first : next] })
+    }))
+    const w = mountPage(pinia)
+    expect(before).toEqual([])
+    await w.get('.chats__matches').trigger('click')
+    await flushPromises()
+    expect(before).toEqual([null])
+    await w.get('input').setValue('  aLeX ')
+    await flushPromises()
+    expect(before).toEqual([null, 'p2'])
+    expect(w.findAll('.directory__row')).toHaveLength(1)
+    expect(w.get('.directory__row').text()).toContain('阿泽 Alex')
+    expect(JSON.parse(w.get('.directory__row').attributes('data-to')!))
+      .toEqual({ name: 'chat', params: { peerId: 'u8' } })
+    await w.get('input').setValue('u')
+    expect(w.text()).toContain('没找到符合条件的配对')
+    await w.get('input').setValue('U8')
+    expect(w.get('.directory__row').text()).toContain('阿泽')
+    await w.get('.dialog__header button').trigger('click')
+    await w.get('.chats__matches').trigger('click')
+    await flushPromises()
+    expect(w.text()).toContain('还没有配对')
+    expect(w.find('.directory__row').exists()).toBe(false)
+    w.unmount()
+  })
+
+  it('沿用对话关键词,后续页失败可原地重试,不误报未配对', async () => {
+    const { pinia } = stubChatStore([conversationWithText('u1', '小雨', '你好')])
+    let calls = 0
+    server.use(http.get('/api/v1/matches', () => {
+      calls++
+      if (calls === 2) return HttpResponse.json({ code: 50001, message: '加载失败' }, { status: 500 })
+      return HttpResponse.json({
+        count: 2, next_cursor: calls === 1 ? 'p2' : null,
+        results: [{
+          user_id: calls, im_user_id: `u${calls}`, nickname: calls === 1 ? '小雨' : '夏天',
+          avatar_url: null, matched_at: '2026-12-01T08:00:00Z', shared_tags: [],
+        }],
+      })
+    }))
+    const w = mountPage(pinia)
+    await w.get('.chats__query input').setValue('夏天')
+    await w.get('.chats__matches').trigger('click')
+    await flushPromises()
+    expect(w.get('.directory__status').text()).toContain('重试')
+    expect(useDiscoveryStore().matchesLoaded).toBe(false)
+    await w.get('.directory__status button').trigger('click')
+    await flushPromises()
+    expect(w.get('.directory__row').text()).toContain('夏天')
+    expect(useDiscoveryStore().matchesLoaded).toBe(true)
+    expect(useDiscoveryStore().matches).toHaveLength(2)
+    w.unmount()
   })
 
   it('快搜忽略首尾空格和大小写，支持完整聊天 ID，消息正文不参与匹配', async () => {

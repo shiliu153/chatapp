@@ -33,6 +33,7 @@ import ConversationRow from './ConversationRow.vue'
 import DeleteConversationDialog from './DeleteConversationDialog.vue'
 import { conversationNameOf } from './conversation'
 import { hasDraft } from './draft'
+import MatchDirectory from './MatchDirectory.vue'
 
 /** 空态用 `chat_empty`,错误态用 `chat_error`(与 App 侧 §E-5.3 同一批 unDraw 导出物) */
 const EMPTY_ART = {
@@ -100,6 +101,7 @@ const filters = [
 ] as const
 const filter = ref<(typeof filters)[number]['value']>('all')
 const query = ref('')
+const directoryOpen = ref(false)
 const keyword = computed(() => query.value.trim().toLowerCase())
 const filtering = computed(() => filter.value !== 'all' || !!keyword.value)
 
@@ -221,6 +223,9 @@ function goDiscovery(): void {
     <header class="chats__head">
       <h1 class="chats__title">对话</h1>
       <div class="chats__actions">
+        <EmberButton class="chats__matches" variant="text" @click="directoryOpen = true">
+          我的配对
+        </EmberButton>
         <EmberButton
           v-if="filtering && !inactive && store.conversations.length"
           class="chats__reset"
@@ -389,6 +394,7 @@ function goDiscovery(): void {
       @confirm="onDeleteConfirm"
     />
 
+    <MatchDirectory v-if="directoryOpen" :initial-query="query" @close="directoryOpen = false" />
     <EmberToast :text="toast.text.value" />
   </section>
 </template>

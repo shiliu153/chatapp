@@ -41,7 +41,7 @@ function msg(overrides: Partial<ChatMessage> = {}): ChatMessage {
  */
 async function mountPage(
   messages: ChatMessage[] = [msg()],
-  options: { focus?: string; beforeMount?: (store: ReturnType<typeof useChatStore>) => void } = {},
+  options: { focus?: string; realMatches?: boolean; beforeMount?: (store: ReturnType<typeof useChatStore>) => void } = {},
 ) {
   const pinia = freshPinia()
   // 聊天页挂载会问一次「对面是不是感情 bot」(P2 / T14);默认给「没有绑定」
@@ -68,9 +68,9 @@ async function mountPage(
   store.sendSticker = vi.fn(async () => msg({ isSelf: true, kind: ChatMessageKind.sticker }))
   store.deleteConversation = vi.fn(async () => {})
   store.deleteMessages = vi.fn(async (_peerId: string, ids: string[]) => ids.length)
-  discovery.loadMatches = vi.fn(async () => {})
-  discovery.matchesLoaded = true
-  discovery.matches = [
+  if (!options.realMatches) discovery.loadMatches = vi.fn(async () => {})
+  discovery.matchesLoaded = !options.realMatches
+  discovery.matches = options.realMatches ? [] : [
     {
       user_id: 8,
       im_user_id: 'u8',
@@ -292,6 +292,26 @@ describe('ChatPage', () => {
     const { w } = await mountPage([msg({ isRevoked: true, isSelf: true })])
     await flushPromises()
     expect(w.text()).toContain('你撤回了一条消息')
+  })
+
+  it('没有会话记录时按游标找到第二页的配对,显示昵称并允许输入', async () => {
+    server.use(mswHttp.get('/api/v1/matches', ({ request }) => {
+      const second = new URL(request.url).searchParams.get('before') === 'p2'
+      const id = second ? 8 : 9
+      return HttpResponse.json({
+        count: 2, next_cursor: second ? null : 'p2', has_more: !second,
+        results: [{
+          user_id: id, im_user_id: `u${id}`, nickname: second ? '小夏' : '小雨',
+          matched_at: '2026-12-01T08:00:00Z', shared_tags: [], avatar_url: null,
+        }],
+      })
+    }))
+    const { w } = await mountPage([], { realMatches: true })
+    await flushPromises()
+    expect(w.get('.chat__title').text()).toContain('小夏')
+    expect(w.find('.chat__unmatched').exists()).toBe(false)
+    expect(w.get('textarea').attributes('disabled')).toBeUndefined()
+    w.unmount()
   })
 
   it('「⋯」→ 解除配对 → 调接口、删会话并回消息页', async () => {

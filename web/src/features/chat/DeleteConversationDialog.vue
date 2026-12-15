@@ -66,6 +66,7 @@ const pt: DialogPassThroughOptions = {
       <h2 :id="`${dialogId}_header`" class="delete-conversation__title">删除会话?</h2>
       <p class="delete-conversation__body">
         将与{{ props.name ? `「${props.name}」` : '对方' }}的会话从你的列表中移除,聊天记录不再显示;对方不受影响。
+        如果仍有配对，可以在「我的配对」里重新联系。
       </p>
       <p v-if="props.error" class="delete-conversation__error">{{ props.error }}</p>
       <div class="delete-conversation__actions">

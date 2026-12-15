@@ -58,7 +58,9 @@ export const useDiscoveryStore = defineStore('discovery', () => {
   const matchesCount = ref(0)
   /** 配对列表的下一页游标:null = 没有下一页 */
   const matchesCursor = ref<string | null>(null)
-  /** 配对列表至少成功拉过一次:聊天页据此判断「不在列表里 = 已被解除」 */
+  const matchesHasMore = computed(() => !!matchesCursor.value)
+  let matchesRevision = 0
+  /** 只有读完最后一页,才能据此判断「不在列表里 = 已被解除」。 */
   const matchesLoaded = ref(false)
   const loading = ref(false)
   const submitting = ref(false)
@@ -342,14 +344,23 @@ export const useDiscoveryStore = defineStore('discovery', () => {
   /** 配对列表;`reset` 用于下拉首刷,否则顺着 next_cursor 追加。 */
   async function loadMatches(reset = false): Promise<void> {
     if (reset) {
+      matchesRevision++
       matches.value = []
       matchesCursor.value = null
+      matchesLoaded.value = false
+    } else if (matchesLoaded.value) {
+      return
     }
-    const page = await discoveryApi.fetchMatches(MATCHES_PAGE_SIZE, matchesCursor.value)
+    const revision = matchesRevision
+    const cursor = matchesCursor.value
+    const page = await discoveryApi.fetchMatches(MATCHES_PAGE_SIZE, cursor)
+    // 切页后重刷、或同一页已被另一个请求接收,都不能把旧结果再拼回去。
+    if (revision !== matchesRevision || cursor !== matchesCursor.value || matchesLoaded.value) return
+    if (cursor && page.next_cursor === cursor) throw new Error('配对列表加载失败，请重试')
     matches.value = [...matches.value, ...page.results]
     matchesCount.value = page.count
     matchesCursor.value = page.next_cursor
-    matchesLoaded.value = true
+    matchesLoaded.value = !page.next_cursor
   }
 
   /** 解除配对:后端软删除 + 双向拉黑;本地立刻从配对列表移除。 */
@@ -366,6 +377,7 @@ export const useDiscoveryStore = defineStore('discovery', () => {
     matchedSharedTags,
     matches,
     matchesCount,
+    matchesHasMore,
     matchesLoaded,
     loading,
     submitting,
