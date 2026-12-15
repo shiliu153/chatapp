@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ChatsPage from '@/features/chat/ChatsPage.vue'
 import { useChatStore, type ChatStatus } from '@/stores/chat'
+import { usePresenceStore } from '@/stores/presence'
 import { freshPinia } from '../support/pinia'
 import { primevuePlugin } from '../support/ember'
 import { bindDraftAccount, clearDraft, resetDrafts, saveDraft } from '@/features/chat/draft'
@@ -19,7 +20,9 @@ function stubChatStore(conversations: ImConversation[], status: ChatStatus = 're
   store.status = status
   store.connect = vi.fn(async () => {})
   store.loadConversations = vi.fn(async () => {})
-  return { store, pinia }
+  const presence = usePresenceStore()
+  presence.track = vi.fn()
+  return { store, pinia, presence }
 }
 
 function mountPage(pinia: ReturnType<typeof freshPinia>) {
@@ -30,6 +33,16 @@ function mountPage(pinia: ReturnType<typeof freshPinia>) {
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
     },
   })
+}
+
+function pickFilter(w: ReturnType<typeof mountPage>, label: string) {
+  const button = w.findAll('[aria-pressed]').find((node) => node.text() === label)
+  if (!button) throw new Error(`没有找到筛选按钮 ${label}`)
+  return button.trigger('click')
+}
+
+function names(w: ReturnType<typeof mountPage>) {
+  return w.findAll('.chats__name-text').map((node) => node.text())
 }
 
 /** 一条带最后消息的会话(草稿前缀只挂在有摘要的行上) */
@@ -78,6 +91,97 @@ describe('ChatsPage', () => {
     const w = mountPage(pinia)
     await flushPromises()
     expect(w.find('.ember-empty').exists()).toBe(true)
+    expect(w.find('.chats__tools').exists()).toBe(false)
+  })
+
+  it('快搜忽略首尾空格和大小写，支持完整聊天 ID，消息正文不参与匹配', async () => {
+    const { pinia, store } = stubChatStore([
+      conversationWithText('u8', '小雨 Alice', '你好'),
+      conversationWithText('u80', '', 'Alice'),
+    ])
+    const w = mountPage(pinia)
+    const input = w.get('input')
+    await input.setValue('  aLi  ')
+    expect(names(w)).toEqual(['小雨 Alice'])
+    expect(w.find('.chats__recent').exists()).toBe(false)
+    await input.setValue('U8')
+    expect(names(w)).toEqual(['小雨 Alice'])
+    await input.setValue('u')
+    expect(names(w)).toEqual([])
+    await input.trigger('keydown', { key: 'Escape', isComposing: true })
+    expect(names(w)).toEqual([])
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(names(w)).toEqual(['小雨 Alice', 'u80'])
+    expect(w.find('.chats__recent').exists()).toBe(true)
+    expect(store.loadConversations).toHaveBeenCalledTimes(1)
+  })
+
+  it('未读筛选保留置顶顺序和免打扰圆点，读完后同步移除会话和浮层', async () => {
+    const { pinia, store } = stubChatStore([
+      { ...conversationWithText('system_notice', '系统通知', '欢迎'), unreadCount: 1 },
+      { ...conversationWithText('u8', '小雨', '你好'), unreadCount: 4, muted: true },
+      conversationWithText('u9', '小雪', '早安'),
+      { ...conversationWithText('u10', '小晴', '晚安'), unreadCount: 2, pinned: true },
+    ])
+    const w = mountPage(pinia)
+    await pickFilter(w, '未读')
+    expect(w.get('[aria-pressed="true"]').text()).toBe('未读')
+    expect(names(w)).toEqual(['系统通知', '小晴', '小雨'])
+    expect(w.get('[role="status"]').text()).toBe('3 个对话')
+    expect(w.get('.chats__unread-dot').attributes('aria-label')).toContain('未读 4 条')
+    await w.get('.chats__more').trigger('click')
+    expect(w.find('[role="menu"]').exists()).toBe(true)
+    store.conversations[0].unreadCount = 0
+    await flushPromises()
+    expect(names(w)).toEqual(['小晴', '小雨'])
+    expect(w.find('[role="menu"]').exists()).toBe(false)
+    expect(store.unreadTotal).toBe(6)
+  })
+
+  it('在线与快搜叠加，保留全量在线跟踪，零命中可一键恢复全部', async () => {
+    const { pinia, presence } = stubChatStore([
+      conversationWithText('system_notice', '系统通知', '欢迎'),
+      conversationWithText('u8', '小雨', '你好'),
+      conversationWithText('u9', '小雪', '早安'),
+    ])
+    presence.online.set(8, true)
+    const w = mountPage(pinia)
+    await pickFilter(w, '在线')
+    expect(names(w)).toEqual(['小雨'])
+    await w.get('input').setValue('雪')
+    expect(w.get('.ember-empty').text()).toContain('没有符合条件的对话')
+    expect(w.find('.chats__go-discovery').exists()).toBe(false)
+    presence.online.set(9, true)
+    await flushPromises()
+    expect(names(w)).toEqual(['小雪'])
+    expect(w.find('.chats__group-title').exists()).toBe(false)
+    expect(presence.track).toHaveBeenCalledTimes(1)
+    expect(presence.track).toHaveBeenCalledWith('chats', [8, 9])
+    await w.get('.chats__reset').trigger('click')
+    expect(w.get('[aria-pressed="true"]').text()).toBe('全部')
+    expect(w.get('input').element.value).toBe('')
+    expect(names(w)).toEqual(['系统通知', '小雨', '小雪'])
+  })
+
+  it('有草稿只列当前账号的非空草稿，保存与清空后立即更新', async () => {
+    saveDraft('u8', '未发出的内容')
+    const { pinia } = stubChatStore([
+      conversationWithText('u8', '小雨', '你好'),
+      conversationWithText('u9', '小雪', '早安'),
+    ])
+    const w = mountPage(pinia)
+    await pickFilter(w, '有草稿')
+    expect(names(w)).toEqual(['小雨'])
+    expect(w.text()).not.toContain('未发出的内容')
+    bindDraftAccount(ACCOUNT + 1)
+    await flushPromises()
+    expect(names(w)).toEqual([])
+    saveDraft('u9', '稍后再写')
+    await flushPromises()
+    expect(names(w)).toEqual(['小雪'])
+    saveDraft('u9', '   ')
+    await flushPromises()
+    expect(names(w)).toEqual([])
   })
 
   it('标题是「对话」而不是「消息」(§9.1 一级入口统一叫法)', async () => {
