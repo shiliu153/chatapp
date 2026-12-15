@@ -3,19 +3,22 @@
 复核: 每批读完一批后
 ---
 
-# P09 · IM 抽象层与签名（311 行）
+# P09 · 自建 IM 抽象层与签名（约 2400 行）
 
 > 上一批：[P08 滑卡与配对](P08-滑卡与配对.md) · 下一批：[P10 Celery 异步副作用](P10-Celery异步副作用.md)
 > 预计 2 小时 · 本批讲清"**如何与一个不可靠的外部系统打交道**"，这是全项目最值得抄走的一套工程约定
+> ⚠️ **2026-11-08 起腾讯云 IM 分支已删除**：唯一后端是自建 imserver（C++，WS :9100 / HTTP :9101）。旧的 `im/signature.py`（腾讯 userSig）不复存在，本册按当前代码重写。
 
 ---
 
 ## §1 本批目标
 
-1. 说出 `im/client.py` 的对外约定是什么，以及为什么必须是这个约定；
-2. 说出 userSig 的三段构造（JSON → zlib → 腾讯 base64 变体），并能把它解开；
-3. 解释 `POST /im/user_sig` 里"先踢旧会话、再签发"的顺序为什么不能反；
-4. 说出"IM 账号供给"（建号）为什么放在这个接口里，而不是注册时。
+1. 说出 `im/client.py` 与 `im/self_client.py` 的分工，以及"对外永不抛异常"为什么必须是这个约定；
+2. 说出 IM token（`im/token.py`）的构造与 claim，以及它和 Django JWT 的关系；
+3. 说出 `im/self_client.py` 调 imserver 内部 API 的 HMAC 签名怎么算；
+4. 解释 `POST /im/user_sig` 里"同步版本 → 取版本 → 带版本踢旧会话 → 签发"的顺序为什么不能反；
+5. 说出 IM 账号供给（建号）为什么放在这个接口里，以及失败时为什么返回 503；
+6. 说出聊天媒体（图片/语音）的签名 URL 与上传接口大致怎么工作。
 
 ---
 
@@ -26,168 +29,228 @@
 | 姿态 | 表现 | 本项目用在哪 |
 |---|---|---|
 | 失败就抛（fail fast） | 异常向上传，接口 500 | **绝不用在跨系统调用上** |
-| 失败返回 False + 日志 | 调用方决定怎么办 | `im/client.py` 的对外约定 |
+| 失败返回 False/None + 日志 | 调用方决定怎么办 | `im/client.py` 与 `im/self_client.py` 的对外约定 |
 | 失败转异常 + 自动重试 | 交给队列与重试策略 | `im/tasks.py`（P10） |
 
-**这个分层是刻意的**：`client` 层只负责"把请求发出去、把结果翻译成 True/False"，不决定业务怎么办；`tasks` 层知道"CELERY 会重试"，所以把 False 变成异常去触发重试（`im/tasks.py` 开头的 docstring 明确写了这句）。
+**这个分层是刻意的**：`self_client` 层只负责"把请求发出去、把结果翻译成 True/False/None"，不决定业务怎么办；`client` 层只剩语义与文案（灰条文案、系统通知身份、幂等 id 等），传输委托给 `self_client`；`tasks` 层知道"Celery 会重试"，所以把 False 变成异常去触发重试。
 
-### 2）为什么响应路径禁止第三方调用
+### 2）为什么响应路径禁止第三方调用（以及唯一例外）
 
-一次 HTTP 请求里如果同步调腾讯云：
-- 用户要等一个 5 秒超时（`IM_TIMEOUT=5`）；
-- 腾讯抖动时，你的接口跟着 500，而业务数据其实已经写成功了；
+一次 HTTP 请求里如果同步调外部系统：
+- 用户要等一个超时（内部 API 超时 5 秒）；
+- 外部抖动时，你的接口跟着 500，而业务数据其实已经写成功了；
 - 无法重试（请求已经返回了）。
 
-所以本项目纪律是：**响应路径只写库 + 入队**，真正的外部调用在 worker 里做（`CLAUDE.md` 核心契约第 3 条）。
+所以纪律是：**响应路径只写库 + 入队**，真正的外部调用在 worker 里做。
 
-### 3）腾讯云 userSig 的构造（**最容易踩坑的地方**）
+**唯一的例外是 `POST /im/user_sig`**：客户端必须拿到 IM token 才能连 WS，这一步省不掉。它同步做三件事（`im/views.py` 第 127–133 行）：`ensure_account`（幂等建号，失败不阻断签发）、`ensure_version` + `set_session_version`（把该端版本同步给 imserver，**失败直接返回 503 fail-closed**）、再视情况 `kick_user`。作者用"幂等 + 失败不写标记 + 顺序固定"把风险压到最低——**读到这里要能体会到这是权衡后的例外，不是违规**。
+
+### 3）IM token 的构造（`im/token.py`，73 行）
 
 ```
-sig_doc = {"TLS.ver","TLS.identifier","TLS.sdkappid","TLS.expire","TLS.time"}
-sig_doc["TLS.sig"] = base64_标准(HMAC-SHA256(SECRETKEY, "TLS.identifier:..\nTLS.sdkappid:..\nTLS.time:..\nTLS.expire:..\n"))
-userSig = 腾讯变体base64( zlib.compress( json.dumps(sig_doc) ) )
+payload = {
+  "sub": "u{user_id}", "uid": user_id, "iat": now, "exp": now + ttl,
+  "jti": uuid4().hex, "sv": session_version, "ct": client_type
+}
+token = HS256-JWT(payload, settings.IM_SELF_SECRET)
 ```
-腾讯的 base64 变体：`+` → `*`、`/` → `-`、`=` → `_`。
-**注意 `TLS.sig` 用的是标准 base64（会带 `=`），不要一起替换**——`signature.py` 第 6 行注释专门强调这一点。
+- 密钥 `IM_SELF_SECRET` 与 C++ imserver **必须同值**（不一致 → WS 握手 40101）；
+- `sv` 是该端会话版本、`ct` 是端类型（`app`/`web`），imserver 按 `(uid, ct)` 比对 `sv`，所以"一个 App + 一个网页同时在线，同类端第二次登录顶掉前一个"；
+- `verify_im_token` 校验签名/过期/`sub == f"u{uid}"`，失败返回 `None` 不抛异常。
 
-### 4）为什么要有"待踢标记"（kick_pending）
+### 4）内部 API 的 HMAC 签名（`im/self_client.py` 第 47–89 行）
 
-单设备登录要求：新设备登录时踢掉旧设备的 IM 会话。但"踢"必须发生在**新会话建立之前**，而新会话是客户端拿到 userSig 后才建立的。所以流程被拆成：
-1. 登录时只写一个 Redis 标记 `im:kick_pending:<uid>`（P05 第 100–104 行）；
-2. 客户端来 `POST /im/user_sig` 时，**先踢、再签**；
-3. 同时排一个延迟 20 秒的兜底任务，处理"App 压根没来拉签名"的情况。
+Django → imserver 的 `/internal/*` 调用不是 JWT，而是 HMAC：
+```
+body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+timestamp = str(int(time.time()))
+signing = f"{timestamp}\nPOST\n{path}\n{body}".encode()
+signature = hmac_sha256(settings.IM_SELF_INTERNAL_SECRET, signing).hexdigest()
+headers: X-IM-Timestamp / X-IM-Signature
+```
+请求体必须与参与签名的那份**逐字一致**（`separators` 固定、不重新序列化）；超时 5 秒；任何异常只记日志、返回 `None`/`False`，并按结果给 `metrics.im_call(path, ok)` 计数。`_post_json` 返回响应体（`mark_read` 要读 `read_seq`），`_post` 只是 `is not None` 的包装。
 
-`im/views.py` 第 24–25 行的注释记录了一次手测回归：**顺序反了会把本机刚建的会话一起踢掉**，客户端就会误报"账号已在其他设备登录"。
+### 5）为什么要有"待踢标记"（kick_pending）
+
+多端在线要求：同类端新登录时踢掉旧 IM 会话。但"踢"必须发生在**新会话建立之前**，而新会话是客户端拿到 IM token 后才建立的。所以流程被拆成：
+1. 登录时只写一个 Redis 标记 `im:kick_pending:<uid>:<ct>`（P05 第 325 行；带端维度）；
+2. 客户端来 `POST /im/user_sig` 时，**先同步版本、再带版本踢、最后签发**（`views.py` 第 128–150 行）；
+3. 同时排一个延迟兜底任务（`im_tasks.kick_pending`），处理"App 压根没来拉签名"的情况。
+
+**顺序反了**会把本机刚建的会话一起踢掉，客户端收到 KickOffline 会误报"账号已在其他设备登录"（`views.py` 第 135–147 行注释记录了 2026-09-12 的手测回归与 #783 的撤销边界修复）。
+
+### 6）聊天媒体签名（`im/media_sign.py`，239 行）
+
+聊天图片/语音文件不直接公开：nginx 对 `/media/chat/` 与 `/media/voices/` 做 `auth_request` 子请求，由 Django 验签（`GET /api/v1/im/images/auth` 等，`views.py` 第 509 行起）。`media_sign` 的职责：
+- 只对 `SIGN_PATH_PREFIXES` 里的路径签名（第 30 行）；
+- 签名带过期时间，`BUCKET_SECONDS=3600` 把过期时间对齐到桶（同一小时内 URL 稳定，便于缓存）；
+- `sign_url` 给相对/绝对 URL 追加 `expires` / `signature`；`verify` 用常量时间比较；
+- 密钥 `IM_MEDIA_SIGN_SECRET` 必须与 imserver / nginx 侧一致（P02 第 709 行；生产缺失会拒绝启动）。
+
+### 7）IM 域现在有模型了
+
+`im/models.py`（230 行）存两类**媒体元数据**：`ChatImage`（48 行起）与 `ChatVoice`（136 行起），带状态枚举（`TranscodeStatus` 21、`ChatImageStatus` 40、`ChatVoiceStatus` 128）。**消息本体仍在 imserver 的库里**（`chatapp_im`），Django 只存上传的媒体记录与转码状态。旧说法"IM 域没有模型"已过时。
 
 ---
 
 ## §3 精读清单
 
-### 1. `im/models.py`（3 行）
+### 1. `im/models.py`（230 行）
 
-只有脚手架注释——**IM 域不存任何业务数据**（消息在腾讯侧，业务数据在 accounts/users/discovery 等），所以这个 app 没有 model。`admin.py` 也只有 3 行（同理）。**"一个 app 可以没有模型"这件事本身值得记下来**：app 是按职责切的，不是按表切的。
+| 行 | 内容 |
+|---|---|
+| 21–46 | 三个状态枚举：`TranscodeStatus`、`ChatImageStatus`、`ChatVoiceStatus` |
+| 48–126 | `ChatImage`：上传者、文件、尺寸/字节、状态、幂等键等（配合 `config/idempotency.py` 的 `Idempotency-Key`） |
+| 136–230 | `ChatVoice`：上传者、文件、时长、转码状态、`pending_token` 等（异步转码队列用） |
 
-### 2. `im/signature.py`（55 行）——逐行
+### 2. `im/token.py`（73 行）——逐行
 
 | 行 | 在干什么 |
 |---|---|
-| 1–7 | docstring 把整个流程写成一句话（**先读它，再读代码**） |
-| 19–20 | `_b64_variant`：标准 base64 后替换 `+ / =` 为 `* - _` |
-| 23–24 | `_b64_variant_decode`：反向替换（调试/测试用） |
-| 27–35 | `_hmac_sha256`：把四个 `TLS.*` 字段拼成字符串 → HMAC-SHA256 → **标准** base64 |
-| 38–50 | `gen_user_sig(identifier, expire, now)`：`expire`/`now` 可注入（**为了可测试**）；组装 sig_doc → 计算 sig → `zlib.compress` → 变体 base64 |
-| 53–55 | `decode_user_sig`：调试用，把 userSig 还原成明文 |
+| 15–48 | `mint_im_token(user_id, ttl, session_version=0, client_type="app")`：组装 claim（第 38–45 行），HS256 签名（第 46–48 行） |
+| 51–73 | `verify_im_token(token)`：`jwt.decode` 失败/过期返回 None；第 71–72 行校验 `sub == f"u{uid}"` |
 
-**实测证据（2026-10-09，用本机 `.env` 里的真实凭据）**：
-```
-sig 前缀      : eJyrVgrxCdYrSy1SslJQMtIz
-解码结果      : {'TLS.ver': '2.0', 'TLS.identifier': 'u1', 'TLS.sdkappid': 1600161711,
-                'TLS.expire': 604800, 'TLS.time': 1759980000,
-                'TLS.sig': 'bvx2GrTxIfXxWQx4RiCyozXjnRtCPKIUavB535W97AY='}
-```
-注意 `TLS.sig` 结尾是 `=`（标准 base64），整串 userSig 里却看不到 `=`（已被换成 `_`）——**一眼就能验证"两套编码"这个坑**。
-
-### 3. `im/client.py`（211 行）——**本册主体**
+### 3. `im/client.py`（598 行）——语义层
 
 | 行 | 内容 | 要抓的点 |
 |---|---|---|
-| 1–5 | 模块 docstring | "对外**永不抛异常**，失败只记日志并返回 False"——这是全文件的宪法 |
-| 18–26 | 文案常量 | 配对灰条文案、系统通知身份 `system_notice`、封禁/解封/举报处理文案、评论通知模板 |
-| 29–35 | `_ban_notice_text(level, reason)` | 轻/重封禁两套文案；`reason` 为空时用兜底 `"违反社区规范"` |
-| 38–39 | `_random_int()` | 腾讯要求的随机数（1 ~ 2^32-1） |
-| 42–54 | `_request(...)`：所有调用的公共骨架 | 参数五个：`sdkappid` / `identifier` / `usersig` / `random` / `contenttype`；`timeout=settings.IM_TIMEOUT`；`raise_for_status()` 把 HTTP 错误变异常（**由调用方的 try/except 接住**） |
-| 57–61 | `_check(result, what)` | 腾讯 REST 即使 HTTP 200 也可能返回业务错误码 `ErrorCode != 0` → 记 warning 并返回 False。**"两层错误"（HTTP 层 / 业务层）必须都判** |
-| 64–71 | `import_account` | 标准 try/except → `_check` 的模板 |
-| 74–92 | `send_custom_elem` | 自定义消息（灰条/通知的载体）。**第 86–87 行注释是关键坑**：REST 的 `identifier` 必须是应用管理员账号（否则腾讯报 60010），而消息的发送方由 body 里的 `From_Account` 决定 |
-| 123–145 | `send_match_notice_one` | **只发一个方向**（两个方向由两条独立任务各发一条，这样两个人的会话列表里都会出现这个会话；拆开是为了「一条失败只重试自己」） |
-| 103–119 | 黑名单 add/delete + `_black_list` | 第 112 行注释：identifier 语义与 60010 同类问题，**必须用真凭据实测** |
-| 122–129 | `kick_user` | 踢在线会话；docstring 说明重封禁必须踢（否则旧的 userSig 最长 7 天还能聊） |
-| 132–142 | `ensure_account` | **幂等建号**：已存在（ErrorCode 7015）视为成功。这就是 `/im/user_sig` 敢"每次调用都试一次"的底气 |
-| 145–168 | 三个"系统通知"函数 | 封禁说明 / 解封 / 举报处理完成 / 动态被评论 —— 全部以 `system_notice` 身份发 |
-| 171–185 | `send_text` | 普通文本（手测/联调用；业务消息走 App 端 SDK） |
-| 188–211 | `set_profile_nick` / `set_profile_avatar` / `_portrait_set` | **两处字段名坑写在注释里**：接口是 `profile/portrait_set`（写错报 60008）、头像字段是 `Tag_Profile_IM_Image`（写成 Url 报 40009） |
+| 1–14 | 模块 docstring | ①业务函数永不抛异常 ②这一层只剩语义与文案，传输在 `self_client` ③腾讯分支已删 |
+| 22–31 | 文案常量 | 配对灰条、系统通知身份 `system_notice`、封禁/解封/举报/评论通知模板 |
+| 34–56 | `_ban_notice_text(level, reason)` | 轻/重封禁两套文案；`reason` 为空用兜底 `"违反社区规范"` |
+| 59–108 | `import_account` / `ensure_account` | 都委托 `self_client.ensure_account`；**幂等语义是"已存在就不动它"**（不会覆盖已同步的昵称/头像，第 98–106 行注释） |
+| 111–136 | `send_custom_elem(...)` | 灰条/系统通知都走它；`client_msg_id` 是**稳定幂等 id**（imserver 按 `(from_id, client_msg_id)` 去重） |
+| 139–166 | `_match_notice_client_msg_id` | 同配对同方向恒定的幂等 id（两个方向天然不同） |
+| 169–199 | `send_match_notice_one` | **只发一个方向**；发送前幂等补一次聊天权限（顺序不靠队列） |
+| 201–240 | `black_list_add` / `black_list_delete` | 拉黑/解除拉黑（单方向） |
+| 242–278 | `kick_user` | 踢在线会话；`block`、`client_type`、`version` 参数决定"只断连接"还是"先单调写版本再断连接" |
+| 280–301 | `set_session_version` | 把某端会话版本同步给 imserver（`user_sig` 用；失败返回 False） |
+| 303–386 | `pair_add` / `pair_remove` / `pair_list` / `blacklist_list` | 配对增删与关系列举（对账用）；`pair_list`/`blacklist_list` 失败返回 `None` |
+| 388–405 | `delete_account` | 注销时删除 IM 侧账号 |
+| 407–515 | `send_ban_notice` / `send_ban_lifted` / `send_report_handled` / `send_post_commented` / `send_post_replied` | 全部以 `system_notice` 身份发 |
+| 517–560 | `send_text` / `send_text_with_id` | 普通文本（手测/联调用；业务消息走 App/Web 端 IM 客户端） |
+| 562–598 | `set_profile_nick` / `set_profile_avatar` | 改资料同步到 imserver（头像字段/接口名以 `self_client` 为准） |
 
-> 读完后你应该能自己回答：**如果腾讯把 `sendmsg` 改成需要新参数，你要改几个文件？**（答：只有 `im/client.py`——这就是抽象层的价值。P10 的 tasks 与 P08 的 services 都不用动。）
+> 读完后你应该能自己回答：**如果 imserver 的内部 API 改了路径，你要改几个文件？**（答：传输在 `im/self_client.py`，语义层与 tasks/services 不用动——这就是抽象层的价值。）
 
-### 4. `im/views.py`（35 行）——`POST /im/user_sig`
+### 4. `im/self_client.py`（579 行）——传输层
+
+| 行 | 在干什么 |
+|---|---|
+| 1–7 | docstring：对外永不抛异常；标识符仍是 `u<id>`，`system_notice` 映射 `uid=0` |
+| 27–44 | `_uid(identifier)`：`u9` → 9；`system_notice` → 0 |
+| 47–89 | `_post_json(path, payload)`：序列化 → HMAC 签名 → `requests.post(..., timeout=5)` → `raise_for_status()` → 记 `metrics.im_call`；**任何异常只记日志返回 None** |
+| 92–110 | `_post`：`_post_json(...) is not None` |
+| 113–141 | `_parse_peer_page(body, field)`：解析关系列举分页（`peers` / `owners`） |
+| 143–188 | `ensure_account` / `set_profile_nick` / `set_profile_avatar` |
+| 190–343 | `send_custom_elem` / `send_text_with_id` / `send_text` / `send_typing` / `mark_read`（读回 `read_seq`） |
+| 345–400 | `black_list_add` / `black_list_delete` / `blacklist_list` |
+| 402–477 | `kick_user` / `set_session_version`（内部 API 的路径与 payload 以这里为准） |
+| 479–543 | `pair_add` / `pair_remove` / `pair_list` |
+| 544–579 | `unblock_user` / `delete_account` / `send_ban_lifted` |
+
+### 5. `im/media_sign.py`（239 行）
+
+| 行 | 在干什么 |
+|---|---|
+| 30–31 | `SIGN_PATH_PREFIXES = ("/media/chat/", "/media/voices/")`、`BUCKET_SECONDS = 3600` |
+| 34–55 | `is_signable_path(path)`：只签这两类路径 |
+| 57–94 | `_secret()` / `_ttl()`：从 settings 取密钥与 TTL |
+| 96–120 | `expires_at(now)`：过期时间对齐到桶 |
+| 122–162 | `path_of(url)` / `signature(path, expires, secret)`：HMAC 计算 |
+| 164–205 | `sign_query(path)` / `sign_url(url)`：生成带 `expires` + `signature` 的 URL |
+| 207–239 | `verify(path, expires, signature_value, now)`：常量时间比较、过期判断 |
+
+### 6. `im/views.py`（552 行）
+
+**`user_sig`（第 68–159 行）**
 
 | 行 | 在干什么 | 要抓的点 |
 |---|---|---|
-| 10 | `IMPORTED_FLAG_TTL = 30 天` | 建号标记的有效期；Redis 被清空后下次调用会幂等重建 |
-| 13–15 | 装饰器 + 注释 | 重封禁由全局权限类拦（P11），这里不重复检查 |
-| 19–21 | **建号**：没标记就 `ensure_account`，成功才写标记 | 注释解释了设计：**建号归 IM 域自己保证**，失败不写标记、下次再试——这样鉴权路径永不依赖腾讯（即使腾讯挂了，也只是没建号，不影响发签名） |
-| 26–28 | **先踢旧会话，再签发** | 顺序是硬要求（§2 第 4 点）；且**踢成功才清标记**（失败留给兜底任务重试） |
-| 30–34 | 返回 `user_sig` / `sdkappid` / `im_user_id` / `expire` | 客户端拿这些初始化 IM SDK |
+| 76–77 | POST + `UserSigThrottle`（按用户限流 30/小时） | 重封禁由全局权限类拦，这里不重复检查 |
+| 110–118 | 端类型只认**已验证 JWT 的 `ct`**（第 115 行）；`kick_pending_key(user.id, client_type)` | 不看请求头 `X-Client`，避免与鉴权口径漂移 |
+| 126–127 | `ensure_account(user.im_user_id, nickname)` | 每次签发都幂等建号一次，失败不阻断签发（下次再试，不记状态） |
+| 131–133 | `version = ensure_version(...)`；`set_session_version(...)` 失败 → **503** | fail-closed：不签一个 imserver 没见过的版本 |
+| 148–150 | 有 kick 标记且 `kick_user(..., client_type, version)` 成功 → 清标记 | **顺序：版本同步 → 取版本 → 带版本踢 → 签发** |
+| 151–159 | 返回 `{backend:"self", token, im_user_id, ws_url, http_url, expire}` | `mint_im_token(user.id, IM_SELF_TOKEN_TTL, version, client_type)` |
 
-> ⚠️ 这是全项目**唯一会在响应路径里同步调腾讯 REST** 的地方，而且它是刻意的：客户端必须拿到 userSig 才能连 IM，这一步省不掉。作者用"标记 + 幂等 + 失败不写标记"把它的风险压到最低——**读到这里要能体会到这是权衡后的例外，不是违规**。
+**媒体接口（第 162–552 行）**
 
-### 5. `im/urls.py`（7 行）
+| 行 | 函数 | 在干什么 |
+|---|---|---|
+| 174–250 | `upload_image` | 聊天图片上传：`Idempotency-Key`、校验、归一化、配额、状态；返回图片 payload |
+| 252–279 | `_image_payload` | 输出带签名 URL 的图片对象 |
+| 281–355 | `_queue_chat_voice` / `_voice_payload` | 语音：抢不到转码槽时落临时区、入队 `transcode_chat_voice`，返回 202 + `retry_after` |
+| 356–385 | `_replay_voice` | 幂等重放（`Idempotency-Key`） |
+| 398–468 | `upload_voice` | 聊天语音上传：校验时长/大小、抢槽或排队 |
+| 473–503 | `voice_status` | 轮询语音转码状态（`GET /im/voices/<id>`） |
+| 509–552 | `image_auth` | nginx `auth_request` 验签入口：`GET /im/images/auth`（按 `media_sign.verify` 判定） |
 
-`path("user_sig", views.user_sig)` + `config/api_urls.py` 第 12 行 `im/` 前缀 → `POST /api/v1/im/user_sig`。
+### 7. `im/urls.py`（16 行）
+
+`user_sig`、`images`、`voices`、`voices/<int:voice_id>`、`images/auth` + `config/api_urls.py` 第 24 行 `im/` 前缀 → `/api/v1/im/...`。
+
+### 8. 配套文件
+
+| 文件 | 在干什么 |
+|---|---|
+| `im/serializers.py`（95 行） | 上传入参（`ChatImageUploadSerializer`、`ChatVoiceUploadSerializer`）、`VoiceStatusSerializer`、排队响应 schema |
+| `im/throttles.py`（91 行） | `UserSigThrottle`（按用户）、`ChatImageThrottle` / `ChatVoiceThrottle`（按用户）、`VoiceStatusThrottle` |
+| `im/reconcile.py`（435 行） | 关系对账（P10 讲） |
+| `im/transcode_queue.py`（348 行）、`im/voice.py`（384 行） | 语音暂存/转码队列/ffmpeg 调用（P10 导读） |
 
 ---
 
 ## §4 动手实验
 
-### 实验 1 · 亲手生成并解开一个 userSig
+### 实验 1 · 亲手签发并校验一个 IM token
 
 ```powershell
 cd D:\pycharmproject\chat_app\chatapp
 python manage.py shell
 ```
 ```python
-from im.signature import gen_user_sig, decode_user_sig
-sig = gen_user_sig("u1")
-sig[:24]                     # 变体 base64 前缀
-"_" in sig, "=" in sig       # 应看到 (True/False, False) —— 变体替换掉了 =
-decode_user_sig(sig)         # 明文 JSON，含 TLS.sig 且它带 '='
+from im.token import mint_im_token, verify_im_token
+t = mint_im_token(1, 3600, session_version=3, client_type="web")
+t[:24]
+verify_im_token(t)          # {'sub': 'u1', 'uid': 1, ..., 'sv': 3, 'ct': 'web'}
+verify_im_token(t + "x")    # None（签名不对不抛异常）
 ```
-**观察点**：同一条串里，外层用变体、内层 `TLS.sig` 用标准 base64。
-> 若报 `ValueError: invalid literal for int()`：说明 `.env` 里 `IM_SDKAPPID` 是 `CHANGE_ME`（凭据只在 `.env`，P02 讲过）。
+**观察点**：`sv` 是该端版本、`ct` 是端类型；`sub` 固定为 `u{uid}`。
 
-### 实验 2 · 读 userSig 的三个测试（它们就是规格说明）
+### 实验 2 · 读 IM token 的测试
 
 ```powershell
-python manage.py test im.tests.UserSigTests --noinput
+python manage.py test im.tests.ImTokenTests --noinput
 ```
-对照读 `im/tests.py` 第 42–63 行：
-- `test_encode_then_decode_keeps_fields`（43）—— 编解码往返
-- `test_sig_field_matches_official_hmac_formula`（52）—— **用官方公式独立算一遍**再比对（这是"不抄自己实现"的测试写法）
-- `test_uses_tencent_base64_variant`（58）—— 断言变体替换确实生效
+对照读 `im/tests.py` 第 1107 行起 `ImTokenTests`：签发/校验往返、`sv` 与 `ct`、`sub` 与 `uid` 不一致被拒、过期被拒。
 
-### 实验 3 · 调一次 `/im/user_sig`（**会真打腾讯 REST**）
+### 实验 3 · 调一次 `/im/user_sig`
 
 ```powershell
 python manage.py runserver 127.0.0.1:8000
 # 另开终端：用 P05 拿到的 access
 curl.exe -i -X POST http://127.0.0.1:8000/api/v1/im/user_sig -H "Authorization: Bearer $($login.access)"
 ```
-预期：200 + `{user_sig, sdkappid, im_user_id:"u<你的id>", expire:604800}`。
-同时检查 Redis 标记：
-```powershell
-docker exec chatapp-redis redis-cli GET im:imported:1        # =1（若账号此前不存在，这一步刚建号）
-docker exec chatapp-redis redis-cli TTL im:imported:1        # ≈2592000
-docker exec chatapp-redis redis-cli KEYS "im:kick_pending:*"
-```
-> ⚠️ 这个接口每次调用都会真调腾讯（建号是幂等的，但仍然是网络往返）。**不要放进循环里刷**。
+- **本机没起 imserver 时**：`set_session_version` 失败 → 返回 **503** `{"code":503,"message":"IM 暂不可用,请稍后重试"}`。这是 fail-closed，**不是 bug**——没有 imserver 就不该签出一个无法使用的 token。
+- 起好 imserver（按 `docs/standards/dev-commands.md` §5 的本地全栈步骤）后：200 + `{backend:"self", token, im_user_id:"u<你的id>", ws_url, http_url, expire}`。
+- 同时检查 Redis 标记（若刚在别处登录过）：`docker exec chatapp-redis redis-cli KEYS "im:kick_pending:*"`。
 
-### 实验 4 · 先踢后签的顺序
+### 实验 4 · 先同步版本、再踢、后签发
 
+读 `im/tests.py` 里 `UserSigApiTests`（第 330 行起）中关于 `kick_pending` 与 `set_session_version` 的用例：它断言了调用顺序与"版本同步失败返回 503"。也可以手工：
 ```powershell
-# 手工打上"待踢"标记，模拟"刚在别的设备登录过"
-docker exec chatapp-redis redis-cli SET im:kick_pending:1 1 EX 300
-# 再拉一次签名
+docker exec chatapp-redis redis-cli SET "im:kick_pending:<你的id>:app" 1 EX 300
+# 再拉一次签名（需要 imserver 在跑）
 curl.exe -s -X POST http://127.0.0.1:8000/api/v1/im/user_sig -H "Authorization: Bearer $($login.access)" | Out-Null
-docker exec chatapp-redis redis-cli GET im:kick_pending:1    # 已被清掉 → 说明"踢"执行成功
+docker exec chatapp-redis redis-cli GET "im:kick_pending:<你的id>:app"    # 已被清掉 → 说明"踢"执行成功
 ```
-配合读测试 `im/tests.py` 第 383 行 `test_pending_kick_runs_before_issuing_sig`：它**断言了调用顺序**（先 kick 后 gen），这就是"顺序不能反"的回归防线。
 
 ### 实验 5 · 观察"永不抛异常"的降级
 
 ```powershell
-python manage.py test im.tests.ImClientTests --noinput
+python manage.py test im.tests.ClientFacadeTests im.tests.MediaSignTests --noinput
 ```
-读第 65–251 行：几乎每个业务函数都有 `test_*_network_error_returns_false` 与 `test_*_error_returns_false` 两个用例。**这是本项目测试覆盖率的来源**——每条外部调用都有"网络炸了"和"腾讯报错"两套断言。
+读 `im/tests.py` 第 100 行起 `ClientFacadeTests`：每个业务函数都有"网络炸了/内部 API 报错"时返回 `False`/`None` 的断言。**这是本项目测试覆盖率的来源**。
 
 ### 实验 6 · 手测工具：以某人身份发消息
 
@@ -196,7 +259,7 @@ python manage.py im_send --from u1 --to u8 --text "你好呀"
 python manage.py im_send --from u1 --to u8 --notice          # 发配对灰条
 python manage.py im_send --from u1 --to u8                    # 报错：--text 和 --notice 必须二选一
 ```
-`im_send` 的实现（`im/management/commands/im_send.py`，34 行）很短，值得读：`add_arguments` + 互斥校验 + `CommandError` + `self.style.SUCCESS`。
+`im_send` 的实现（`im/management/commands/im_send.py`，71 行）很短，值得读：`add_arguments` + 互斥校验 + `CommandError` + `self.style.SUCCESS`。**注意它需要 imserver 在跑**（`im_send` 内部走 client 层）。
 
 ---
 
@@ -204,27 +267,31 @@ python manage.py im_send --from u1 --to u8                    # 报错：--text 
 
 **Q1. `im/client.py` 的函数为什么统一"返回 False 而不是抛异常"？那谁负责重试？**
 
-**参考答案**：响应路径不能因为第三方抖动而失败，且 client 层不该替业务决定"要不要重试"。所以 client 只把结果翻译成 True/False 并记日志；重试交给 `im/tasks.py`——它用 `_require(ok, what)` 把 False 转成 `RuntimeError`，从而触发 Celery 的 `autoretry_for=(Exception,)` 策略（P10）。**分层：client 管"发出去"，tasks 管"重试"，services 管"什么时候发"。**
+**参考答案**：响应路径不能因为第三方抖动而失败，且 client 层不该替业务决定"要不要重试"。所以 client 只把结果翻译成 True/False 并记日志；重试交给 `im/tasks.py`——它用 `_require(ok, what)` 把 False 转成异常，从而触发 Celery 的重试策略（P10）。**分层：self_client 管"发出去"，client 管"语义"，tasks 管"重试"，services 管"什么时候发"。**
 
-**Q2. 为什么 `TLS.sig` 用标准 base64，而整串 userSig 用变体？**
+**Q2. IM token 里有哪些 claim？为什么鉴权要看 `ct` 而不是请求头？**
 
-**参考答案**：腾讯只要求最外层 userSig 用它的 base64 变体（`+ / =` → `* - _`）；内部的 `TLS.sig` 是 HMAC 摘要，按官方公式用标准 base64。`signature.py` 第 6 行与实验 1 都能验证这一点（内层带 `=`、外层没有）。
+**参考答案**：`sub`、`uid`、`iat`、`exp`、`jti`、`sv`、`ct`。`sv`/`ct` 用于按端比对会话版本（同类端互顶、App 与 Web 共存）。鉴权只看令牌里的 `ct`：请求头可缺省、可伪造，漏带 `X-Client` 会把 Web 当成 App，把真 App 顶掉（`im/views.py` 第 113–115 行注释）。
 
-**Q3. `POST /im/user_sig` 为什么"先踢后签"？顺序反了会怎样？**
+**Q3. `POST /im/user_sig` 为什么必须"同步版本 → 取版本 → 带版本踢 → 签发"？**
 
-**参考答案**：客户端的流程是"拿到签名 → 建立新 IM 会话"。若先签发再踢，踢的请求可能落在新会话建立之后，把**本机刚建的会话**一起踢掉——客户端收到 KickOffline 会误报"账号已在其他设备登录"（`im/views.py` 第 24–25 行记录的手测回归）。
+**参考答案**：客户端流程是"拿到 token → 建立新 IM 会话"。若先签发再踢，踢可能落在新会话建立之后，把本机刚建的会话一起踢掉；若踢时不带版本，imserver 只断连接不写版本，旧 token 还能重新握手——撤销窗口一直开着（#783）。所以版本必须先落到 imserver、踢时必须带这个版本、最后才签发（`views.py` 第 128–150 行）。版本同步失败直接 503。
 
 **Q4. 建号（`ensure_account`）为什么放在这个接口里，而不是用户注册时？**
 
-**参考答案**：两条理由（写在 `im/views.py` 第 17–18 行注释）：①注册流程（`accounts/views.py` 第 98 行）只入队 `import_account` 任务，响应路径不碰腾讯；②把"账号供给"归 IM 域自己保证——不依赖注册任务是否成功，任何时刻第一次拉签名都能幂等补齐（`ensure_account` 把 7015 视为成功）。带 30 天标记只是省掉重复的网络往返。
+**参考答案**：①注册流程（`accounts/views.py` 第 319–320 行）只入队 `import_account` 任务，响应路径不碰外部系统；②把"账号供给"归 IM 域自己保证——不依赖注册任务是否成功，任何时刻第一次拉签名都能幂等补齐；失败不留状态、下次再试。`ensure_account` 的幂等语义是"已存在不动它"，不会覆盖已同步的昵称/头像。
 
-**Q5. 为什么腾讯 REST 要判两层错误？**
+**Q5. 内部 API 的 HMAC 怎么算？为什么 body 必须逐字一致？**
 
-**参考答案**：HTTP 层错误（4xx/5xx、超时）由 `raise_for_status()` / 异常捕获处理；业务层错误是 HTTP 200 但 body 里 `ErrorCode != 0`（如 60010 参数错、7015 已存在、60008 接口名错）。只看 HTTP 状态会把业务失败当成功。
+**参考答案**：`timestamp\nPOST\npath\nbody` 做 HMAC-SHA256，密钥 `IM_SELF_INTERNAL_SECRET`，放进 `X-IM-Timestamp` / `X-IM-Signature`。imserver 用收到的原始 body 重新算签名；如果序列化方式不同（空格、键序、ensure_ascii），签名就对不上（`self_client.py` 第 66–71 行）。
 
-**Q6. IM 域为什么没有 `models.py` 内容？**
+**Q6. 聊天媒体 URL 为什么要签名？**
 
-**参考答案**：消息实体存在腾讯侧，业务数据在其他 app。IM 域的职责是"封装外部调用 + 把副作用收口到队列"，它自己不需要表。**app 的边界是按职责切的，不是按表切的。**
+**参考答案**：`/media/chat/` 与 `/media/voices/` 是私聊内容，不能谁拿到路径都能读。nginx 对这两个前缀做 `auth_request` 子请求，由 Django 用 `IM_MEDIA_SIGN_SECRET` 验 `expires`/`signature`；过期时间对齐到小时桶，同一小时内 URL 稳定。密钥与 imserver/nginx 侧必须一致，生产缺失会拒绝启动（P02 第 713–741 行）。
+
+**Q7. 为什么 IM 域现在有 `ChatImage` / `ChatVoice` 模型？**
+
+**参考答案**：消息本体在 imserver 的 `chatapp_im` 库里，但 Django 侧要管理上传的媒体文件（去重、幂等键、状态、转码队列、清理、存储配额），所以存媒体元数据。旧说法"IM 域不存业务数据"已过时。
 
 ---
 
@@ -232,17 +299,19 @@ python manage.py im_send --from u1 --to u8                    # 报错：--text 
 
 | 需要 | 去处 |
 |---|---|
-| IM 相关全部坑（userSig / 60010 / 踢人 / 消息类型 / 聊天 UI） | [../../pitfalls/im.md](../../pitfalls/im.md)（**本册必读**） |
+| IM 相关全部坑（token / 握手 / 踢人 / 消息类型 / 聊天 UI） | [../../pitfalls/im.md](../../pitfalls/im.md)（**本册必读**） |
 | 接口契约 | [../../api/im.md](../../api/im.md) |
-| 单设备登录的三条退出路径 | [../../pitfalls/im.md](../../pitfalls/im.md)、P05 |
-| 腾讯云官方 | 只查你要用的那一个接口的文档（别通读） |
+| imserver 部署与内部 API | [../../ops/imserver.md](../../ops/imserver.md) |
+| 本地全栈起法（含 imserver 容器） | [../../standards/dev-commands.md](../../standards/dev-commands.md) §5 |
+| 多端会话 | P05、[../../pitfalls/backend.md](../../pitfalls/backend.md)「多端会话」 |
 
 ---
 
 ## §7 验收
 
-1. 能默画 userSig 的构造流程，并说出"两套 base64"的坑；
-2. 实验 1、4 亲手跑过：解开过自己的 sig、看到过 `kick_pending` 被清掉；
-3. 能用自己的话解释"为什么 client 永不抛异常，而 tasks 必须抛异常"；
-4. 读过 `im/tests.py` 的 `UserSigTests` 与 `ImClientTests`，知道测试怎么防这两类坑；
-5. 笔记 `docs/learning/backend-notes/P09-IM抽象层.md`，勾掉总纲 P09。
+1. 能默画 IM token 的 claim 与 HS256 签发流程，说出 `sv`/`ct` 的作用；
+2. 能默画内部 API HMAC 的签名串，说出 body 逐字一致的原因；
+3. 实验 1 亲手签发并校验过 token，实验 3 见过"没有 imserver 时 503"或"起好后 200"；
+4. 能用自己的话解释"为什么 client 永不抛异常，而 tasks 必须抛异常"；
+5. 能说出 `user_sig` 的四步顺序与 fail-closed 点；
+6. 笔记 `docs/learning/backend-notes/P09-IM抽象层.md`，勾掉总纲 P09。
