@@ -18,7 +18,7 @@ import 'pinned_tls_core.dart';
 ///    debug 关 —— 保证 `flutter test` 与本地开发不受影响。
 ///
 /// 关联文档:
-/// - 设计:docs/superpowers/specs/2026-10-28-token-hardening-design.md
+/// - 设计:docs/superpowers/archive/specs/2026-10-28-token-hardening-design.md
 /// - 发版前验证:`dart run tool/verify_pinning.dart`
 class PinnedTls {
   PinnedTls._();
