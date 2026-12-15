@@ -1,6 +1,6 @@
 """灰度三项手测:在真实服务器上验证「单设备踢下线 / 封禁拒连 / 拉黑发送失败」。
 
-对应核对单 ``docs/superpowers/plans/2026-10-20-self-hosted-im-rollout.md``
+对应核对单 ``docs/superpowers/archive/plans/2026-10-20-self-hosted-im-rollout.md``
 「隔离测试号灰度」里三个未勾选项。脚本只碰两个隔离测试号的 IM 状态,
 结束时会把封禁键与黑名单还原(幂等,可反复跑)。
 
