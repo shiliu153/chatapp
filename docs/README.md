@@ -76,20 +76,20 @@ owner: scripts/docs_index.py
 | 文档 | 标题 |
 |---|---|
 | [P00-环境与反馈回路.md](learning/backend-guide/P00-环境与反馈回路.md) | P00 · 环境与反馈回路 |
-| [P01-请求怎么进门.md](learning/backend-guide/P01-请求怎么进门.md) | P01 · 请求怎么进门（94 行） |
-| [P02-settings逐行.md](learning/backend-guide/P02-settings逐行.md) | P02 · settings.py 逐行（308 行，分 2 次读） |
-| [P03-请求怎么出门.md](learning/backend-guide/P03-请求怎么出门.md) | P03 · 请求怎么出门（107 行） |
-| [P04-登录上-发验证码.md](learning/backend-guide/P04-登录上-发验证码.md) | P04 · 登录（上）：发验证码（约 258 行） |
-| [P05-登录下-JWT与单设备.md](learning/backend-guide/P05-登录下-JWT与单设备.md) | P05 · 登录（下）：校验、JWT、单设备登录（约 180 行） |
-| [P06-资料上-模型与在线状态.md](learning/backend-guide/P06-资料上-模型与在线状态.md) | P06 · 资料（上）：模型与在线状态（约 230 行） |
-| [P07-资料下-序列化与照片.md](learning/backend-guide/P07-资料下-序列化与照片.md) | P07 · 资料（下）：序列化、视图、照片（约 302 行） |
-| [P08-滑卡与配对.md](learning/backend-guide/P08-滑卡与配对.md) | P08 · 滑卡与配对（约 276 行） |
-| [P09-IM抽象层与签名.md](learning/backend-guide/P09-IM抽象层与签名.md) | P09 · IM 抽象层与签名（311 行） |
-| [P10-Celery异步副作用.md](learning/backend-guide/P10-Celery异步副作用.md) | P10 · Celery 异步副作用（约 309 行） |
-| [P11-合规与封禁两级.md](learning/backend-guide/P11-合规与封禁两级.md) | P11 · 合规：举报、拉黑、封禁两级（约 364 行） |
-| [P12-广场feed.md](learning/backend-guide/P12-广场feed.md) | P12 · 广场 feed（约 387 行） |
-| [P13-运维台ops.md](learning/backend-guide/P13-运维台ops.md) | P13 · 运维台 ops（约 369 行） |
-| [P14-收尾横扫.md](learning/backend-guide/P14-收尾横扫.md) | P14 · 收尾横扫与文档门禁（约 272 行 + 全局对账） |
+| [P01-请求怎么进门.md](learning/backend-guide/P01-请求怎么进门.md) | P01 · 请求怎么进门（148 行） |
+| [P02-settings逐行.md](learning/backend-guide/P02-settings逐行.md) | P02 · settings.py 逐行（915 行，分 4 次读） |
+| [P03-请求怎么出门.md](learning/backend-guide/P03-请求怎么出门.md) | P03 · 请求怎么出门（433 行） |
+| [P04-登录上-发验证码.md](learning/backend-guide/P04-登录上-发验证码.md) | P04 · 登录（上）：发验证码（约 2000 行） |
+| [P05-登录下-JWT与单设备.md](learning/backend-guide/P05-登录下-JWT与单设备.md) | P05 · 登录（下）：校验、JWT、多端会话（约 1800 行） |
+| [P06-资料上-模型与在线状态.md](learning/backend-guide/P06-资料上-模型与在线状态.md) | P06 · 资料（上）：模型与在线状态（约 960 行） |
+| [P07-资料下-序列化与照片.md](learning/backend-guide/P07-资料下-序列化与照片.md) | P07 · 资料（下）：序列化、视图、照片（约 1700 行） |
+| [P08-滑卡与配对.md](learning/backend-guide/P08-滑卡与配对.md) | P08 · 滑卡与配对（约 2900 行） |
+| [P09-IM抽象层与签名.md](learning/backend-guide/P09-IM抽象层与签名.md) | P09 · 自建 IM 抽象层与签名（约 2400 行） |
+| [P10-Celery异步副作用.md](learning/backend-guide/P10-Celery异步副作用.md) | P10 · Celery 异步副作用（约 2300 行） |
+| [P11-合规与封禁两级.md](learning/backend-guide/P11-合规与封禁两级.md) | P11 · 合规：举报、拉黑、封禁两级（约 1000 行） |
+| [P12-广场feed.md](learning/backend-guide/P12-广场feed.md) | P12 · 广场 feed（约 2000 行） |
+| [P13-运维台ops.md](learning/backend-guide/P13-运维台ops.md) | P13 · 运维台 ops（约 2300 行） |
+| [P14-收尾横扫.md](learning/backend-guide/P14-收尾横扫.md) | P14 · 收尾横扫与文档门禁（约 1400 行 + 全局对账） |
 | [README.md](learning/backend-guide/README.md) | 后端通读 · 自学指导书（索引） |
 
 ### `docs/ops/`(14 份)

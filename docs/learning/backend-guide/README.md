@@ -7,6 +7,7 @@
 
 > 配套总纲：[../backend-reading-path.md](../backend-reading-path.md)（批次总览 + 进度表）
 > 本目录是**逐批指导书**：每一册对应一次学习（1.5–3 小时），可以独立打开、独立完成。
+> **2026-12-15 已按当前 `main` 全面复核**：文件清单、行号、命令与结论都已更新（腾讯云 IM 已删、改为自建 imserver）。
 
 ---
 
@@ -35,7 +36,7 @@
 ## 三、命令约定
 
 - 所有 `python manage.py ...` 命令的 **cwd 都是 `chatapp/`**（`manage.py` 所在层）。
-- Python 解释器用 anaconda 环境 `Django`（实测 Python 3.10.19 + Django 5.2.9）：
+- Python 解释器用 anaconda 环境 `Django`（实测 Python 3.10.19 + Django 5.2.9）；仓库另有 `chatapp/.venv`（Python 3.13.3 + Django 5.2.19，供 `scripts/verify.sh` 使用），两者别混用：
   ```powershell
   conda activate Django
   ```
@@ -44,6 +45,7 @@
   $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONUTF8 = '1'
   ```
 - **后端测试永远串行**（两个测试进程会抢同一个测试库），脚本/CI 一律加 `--noinput`。理由与现场见 [P00](P00-环境与反馈回路.md) 与 [../../pitfalls/testing.md](../../pitfalls/testing.md)。
+- 需要 worker 时：`python -m celery -A config worker -Q critical,default,notify,bulk -l info --pool=solo`（**`-Q` 四个队列缺一不可**，否则 IM 副作用不消费；要跑 bot 再加 `,bot`）。命令的权威 owner 是 [../../standards/dev-commands.md](../../standards/dev-commands.md)。
 
 ## 四、分册索引
 
@@ -53,16 +55,16 @@
 | P01 | [P01-请求怎么进门.md](P01-请求怎么进门.md) | 入口、URLconf、WSGI/ASGI | 待读 |
 | P02 | [P02-settings逐行.md](P02-settings逐行.md) | 配置驱动的一切 | 待读 |
 | P03 | [P03-请求怎么出门.md](P03-请求怎么出门.md) | 中间件、异常契约、错误码 | 待读 |
-| P04 | [P04-登录上-发验证码.md](P04-登录上-发验证码.md) | Redis 验证码、限流、503 回滚 | 待读 |
-| P05 | [P05-登录下-JWT与单设备.md](P05-登录下-JWT与单设备.md) | JWT、自定义 claim、顶下线 | 待读 |
+| P04 | [P04-登录上-发验证码.md](P04-登录上-发验证码.md) | Redis 验证码/PIN、准入名单、限流、503 回滚 | 待读 |
+| P05 | [P05-登录下-JWT与单设备.md](P05-登录下-JWT与单设备.md) | JWT、`sv`/`ct` claim、多端会话、refresh 轮换 | 待读 |
 | P06 | [P06-资料上-模型与在线状态.md](P06-资料上-模型与在线状态.md) | ORM、迁移、presence 窗口 | 待读 |
 | P07 | [P07-资料下-序列化与照片.md](P07-资料下-序列化与照片.md) | Serializer、上传、完善度 | 待读 |
 | P08 | [P08-滑卡与配对.md](P08-滑卡与配对.md) | 候选查询、幂等、on_commit | 待读 |
-| P09 | [P09-IM抽象层与签名.md](P09-IM抽象层与签名.md) | 第三方封装、永不抛异常 | 待读 |
-| P10 | [P10-Celery异步副作用.md](P10-Celery异步副作用.md) | 任务、重试、worker | 待读 |
+| P09 | [P09-IM抽象层与签名.md](P09-IM抽象层与签名.md) | 自建 imserver 封装、IM token、内部 API HMAC、媒体签名 | 待读 |
+| P10 | [P10-Celery异步副作用.md](P10-Celery异步副作用.md) | 五队列、任务重试、worker、关系收敛与对账 | 待读 |
 | P11 | [P11-合规与封禁两级.md](P11-合规与封禁两级.md) | 权限类、全局 403 | 待读 |
 | P12 | [P12-广场feed.md](P12-广场feed.md) | 分页、点赞、N+1 | 待读 |
-| P13 | [P13-运维台ops.md](P13-运维台ops.md) | Django 模板视图 | 待读 |
+| P13 | [P13-运维台ops.md](P13-运维台ops.md) | Django 模板视图、OTP、名单/PIN 管理 | 待读 |
 | P14 | [P14-收尾横扫.md](P14-收尾横扫.md) | 文档门禁、全局对账 | 待读 |
 
 > 状态列建议手改成：待读 / 进行中 / 已读（日期）。
