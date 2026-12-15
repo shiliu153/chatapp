@@ -319,7 +319,7 @@ export interface NotificationTarget {
  * 一条站内通知(notifications.md §1.1)。
  *
  * `kind` 取值:`post_like` / `post_comment` / `comment_reply` / `match` /
- * `report_handled` / `system`。正文由服务端生成(`text`),前端直接展示。
+ * `friend_request` / `report_handled` / `system`。正文由服务端生成(`text`),前端直接展示。
  */
 export interface AppNotification {
   id: number
