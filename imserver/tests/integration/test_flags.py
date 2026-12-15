@@ -1,6 +1,6 @@
 """`POST /im/api/conversations/flags` 与会话列表置顶 / 免打扰的 HTTP 集成测试。
 
-覆盖批次 N(设计见 `docs/superpowers/specs/2026-11-09-batch-m-q-design.md` §4):
+覆盖批次 N(设计见 `docs/superpowers/archive/specs/2026-11-09-batch-m-q-design.md` §4):
     1. 鉴权与 `/im/api/*` 同口径:无 token → `401` + `40101`;
     2. `peer` 格式错 / `pinned` 不是布尔 → `400` + `42201`;
     3. 未配对或从没聊过(会话不存在)→ `404` + `40401`;

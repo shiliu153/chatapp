@@ -1,6 +1,6 @@
 """内部接口 `POST /internal/pair_list` 与 `POST /internal/blacklist_list` 的集成测试(S3 第一单)。
 
-背景:`docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md` §2 要求 imserver
+背景:`docs/superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md` §2 要求 imserver
 先提供两个**只读**列举接口,backend 的对账命令才有办法发现「IM 侧多出来的关系」。
 
 - `POST /internal/pair_list` `{"uid","limit","cursor"}` → `{"ok":true,"peers":[...],"next_cursor":N}`
