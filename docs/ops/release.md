@@ -1022,11 +1022,16 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 | APK 下载 | `Range: bytes=0-1023` → **206** |
 | imserver `internal/{healthz,readyz}` | 200 / 200(容器 `imserver:8e038ae6`) |
 | 真账号登录后新接口(13900000001) | `/friends/requests` 200;`/users/me/qr` 200(二维码 payload);`/users/nickname/available` → `available:true,degraded:false`;`/users/me` 200;`/posts?limit=1` 200;测完 `POST /auth/logout` 204 |
-| `/media/tmp/voice/probe.webm` `/media/chat/probe.webm` | 404 / 403 |
+| `/media/tmp/voice/probe.webm` `/media/chat/probe.webm` | 403 / 403（`/media/tmp/` 于本次部署后加 `location ^~ /media/tmp/ { deny all; }` 并 reload；加之前 tmp 是 404） |
 | 日志 | web stderr 重启后 0 个 `ERROR`;celery 启动日志 `[queues]` 五行(bot / bulk / critical / default / notify);cron 日志 `模型探针:ok` |
 
-- **留给人验(未做)**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`,窗口内固定码仍有效)、
-  nginx `/media/tmp/` deny(S5 纵深防御,`deploy/**` 归主人);见 `security-review-onsite-checklist.md`。
+- **补充冒烟(2026-12-15 晚)**:`python manage.py im_send --from u12 --to u8 --text ...` 成功落库新消息(seq 7 / msg_id 56301)
+  → 查库确认后**删除该行并把 `im_conversation` / `im_conversation_state` 回退到原值**（max msg 回到 56300）;
+  `POST /api/v1/im/images` 上传 64×64 PNG → 201（id 528,带签名 url HEAD 200、裸 url 403）→ 删除 `ChatImage` 528 与两个文件。
+- **现场核验清单**:`docs/ops/security-review-onsite-checklist.md` §1–§6 实测行已回填,结论抄进
+  `docs/reports/2026-12-12-code-security-review-remediation-status.md` §3(PR #840)。
+- **留给人验(未做)**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`,窗口内固定码仍有效);
+  checklist §6.3 记忆开关真实语义(要抓一轮 BotTurn 请求体)。
 
 ## 7. 为什么这条约束值得存在
 
