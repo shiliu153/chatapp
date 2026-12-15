@@ -21,7 +21,7 @@ import 'session.dart';
 ///
 /// **本页没有「获取验证码 / 重新发送」按钮**:PIN 模式下 `POST /auth/sms/send` 既不发任何
 /// 东西、也不占重发间隔,恒回 `{"status": "ok"}`(报告 S1 契约 §0.2,
-/// `docs/superpowers/specs/2026-12-11-s1-admission-credential-options.md`)。留着它只有两种
+/// `docs/superpowers/archive/specs/2026-12-11-s1-admission-credential-options.md`)。留着它只有两种
 /// 下场 —— 文案写着「获取验证码」但这条短信永远不会来(骗人),或者改成「重试登录」而它其实
 /// 什么都不做(白占一步)。而它原本能提前暴露的两个错误(40301 不在受邀名单 / 40006 没开通
 /// PIN)在提交 PIN 时同样会回来,信息一点没少,只是晚一拍。所以直接撤掉按钮,表单退化成

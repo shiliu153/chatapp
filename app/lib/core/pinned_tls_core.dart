@@ -7,7 +7,7 @@ import 'dart:io';
 /// (它不能 import Flutter 的 `services.dart`,那里没有资源加载能力)。
 ///
 /// 关联文档:
-/// - 设计:docs/superpowers/specs/2026-10-28-token-hardening-design.md
+/// - 设计:docs/superpowers/archive/specs/2026-10-28-token-hardening-design.md
 SecurityContext buildPinnedContext(Iterable<String> pems) {
   final context = SecurityContext(withTrustedRoots: false);
   var count = 0;

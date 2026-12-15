@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../im/voice_recorder.dart';
 
-/// 录音状态(契约见 docs/superpowers/specs/2026-11-01-voice-recording-interaction-design.md §4)。
+/// 录音状态(契约见 docs/superpowers/archive/specs/2026-11-01-voice-recording-interaction-design.md §4)。
 enum VoicePhase { idle, requesting, recording, sending }
 
 /// 提示文案:与 Web 端 useVoiceRecorder.ts 的 VOICE_TEXT 逐字对应。
