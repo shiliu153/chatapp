@@ -682,10 +682,19 @@ python manage.py shell -c "from config.transcode_gate import SLOT_KEY; from djan
 | 事 | 现在的口径 | 怎么核对 |
 |---|---|---|
 | **内存限额与 gunicorn 并发位** | oneclick 按 `MemTotal` 与核数选画像(`2c2g` / `4c8g` / `large`),写进 `/opt/chatapp/.env` 的 `MEM_*` / `GUNICORN_*`,compose 模板用 `${VAR:-缺省}` 插值 —— 缺省值就是旧的 2C2G 口径 | `grep -E 'MEM_\|GUNICORN\|PROFILE' /opt/chatapp/.env`;`docker compose -f /opt/chatapp/docker-compose.yml config \| grep -E 'mem_limit\|worker-class'` |
-| **gunicorn 必须是 gthread** | 模板固定 `--worker-class gthread --threads 4`:sync worker 不支持 keep-alive,keep-alive 客户端每条连接只能发 1 个请求 | `docker exec chatapp-web-1 ps -o args= -C gunicorn \| head -2` 里能看到 `gthread` 与 `--threads` |
+| **gunicorn 必须是 gthread** | 模板固定 `--worker-class gthread --threads 4`:sync worker 不支持 keep-alive,keep-alive 客户端每条连接只能发 1 个请求 | `docker exec chatapp-web-1 sh -c 'tr "\0" " " < /proc/1/cmdline'` 里能看到 `--worker-class gthread` 与 `--threads`(容器里没有 `ps`) |
 | **web / imserver 的 IP 钉死** | nginx 只在**启动时**解析一次 `proxy_pass` 的主机名并永久缓存,容器重建换 IP 就永久 502。现在 web=`172.28.0.11`、imserver=`172.28.0.12`、nginx=`172.28.0.10` 都写在 compose 里,**重建不换地址** | `docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' chatapp-web-1`;改这三个地址要同时改 `deploy/oneclick.sh` 的 `NGINX_IP` / `WEB_IP` / `IMSERVER_IP` 与可信代理清单 |
 | **systemd 单元不带引号** | `WorkingDirectory=` / `ExecStart=` 一律裸路径(systemd 不剥引号,带引号 = bad-setting、定时器永远起不来);装不上只 `warn`,不再让整条 oneclick 以退出码 1 结束 | `systemctl is-active chatapp-maintenance.timer` 期望 `active`;`systemctl status chatapp-maintenance.service` 无 `bad-setting` |
 
 > **仍然是硬性动作的一条**:如果哪天有人手工改回动态 IP(或直接 `docker run` 起了第二个 web),
 > 那么重建 web/imserver 之后必须 `docker compose -f /opt/chatapp/docker-compose.yml restart nginx`。
 > oneclick 自己会在重建 web 之后顺手重启 nginx,手工操作没有这层保护。
+
+**2026-12-15 在 4C8G 重跑 oneclick 复验**（`git reset` 到 `main` 后重跑,回滚点 `/root/rollback-20261215/`）:
+四项逐条通过 —— ① `systemctl is-active chatapp-maintenance.timer`=`active`,unit 文件 `WorkingDirectory=/opt/chatapp`(无引号),`systemctl status` 无 bad-setting;
+② gunicorn 进程参数含 `--worker-class gthread -w 8 --threads 4`;
+③ `docker inspect` 显示 web=`172.28.0.11`、imserver=`172.28.0.12`、nginx=`172.28.0.10`;
+④ `/opt/chatapp/.env` = `CHATAPP_MEM_PROFILE=4c8g` / `MEM_WEB=1024m` / `GUNICORN_WORKERS=8`,docker stats 里 web 限额 1GiB。
+**顺带发现一个回归**:固定 IP 上线后 `docker compose run --rm --no-deps web ...` 会因为 172.28.0.11 已被运行中的 `chatapp-web-1` 占用而报
+`Error response from daemon: Address already in use`,oneclick 在「创建/确认运营管理员」步骤退出码 1(此时迁移/容器/健康检查都已成功)。
+等主人修(`deploy/**` 归主人改)。
