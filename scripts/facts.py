@@ -1065,7 +1065,7 @@ def main(argv: List[str] | None = None) -> int:
         0 = 全部一致;1 = 有违例;2 = 判不出来。
     """
     parser = argparse.ArgumentParser(
-        description="文档关键数字的机械化:计算 + 哨兵注入 + 判定(见 docs/superpowers/specs/2026-11-16-facts-numbers-design.md)"
+        description="文档关键数字的机械化:计算 + 哨兵注入 + 判定(见 docs/superpowers/archive/specs/2026-11-16-facts-numbers-design.md)"
     )
     parser.add_argument("--root", default=".", help="仓库根目录(默认当前目录)")
     parser.add_argument("--check", action="store_true", help="只判定(默认行为)")

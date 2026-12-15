@@ -51,7 +51,7 @@
   逼着改等于改写历史。
 - 规格型数字(限流阈值 / 容量上限 / TTL)与测量型数字(压测 rps / p99)—— 前者要跟着代码
   常量走、后者天然带日期,两者都不该由文档门禁决定。分类判据见
-  `docs/superpowers/specs/2026-11-16-facts-numbers-design.md` §2。
+  `docs/superpowers/archive/specs/2026-11-16-facts-numbers-design.md` §2。
 
 用法
 ----
