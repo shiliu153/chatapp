@@ -11,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 也不是资料主键),与网页端同名前缀,排查时两边能对上。**不写服务端** ——
 /// 草稿是「还没决定要不要说」的内容,上行既要多一套权限/清理逻辑,也会让它离开
 /// 本机,收益不抵成本(设计取舍见
-/// `docs/superpowers/plans/2026-11-10-batch-t-chat-polish.md` Task 2)。
+/// `docs/superpowers/archive/plans/2026-11-10-batch-t-chat-polish.md` Task 2)。
 ///
 /// 为什么键里要带账号:键里不含账号时,同一台设备换号后与同一个对端的旧草稿会被
 /// 读出来、甚至被误发出去(报告 §S11)。所以镜像与落盘都按当前账号切分:
