@@ -9,7 +9,7 @@
  * 3. **userId 留在 localStorage**:它不是秘密,首屏用它决定要不要显示「上次登录」相关状态。
  *
  * 关联文档:
- * - 设计:docs/superpowers/specs/2026-10-28-token-hardening-design.md
+ * - 设计:docs/superpowers/archive/specs/2026-10-28-token-hardening-design.md
  * - 接口契约:docs/api/auth.md
  */
 const USER_ID_KEY = 'hb.userId'

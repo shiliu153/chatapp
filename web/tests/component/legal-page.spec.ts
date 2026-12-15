@@ -31,7 +31,7 @@ describe('LegalPage', () => {
   // 报告 S9 §3:隐私正文必须写清「模型供应商会处理哪些内容」,三层口径与
   // docs/api/bot.md §4.0 一致。这三条是用户以为自己「关干净了」的那个洞 —— 缺一条就等于
   // 正文又退回「关掉记忆就什么都不发」的一刀切说法。措辞与 App 侧逐字相同(裁决口径见
-  // docs/superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md §3)。
+  // docs/superpowers/archive/specs/2026-12-11-s9-memory-switch-semantics-design.md §3)。
   it('隐私政策写清模型供应商处理的三层内容', () => {
     const privacy = mount(LegalPage, { props: { kind: 'privacy' } }).find('.legal__body').text()
     expect(privacy).toContain('模型供应商')
