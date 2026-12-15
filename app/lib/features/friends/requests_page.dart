@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -49,6 +50,12 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
   /// 正在同意 / 拒绝 / 撤回的那条;非空时该行按钮置灰,防连点。
   int? _busyId;
 
+  /// `_load()` 的代数:切段 / 重拉会自增,过期响应据此丢弃。
+  ///
+  /// 没有它的话「切到另一段之后,上一段的慢响应才回来」会把列表刷成**上一段**的数据,
+  /// 而按钮按当前 `_box` 渲染 —— 界面上的按钮就会对不上列表里的那条申请。
+  int _loadToken = 0;
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +64,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
 
   /// 拉当前这一段(`status=pending`:收件箱只看待处理)。
   Future<void> _load() async {
+    final token = ++_loadToken;
     setState(() {
       _loading = true;
       _error = null;
@@ -65,13 +73,14 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
       final page = await ref.read(friendsRepositoryProvider).requests(
             direction: _box == _Box.received ? 'in' : 'out',
           );
-      if (!mounted) return;
+      // 过期响应直接丢:这期间可能已经切了段或又重拉过一次。
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _page = page;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || token != _loadToken) return;
       setState(() {
         _error = error;
         _loading = false;
@@ -91,6 +100,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
 
   /// 同意:建配对 → 跳聊天。失败按契约给中文文案(40903 关系变了 / 404 已处理)。
   Future<void> _accept(FriendRequest request) async {
+    _probe('accept id=${request.id}');
     if (_busyId != null) return;
     setState(() => _busyId = request.id);
     try {
@@ -116,6 +126,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
 
   /// 拒绝 / 撤回:都只改状态(204),成功后重拉列表。
   Future<void> _rejectOrCancel(FriendRequest request, {required bool cancel}) async {
+    _probe('${cancel ? 'cancel' : 'reject'} id=${request.id}');
     if (_busyId != null) return;
     setState(() => _busyId = request.id);
     try {
@@ -275,89 +286,107 @@ class _RequestRow extends StatelessWidget {
     // 收到的看申请人,我发出的看被申请人。
     final peer = sentBox ? request.toUser : request.fromUser;
     final createdAt = request.createdAt;
-    return Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.space20,
-        vertical: tokens.space12,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              EmberAvatar(
-                image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
-                    ? null
-                    : NetworkImage(peer.avatarUrl!),
-                name: peer.nickname,
-                size: EmberComponentSizes.avatarMd,
-              ),
-              SizedBox(width: tokens.space12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      peer.nickname,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.subtitle.copyWith(color: colors.textPrimary),
-                    ),
-                    if (request.message.isNotEmpty) ...[
-                      SizedBox(height: tokens.space4),
-                      Text(
-                        '「${request.message}」',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.caption.copyWith(color: colors.textSecondary),
-                      ),
-                    ],
-                    if (createdAt != null) ...[
-                      SizedBox(height: tokens.space4),
-                      Text(
-                        formatPostTime(createdAt),
-                        style: AppText.micro.copyWith(color: colors.textTertiary),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              if (sentBox) ...[
-                SizedBox(width: tokens.space8),
-                EmberButton(
-                  key: Key('requests.cancel.${request.id}'),
-                  label: '撤回',
-                  variant: EmberButtonVariant.text,
-                  onPressed: busy ? null : onCancel,
-                ),
-              ],
-            ],
-          ),
-          if (!sentBox) ...[
-            SizedBox(height: tokens.space8),
+    return Listener(
+      // 临时诊断(见 `_probe`):只观察指针到没到这一行,不参与手势竞技场。
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (event) =>
+          _probe('pointer down at ${event.position} row=${request.id} sentBox=$sentBox'),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: tokens.space20,
+          vertical: tokens.space12,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                EmberButton(
-                  key: Key('requests.accept.${request.id}'),
-                  label: '同意',
-                  variant: EmberButtonVariant.text,
-                  onPressed: busy ? null : onAccept,
+                EmberAvatar(
+                  image: (peer.avatarUrl == null || peer.avatarUrl!.isEmpty)
+                      ? null
+                      : NetworkImage(peer.avatarUrl!),
+                  name: peer.nickname,
+                  size: EmberComponentSizes.avatarMd,
                 ),
-                SizedBox(width: tokens.space8),
-                EmberButton(
-                  key: Key('requests.reject.${request.id}'),
-                  label: '拒绝',
-                  variant: EmberButtonVariant.text,
-                  onPressed: busy ? null : onReject,
+                SizedBox(width: tokens.space12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        peer.nickname,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.subtitle.copyWith(color: colors.textPrimary),
+                      ),
+                      if (request.message.isNotEmpty) ...[
+                        SizedBox(height: tokens.space4),
+                        Text(
+                          '「${request.message}」',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.caption.copyWith(color: colors.textSecondary),
+                        ),
+                      ],
+                      if (createdAt != null) ...[
+                        SizedBox(height: tokens.space4),
+                        Text(
+                          formatPostTime(createdAt),
+                          style: AppText.micro.copyWith(color: colors.textTertiary),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
+                if (sentBox) ...[
+                  SizedBox(width: tokens.space8),
+                  EmberButton(
+                    key: Key('requests.cancel.${request.id}'),
+                    label: '撤回',
+                    variant: EmberButtonVariant.text,
+                    onPressed: busy ? null : onCancel,
+                  ),
+                ],
               ],
             ),
+            if (!sentBox) ...[
+              SizedBox(height: tokens.space8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  EmberButton(
+                    key: Key('requests.accept.${request.id}'),
+                    label: '同意',
+                    variant: EmberButtonVariant.text,
+                    onPressed: busy ? null : onAccept,
+                  ),
+                  SizedBox(width: tokens.space8),
+                  EmberButton(
+                    key: Key('requests.reject.${request.id}'),
+                    label: '拒绝',
+                    variant: EmberButtonVariant.text,
+                    onPressed: busy ? null : onReject,
+                  ),
+                ],
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
+}
+
+/// 临时诊断开关(2026-12-14,排查「收件箱 同意/拒绝 在模拟器上点不动」用;根因找到后
+/// 连 `_probe` 的调用点一起删)。
+///
+/// 只影响 debug 构建:`kDebugMode` 在 release 下是编译期常量 `false`,整块被裁掉。
+/// 用法:模拟器上点一下「同意」,看 `flutter logs` 里有没有这两行 ——
+///   `[inbox] pointer down …` = 指针到了这一行(说明列表区域没被别的东西吃掉);
+///   `[inbox] accept id=…`    = 按钮的 `onTap` 真的进了处理函数(说明命中与竞技场都没问题)。
+/// 只有前者没有后者 ⇒ 按钮那一层的命中 / 手势竞技场有问题。
+void _probe(String message) {
+  if (kDebugMode) debugPrint('[inbox] $message');
 }

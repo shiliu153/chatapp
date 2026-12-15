@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -171,5 +174,32 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.text('Bob'), findsOneWidget);
+  });
+
+  testWidgets('切段后上一段的慢响应不会盖掉新段的列表(竞态)', (tester) async {
+    // 复现路径:页面先拉「收到的」(慢),用户立刻切到「我发出的」(快)。
+    // 没有代数保护时,「收到的」的响应后到会把列表刷回上一段,而按钮按 `_box`
+    // 渲染 —— 界面上的按钮就会对不上列表里的那条申请。
+    final slowReceived = Completer<ResponseBody>();
+    await pumpRequests(tester, {
+      'GET /friends/requests': (options) {
+        if (options.queryParameters['direction'] == 'out') {
+          return ok(cursorPageJson([friendRequestJson(id: 2, fromUserId: 7, toUserId: 9)]));
+        }
+        return slowReceived.future;
+      },
+    });
+
+    await tester.tap(find.byKey(const Key('requests.tab.sent')));
+    await pumpFrames(tester);
+    expect(find.byKey(const Key('requests.cancel.2')), findsOneWidget);
+
+    // 「收到的」的响应这时候才回来 —— 必须被丢弃
+    slowReceived.complete(await ok(cursorPageJson([friendRequestJson(id: 1)])));
+    await pumpFrames(tester);
+
+    expect(find.byKey(const Key('requests.cancel.2')), findsOneWidget,
+        reason: '过期响应把列表刷回「收到的」了');
+    expect(find.byKey(const Key('requests.accept.1')), findsNothing);
   });
 }
