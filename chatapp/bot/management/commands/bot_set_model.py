@@ -10,7 +10,7 @@
     3. 没有 ``BOT_SECRET_KEY`` 就拒绝写入 —— 不允许「先存明文,回头再加密」。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.7)
 
 文件信息:
     文件名称          bot/management/commands/bot_set_model.py

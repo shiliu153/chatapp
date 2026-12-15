@@ -140,7 +140,7 @@ def sync_im_blacklist(blocker, blocked) -> None:
     备注信息:
         信号不区分「加」还是「删」:``im.tasks.im_sync_blacklist`` 在任务体里读库算出现在
         该不该有这一条,所以重复拉黑、重复解除都会照发,已错的状态因此能自愈
-        (契约见 docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md §3.1)。
+        (契约见 docs/superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md §3.1)。
         仍交给 ``_enqueue``(``transaction.on_commit(..., robust=True)``):入队一定晚于事务提交。
     """
     _enqueue(im_tasks.im_sync_blacklist, blocker.id, blocked.id)

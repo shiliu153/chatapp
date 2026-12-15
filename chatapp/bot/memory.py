@@ -31,7 +31,7 @@
     时间戳一律先归一到 UTC 再落库 —— 客户端与服务器时区不同也不会把过期算错一小时。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§0.2、§6、§6.7)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§0.2、§6、§6.7)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T9)
 
 文件信息:

@@ -14,7 +14,7 @@
 关联文档:
     - 运维命令:docs/standards/dev-commands.md §2
     - 接口契约:docs/api/im.md(6.4 / 6.5)、docs/api/users.md(2.11)
-    - 设计契约:docs/superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
+    - 设计契约:docs/superpowers/archive/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
       (暂存区 2026-12-11 起在私有存储根,旧位置的遗留由 ``voice_staging_migrate`` 搬走)
 
 文件信息:

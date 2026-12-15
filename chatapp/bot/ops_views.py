@@ -23,7 +23,7 @@
     否则模型配置改不动、探针也不发请求 —— 见 docs/ops/bot-model.md。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7、§9.3、§10.3)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.7、§9.3、§10.3)
     - 运维口径:docs/ops/capacity-and-reliability.md(成本看板与告警建议)
     - 权限与出站白名单:docs/ops/bot-model.md
 

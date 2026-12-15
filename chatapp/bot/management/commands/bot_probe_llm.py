@@ -6,7 +6,7 @@
 
 关联文档:
     - 运维口径:docs/ops/runbook.md
-    - 设计:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§0.1)
+    - 设计:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§0.1)
 
 文件信息:
     文件名称          bot/management/commands/bot_probe_llm.py

@@ -9,7 +9,7 @@
     3. 反向迁移把四列按原定义加回去(默认值与 ``0001_initial`` 一致),回滚到旧代码时表结构对得上。
 
 关联文档:
-    - 设计与升级路径:docs/superpowers/specs/2026-12-03-emotion-bot-design.md §0.2 / §8.7
+    - 设计与升级路径:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md §0.2 / §8.7
     - 审查报告:docs/reports/2026-12-10-code-security-architecture-review.md「架构复杂度」第二条
 """
 

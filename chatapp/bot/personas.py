@@ -18,7 +18,7 @@
     ``lint_all`` 把这条与名字池条数、头像文件存在性一起做全量自检。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§4.4 人设与多角色)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4 人设与多角色)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T2)
 
 文件信息:
