@@ -31,6 +31,8 @@ export const useFriendsStore = defineStore('friends', () => {
   const cursor = ref<string | null>(null)
   const loading = ref(false)
   const loadingMore = ref(false)
+  // 切换列表时作废上一轮首页和翻页请求,防止晚到的响应覆盖新列表。
+  let listVersion = 0
   /** 正在处理的那条申请的 id:按钮 loading / 禁用用它 */
   const busyId = ref<number | null>(null)
   const error = ref('')
@@ -85,6 +87,7 @@ export const useFriendsStore = defineStore('friends', () => {
   async function load(more = false): Promise<void> {
     if (more && (!cursor.value || loadingMore.value)) return
     if (!more && loading.value) return
+    const version = listVersion
     if (more) loadingMore.value = true
     else loading.value = true
     error.value = ''
@@ -95,24 +98,42 @@ export const useFriendsStore = defineStore('friends', () => {
         PAGE_SIZE,
         more ? cursor.value : null,
       )
+      if (version !== listVersion) return
       items.value = more ? [...items.value, ...page.results] : page.results
       count.value = page.count
       cursor.value = page.next_cursor
     } catch (e) {
-      fail(e)
+      if (version === listVersion) fail(e)
     } finally {
-      loading.value = false
-      loadingMore.value = false
+      if (version === listVersion) {
+        loading.value = false
+        loadingMore.value = false
+      }
     }
+  }
+
+  function resetList(): void {
+    listVersion++
+    loading.value = false
+    loadingMore.value = false
+    error.value = ''
+    items.value = []
+    cursor.value = null
+    count.value = 0
+  }
+
+  /** 通知入口固定看收到的待处理申请。由申请页挂载时统一拉取第一页。 */
+  function prepareInbox(): void {
+    direction.value = 'in'
+    status.value = 'pending'
+    resetList()
   }
 
   /** 换方向(收到的 / 发出的):清空当前列表再拉第一页。 */
   async function setDirection(next: discoveryApi.FriendRequestDirection): Promise<void> {
     if (direction.value === next) return
     direction.value = next
-    items.value = []
-    cursor.value = null
-    count.value = 0
+    resetList()
     await load()
   }
 
@@ -120,9 +141,7 @@ export const useFriendsStore = defineStore('friends', () => {
   async function setStatus(next: discoveryApi.FriendRequestStatus): Promise<void> {
     if (status.value === next) return
     status.value = next
-    items.value = []
-    cursor.value = null
-    count.value = 0
+    resetList()
     await load()
   }
 
@@ -206,6 +225,7 @@ export const useFriendsStore = defineStore('friends', () => {
     cooldownLeft,
     hasMore,
     load,
+    prepareInbox,
     setDirection,
     setStatus,
     accept,

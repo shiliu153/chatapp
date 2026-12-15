@@ -7,6 +7,7 @@ import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import IconBell from '@/components/icons/IconBell.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
+import { useFriendsStore } from '@/stores/friends'
 import { useNotificationsStore } from '@/stores/notifications'
 import type { AppNotification } from '@/api/types'
 
@@ -19,10 +20,10 @@ import type { AppNotification } from '@/api/types'
  *   时间 `micro` `text.tertiary`;未读左侧 2px `brand.default` 竖条(§4 状态清单);
  * - 空态 / 错误态 = `EmberEmpty` + unDraw 插画(禁止灰色图标占位,§8.3)。
  *
- * **业务逻辑零改动**:store(`notifications`)、游标分页、「先标已读再按 target 跳转」
- * 的次序、`kind`/`target` 的取值一行未改。
+ * 好友申请和配对成功的目标都是用户,但只有配对后才能进入聊天。
  */
 const store = useNotificationsStore()
+const friends = useFriendsStore()
 const router = useRouter()
 const scrolled = usePageScrolled()
 const hasMore = computed(() => store.items.length < store.count)
@@ -52,6 +53,7 @@ const KIND_LABELS: Record<string, string> = {
   post_comment: '动态被评论',
   comment_reply: '评论被回复',
   match: '配对成功',
+  friend_request: '好友申请',
   report_handled: '举报已处理',
   system: '系统通知',
 }
@@ -80,7 +82,7 @@ async function markAll() {
   }
 }
 
-/** 点一条:先标已读,再按 target 跳转(none 只标已读)。 */
+/** 先标已读。好友申请进收件箱,其余通知按 target 跳转。 */
 async function open(item: AppNotification) {
   try {
     await store.markOne(item)
@@ -88,7 +90,10 @@ async function open(item: AppNotification) {
     /* 标记失败不挡跳转 */
   }
   const target = item.target
-  if (target.kind === 'post' && target.id !== null) {
+  if (item.kind === 'friend_request') {
+    friends.prepareInbox()
+    router.push({ name: 'friends-requests' })
+  } else if (target.kind === 'post' && target.id !== null) {
     router.push({ name: 'post-detail', params: { id: String(target.id) } })
   } else if (target.kind === 'user' && target.id !== null) {
     router.push({ name: 'chat', params: { peerId: `u${target.id}` } })
