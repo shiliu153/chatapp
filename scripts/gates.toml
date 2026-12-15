@@ -223,37 +223,17 @@ reason = "shell 侧自测同样走发现制(批次 1):scripts/test_*.sh 由 scri
 [[gate]]
 id = "contract-shell-syntax"
 scope = "contract"
-kind = "shell"
-command = '''
-set -uo pipefail
-rc=0
-while IFS= read -r f; do
-  if ! bash -n "$f"; then
-    echo "::error file=$f::bash -n 失败"
-    rc=1
-  fi
-done < <(git ls-files '*.sh')
-exit "$rc"
-'''
-reason = "deploy/ 下的脚本(一键部署 / 备份 / 看门狗 / 恢复演练)此前不在任何 CI 轨里:备份是两大风险之一,脚本语法坏掉却没人知道"
+kind = "python"
+command = "python scripts/run_shell_lints.py syntax"
+reason = "deploy/ 下的脚本(一键部署 / 备份 / 看门狗 / 恢复演练)此前不在任何 CI 轨里:备份是两大风险之一,脚本语法坏掉却没人知道。用 Python 驱动而不是内联 bash:`kind = \"shell\"` 走 `bash -c <整段命令>`,在 Windows 检出上 `$f` / `$rc` 会被外层再解析一次(实测退出码 2),传文件路径给 bash 才跨平台一致(#845)"
 
 [[gate]]
 id = "contract-shellcheck"
 scope = "contract"
-kind = "shell"
+kind = "python"
 requires = ["shellcheck"]
-command = '''
-set -uo pipefail
-rc=0
-while IFS= read -r f; do
-  if ! shellcheck -S error "$f"; then
-    echo "::error file=$f::shellcheck 报 error"
-    rc=1
-  fi
-done < <(git ls-files '*.sh')
-exit "$rc"
-'''
-reason = "shellcheck 抓 bash -n 抓不到的逻辑类 error(未定义命令、错误的 test 用法);只跑 error 级,避免风格项变噪音"
+command = "python scripts/run_shell_lints.py shellcheck"
+reason = "shellcheck 抓 bash -n 抓不到的逻辑类 error(未定义命令、错误的 test 用法);只跑 error 级,避免风格项变噪音。requires 保留:缺 shellcheck 由执行器按缺工具报(退出码 127、fail-closed),不静默绿;同样改 Python 驱动以避免 `bash -c` 二次解析(#845)"
 
 [[gate]]
 id = "contract-stickers"
