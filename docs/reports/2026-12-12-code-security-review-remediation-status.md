@@ -63,6 +63,14 @@
 | §5 容量与观测 | 架构精简里的调度入口唯一性 | 随时可看 |
 | §6 AI 记忆与出站 | S4 / S8 / S9（Qdrant 备份恢复、模型出站目的地、记忆三层） | S8 与 S9 后端都已合，可核；隐私正文两单（#720/#721）落地后再一起看 |
 
+**现场核验结果（2026-12-15，生产部署 `8e038ae6` 后）**：清单 §1–§6 的「实测」行已填（`docs/ops/security-review-onsite-checklist.md`）。摘要：
+`SMS_DEV_MODE=1`、启用名单 30 个、`pin_hash` 0 个（S1 分发还没开始，等凭证渠道）；`/media/tmp/` deny 已加（403）、
+`/media/chat/` 与 `/media/voices/` 仍验签（403）；语音暂存残留 0；worker `-Q critical,default,notify,bulk,bot`，
+cron 是唯一定时入口（beat 未起；`im_reconcile` 已挂每日 04:05）；`im_reconcile` 差异 0、`bot_memory_orphans` 0；
+`allow_auto_merge=false`、required contexts = `contract` / `backend` / `web`；在跑 6 个观测容器 mem_limit 与仓库同值
+（loki / promtail 未部署）；Qdrant 快照在备份（树莓派侧未核）；`BOT_LLM_ALLOWED_HOSTS=wb.shiliu153.me`、
+`manage_model` / `view_memory` 权限点在。**唯一未验**：§6.3 记忆开关的真实语义（要抓一轮 BotTurn 请求体，留主人）。
+
 ## 4. 明确不做的
 
 | 事项 | 理由 | 谁定的 / 何时重估 |
