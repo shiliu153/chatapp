@@ -6,6 +6,7 @@
 # 后端通读 · 自学指导书（索引）
 
 > 配套总纲：[../backend-reading-path.md](../backend-reading-path.md)（批次总览 + 进度表）
+> 想先看全貌： [../full-stack-guide.md](../full-stack-guide.md)（10 周全栈导读，把 App / Web / Django / imserver 串起来）
 > 本目录是**逐批指导书**：每一册对应一次学习（1.5–3 小时），可以独立打开、独立完成。
 > **2026-12-15 已按当前 `main` 全面复核**：文件清单、行号、命令与结论都已更新（腾讯云 IM 已删、改为自建 imserver）。
 

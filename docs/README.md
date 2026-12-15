@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **120** 份 / **14** 个目录(不含本文件)。
+共 **121** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -64,12 +64,13 @@ owner: scripts/docs_index.py
 |---|---|
 | [2026-11-03-todo.md](backlog/2026-11-03-todo.md) | 待办事项总表(2026-11-03) |
 
-### `docs/learning/`(2 份)
+### `docs/learning/`(3 份)
 
 | 文档 | 标题 |
 |---|---|
 | [README.md](learning/README.md) | docs/learning/ — 后端通读教学材料 |
 | [backend-reading-path.md](learning/backend-reading-path.md) | 后端通读学习路线（新手向） |
+| [full-stack-guide.md](learning/full-stack-guide.md) | 从点「喜欢」到消息已读，读懂 chat_app 全栈 |
 
 ### `docs/learning/backend-guide/`(16 份)
 

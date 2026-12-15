@@ -6,8 +6,8 @@
 # docs/learning/ — 后端通读教学材料
 
 这里是**给新手（包括未来的自己）读代码用的教学材料**,不是工程规范也不是踩坑手册:
-目标是「从零读懂 `chatapp/` 的核心后端链路」,写法是教学式的(先建概念 → 精确行号清单 →
-可复制实验 → 自查题)。
+既有**后端通读**（先建概念 → 精确行号清单 → 可复制实验 → 自查题），也有一份
+**全栈导读**（从一次滑卡配对到消息已读，把 Flutter / Vue / Django / C++ imserver 串起来）。
 
 > **2026-12-15 已按当前代码全面复核**:行号、文件清单、命令与结论都已更新;
 > 2026-11 之后新增的 bot / 好友申请 / 昵称唯一 / feedback / telemetry / stats / appconfig
@@ -26,6 +26,7 @@
 |---|---|---|
 | [backend-reading-path.md](backend-reading-path.md) | **总纲**:批次路线图 + 进度表 + 五步学习法 | 先打开它,确认下一批编号 |
 | [backend-guide/README.md](backend-guide/README.md) | **逐批指导书索引**:P00–P14 十五册 | 按总纲给的编号打开对应那一册 |
+| [full-stack-guide.md](full-stack-guide.md) | **全栈导读**:10 周路线,从点「喜欢」到消息已读 | 想先看全貌、或想串起 App / Web / Django / imserver 时读它 |
 
 ## 2. 两条使用约定
 
