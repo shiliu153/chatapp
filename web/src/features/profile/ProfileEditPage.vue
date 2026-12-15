@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberDialog from '@/components/ember/EmberDialog.vue'
 import EmberField from '@/components/ember/EmberField.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
@@ -10,6 +11,7 @@ import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
 import NicknameField from './NicknameField.vue'
 import ProfileVoiceCard from './ProfileVoiceCard.vue'
+import PublicProfileDetails from './PublicProfileDetails.vue'
 import { useProfileStore } from '@/stores/profile'
 
 /**
@@ -42,6 +44,31 @@ const tagIds = ref<number[]>([])
 const error = ref('')
 const saved = ref(false)
 const submitting = ref(false)
+const previewOpen = ref(false)
+
+// 已保存的生日沿用服务端周岁。编辑中的生日按服务端时区计算,只传年龄给预览。
+function previewAge() {
+  if (!birthday.value) return null
+  if (birthday.value === store.profile?.birthday) return store.profile.age
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  const years = Number(today.slice(0, 4)) - Number(birthday.value.slice(0, 4))
+  const age = years - Number(today.slice(5) < birthday.value.slice(5))
+  return age > 0 ? age : null
+}
+
+const preview = computed(() => {
+  const profile = store.profile
+  const tags = store.tags.length ? store.tags : (profile?.tags ?? [])
+  return {
+    nickname: nickname.value.trim(),
+    age: previewAge(),
+    city: city.value.trim(),
+    bio: bio.value.trim(),
+    tags: tags.filter((tag) => tagIds.value.includes(tag.id)),
+    photos: (profile?.photos ?? []).filter((photo) => photo.status === 'approved'),
+    voice: profile?.voice?.status === 'ready' ? profile.voice : null,
+  }
+})
 
 onMounted(async () => {
   if (!store.profile) await store.load()
@@ -118,6 +145,15 @@ async function onSubmit() {
     </div>
     <p v-if="saved" class="profile-edit__saved">已保存</p>
     <EmberButton
+      class="profile-edit__preview"
+      variant="secondary"
+      block
+      :disabled="!store.profile"
+      @click="previewOpen = true"
+    >
+      预览公开资料
+    </EmberButton>
+    <EmberButton
       class="profile-edit__submit"
       variant="primary"
       size="lg"
@@ -128,6 +164,10 @@ async function onSubmit() {
       保存
     </EmberButton>
   </EmberFormCard>
+  <EmberDialog v-if="previewOpen" title="别人看到的我" @close="previewOpen = false">
+    <p class="profile-edit__hint">按当前填写的内容预览，文字和标签保存后生效。只展示已通过审核的照片。</p>
+    <PublicProfileDetails :profile="preview" />
+  </EmberDialog>
 </template>
 
 <style scoped>
@@ -135,6 +175,12 @@ async function onSubmit() {
   display: flex;
   flex-direction: column;
   gap: var(--space-16);
+}
+.profile-edit__hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .profile-edit__saved {
   margin: 0;

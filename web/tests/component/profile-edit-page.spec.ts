@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ProfileEditPage from '@/features/profile/ProfileEditPage.vue'
 import { useProfileStore } from '@/stores/profile'
 import { primevuePlugin } from '../support/ember'
@@ -62,6 +62,65 @@ describe('ProfileEditPage', () => {
   it('用现有资料预填表单', async () => {
     const w = await mountPage()
     expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('小雨')
+  })
+
+  it('预览使用未保存的表单,只展示公开资料和过审照片,关闭后仍可继续编辑', async () => {
+    const w = await mountPage()
+    const store = useProfileStore()
+    const save = vi.spyOn(store, 'save')
+    const visit = vi.fn()
+    server.use(mswHttp.get('/api/v1/users/9', () => {
+      visit()
+      return HttpResponse.json({})
+    }))
+    store.profile!.preference.city = '私密偏好城市'
+    store.profile!.photos = [
+      { id: 1, order: 0, status: 'pending', url: '/pending.jpg' },
+      { id: 2, order: 1, status: 'approved', url: '/approved.jpg' },
+      { id: 3, order: 2, status: 'rejected', url: '/rejected.jpg' },
+    ]
+    store.profile!.voice = { url: '/intro.m4a', status: 'ready', duration_ms: 12000 }
+    await w.get('textarea').setValue('周末去露营')
+    await w.get('.ember-tag-picker button').trigger('click')
+    await w.get('.profile-edit__preview').trigger('click')
+    await flushPromises()
+    const dialog = w.get('[role="dialog"]')
+    expect(dialog.text()).toContain('26 岁 · 上海')
+    expect(dialog.text()).toContain('周末去露营')
+    expect(dialog.text()).toContain('旅行')
+    expect(dialog.find('.user-profile__voice').exists()).toBe(true)
+    expect(dialog.get('.user-profile__photos img').attributes('src')).toBe('/approved.jpg')
+    for (const value of [me.phone, me.birthday, '私密偏好城市', '/pending.jpg', '/rejected.jpg', '关注', '举报']) {
+      expect(dialog.html()).not.toContain(value)
+    }
+    await dialog.get('.dialog__header button').trigger('click')
+    expect(w.find('[role="dialog"]').exists()).toBe(false)
+    expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('周末去露营')
+    expect(store.profile!.bio).toBe('你好')
+    expect(save).not.toHaveBeenCalled()
+    expect(visit).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('改生日按上海日期显示周岁,没有过审照片不展示相册', async () => {
+    // 在挂载前固定日期,避免 Vue 的事件时间戳落在模拟点击之后。
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(new Date('2026-12-14T16:01:00Z'))
+      const w = await mountPage()
+      for (const [day, age] of [['15', '24'], ['16', '23']]) {
+        await w.get('input[type="date"]').setValue(`2002-12-${day}`)
+        await w.get('.profile-edit__preview').trigger('click')
+        await flushPromises()
+        const dialog = w.get('[role="dialog"]')
+        expect(dialog.text()).toContain(`${age} 岁`)
+        expect(dialog.find('img').exists()).toBe(false)
+        await dialog.get('.dialog__header button').trigger('click')
+      }
+      w.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('提交后调用 PATCH 并展示成功反馈', async () => {
