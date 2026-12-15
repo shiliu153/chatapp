@@ -26,7 +26,7 @@
 
 关联文档:
     - 运维手册:docs/ops/runbook.md「准入名单的日常运维」
-    - 拍板契约:docs/superpowers/specs/2026-12-11-s1-admission-credential-options.md §0.5
+    - 拍板契约:docs/superpowers/archive/specs/2026-12-11-s1-admission-credential-options.md §0.5
 """
 
 import os

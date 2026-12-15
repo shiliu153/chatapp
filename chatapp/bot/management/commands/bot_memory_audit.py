@@ -21,7 +21,7 @@
     静默成功会让「记忆坏了」这件事继续藏着。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§6、§6.6)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§6、§6.6)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(§7,P3 记忆效果抽检)
 
 文件信息:

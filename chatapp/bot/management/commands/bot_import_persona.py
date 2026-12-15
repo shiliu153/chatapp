@@ -14,7 +14,7 @@
     同一 slug 只允许一个在用版本这条 MySQL 没有条件索引兜底,所以「先置假再写新」必须同事务。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§4.4)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(§7 P3)
 
 文件信息:

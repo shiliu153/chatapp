@@ -1,6 +1,6 @@
 """普通退出撤销整条会话(S10):版本推进 + IM 撤销 + 拉黑本次 refresh。
 
-契约:``docs/superpowers/specs/2026-12-11-s10-s11-session-and-draft-design.md`` §A。
+契约:``docs/superpowers/archive/specs/2026-12-11-s10-s11-session-and-draft-design.md`` §A。
 覆盖 issue #712 验收口径的六条:
 
     1. 单标签页退出:旧 access / 旧 refresh 都失效,IM 该端被撤(任务体带新版本);

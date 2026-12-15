@@ -11,7 +11,7 @@
 
 关联文档:
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T2)
-    - 人设规范:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§4.4)
+    - 人设规范:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4)
 
 文件信息:
     文件名称          bot/management/commands/bot_seed.py

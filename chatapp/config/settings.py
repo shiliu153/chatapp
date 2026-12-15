@@ -654,7 +654,7 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,  # 旧的立即拉黑
 }
 
-# --- Web 端的 refresh token 走 HttpOnly Cookie(见 docs/superpowers/specs/2026-10-28-token-hardening-design.md) ---
+# --- Web 端的 refresh token 走 HttpOnly Cookie(见 docs/superpowers/archive/specs/2026-10-28-token-hardening-design.md) ---
 # 只对带 ``X-Client: web`` 头的请求下发;App 仍走响应体,协议不变。
 REFRESH_COOKIE_NAME = os.getenv("REFRESH_COOKIE_NAME", "chatapp_rt")
 REFRESH_COOKIE_PATH = "/api/v1/auth/"     # 只在 refresh/logout 两个请求上携带

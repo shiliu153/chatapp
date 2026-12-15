@@ -24,7 +24,7 @@
        清空 —— 只清了层 C 等于「记忆还在,只是换了张表」(S9 契约 §2.2 第 3、4 条)。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.1、§2.4)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.1、§2.4)
     - 踩坑记录:docs/pitfalls/backend.md「账号注销」
 
 文件信息:

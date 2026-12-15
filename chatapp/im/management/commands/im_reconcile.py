@@ -12,7 +12,7 @@
   跑一次。两者调的函数不同,不要拿 ``im_sync_pairs`` 当对账用。
 
 关联文档:
-    - 契约:docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md(§3.2)
+    - 契约:docs/superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md(§3.2)
     - 命令手册:docs/standards/dev-commands.md
 
 文件信息:

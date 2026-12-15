@@ -24,7 +24,7 @@
     不能因此把「转码其实成功了」的请求变成失败。
 
 关联文档:
-    - 设计契约:docs/superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
+    - 设计契约:docs/superpowers/archive/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
     - 接口契约:docs/api/im.md(6.4 / 6.5)、docs/api/users.md(2.11 / 2.12)
     - 运维命令:docs/standards/dev-commands.md §2(``voice_transcode_cleanup`` /
       ``voice_staging_migrate``)

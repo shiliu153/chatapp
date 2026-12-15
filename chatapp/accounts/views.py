@@ -551,7 +551,7 @@ def _refresh_claims(raw: str) -> dict | None:
         这里必须用 ``token_backend.decode`` 而不是 ``SessionRefreshToken(raw)``:后者
         还会查黑名单,而「刚被轮换掉、正在宽限缓存里供并发标签页复用」的那条旧
         refresh 一定在黑名单里 —— 退出必须认它,否则宽限里派生出来的新 refresh 就
-        漏在本次撤销之外(契约 ``docs/superpowers/specs/2026-12-11-s10-s11-session-and-draft-design.md``
+        漏在本次撤销之外(契约 ``docs/superpowers/archive/specs/2026-12-11-s10-s11-session-and-draft-design.md``
         §A.2)。伪造与已过期的令牌仍不认:它们派生不出任何有效凭证,也无从谈起撤销。
         ``verify=True`` 保证签名一定校验过 —— 别为了「多认几条」把它关掉,那等于让
         匿名调用者按任意 ``user_id`` 顶掉别人的会话。

@@ -5,7 +5,7 @@
 会话永远等不到下一次切换,``BotSession.summary`` 也就永远不会被写。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§6.5、§8.4)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§6.5、§8.4)
 
 文件信息:
     文件名称          bot/management/commands/bot_close_idle_sessions.py

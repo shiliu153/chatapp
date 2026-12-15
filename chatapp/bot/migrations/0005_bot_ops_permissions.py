@@ -11,7 +11,7 @@
     3. 反向迁移把两行删掉(回滚到旧代码时不留悬挂权限)。
 
 关联文档:
-    - 契约:docs/superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md §A.2
+    - 契约:docs/superpowers/archive/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md §A.2
     - 运维口径:docs/ops/bot-model.md
 """
 

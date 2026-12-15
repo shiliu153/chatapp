@@ -24,7 +24,7 @@ worker 会带着 ``Authorization`` 头(模型密钥)向 ``BotModelConfig.chat_ba
 
 关联文档:
     - 运维口径:docs/ops/bot-model.md
-    - 契约:docs/superpowers/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md §A
+    - 契约:docs/superpowers/archive/specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md §A
 
 文件信息:
     文件名称          bot/outbound.py
