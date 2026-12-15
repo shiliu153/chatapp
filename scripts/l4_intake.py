@@ -879,6 +879,11 @@ def normalize_pip_audit(report: Any, manifest: str = PIP_LOCK) -> List[dict]:
         - **`id` 可能是 GHSA 也可能是 PYSEC**(`sanitize_advisory_id` 两种都认):没有合法
           编号的条目跳过 —— 做不出稳定指纹 ⇒ 无法去重 ⇒ 不开单,与 npm 那条「`via` 是
           字符串就跳过」同口径。一条脏数据只丢自己,不让整批废掉。
+        - **同一包的同一公告重复列出时按 `(包名, 公告号)` 去重**:`pip-audit` 的真实输出
+          会重复列(2026-12-15 实测 django 61 条仅 36 个唯一 ID、pillow 79/61、certifi
+          2/1)。不去重时同一条公告会产出多个同指纹记录,被 `apply_dedup` 当成不同候选
+          各开一张(#827/#830 都是 PYSEC-2026-50)。包名按 PEP 503 归一化后比较
+          (`Django` / `django` 视为同一包),公告号用已清洗的大写形态。
         - **没有修复版本**(`fix_versions` 为空)照实写 `None`:判定器据此不开单并写明
           「怎么办」是判断,留给人。
     """
@@ -887,6 +892,7 @@ def normalize_pip_audit(report: Any, manifest: str = PIP_LOCK) -> List[dict]:
         return []
 
     records: List[dict] = []
+    seen: set[tuple[str, str]] = set()
     for entry in dependencies:
         if not isinstance(entry, dict):
             continue
@@ -901,6 +907,11 @@ def normalize_pip_audit(report: Any, manifest: str = PIP_LOCK) -> List[dict]:
             advisory_id = sanitize_advisory_id(vuln.get("id"))
             if not advisory_id:
                 continue
+            key = (_normalize_pip_name(name), advisory_id)
+            if key in seen:
+                # 同一 (包名, 公告号) 只留第一条:重复记录只会制造同指纹的多条候选。
+                continue
+            seen.add(key)
             patched = _first_patched_version(vuln.get("fix_versions") or [])
             records.append(
                 {
@@ -1518,15 +1529,19 @@ def apply_dedup(
         judged_at: 判定时间(UTC ISO)。
 
     Returns:
-        改写后的判定列表(顺序不变)。
+        改写后的判定列表(顺序不变)。同批重复的指纹只保留第一条 `create`,后面的
+        改写成 `skip`(本轮还没有 issue 号可评论,不能写 comment)。
     """
     out: List[Decision] = []
     created = already_today
+    # 本轮新建的指纹也写进本地映射(`number` 暂空:issue 还没开出来)。只查运行前快照
+    # 的话,同批两条同指纹互相看不见 → 各开一张(2026-12-15 的 #827/#830)。
+    known_index: Dict[str, dict] = dict(existing)
     for decision in decisions:
         if decision.action != "create":
             out.append(decision)
             continue
-        known = existing.get(decision.fingerprint)
+        known = known_index.get(decision.fingerprint)
         if known and known.get("number"):
             reopen = known.get("state", "").lower() == "closed"
             decision.action = "reopen" if reopen else "comment"
@@ -1543,12 +1558,26 @@ def apply_dedup(
             )
             out.append(decision)
             continue
+        if known:
+            # 同批重复:本轮已经为同一指纹安排了一条 create(还没有 issue 号可评论),
+            # 合并掉这一条,不新建第二张。
+            decision.action = "skip"
+            decision.reason = (
+                f"同批重复:指纹 {decision.fingerprint} 本轮已开单,合并为一条,不再新建"
+            )
+            out.append(decision)
+            continue
         if created >= max_per_day:
             decision.action = "defer"
             decision.reason = f"今日配额已满({created}/{max_per_day}),明天再判"
             out.append(decision)
             continue
         created += 1
+        known_index[decision.fingerprint] = {
+            "number": None,
+            "state": "open",
+            "title": decision.title,
+        }
         out.append(decision)
     return out
 
