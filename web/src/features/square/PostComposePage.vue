@@ -1,20 +1,15 @@
 <script setup lang="ts">
-/**
- * 发动态(W-5.3 page spec §3.3 / §4 / §5):独立页面(专注流程,不用 sheet,§2)。
- *
- * Ember 口径(卡容器 `EmberFormCard` 是 W-5.1 的连带,早已在):
- * - 正文换 `EmberTextarea`(`maxlength` 500、高度自适应、四态齐全);
- * - 发布按钮 `EmberButton` 主按钮 lg;
- * - **校验失败落字段级 error,不弹全局 Toast**(§5):正文为空 / 超长 → 正文框下方;
- *   图片超限(9 张 / 5MB 两道护栏原样保留)→ 图片格旁;接口失败 → 卡片内错误条。
- */
-import { computed, onUnmounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
 import { useFeedStore } from '@/stores/feed'
+import { useSessionStore } from '@/stores/session'
+import { dailyQuestion } from './dailyQuestion'
+import { readPostDraft, savePostDraft } from './postDraft'
+import PostContent from './PostContent.vue'
 
 const MAX_IMAGES = 9
 const MAX_BYTES = 5 * 1024 * 1024
@@ -22,19 +17,53 @@ const MAX_TEXT = 500
 
 const router = useRouter()
 const store = useFeedStore()
-
+const session = useSessionStore()
+const owner = computed(() => session.status === 'loggedIn' ? session.userId : null)
+const editor = ref<HTMLElement>()
 const text = ref('')
 const images = ref<File[]>([])
 const previews = ref<string[]>([])
-/** 正文的字段级错误(空 / 超长) */
 const textError = ref('')
-/** 图片的护栏提示(张数 / 单张体积) */
 const imageError = ref('')
-/** 接口失败:卡片内错误条(不是字段错误) */
 const submitError = ref('')
 const submitting = ref(false)
-
+const previewing = ref(false)
+const saveFailed = ref(false)
+const restored = ref(false)
+// 上次实际存入的版本可能早于编辑框内容(例如最后一次写入时空间不足)。
+let savedText = ''
+const question = dailyQuestion()
 const canSubmit = computed(() => text.value.trim().length > 0 || images.value.length > 0)
+
+function updateText(value: string) {
+  text.value = value
+  textError.value = ''
+  restored.value = false
+  saveFailed.value = owner.value === null || !savePostDraft(owner.value, value)
+  if (!saveFailed.value) savedText = value
+}
+
+// 换号直接替换编辑态,不把上一位用户的正文、图片或提交结果带到新账号。
+watch(owner, (id) => {
+  text.value = id === null ? '' : readPostDraft(id)
+  savedText = text.value
+  restored.value = !!text.value
+  saveFailed.value = false
+  previewing.value = false
+  images.value = []
+  refreshPreviews()
+  textError.value = imageError.value = submitError.value = ''
+}, { immediate: true, flush: 'sync' })
+
+function useQuestion() {
+  if (text.value.trim() || submitting.value) return
+  updateText(question + '\n')
+  nextTick(() => editor.value?.querySelector('textarea')?.focus())
+}
+
+function discardText() {
+  if (window.confirm('丢弃文字草稿？已选图片会保留。')) updateText('')
+}
 
 function revokeAll() {
   previews.value.forEach((src) => URL.revokeObjectURL(src))
@@ -70,12 +99,33 @@ function removeImage(index: number) {
   refreshPreviews()
 }
 
-onUnmounted(revokeAll)
+/** 只有图片或未成功保存的文字需要离开提醒。 */
+const leaveWarning = computed(() => {
+  if (saveFailed.value && text.value.trim()) return '文字未能保存，离开后将丢失未保存的内容。'
+  if (images.value.length) return '草稿只保存文字，离开后需要重新选图。'
+  return ''
+})
+
+onBeforeRouteLeave(() => !leaveWarning.value || window.confirm(leaveWarning.value + '确定离开？'))
+
+function beforeUnload(event: BeforeUnloadEvent) {
+  if (!leaveWarning.value) return
+  event.preventDefault()
+  event.returnValue = true
+}
+
+window.addEventListener('beforeunload', beforeUnload)
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  revokeAll()
+})
 
 async function onSubmit() {
+  if (submitting.value || owner.value === null) return
   textError.value = ''
   submitError.value = ''
   if (text.value.trim().length > MAX_TEXT) {
+    previewing.value = false
     textError.value = `正文最多 ${MAX_TEXT} 字`
     return
   }
@@ -83,12 +133,22 @@ async function onSubmit() {
     textError.value = '写点文字或选张图片吧'
     return
   }
+  const author = owner.value
+  const submitted = text.value
+  const saved = savedText
   submitting.value = true
   try {
-    await store.create(text.value.trim(), images.value)
+    await store.create(submitted.trim(), images.value)
+    // 别的标签页可能已经写了新草稿。只清理本次发布对应的文字。
+    if (saved && readPostDraft(author) === saved) savePostDraft(author, '')
+    if (owner.value !== author) return
+    text.value = ''
+    images.value = []
+    refreshPreviews()
+    previewing.value = false
     await router.push({ name: 'square' })
   } catch (e) {
-    submitError.value = parseApiError(e).message
+    if (owner.value === author) submitError.value = parseApiError(e).message
   } finally {
     submitting.value = false
   }
@@ -96,47 +156,152 @@ async function onSubmit() {
 </script>
 
 <template>
-  <EmberFormCard title="发动态" description="正文最多 500 字,图片最多 9 张" :error="submitError">
-    <EmberTextarea
-      v-model="text"
-      class="post-compose__text"
-      label="正文"
-      placeholder="此刻在想什么?"
-      :maxlength="MAX_TEXT"
-      :rows="5"
-      :error="textError"
-    />
-    <div class="post-compose__images">
-      <figure v-for="(src, i) in previews" :key="src" class="post-compose__item">
-        <img :src="src" alt="" class="post-compose__img" />
-        <button type="button" class="post-compose__remove" @click="removeImage(i)">×</button>
-      </figure>
-      <label v-if="images.length < MAX_IMAGES" class="post-compose__add">
-        <input
-          type="file"
-          accept="image/*"
-          multiple
-          class="post-compose__input"
-          @change="onPick"
+  <EmberFormCard
+    :title="previewing ? '动态预览' : '发动态'"
+    :description="previewing ? '仅你可见，点击发布后才会出现在回声里。' : '正文最多 500 字，图片最多 9 张'"
+    :error="submitError"
+  >
+    <section v-if="previewing" class="post-compose__preview" aria-label="动态预览">
+      <PostContent :text="text.trim()" :images="previews" />
+    </section>
+    <template v-else>
+      <div v-if="!text.trim()" class="post-compose__question">
+        <div>
+          <strong>今日一问</strong>
+          <p>{{ question }}</p>
+        </div>
+        <EmberButton variant="text" :disabled="submitting" @click="useQuestion">
+          用这个开头
+        </EmberButton>
+      </div>
+
+      <div ref="editor">
+        <EmberTextarea
+          :model-value="text"
+          class="post-compose__text"
+          label="正文"
+          placeholder="此刻在想什么？"
+          :maxlength="MAX_TEXT"
+          :rows="5"
+          :error="textError"
+          :disabled="submitting"
+          @update:model-value="updateText"
         />
-        <span>+</span>
-      </label>
+        <div class="post-compose__draft">
+          <span role="status" :class="{ 'post-compose__error': saveFailed }">
+            <template v-if="saveFailed">无法保存草稿，请勿关闭页面</template>
+            <template v-else-if="restored">已恢复本机文字草稿</template>
+            <template v-else-if="text.trim()">文字草稿已存到本机</template>
+            <template v-else>草稿只在本机保存文字</template>
+          </span>
+          <EmberButton
+            v-if="text.trim()"
+            variant="text"
+            :disabled="submitting"
+            @click="discardText"
+          >
+            丢弃草稿
+          </EmberButton>
+        </div>
+      </div>
+
+      <div class="post-compose__images">
+        <figure v-for="(src, i) in previews" :key="src" class="post-compose__item">
+          <img :src="src" :alt="`已选图片 ${i + 1}`" class="post-compose__img" />
+          <button
+            type="button"
+            class="post-compose__remove"
+            :aria-label="`移除图片 ${i + 1}`"
+            :disabled="submitting"
+            @click="removeImage(i)"
+          >
+            ×
+          </button>
+        </figure>
+        <label v-if="images.length < MAX_IMAGES" class="post-compose__add">
+          <input
+            type="file"
+            accept="image/*"
+            aria-label="添加图片"
+            multiple
+            class="post-compose__input"
+            :disabled="submitting"
+            @change="onPick"
+          />
+          <span aria-hidden="true">+</span>
+        </label>
+      </div>
+      <p v-if="imageError" class="post-compose__error" role="alert">{{ imageError }}</p>
+      <p v-if="images.length" class="post-compose__hint">图片不会存入草稿，离开后需要重新选择。</p>
+    </template>
+
+    <div class="post-compose__actions">
+      <EmberButton
+        variant="secondary"
+        :disabled="submitting || !canSubmit"
+        @click="previewing = !previewing"
+      >
+        {{ previewing ? '继续编辑' : '预览' }}
+      </EmberButton>
+      <EmberButton
+        class="post-compose__submit"
+        :loading="submitting"
+        :disabled="owner === null"
+        @click="onSubmit"
+      >
+        发布
+      </EmberButton>
     </div>
-    <p v-if="imageError" class="post-compose__error">{{ imageError }}</p>
-    <EmberButton
-      class="post-compose__submit"
-      variant="primary"
-      size="md"
-      block
-      :loading="submitting"
-      @click="onSubmit"
-    >
-      发布
-    </EmberButton>
   </EmberFormCard>
 </template>
 
 <style scoped>
+.post-compose__preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+.post-compose__question,
+.post-compose__draft,
+.post-compose__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+.post-compose__question {
+  padding: var(--space-12) var(--space-16);
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-body);
+  line-height: var(--font-line-height-body);
+}
+.post-compose__question strong {
+  color: var(--color-brand-default);
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-caption);
+}
+.post-compose__question p,
+.post-compose__hint {
+  margin: 0;
+  text-wrap: balance;
+}
+.post-compose__question button,
+.post-compose__draft button {
+  flex-shrink: 0;
+}
+.post-compose__draft,
+.post-compose__hint {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.post-compose__draft {
+  min-height: var(--size-touch-web);
+}
+.post-compose__submit {
+  flex: 1;
+}
 .post-compose__images {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -168,6 +333,7 @@ async function onSubmit() {
 }
 .post-compose__add {
   display: flex;
+  position: relative;
   align-items: center;
   justify-content: center;
   aspect-ratio: 1;
@@ -177,8 +343,16 @@ async function onSubmit() {
   font-size: var(--font-size-title);
   cursor: pointer;
 }
+.post-compose__add:focus-within {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+}
 .post-compose__input {
-  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 .post-compose__error {
   margin: 0;
