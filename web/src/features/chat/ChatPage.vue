@@ -217,8 +217,10 @@ const title = computed(() =>
   chatTitleOf(props.peerId, conversation.value?.showName ?? '', matchedPeer.value?.nickname ?? ''),
 )
 
+let disposed = false
+
 /**
- * 配对列表里还没有这个会话对端时就重拉一次。
+ * 配对列表里还没有这个会话对端时,从首页查到本人或最后一页。
  *
  * 刚在遇见页配对成功、立刻点「聊一聊」进来的这一瞬间,`matches` 还是**上一次**拉取的快照
  * (里面没有新配对)。而「已被解除」的判定与标题/头像的兜底都指着这份数据 —— 不重拉,标题
@@ -226,9 +228,17 @@ const title = computed(() =>
  * 不在配对列表里,直接跳过以免每次进系统通知都白拉一次。
  */
 async function ensureMatchedPeer(): Promise<void> {
-  if (props.peerId === 'system_notice') return
+  if (disposed || props.peerId === 'system_notice' || botPeer.value) return
   if (discovery.matches.some((item) => item.im_user_id === props.peerId)) return
-  await discovery.loadMatches(true).catch(() => {})
+  const peer = props.peerId
+  try {
+    await discovery.loadMatches(true)
+    while (!disposed && props.peerId === peer && discovery.matchesHasMore && !matchedPeer.value) {
+      await discovery.loadMatches()
+    }
+  } catch {
+    // 名单不完整时不能据此判定已解除,实际发送仍由 IM 校验。
+  }
 }
 
 // --- 多选删除(批次 T)---
@@ -632,6 +642,7 @@ onMounted(async () => {
   // 配对列表没加载过、或者里面还没有这个人,都拉一次:否则「已被解除」发现不了,
   // 标题/头像也没有兜底(见 `ensureMatchedPeer`)
   await ensureMatchedPeer()
+  if (disposed) return
   // 会话列表里没有这个人(例如从配对列表点进来)→ 先拉一次,免得标题只剩 u41
   if (!conversation.value) await store.loadConversations().catch(() => {})
   await store.openConversation(props.peerId).catch(() => {})
@@ -643,6 +654,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   clearTimeout(highlightTimer)
   document.removeEventListener('keydown', onEscape)
   // 离开聊天页立即清掉「正在输入…」(批次 L-1):不能把上一个人的提示留到下次进来
@@ -664,6 +676,7 @@ watch(
     // 多选是当前会话的临时状态:换人必须退出,否则会拿着 A 的勾选去删 B 的消息
     exitMulti()
     await ensureMatchedPeer()
+    if (disposed || props.peerId !== _next) return
     if (!conversation.value) await store.loadConversations().catch(() => {})
     await store.openConversation(props.peerId).catch(() => {})
     await scrollToBottom()

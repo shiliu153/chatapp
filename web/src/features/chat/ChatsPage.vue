@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 「对话」一级页(会话列表)—— 业务逻辑零改动,W-5.4a 只换视觉与组件。
+ * 「对话」一级页。快搜和筛选只作用于当前会话列表,聊天记录搜索仍走独立入口。
  *
  * Ember 口径(W-5.4 page spec §3.3 / §4 / §5):
  * - 标题「消息」→**「对话」**(§9.1 一级入口统一叫法,一屏不能两个名字);
@@ -16,7 +16,9 @@ import { useRouter } from 'vue-router'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberBadge from '@/components/ember/EmberBadge.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberChip from '@/components/ember/EmberChip.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
+import EmberField from '@/components/ember/EmberField.vue'
 import IconBell from '@/components/icons/IconBell.vue'
 import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
@@ -30,6 +32,8 @@ import ConversationMenu from './ConversationMenu.vue'
 import ConversationRow from './ConversationRow.vue'
 import DeleteConversationDialog from './DeleteConversationDialog.vue'
 import { conversationNameOf } from './conversation'
+import { hasDraft } from './draft'
+import MatchDirectory from './MatchDirectory.vue'
 
 /** 空态用 `chat_empty`,错误态用 `chat_error`(与 App 侧 §E-5.3 同一批 unDraw 导出物) */
 const EMPTY_ART = {
@@ -89,19 +93,59 @@ function isOnline(conversation: ImConversation): boolean {
   return id !== null && presence.isOnline(id)
 }
 
+const filters = [
+  { value: 'all', label: '全部' },
+  { value: 'unread', label: '未读' },
+  { value: 'online', label: '在线' },
+  { value: 'draft', label: '有草稿' },
+] as const
+const filter = ref<(typeof filters)[number]['value']>('all')
+const query = ref('')
+const directoryOpen = ref(false)
+const keyword = computed(() => query.value.trim().toLowerCase())
+const filtering = computed(() => filter.value !== 'all' || !!keyword.value)
+
+function matches(item: ImConversation): boolean {
+  const term = keyword.value
+  // 避免输入昵称里的单个 u 时匹配所有人的 IM 账号。
+  if (term && !item.showName?.toLowerCase().includes(term) && item.peerId !== term) {
+    return false
+  }
+  switch (filter.value) {
+    case 'unread':
+      return item.unreadCount > 0
+    case 'online':
+      return isOnline(item)
+    case 'draft':
+      return hasDraft(item.peerId)
+    case 'all':
+      return true
+  }
+}
+
+// 沿用 store 的置顶归组和排序。在线跟踪仍覆盖全量会话,离线的人上线后能自动进入结果。
+function visible(items: ImConversation[]): ImConversation[] {
+  return filtering.value ? items.filter(matches) : items
+}
+
+const pinned = computed(() => visible(store.pinnedConversations))
+const others = computed(() => visible(store.otherConversations))
+const resultCount = computed(() => pinned.value.length + others.value.length)
+
+function resetFilters(): void {
+  query.value = ''
+  filter.value = 'all'
+}
+
 function openMenu(conversation: ImConversation, anchor: { x: number; y: number }): void {
   menu.value = { conversation, x: anchor.x, y: anchor.y }
 }
 
-/** 菜单开着时,若那一行已经不在列表里(跨端删除等),直接收掉菜单 */
-watch(
-  () => store.conversations.map((item) => item.peerId).join(','),
-  () => {
-    if (menu.value && !store.conversations.some((item) => item.peerId === menu.value?.conversation.peerId)) {
-      menu.value = null
-    }
-  },
-)
+/** 跨端删除、读完消息或在线状态变化都可能让菜单对应的行消失。 */
+watch([pinned, others], () => {
+  const target = menu.value?.conversation
+  if (target && !pinned.value.includes(target) && !others.value.includes(target)) menu.value = null
+})
 
 /**
  * 统一错误提示(批次 N 的验收口径):
@@ -179,6 +223,17 @@ function goDiscovery(): void {
     <header class="chats__head">
       <h1 class="chats__title">对话</h1>
       <div class="chats__actions">
+        <EmberButton class="chats__matches" variant="text" @click="directoryOpen = true">
+          我的配对
+        </EmberButton>
+        <EmberButton
+          v-if="filtering && !inactive && store.conversations.length"
+          class="chats__reset"
+          variant="text"
+          @click="resetFilters"
+        >
+          清除筛选
+        </EmberButton>
         <!-- 只有自建 IM 后端支持搜索;能力位在连上之后才为 true(见 store.capabilities) -->
         <button
           v-if="store.capabilities.search"
@@ -243,9 +298,40 @@ function goDiscovery(): void {
       </EmberButton>
     </EmberEmpty>
 
-    <template v-else>
+    <template v-else-if="!loading">
+      <div class="chats__tools">
+        <EmberField
+          v-model="query"
+          class="chats__query"
+          placeholder="搜索昵称或完整聊天 ID（如 u8）"
+          autocomplete="off"
+          @keydown.esc="!$event.isComposing && (query = '')"
+        >
+          <template #prefix><IconMagnifyingGlass :size="20" /></template>
+        </EmberField>
+        <div class="chats__filters" role="group" aria-label="筛选对话">
+          <EmberChip
+            v-for="option in filters"
+            :key="option.value"
+            :selected="filter === option.value"
+            :aria-pressed="filter === option.value"
+            @click="filter = option.value"
+          >
+            {{ option.label }}
+          </EmberChip>
+          <span class="chats__count" role="status">{{ resultCount }} 个对话</span>
+        </div>
+      </div>
+
+      <EmberEmpty
+        v-if="!resultCount"
+        :illustration="EMPTY_ART"
+        title="没有符合条件的对话"
+        description="换个关键词，或清除筛选查看全部对话"
+      />
+
       <!-- 最近联系人横滑条(spec §6.3) -->
-      <div v-if="recent.length" class="chats__recent">
+      <div v-if="!filtering && recent.length" class="chats__recent">
         <RouterLink
           v-for="item in recent"
           :key="`recent-${item.peerId}`"
@@ -261,10 +347,10 @@ function goDiscovery(): void {
       </div>
 
       <!-- 置顶组(批次 N):组内顺序 = 服务端返回顺序,客户端不再排一次 -->
-      <section v-if="store.pinnedConversations.length" class="chats__group">
+      <section v-if="pinned.length" class="chats__group">
         <h2 class="chats__group-title">置顶</h2>
         <ul class="chats__list">
-          <li v-for="item in store.pinnedConversations" :key="item.peerId">
+          <li v-for="item in pinned" :key="item.peerId">
             <ConversationRow
               :conversation="item"
               :online="isOnline(item)"
@@ -274,11 +360,11 @@ function goDiscovery(): void {
         </ul>
       </section>
 
-      <section v-if="store.otherConversations.length" class="chats__group">
+      <section v-if="others.length" class="chats__group">
         <!-- 只有和置顶组并存时才需要标题,否则多一行纯属噪音 -->
-        <h2 v-if="store.pinnedConversations.length" class="chats__group-title">全部会话</h2>
+        <h2 v-if="pinned.length" class="chats__group-title">{{ filtering ? '其他会话' : '全部会话' }}</h2>
         <ul class="chats__list">
-          <li v-for="item in store.otherConversations" :key="item.peerId">
+          <li v-for="item in others" :key="item.peerId">
             <ConversationRow
               :conversation="item"
               :online="isOnline(item)"
@@ -308,6 +394,7 @@ function goDiscovery(): void {
       @confirm="onDeleteConfirm"
     />
 
+    <MatchDirectory v-if="directoryOpen" :initial-query="query" @close="directoryOpen = false" />
     <EmberToast :text="toast.text.value" />
   </section>
 </template>
@@ -438,6 +525,22 @@ function goDiscovery(): void {
 .chats__takeover:focus-visible {
   outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
   outline-offset: var(--ember-focus-ring-width);
+}
+.chats__tools,
+.chats__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-8);
+}
+.chats__query {
+  flex: 1 1 36ch;
+  min-width: 0;
+}
+.chats__count {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 .chats__recent {
   display: flex;

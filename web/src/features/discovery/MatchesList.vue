@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberChip from '@/components/ember/EmberChip.vue'
@@ -17,10 +17,8 @@ import { useDiscoveryStore } from '@/stores/discovery'
 const store = useDiscoveryStore()
 const busy = ref(false)
 
-const hasMore = computed(() => store.matches.length < store.matchesCount)
-
 onMounted(() => {
-  store.loadMatches().catch(() => {})
+  store.loadMatches(true).catch(() => {})
 })
 
 async function loadMore() {
@@ -64,7 +62,7 @@ async function loadMore() {
         </span>
       </RouterLink>
       <EmberButton
-        v-if="hasMore"
+        v-if="store.matchesHasMore"
         class="matches-list__more"
         variant="text"
         :loading="busy"
