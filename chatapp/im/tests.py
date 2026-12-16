@@ -1029,10 +1029,22 @@ class ImSideEffectTaskTests(TestCase):
             sync_profile.run(self.b.id, "avatar")
         sync.assert_called_once_with(self.b.im_user_id, "http://cdn.test/media/photos/a.png")
 
-    def test_sync_profile_avatar_without_approved_photo_is_noop(self):
-        with patch("im.client.set_profile_avatar") as sync:
+    @override_settings(MEDIA_BASE_URL="http://cdn.test")
+    def test_sync_profile_avatar_picks_min_order_approved_photo(self):
+        Photo.objects.create(user=self.b, file="photos/second.png", order=2,
+                             status=PhotoStatus.APPROVED)
+        Photo.objects.create(user=self.b, file="photos/first.png", order=1,
+                             status=PhotoStatus.APPROVED)
+        Photo.objects.create(user=self.b, file="photos/pending.png", order=0,
+                             status=PhotoStatus.PENDING)
+        with patch("im.client.set_profile_avatar", return_value=True) as sync:
             sync_profile.run(self.b.id, "avatar")
-        sync.assert_not_called()
+        sync.assert_called_once_with(self.b.im_user_id, "http://cdn.test/media/photos/first.png")
+
+    def test_sync_profile_avatar_without_approved_photo_clears_to_default(self):
+        with patch("im.client.set_profile_avatar", return_value=True) as sync:
+            sync_profile.run(self.b.id, "avatar")
+        sync.assert_called_once_with(self.b.im_user_id, "")
 
     def test_report_handled_task(self):
         with patch("im.client.send_report_handled", return_value=True) as send:

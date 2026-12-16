@@ -506,11 +506,11 @@ def post_replied(comment_id: int) -> None:
 
 @shared_task(**RETRY_POLICY)
 def sync_profile(user_id: int, kind: str) -> None:
-    """把资料同步到 IM(kind: nick|avatar);没有可同步的值时静默跳过。
+    """把资料同步到 IM(kind: nick|avatar);昵称为空或用户/资料不存在时静默跳过。
 
     参数说明:
         user_id: 目标用户账号 id。
-        kind: ``nick`` 同步昵称,``avatar`` 同步第一张已过审照片。
+        kind: ``nick`` 同步昵称,``avatar`` 同步第一张已过审照片(没有时清空为默认头像)。
 
     返回参数:
         无返回值。
@@ -519,7 +519,8 @@ def sync_profile(user_id: int, kind: str) -> None:
         ``sync_profile.delay(user.id, "nick")``(见 ``users/services.py`` 的 ``sync_im_nickname``)
 
     备注信息:
-        昵称为空、没有已过审照片、用户或资料不存在时都静默返回。任务参数是任务相关
+        昵称为空、用户或资料不存在时静默返回;``avatar`` 没有已过审照片时把 IM 头像清空,
+        让客户端显示默认头像(否则删光照片后 IM 里会留着旧图)。任务参数是任务相关
         的 id,任务体内自己查库。
         ValueError: ``kind`` 不是 ``nick`` / ``avatar`` 时抛出。
     """
@@ -535,9 +536,8 @@ def sync_profile(user_id: int, kind: str) -> None:
         _require(im_client.set_profile_nick(user.im_user_id, profile.nickname), "sync_profile:nick")
     elif kind == "avatar":
         photo = user.photos.filter(status=PhotoStatus.APPROVED).first()
-        if photo is None:
-            return
-        url = f"{settings.MEDIA_BASE_URL.rstrip('/')}{photo.file.url}"
+        url = (f"{settings.MEDIA_BASE_URL.rstrip('/')}{photo.file.url}"
+               if photo is not None else "")
         _require(im_client.set_profile_avatar(user.im_user_id, url), "sync_profile:avatar")
     else:
         raise ValueError(f"未知的资料同步类型 kind={kind}")

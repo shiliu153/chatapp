@@ -26,6 +26,7 @@ urlpatterns = [
     path("nickname/available", views.nickname_available),
     path("me/photos", views.upload_photo),
     path("me/photos/<int:photo_id>", views.delete_photo),
+    path("me/photos/<int:photo_id>/avatar", views.set_photo_avatar),
     path("me/voice", views.my_voice),
     path("me/preference", views.my_preference),
     path("tags", views.tag_list),
