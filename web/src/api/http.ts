@@ -1,4 +1,5 @@
 import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
+import { APP_VERSION } from '../features/settings/appInfo'
 import { rememberRequestId } from './clientErrors'
 import { parseApiError } from './error'
 import { sessionEvents } from './session-events'
@@ -9,8 +10,9 @@ const baseURL = import.meta.env.VITE_API_BASE ?? '/api/v1'
 /**
  * Web 客户端标识:后端据此把 refresh 放进 HttpOnly Cookie,而不是响应体。
  * 自定义头跨域会触发预检,生产 CORS 白名单为空,第三方站点发不出来。
+ * `X-App-Version` 供后端采集客户端版本分布(缺失或非法记为 unknown)。
  */
-const WEB_CLIENT_HEADERS = { 'X-Client': 'web' }
+const WEB_CLIENT_HEADERS = { 'X-Client': 'web', 'X-App-Version': APP_VERSION }
 
 export const http = axios.create({ baseURL, timeout: 15_000, withCredentials: true })
 
@@ -19,6 +21,7 @@ const bare = axios.create({ baseURL, timeout: 15_000, withCredentials: true })
 
 http.interceptors.request.use((config) => {
   config.headers['X-Client'] = 'web'
+  config.headers['X-App-Version'] = APP_VERSION
   const access = tokenStore.access
   if (access) config.headers.Authorization = `Bearer ${access}`
   return config
