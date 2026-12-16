@@ -19,7 +19,7 @@
     轮换密钥是独立动作,不在本模块里做。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.7 模型配置)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.7 模型配置)
 
 文件信息:
     文件名称          bot/crypto.py

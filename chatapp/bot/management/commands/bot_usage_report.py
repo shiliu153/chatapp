@@ -12,7 +12,7 @@
 
 关联文档:
     - 运维口径:docs/ops/capacity-and-reliability.md(成本看板与告警建议)
-    - 设计:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§9.3、§10.3)
+    - 设计:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§9.3、§10.3)
 
 文件信息:
     文件名称          bot/management/commands/bot_usage_report.py

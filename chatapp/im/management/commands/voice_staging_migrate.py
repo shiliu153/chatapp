@@ -13,7 +13,7 @@
 这种情况下两边内容不一定相同,交给人工看一眼(正常情况下不该发生:文件名带 uuid)。
 
 关联文档:
-    - 设计契约:docs/superpowers/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
+    - 设计契约:docs/superpowers/archive/specs/2026-12-11-s5-s6-voice-pipeline-design.md §2
     - 运维命令:docs/standards/dev-commands.md §2
 
 文件信息:

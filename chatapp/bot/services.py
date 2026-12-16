@@ -18,7 +18,7 @@
     键名是跨模块契约:``users.presence`` 里有一份同名常量,改名字要两处一起改。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§0.1、§7.3)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§0.1、§7.3)
 
 文件信息:
     文件名称          bot/services.py

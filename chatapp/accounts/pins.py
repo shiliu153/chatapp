@@ -18,7 +18,7 @@
        ``im.tasks.kick_all_devices``),不新写第三套。
 
 关联文档:
-    - 拍板契约:docs/superpowers/specs/2026-12-11-s1-admission-credential-options.md §0
+    - 拍板契约:docs/superpowers/archive/specs/2026-12-11-s1-admission-credential-options.md §0
     - 接口契约:docs/api/auth.md
     - 运维入口:docs/ops/runbook.md「准入名单的日常运维」
 

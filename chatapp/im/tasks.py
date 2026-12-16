@@ -24,7 +24,7 @@
        ``im_sync_blacklist`` 在任务体里读库算出现在该是什么状态,再决定加还是删。同一对关系
        投递几次、以什么顺序执行,结果都等于按 DB 当时算出来的那一个 —— 丢投递、消费中断、
        旧任务重试都不会把过时动作再执行一遍(契约见
-       ``docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md`` §3)。
+       ``docs/superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md`` §3)。
 
 关联文档:
     - 踩坑记录:docs/pitfalls/im.md
@@ -661,7 +661,7 @@ def kick_device(user_id: int, client_type: str) -> None:
         与 ``kick_all_devices`` 的区别只在踢的范围:这里带 ``client_type`` 只踢该端,
         另一端的 IM 连接必须留着 —— 用户点掉网页,手机上的 App 不能跟着掉线。
         带 ``version`` 是为了关掉「连接被踢、旧令牌还能重新握手」的窗口
-        (``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §1):
+        (``docs/superpowers/archive/specs/2026-12-11-im-session-revocation-design.md`` §1):
         调用方已把该端版本 +1,任务体查出这个新值交给 imserver,旧令牌随即 40101。
         账号不存在则静默跳过;该端没有会话行时 ``version`` 为 ``None``,退化成
         「只断连接」,不写版本。

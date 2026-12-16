@@ -23,7 +23,7 @@
     的等价做法就是「一跳都不走」:白名单只约束了第一跳,跟随重定向等于把目的地交给响应头。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§0.1、§5.5、§8.7)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§0.1、§5.5、§8.7)
     - 出站白名单与上线动作:docs/ops/bot-model.md
 
 文件信息:

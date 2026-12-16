@@ -16,7 +16,7 @@
     事务里完成,顺序是 User → Profile → BotInstance → BotBinding。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§4.4、§8.1)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4、§8.1)
 
 文件信息:
     文件名称          bot/selection.py

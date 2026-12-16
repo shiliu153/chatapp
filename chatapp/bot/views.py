@@ -19,7 +19,7 @@
 
 关联文档:
     - 接口契约:docs/api/bot.md
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.1)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.1)
 
 文件信息:
     文件名称          bot/views.py

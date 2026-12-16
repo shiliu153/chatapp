@@ -9,7 +9,7 @@
    一条消息都不发、一个字都不写库 —— 排查「为什么他没收到」时不用猜。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§5.9)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§5.9)
 
 文件信息:
     文件名称          bot/management/commands/bot_proactive_checkin.py

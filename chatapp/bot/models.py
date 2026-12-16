@@ -28,7 +28,7 @@
     (后者在 MySQL 上会多一层无意义的无符号检查)。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md
 
 文件信息:
@@ -606,7 +606,7 @@ class BotMemorySwitchEvent(models.Model):
 
     关联文档:
         - 接口契约:docs/api/bot.md(§3.2 与 §4 的三层口径)
-        - 设计与决策:docs/superpowers/specs/2026-12-11-s9-memory-switch-semantics-design.md §2.2
+        - 设计与决策:docs/superpowers/archive/specs/2026-12-11-s9-memory-switch-semantics-design.md §2.2
     """
 
     user_id = models.PositiveBigIntegerField("账号 id")
