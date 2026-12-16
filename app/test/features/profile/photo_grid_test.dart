@@ -66,4 +66,75 @@ void main() {
     expect(adapter.log.where((r) => r.path == '/users/me/photos'), isEmpty);
     await drainToast(tester); // 『图片不能超过 5MB』走 AppToast,2s Timer 收尾
   });
+
+  testWidgets('删除最后一张过审照片前提醒,确认后才删(功能 07)', (tester) async {
+    final adapter = ScriptedAdapter({
+      'GET /users/me': (options) => ok(profileJson(photos: [photoJson(1)])),
+      'DELETE /users/me/photos/1': (options) => ok(<String, dynamic>{}, status: 204),
+    });
+    await pumpGrid(tester, adapter, pickImage: () async => null);
+
+    await tester.tap(find.byKey(const Key('photo.delete.1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('删除最后一张通过审核的照片?'), findsOneWidget);
+    expect(find.text('删除后你会暂时退出推荐，直到有新照片通过审核。'), findsOneWidget);
+    expect(find.byKey(const Key('photo.delete.addFirst')), findsOneWidget);
+    expect(adapter.log.where((r) => r.method == 'DELETE'), isEmpty);
+
+    await tester.tap(find.byKey(const Key('photo.delete.confirm')));
+    await tester.pumpAndSettle();
+    expect(adapter.log.where((r) => r.method == 'DELETE'), hasLength(1));
+  });
+
+  testWidgets('另有待审照片时仍提醒;另一张通过审核后不再提醒(功能 07)', (tester) async {
+    final adapter = ScriptedAdapter({
+      'GET /users/me': (options) => ok(profileJson(
+            photos: [photoJson(1), photoJson(2, approved: false)],
+          )),
+      'DELETE /users/me/photos/1': (options) => ok(<String, dynamic>{}, status: 204),
+    });
+    await pumpGrid(tester, adapter, pickImage: () async => null);
+
+    await tester.tap(find.byKey(const Key('photo.delete.1')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除最后一张通过审核的照片?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('photo.delete.cancel')));
+    await tester.pumpAndSettle();
+
+    // 两张都过审:不再走「最后一张」提醒,回到原来的删除确认
+    final twoApproved = ScriptedAdapter({
+      'GET /users/me': (options) => ok(profileJson(photos: [photoJson(1), photoJson(2)])),
+    });
+    await pumpGrid(tester, twoApproved, pickImage: () async => null);
+    await tester.tap(find.byKey(const Key('photo.delete.1')));
+    await tester.pumpAndSettle();
+    expect(find.text('删除最后一张通过审核的照片?'), findsNothing);
+    expect(find.text('删除这张照片?'), findsOneWidget);
+  });
+
+  testWidgets('「先补一张」退出删除流程:不删照片,选图上传后重新拉资料(功能 07)', (tester) async {
+    var picks = 0;
+    var meCalls = 0;
+    final adapter = ScriptedAdapter({
+      'GET /users/me': (options) {
+        meCalls++;
+        return ok(profileJson(photos: [photoJson(1)]));
+      },
+      'POST /users/me/photos': (options) => ok(photoJson(9, approved: false), status: 201),
+    });
+    await pumpGrid(tester, adapter, pickImage: () async {
+      picks++;
+      return XFile.fromData(Uint8List.fromList([1]), name: 'a.png');
+    });
+
+    await tester.tap(find.byKey(const Key('photo.delete.1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('photo.delete.addFirst')));
+    await tester.pumpAndSettle();
+
+    expect(adapter.log.where((r) => r.method == 'DELETE'), isEmpty);
+    expect(picks, 1);
+    expect(meCalls, 2); // 初次加载 + 上传后 reload 审核状态
+  });
 }

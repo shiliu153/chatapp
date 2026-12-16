@@ -81,4 +81,60 @@ void main() {
     expect(find.byType(ToastPill), findsNothing);
     expect(find.text('新昵称'), findsOneWidget);
   });
+
+  testWidgets('改简介后可恢复上次保存的简介,只还原简介一栏(功能 09)', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson(bio: '原简介')),
+      'GET /users/tags': (options) => ok([]),
+    });
+    await openEditPage(tester, adapter);
+
+    // 没改过简介 → 不显示恢复入口
+    expect(find.byKey(const Key('edit.bio.restore')), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('edit.nickname')), '新昵称');
+    await tester.enterText(find.byKey(const Key('edit.bio')), '改坏了');
+    await tester.pump();
+    expect(find.byKey(const Key('edit.bio.restore')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('edit.bio.restore')));
+    await tester.pump();
+
+    expect(find.text('原简介'), findsOneWidget);
+    expect(find.text('改坏了'), findsNothing);
+    expect(find.text('新昵称'), findsOneWidget); // 昵称保持原样
+    expect(find.byKey(const Key('edit.bio.restore')), findsNothing);
+    // 恢复只作用于表单,不发请求
+    expect(adapter.log.where((r) => r.method == 'PATCH'), isEmpty);
+  });
+
+  testWidgets('保存成功后基线同步:再改简介恢复到刚保存的内容(功能 09)', (tester) async {
+    var currentBio = '原简介';
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson(bio: currentBio)),
+      'GET /users/tags': (options) => ok([]),
+      'PATCH /users/me': (options) {
+        currentBio = '新简介';
+        return ok(profileJson(bio: currentBio));
+      },
+    });
+    await openEditPage(tester, adapter);
+
+    await tester.enterText(find.byKey(const Key('edit.bio')), '新简介');
+    await tester.tap(find.byKey(const Key('edit.save')));
+    await tester.pumpAndSettle();
+    await drainToast(tester); // 「已保存」Toast 2s Timer 收尾
+    // 保存后已 pop 回上一页;重新进入编辑页,基线是刚保存的简介
+    await tester.tap(find.byKey(const Key('my.card.identity')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('edit.bio')), '又改坏了');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('edit.bio.restore')));
+    await tester.pump();
+    expect(find.text('新简介'), findsOneWidget);
+    expect(find.text('又改坏了'), findsNothing);
+  });
 }

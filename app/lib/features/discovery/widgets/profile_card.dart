@@ -8,6 +8,7 @@ import '../../../core/theme/tokens.g.dart' as tokens;
 import '../../../core/ui/ember_ui.dart';
 import '../../../core/widgets/avatar_hero.dart';
 import '../../presence/models.dart';
+import '../../profile/models.dart';
 import '../models.dart';
 
 /// 单张候选卡(「余烬 Ember」§8.2 卡片 + E-5.2 page spec §3 / §4):
@@ -25,6 +26,7 @@ class ProfileCard extends StatefulWidget {
     required this.candidate,
     this.presence,
     this.heroTag,
+    this.myTagIds = const <int>{},
   });
 
   /// 卡上展示的人。
@@ -38,6 +40,11 @@ class ProfileCard extends StatefulWidget {
   /// 只包**照片本身**、不包整张卡:飞行途中只该是「同一张图」,叠字、指示点、
   /// 操作钮跟着飞会让字在半路变形。`null`(golden 直出 / 非顶卡)时不包 Hero。
   final String? heroTag;
+
+  /// 我自己的标签 id(功能 03):与候选卡已有标签做交集,命中项标「共同」。
+  ///
+  /// 只用本地缓存数据比对,不额外拉资料、不产生访客记录。
+  final Set<int> myTagIds;
 
   /// 照片左右切换热区宽度(spec §4「左右 56 热区切图」)。
   static const photoHotZoneWidth = 56.0;
@@ -237,22 +244,9 @@ class _ProfileCardState extends State<ProfileCard> {
                           runSpacing: tokens.space8,
                           children: [
                             for (final tag in candidate.tags)
-                              Container(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: tokens.space8,
-                                  vertical: tokens.space4,
-                                ),
-                                decoration: BoxDecoration(
-                                  // 照片上的标签:白 22% 底 + micro 白字(§4 卡面 default)。
-                                  color: Colors.white.withValues(alpha: 0.22),
-                                  borderRadius: BorderRadius.circular(tokens.radiusXs),
-                                ),
-                                child: Text(
-                                  tag.name,
-                                  // micro 档不跟随系统字号缩放(§8.4)。
-                                  textScaler: TextScaler.noScaling,
-                                  style: AppText.micro.copyWith(color: Colors.white),
-                                ),
+                              _TagChip(
+                                tag: tag,
+                                shared: widget.myTagIds.contains(tag.id),
                               ),
                           ],
                         ),
@@ -265,6 +259,62 @@ class _ProfileCardState extends State<ProfileCard> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 卡面标签 chip;`shared` = 与本人标签重合(功能 03):底色加浓一档 + 前置「共同」文字,
+/// 读屏读「共同兴趣:xxx」(颜色不是唯一线索,§8.4)。
+class _TagChip extends StatelessWidget {
+  const _TagChip({required this.tag, required this.shared});
+
+  /// 标签。
+  final Tag tag;
+
+  /// 是否是共同兴趣。
+  final bool shared;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = Container(
+      key: shared ? Key('card.sharedTag.${tag.id}') : null,
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space8,
+        vertical: tokens.space4,
+      ),
+      decoration: BoxDecoration(
+        // 照片上的标签:白 22% 底 + micro 白字(§4 卡面 default);共同兴趣加浓一档。
+        color: Colors.white.withValues(alpha: shared ? 0.38 : 0.22),
+        borderRadius: BorderRadius.circular(tokens.radiusXs),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (shared) ...[
+            Text(
+              '共同',
+              textScaler: TextScaler.noScaling,
+              style: AppText.micro.copyWith(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            SizedBox(width: tokens.space4),
+          ],
+          Text(
+            tag.name,
+            // micro 档不跟随系统字号缩放(§8.4)。
+            textScaler: TextScaler.noScaling,
+            style: AppText.micro.copyWith(color: Colors.white),
+          ),
+        ],
+      ),
+    );
+    if (!shared) return chip;
+    return Semantics(
+      label: '共同兴趣：${tag.name}',
+      excludeSemantics: true,
+      child: chip,
     );
   }
 }
