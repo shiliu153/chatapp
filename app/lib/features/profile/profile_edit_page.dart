@@ -40,6 +40,9 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
   bool _prefilled = false;
   bool _saving = false;
 
+  /// 上次保存的简介基线(功能 09):只用于「恢复上次保存的简介」,保存成功后同步更新。
+  String _savedBio = '';
+
   /// 昵称的校验说明(page spec §5:错误只落在字段上,不弹 Toast)。
   String? _nicknameError;
 
@@ -63,6 +66,7 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
     _nickname.text = profile.nickname;
     _city.text = profile.city;
     _bio.text = profile.bio;
+    _savedBio = profile.bio;
     _gender = profile.gender;
     _birthday = parseDate(profile.birthday);
     _tagIds = profile.tags.map((tag) => tag.id).toSet();
@@ -103,6 +107,7 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
     });
     try {
       await ref.read(profileProvider.notifier).save(patch);
+      _savedBio = _bio.text.trim();
       if (!mounted) return;
       EmberToast.show(context, '已保存');
       Navigator.of(context).pop();
@@ -194,7 +199,32 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
               _Section(
                 title: '关于我',
                 children: [
-                  BioField(controller: _bio),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BioField(controller: _bio),
+                      // 改过简介后才出现「恢复上次保存的简介」(功能 09):只还原简介这一栏,
+                      // 不动昵称 / 城市 / 已选兴趣,保存后才写回。
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _bio,
+                        builder: (context, value, _) {
+                          if (value.text.trim() == _savedBio) {
+                            return const SizedBox.shrink();
+                          }
+                          return Padding(
+                            padding: EdgeInsets.only(top: tokens.space8),
+                            child: EmberButton(
+                              key: const Key('edit.bio.restore'),
+                              label: '恢复上次保存的简介',
+                              variant: EmberButtonVariant.text,
+                              onPressed: () => _bio.text = _savedBio,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
                   TagField(
                     selectedIds: _tagIds,
                     onChanged: (ids) => setState(() => _tagIds = ids),

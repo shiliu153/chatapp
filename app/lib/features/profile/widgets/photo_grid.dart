@@ -14,6 +14,9 @@ import '../profile_repository.dart';
 /// 单张照片上限 5MB(与后端 `config/images.py` 的上限一致,本地先拦一次)。
 const _maxBytes = 5 * 1024 * 1024;
 
+/// 删除照片确认框的结果:只有删最后一张过审照片时才有「先补一张」。
+enum _DeletePhotoAction { cancel, delete, addFirst }
+
 /// 资料照片网格(E-5.6c 换皮):3 列、`radius.sm` 12、间距 8;最多 [maxCount] 张。
 ///
 /// **交互一行未动**(page spec §7 第 4 条「只换皮」):加号格选图上传、每张右上角删除钮
@@ -60,15 +63,52 @@ class _PhotoGridState extends ConsumerState<PhotoGrid> {
   }
 
   Future<void> _confirmDelete(Photo photo) async {
-    final confirmed = await showEmberDialog(
-      context,
-      icon: PhosphorIconsRegular.trash,
-      title: '删除这张照片?',
-      message: '删除后不再出现在你的资料里。',
-      confirmLabel: '删除',
-      danger: true,
-    );
-    if (!confirmed || !mounted) return;
+    final photos = ref.read(profileProvider).value?.photos ?? const <Photo>[];
+    final approvedCount = photos.where((item) => item.isApproved).length;
+    // 删除最后一张通过审核的照片前提醒(功能 07):另有待审照片时仍提醒
+    // (推荐资格只看已过审数量),另一张通过审核后就不再提醒。
+    if (photo.isApproved && approvedCount <= 1) {
+      final action = await showDialog<_DeletePhotoAction>(
+        context: context,
+        barrierColor: context.ember.overlayScrim,
+        builder: (dialogContext) => EmberDialog(
+          icon: PhosphorIconsRegular.warningCircle,
+          title: '删除最后一张通过审核的照片?',
+          message: '删除后你会暂时退出推荐，直到有新照片通过审核。',
+          confirmLabel: '删除',
+          danger: true,
+          confirmKey: const Key('photo.delete.confirm'),
+          cancelKey: const Key('photo.delete.cancel'),
+          onConfirm: () =>
+              Navigator.of(dialogContext).pop(_DeletePhotoAction.delete),
+          onCancel: () =>
+              Navigator.of(dialogContext).pop(_DeletePhotoAction.cancel),
+          content: EmberButton(
+            key: const Key('photo.delete.addFirst'),
+            label: '先补一张',
+            variant: EmberButtonVariant.secondary,
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(_DeletePhotoAction.addFirst),
+          ),
+        ),
+      );
+      if (action == _DeletePhotoAction.addFirst) {
+        // 「先补一张」退出删除流程;上传完成后 `_add` 会 reload 拉最新审核状态。
+        await _add();
+        return;
+      }
+      if (action != _DeletePhotoAction.delete || !mounted) return;
+    } else {
+      final confirmed = await showEmberDialog(
+        context,
+        icon: PhosphorIconsRegular.trash,
+        title: '删除这张照片?',
+        message: '删除后不再出现在你的资料里。',
+        confirmLabel: '删除',
+        danger: true,
+      );
+      if (!confirmed || !mounted) return;
+    }
     try {
       await ref.read(profileRepositoryProvider).deletePhoto(photo.id);
       await ref.read(profileProvider.notifier).reload();

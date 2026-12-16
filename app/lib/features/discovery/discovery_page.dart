@@ -514,6 +514,10 @@ class _DeckView extends ConsumerWidget {
     final quota = ref.watch(likeQuotaProvider);
     final undo = ref.watch(swipeUndoProvider);
     final undoAction = undo == null ? null : _undoButton(context, ref, undo);
+    // 我自己的标签 id(功能 03):只用已缓存的资料标签,不额外请求
+    final myTagIds = <int>{
+      for (final tag in ref.watch(profileProvider).value?.tags ?? const <Tag>[]) tag.id,
+    };
     return deck.when(
       loading: () => const DeckSkeleton(),
       error: (error, _) => _ErrorView(
@@ -533,6 +537,7 @@ class _DeckView extends ConsumerWidget {
                 presenceById: presenceById,
                 likeBlocked: quota.isBlockedAt(ref.read(discoveryClockProvider)()),
                 undoAction: undoAction,
+                myTagIds: myTagIds,
                 // 卡照片 → 资料页的 Hero(E-5.4 落地):tag 与卡面照片层、
                 // 资料页头图三处同名,资料页的 loading 骨架也带同名 Hero,
                 // 所以首帧就能找到落点(否则 Hero 只在 push 后一帧扫描,永远不飞)。

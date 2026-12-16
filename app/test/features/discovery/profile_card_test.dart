@@ -10,13 +10,15 @@ import 'package:chatapp_app/features/presence/models.dart';
 import '../../support/sample_data.dart';
 import '../../support/heart_theme.dart';
 
-Widget _wrap(Candidate candidate, {Presence? presence}) => MaterialApp(theme: heartTheme, 
+Widget _wrap(Candidate candidate, {Presence? presence, Set<int> myTagIds = const {}}) =>
+    MaterialApp(theme: heartTheme, 
       home: Scaffold(
         body: Center(
           child: SizedBox(
               width: 360,
               height: 560,
-              child: ProfileCard(candidate: candidate, presence: presence)),
+              child: ProfileCard(
+                  candidate: candidate, presence: presence, myTagIds: myTagIds)),
         ),
       ),
     );
@@ -125,5 +127,33 @@ void main() {
     await tester.pumpWidget(_wrap(candidate));
     await tester.pump();
     expect(find.textContaining('在线'), findsNothing);
+  });
+
+  testWidgets('共同兴趣(功能 03):命中本人标签的标签标「共同」,读屏读共同兴趣', (tester) async {
+    final candidate = Candidate.fromJson(candidateJson(
+      tags: [tagJson(1, '运动'), tagJson(2, '音乐')],
+    ));
+
+    await tester.pumpWidget(_wrap(candidate, myTagIds: {2}));
+    await tester.pump();
+
+    expect(find.byKey(const Key('card.sharedTag.2')), findsOneWidget);
+    expect(find.byKey(const Key('card.sharedTag.1')), findsNothing);
+    expect(find.text('共同'), findsOneWidget);
+
+    final handle = tester.ensureSemantics();
+    expect(find.bySemanticsLabel('共同兴趣：音乐'), findsOneWidget);
+    handle.dispose();
+  });
+
+  testWidgets('共同兴趣(功能 03):没有本人标签时不标记', (tester) async {
+    final candidate = Candidate.fromJson(candidateJson(tags: [tagJson(1, '运动')]));
+
+    await tester.pumpWidget(_wrap(candidate));
+    await tester.pump();
+
+    expect(find.byKey(const Key('card.sharedTag.1')), findsNothing);
+    expect(find.text('共同'), findsNothing);
+    expect(find.text('运动'), findsOneWidget);
   });
 }

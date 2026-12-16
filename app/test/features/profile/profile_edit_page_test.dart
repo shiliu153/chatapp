@@ -20,6 +20,25 @@ Future<void> openEditPage(WidgetTester tester, ScriptedAdapter adapter) async {
   await tester.pumpAndSettle();
 }
 
+/// 把编辑页的列表滚到 [target] 可见。
+///
+/// 800×600 的测试视口放不下三张分组卡:「关于我」(简介 / 标签)在折叠线以下,
+/// `ListView` 不会构建它们。`delta` 取负值可以往回滚(回到顶部的昵称框)。
+Future<void> scrollEditTo(
+  WidgetTester tester,
+  Finder target, {
+  double delta = 200,
+}) async {
+  await tester.scrollUntilVisible(
+    target,
+    delta,
+    scrollable:
+        find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+  );
+  await tester.ensureVisible(target);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('改昵称保存 → PATCH 带上表单内容', (tester) async {
     final adapter = ScriptedAdapter({
@@ -80,5 +99,72 @@ void main() {
     expect(find.text('昵称包含违规内容,请修改'), findsOneWidget);
     expect(find.byType(ToastPill), findsNothing);
     expect(find.text('新昵称'), findsOneWidget);
+  });
+
+  testWidgets('改简介后可恢复上次保存的简介,只还原简介一栏(功能 09)', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson(bio: '原简介')),
+      'GET /users/tags': (options) => ok([]),
+    });
+    await openEditPage(tester, adapter);
+
+    await tester.enterText(find.byKey(const Key('edit.nickname')), '新昵称');
+    await tester.pump();
+
+    // 滚到简介:「关于我」在 800×600 视口的折叠线以下
+    await scrollEditTo(tester, find.byKey(const Key('edit.bio')));
+    // 没改过简介 → 不显示恢复入口
+    expect(find.byKey(const Key('edit.bio.restore')), findsNothing);
+
+    await tester.enterText(find.byKey(const Key('edit.bio')), '改坏了');
+    await tester.pump();
+    expect(find.byKey(const Key('edit.bio.restore')), findsOneWidget);
+
+    await scrollEditTo(tester, find.byKey(const Key('edit.bio.restore')));
+    await tester.tap(find.byKey(const Key('edit.bio.restore')));
+    await tester.pump();
+
+    expect(find.text('原简介'), findsOneWidget);
+    expect(find.text('改坏了'), findsNothing);
+    expect(find.byKey(const Key('edit.bio.restore')), findsNothing);
+    // 恢复只作用于表单,不发请求
+    expect(adapter.log.where((r) => r.method == 'PATCH'), isEmpty);
+
+    // 滚回顶部:昵称保持原样,没被恢复动作波及
+    await scrollEditTo(tester, find.byKey(const Key('edit.nickname')), delta: -200);
+    expect(find.text('新昵称'), findsOneWidget);
+  });
+
+  testWidgets('保存成功后基线同步:再改简介恢复到刚保存的内容(功能 09)', (tester) async {
+    var currentBio = '原简介';
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson(bio: currentBio)),
+      'GET /users/tags': (options) => ok([]),
+      'PATCH /users/me': (options) {
+        currentBio = '新简介';
+        return ok(profileJson(bio: currentBio));
+      },
+    });
+    await openEditPage(tester, adapter);
+
+    await scrollEditTo(tester, find.byKey(const Key('edit.bio')));
+    await tester.enterText(find.byKey(const Key('edit.bio')), '新简介');
+    await tester.tap(find.byKey(const Key('edit.save')));
+    await tester.pumpAndSettle();
+    await drainToast(tester); // 「已保存」Toast 2s Timer 收尾
+    // 保存后已 pop 回上一页;重新进入编辑页,基线是刚保存的简介
+    await tester.tap(find.byKey(const Key('my.card.identity')));
+    await tester.pumpAndSettle();
+
+    await scrollEditTo(tester, find.byKey(const Key('edit.bio')));
+    await tester.enterText(find.byKey(const Key('edit.bio')), '又改坏了');
+    await tester.pump();
+    await scrollEditTo(tester, find.byKey(const Key('edit.bio.restore')));
+    await tester.tap(find.byKey(const Key('edit.bio.restore')));
+    await tester.pump();
+    expect(find.text('新简介'), findsOneWidget);
+    expect(find.text('又改坏了'), findsNothing);
   });
 }

@@ -33,6 +33,7 @@ class SwipeDeck extends StatefulWidget {
     this.undoAction,
     this.likeBlocked = false,
     this.onOpenProfile,
+    this.myTagIds = const <int>{},
   });
 
   /// 待滑的候选(第一个是顶层卡)。
@@ -53,6 +54,9 @@ class SwipeDeck extends StatefulWidget {
   /// 点卡面进对方资料页(E-5.2 page spec §7 拍板 3:本单只做**普通 push**,
   /// Hero 转场留给 E-5.4)。为 null 时不响应点击。
   final ValueChanged<Candidate>? onOpenProfile;
+
+  /// 我自己的标签 id(功能 03):传给卡面标出共同兴趣。
+  final Set<int> myTagIds;
 
   /// 操作钮之间的间距(E-5.2 page spec §3 的操作钮行)。
   static const actionGap = 44.0;
@@ -205,6 +209,7 @@ class _SwipeDeckState extends State<SwipeDeck> with TickerProviderStateMixin {
                     child: ProfileCard(
                       candidate: second,
                       presence: widget.presenceById[second.userId],
+                      myTagIds: widget.myTagIds,
                     ),
                   ),
                 AnimatedBuilder(
@@ -231,6 +236,7 @@ class _SwipeDeckState extends State<SwipeDeck> with TickerProviderStateMixin {
                     child: ProfileCard(
                       candidate: top,
                       presence: widget.presenceById[top.userId],
+                      myTagIds: widget.myTagIds,
                       // 只有顶卡参与 Hero:它才是「点下去的那张卡」,也是点进资料页
                       // 的飞行起点(E-5.4 page spec §3 Hero 三条入口之一)。
                       heroTag: 'photo-user-${top.userId}',
