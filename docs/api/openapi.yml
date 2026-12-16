@@ -3263,6 +3263,50 @@ paths:
       responses:
         '204':
           description: No response body
+  /api/v1/users/me/following:
+    get:
+      operationId: users_me_following_retrieve
+      description: |-
+        我关注的人列表(GET /api/v1/users/me/following)。
+
+        参数说明:
+            request: DRF 请求对象,支持 ``limit`` / ``before``。
+
+        返回参数:
+            ``{count, next_cursor, has_more, results}``,``results[]`` 元素为
+            ``{user_id, nickname, avatar_url, followed_at}``。
+
+        使用示例:
+            ``data = self.client.get("/api/v1/users/me/following").json()``(见 ``feed/tests.py`` 的 ``MyFollowingTests``)
+
+        备注信息:
+            只返回**当前登录用户**的关注关系,不接受他人 ``user_id`` 参数。
+            按关注时间倒序(同时间用 ``Follow`` 主键兜底);排除双向拉黑与重封禁账号,
+            ``count`` 是**过滤后**的可见人数。取消关注走既有
+            ``DELETE /api/v1/users/{user_id}/follow``,本接口只读。
+            新接口没有老客户端,不提供 ``offset`` 兼容分支。
+      parameters:
+      - in: query
+        name: before
+        schema:
+          type: string
+        description: 游标,首页不传;之后原样回传上一页的 next_cursor
+      - in: query
+        name: limit
+        schema:
+          type: integer
+        description: 每页条数,默认 20,上限 100
+      tags:
+      - users
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowingUserPage'
+          description: ''
   /api/v1/users/me/photos:
     post:
       operationId: users_me_photos_create
@@ -4459,6 +4503,43 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Post'
+      required:
+      - count
+      - has_more
+      - next_cursor
+      - results
+    FollowingUser:
+      type: object
+      properties:
+        user_id:
+          type: integer
+        nickname:
+          type: string
+        avatar_url:
+          type: string
+          nullable: true
+        followed_at:
+          type: string
+          format: date-time
+      required:
+      - avatar_url
+      - followed_at
+      - nickname
+      - user_id
+    FollowingUserPage:
+      type: object
+      properties:
+        count:
+          type: integer
+        next_cursor:
+          type: string
+          nullable: true
+        has_more:
+          type: boolean
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FollowingUser'
       required:
       - count
       - has_more

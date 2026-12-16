@@ -23,7 +23,8 @@ from django.utils import timezone
 from config.cursor import apply_before, encode_cursor
 from im import tasks as im_tasks
 from moderation.models import ReportStatus
-from moderation.services import blocked_user_ids, notify_report_handled
+from moderation.services import (blocked_user_ids, exclude_blocked,
+                                notify_report_handled)
 from notifications.models import NotificationKind, NotificationTarget
 from notifications.services import display_name, notify_on_commit
 from users.models import Profile, ProfileStatus
@@ -181,6 +182,37 @@ def page_visible_posts(viewer, limit: int, before: tuple | None = None,
         next_cursor = encode_cursor(last_at, last_id)
     return FeedPage(rows=[rows[post_id] for post_id in ids if post_id in rows],
                     total=total, has_more=has_more, next_cursor=next_cursor)
+
+
+def visible_follows(viewer):
+    """我关注的人列表的可见查询集:排除双向拉黑与重封禁账号,按关注时间倒序。
+
+    参数说明:
+        viewer: 当前登录用户(关注者)。
+
+    返回参数:
+        带被关注者资料与照片预取的 ``Follow`` 查询集,按 ``-created_at, -id`` 排序。
+
+    使用示例:
+        ``follows = visible_follows(request.user)``(见 ``feed/views.py`` 的 ``my_following``)
+
+    备注信息:
+        只含 ``viewer`` 自己发出的关注关系,不暴露他人的关注 / 粉丝列表。
+        拉黑过滤用 ``exclude_blocked``(与 ``blocked_user_ids`` 同一口径的 NOT EXISTS 写法):
+        列表查询里用 ``__in`` 会把几千个 id 塞进 ``NOT IN``,还多打两条查询。
+        重封禁用子查询排除(不 join ``Profile``),与 ``visible_base`` 同款。
+        ``select_related("followee__profile")`` + ``prefetch_related("followee__photos")``
+        是 ``author_brief`` 的取数前提,两条 SQL 固定、与页大小无关。
+        即使存在脏数据(自己关注自己),也不把自己列出来。
+    """
+    banned_user_ids = Profile.objects.filter(
+        status=ProfileStatus.BANNED_HEAVY).values("user_id")
+    return (exclude_blocked(Follow.objects.filter(follower=viewer), viewer, "followee_id")
+            .exclude(followee_id=viewer.id)
+            .exclude(followee_id__in=banned_user_ids)
+            .select_related("followee__profile")
+            .prefetch_related("followee__photos")
+            .order_by("-created_at", "-id"))
 
 
 def visible_likers(post, viewer):

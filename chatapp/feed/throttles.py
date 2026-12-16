@@ -172,6 +172,16 @@ class PostLikesReadThrottle(UserScopedThrottle):
     scope = "post_likes_read"
 
 
+class FollowingUsersReadThrottle(UserScopedThrottle):
+    """按用户限流「我关注的人」;额度见 ``settings.DEFAULT_THROTTLE_RATES["following_users_read"]``。
+
+    与点赞列表同为「可见总数 COUNT + 当页行 + 头像预取」的列表读接口,
+    正常使用频率低,额度取 120 次/小时(与点赞列表 / 我的收藏同档)。
+    """
+
+    scope = "following_users_read"
+
+
 class PostFavoriteThrottle(UserScopedThrottle):
     """按用户限流收藏/取消收藏;额度见 ``settings.DEFAULT_THROTTLE_RATES["post_favorite"]``。
 

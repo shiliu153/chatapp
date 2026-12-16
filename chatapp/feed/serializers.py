@@ -36,6 +36,14 @@ POST_LIKER_SCHEMA = inline_serializer("PostLiker", fields={
     "avatar_url": serializers.CharField(allow_null=True),
     "liked_at": serializers.DateTimeField(),
 })
+# 我关注的人列表 ``results[]`` 的元素;字段口径与点赞列表的 ``PostLiker`` 同款,
+# 只把 ``liked_at`` 换成 ``followed_at``。组件名 ``FollowingUser`` 是跨栈契约,不要改名。
+FOLLOWING_USER_SCHEMA = inline_serializer("FollowingUser", fields={
+    "user_id": serializers.IntegerField(),
+    "nickname": serializers.CharField(),
+    "avatar_url": serializers.CharField(allow_null=True),
+    "followed_at": serializers.DateTimeField(),
+})
 
 
 def author_brief(user, request):

@@ -59,6 +59,9 @@ BUDGET = {
     # + 收藏行游标 1 + 当页聚合 1 + 头像/配图预取 2;
     # ``is_favorited`` 是 EXISTS 子查询,嵌在当页那条 SQL 里,不新增往返。
     "favorites": 11,
+    # 我关注的人列表:实测 7 条 = 鉴权 4 + 可见总数 COUNT 1 + 当页关注行 1
+    # + 头像预取 1;拉黑走 NOT EXISTS(嵌在 SQL 里,不额外往返),重封禁也是子查询。
+    "following_users": 7,
 }
 
 
@@ -243,6 +246,23 @@ class QueryBudgetTests(APITestCase):
         self._count("/api/v1/feed/favorites?limit=3")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
         small = self._count("/api/v1/feed/favorites?limit=3")
         large = self._count("/api/v1/feed/favorites?limit=10")
+        self.assertEqual(small, large)
+
+    def test_following_users_budget(self):
+        """我关注的人列表:固定条数,不随关注人数增长。"""
+        for user in User.objects.exclude(id=self.me.id)[:3]:
+            Follow.objects.create(follower=self.me, followee=user)
+        self._count("/api/v1/users/me/following?limit=10")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
+        self.assertLessEqual(self._count("/api/v1/users/me/following?limit=10"),
+                             BUDGET["following_users"])
+
+    def test_following_users_page_size_does_not_change_query_count(self):
+        """N+1 守卫:我关注的人每页 3 人与 10 人的 SQL 条数一致。"""
+        for user in User.objects.exclude(id=self.me.id):
+            Follow.objects.create(follower=self.me, followee=user)
+        self._count("/api/v1/users/me/following?limit=3")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
+        small = self._count("/api/v1/users/me/following?limit=3")
+        large = self._count("/api/v1/users/me/following?limit=10")
         self.assertEqual(small, large)
 
     def test_visits_budget(self):

@@ -5,11 +5,11 @@
 
 # 广场动态
 
-本分册含 19 个接口:动态流(列表/发布)、我的动态、详情/删除、点赞/取消、点赞列表、收藏/取消收藏、我的收藏、评论(列表/发表/回复列表/删除)、举报动态、关注/取消关注、关注流。
+本分册含 20 个接口:动态流(列表/发布)、我的动态、详情/删除、点赞/取消、点赞列表、收藏/取消收藏、我的收藏、评论(列表/发表/回复列表/删除)、举报动态、关注/取消关注、关注流、我关注的人列表。
 
 **可见性规则**(贯穿全分册):被双向拉黑或被重封禁的作者,其动态与评论对你看不到(列表过滤、详情 404)。动态作者本人是唯一能删除该动态的人。
 
-**关注关系**(批次 I):`POST`/`DELETE /api/v1/users/{user_id}/follow` 建立/解除单向关注;`GET /api/v1/feed/following` 只看关注的人的动态。关注**不产生聊天权限、不发通知**(新粉丝不通知),只影响「关注」tab 的内容。
+**关注关系**(批次 I):`POST`/`DELETE /api/v1/users/{user_id}/follow` 建立/解除单向关注;`GET /api/v1/feed/following` 只看关注的人的动态;`GET /api/v1/users/me/following` 列出我关注的人(配合取消关注)。关注**不产生聊天权限、不发通知**(新粉丝不通知),只影响「关注」tab 的内容。
 
 **收藏**(批次 U):`POST`/`DELETE /api/v1/posts/{post_id}/favorite` 收藏/取消收藏一条动态(恒 204 幂等),`GET /api/v1/feed/favorites` 拉「我的收藏」。收藏是**私密书签**:不通知作者、不产生聊天灰条;**排序按收藏时间倒序**(不是发帖时间);动态序列化器的 `is_favorited` 表示「当前用户是否已收藏这条」。
 
@@ -1088,6 +1088,71 @@ curl "http://<域名>/api/v1/feed/favorites?limit=20" \
       "liked_by_me": false,
       "is_favorited": true,
       "created_at": "2026-09-18T21:33:44.962751+08:00"
+    }
+  ]
+}
+```
+
+**错误码**
+
+| 错误码 | HTTP | 描述 | 处理建议 |
+|--------|------|------|----------|
+| 400 | 400 | 游标无效(`before` 不是合法游标) | 清空列表,从第一页重拉 |
+| 401 | 401 | 未认证或令牌失效 | 重新登录或刷新令牌 |
+| 429 | 429 | 触发限流(120 次/小时) | 按 `Retry-After` 等待 |
+
+---
+
+### 5.20 我关注的人
+
+> `GET` `/api/v1/users/me/following` · 需要鉴权 · 限流 120 次/小时(按用户)
+
+**接口描述**
+
+分页拉取**当前登录用户**关注的人,按**关注时间倒序**(同一时间按关注记录主键倒序)。只返回自己的关注关系,不接受他人 `user_id` 参数,不暴露他人的关注 / 粉丝列表。排除与当前用户双向拉黑(任一方向)以及被重封禁的账号,`count` 与 `results` 同口径(过滤后的可见人数)。没关注任何人时返回 200 + `results: []`(不 404)。新接口没有老客户端,**不提供 `offset` 兼容分支**(与 [5.15 关注流](#515-关注流)同口径)。取消关注复用 [5.14 取消关注](#514-取消关注)。
+
+**请求参数**(Query)
+
+| 参数名称 | 必填 | 类型 | 描述 |
+|----------|------|------|------|
+| limit | 否 | Integer | 每页条数,默认 20,上限 100 |
+| before | 否 | String | 游标。首页不传;之后原样回传上一页的 `next_cursor`(见 [conventions.md §分页约定](conventions.md#分页约定)) |
+
+**响应参数**
+
+游标分页对象(见 [conventions.md §分页约定](conventions.md#分页约定)),`results[]` 的元素:
+
+| 参数名称 | 类型 | 描述 |
+|----------|------|------|
+| user_id | Integer | 被关注者的账号 ID |
+| nickname | String | 被关注者昵称(未填资料为空字符串) |
+| avatar_url | String / null | 被关注者头像;无已过审照片为 `null` |
+| followed_at | String | 关注时间(ISO 8601) |
+
+**请求示例**
+
+```bash
+curl "http://<域名>/api/v1/users/me/following?limit=20" \
+  -H "Authorization: Bearer <access>"
+
+# 第二页:把上一页响应里的 next_cursor 原样带回来
+curl "http://<域名>/api/v1/users/me/following?limit=20&before=<next_cursor>" \
+  -H "Authorization: Bearer <access>"
+```
+
+**响应示例**
+
+```json
+{
+  "count": 1,
+  "next_cursor": null,
+  "has_more": false,
+  "results": [
+    {
+      "user_id": 8,
+      "nickname": "小雨8",
+      "avatar_url": null,
+      "followed_at": "2026-11-07T01:20:00.000000+08:00"
     }
   ]
 }
