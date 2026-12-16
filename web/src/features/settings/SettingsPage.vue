@@ -14,6 +14,7 @@ import { useChatStore } from '@/stores/chat'
 import { useProfileStore } from '@/stores/profile'
 import { useSessionStore } from '@/stores/session'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
+import { loadSendKeyMode, saveSendKeyMode, type SendKeyMode } from '@/features/chat/send-key'
 import { useToast } from '@/composables/useToast'
 import EmberToast from '@/components/ember/EmberToast.vue'
 import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
@@ -71,6 +72,17 @@ const themeOptions: { value: ThemeMode; label: string }[] = [
   { value: 'light', label: '浅色' },
   { value: 'dark', label: '深色' },
 ]
+
+/** 发送键偏好(功能 29):Enter 发送(默认)/ Ctrl(⌘)+Enter 发送。纯本地偏好,存 localStorage。 */
+const sendKeyOptions: { value: SendKeyMode; label: string }[] = [
+  { value: 'enter', label: 'Enter 发送' },
+  { value: 'mod-enter', label: 'Ctrl+Enter 发送' },
+]
+const sendKeyMode = ref<SendKeyMode>(loadSendKeyMode())
+function setSendKeyMode(mode: SendKeyMode): void {
+  sendKeyMode.value = mode
+  saveSendKeyMode(mode)
+}
 
 const deleteOpen = ref(false)
 const deleteError = ref('')
@@ -271,6 +283,19 @@ async function onDeleteSubmitted(phone: string) {
         </div>
       </section>
 
+      <!-- 聊天(功能 29):网页端发送键偏好,Enter 发送 / Ctrl(⌘)+Enter 发送 -->
+      <section class="settings__group">
+        <h2 class="settings__group-title">聊天</h2>
+        <div class="ember-card settings__send-key">
+          <EmberSegmented
+            :options="sendKeyOptions"
+            :model-value="sendKeyMode"
+            label="发送键"
+            @update:model-value="setSendKeyMode"
+          />
+        </div>
+      </section>
+
       <!-- 感情 bot(P2 / T14):只在有绑定时出现,两个入口都指向记忆页 / 结束会话 -->
       <section v-if="bot.bound" class="settings__group">
         <h2 class="settings__group-title">感情 bot</h2>
@@ -370,6 +395,9 @@ async function onDeleteSubmitted(phone: string) {
   overflow: hidden;
 }
 .settings__appearance {
+  display: flex;
+}
+.settings__send-key {
   display: flex;
 }
 .settings__danger {

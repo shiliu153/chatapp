@@ -10,6 +10,7 @@ import { useDiscoveryStore } from '@/stores/discovery'
 import { freshPinia } from '../support/pinia'
 import { ApiError } from '@/api/error'
 import { bindDraftAccount, draftKey, resetDrafts, saveDraft } from '@/features/chat/draft'
+import { SEND_KEY_STORAGE_KEY } from '@/features/chat/send-key'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { server } from '../support/server'
 import { ChatMessageKind } from '@/im/types'
@@ -201,6 +202,39 @@ describe('ChatPage', () => {
     ;(store.sendText as ReturnType<typeof vi.fn>).mockClear()
     await textarea.setValue('第一行')
     await textarea.trigger('keydown', { key: 'Enter', shiftKey: true })
+    await flushPromises()
+    expect(store.sendText).not.toHaveBeenCalled()
+  })
+
+  it('发送键偏好切成 Ctrl/⌘+Enter 后:裸回车换行不发送,提示同步更新(功能 29)', async () => {
+    localStorage.setItem(SEND_KEY_STORAGE_KEY, 'mod-enter')
+    const { w, store } = await mountPage()
+    await flushPromises()
+    expect(w.get('textarea').attributes('placeholder')).toContain('Ctrl/⌘ + Enter')
+
+    const textarea = w.find('textarea')
+    await textarea.setValue('在吗')
+    await textarea.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(store.sendText).not.toHaveBeenCalled()
+
+    await textarea.trigger('keydown', { key: 'Enter', ctrlKey: true })
+    await flushPromises()
+    expect(store.sendText).toHaveBeenCalledWith('u8', '在吗')
+
+    ;(store.sendText as ReturnType<typeof vi.fn>).mockClear()
+    await textarea.setValue('再来')
+    await textarea.trigger('keydown', { key: 'Enter', metaKey: true })
+    await flushPromises()
+    expect(store.sendText).toHaveBeenCalledWith('u8', '再来')
+  })
+
+  it('中文输入法组合输入时按回车不发送(功能 29)', async () => {
+    const { w, store } = await mountPage()
+    await flushPromises()
+    const textarea = w.find('textarea')
+    await textarea.setValue('在吗')
+    await textarea.trigger('keydown', { key: 'Enter', isComposing: true })
     await flushPromises()
     expect(store.sendText).not.toHaveBeenCalled()
   })

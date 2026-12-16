@@ -8,6 +8,7 @@ import { tokenStore } from '@/api/token-store'
 import { setImClientFactory } from '@/im/client'
 import type { ImClient } from '@/im/types'
 import { THEME_MODE_KEY } from '@/stores/theme'
+import { SEND_KEY_STORAGE_KEY } from '@/features/chat/send-key'
 import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
@@ -164,10 +165,22 @@ describe('SettingsPage', () => {
       '账号与隐私',
       '帮助与关于',
       '外观',
+      '聊天',
     ])
     // e2e 的「深链刷新不 404」按 .settings__title 判可见,它现在挂在顶栏 h1 上
     expect(w.find('.ember-page-header__title.settings__title').text()).toBe('设置')
     expect(w.find('.ember-page-header__back').attributes('aria-label')).toBe('返回')
+  })
+
+  it('发送键偏好:默认 Enter 发送,切到 Ctrl+Enter 后写进本地偏好(功能 29)', async () => {
+    const { w } = await mountPage()
+    const tabs = w.findAll('.settings__send-key [role="tab"]')
+    expect(tabs.map((tab) => tab.text())).toEqual(['Enter 发送', 'Ctrl+Enter 发送'])
+    expect(tabs[0].attributes('aria-selected')).toBe('true')
+
+    await tabs[1].trigger('click')
+    expect(tabs[1].attributes('aria-selected')).toBe('true')
+    expect(localStorage.getItem(SEND_KEY_STORAGE_KEY)).toBe('mod-enter')
   })
 
   it('确认后退出登录:先登出 IM,再清凭证并跳登录页', async () => {

@@ -42,6 +42,7 @@ import UnmatchDialog from './UnmatchDialog.vue'
 import EndBindingDialog from '@/features/bot/EndBindingDialog.vue'
 import { chatTitleOf } from './conversation'
 import { clearDraft, draftEpoch, readDraft, saveDraft } from './draft'
+import { composerPlaceholder, isSendKey, loadSendKeyMode } from './send-key'
 import { canQuote, quoteSummaryOf } from './quote'
 import { canSelectMessage } from './select'
 import { formatTime, shouldShowTime } from './time'
@@ -726,6 +727,10 @@ watch(conversation, (current) => {
 /** 发送按钮的可用性:断线 / 已解除配对 / 空文本 / 请求在飞时不可点(§4「输入栏」) */
 const canSend = computed(() => !unmatched.value && !sending.value && draft.value.trim().length > 0)
 
+/** 发送键偏好(功能 29):默认 Enter 发送,可在设置页切成 Ctrl/⌘+Enter 发送 */
+const sendKeyMode = ref(loadSendKeyMode())
+const composerHint = computed(() => composerPlaceholder(sendKeyMode.value))
+
 async function onSend() {
   const text = draft.value.trim()
   if (!text || sending.value) return
@@ -742,13 +747,16 @@ async function onSend() {
 }
 
 /**
- * 输入框回车 = 发送,Shift+回车 = 换行。
+ * 输入框回车 = 发送(默认),Shift+回车 = 换行。
  *
  * 原来是单行 `input` 的 `@enter`,换成多行 `textarea` 后必须自己判:文本域里的回车
  * 默认是换行,不拦就会把消息拆成两段。
+ *
+ * 功能 29:发送键可在设置里切成 Ctrl/⌘+Enter(此时裸 Enter 换行);
+ * 中文输入法组合输入中不发送(判据在 `send-key.ts`)。
  */
 function onComposerKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || event.shiftKey) return
+  if (!isSendKey(event, sendKeyMode.value)) return
   event.preventDefault()
   if (canSend.value) void onSend()
 }
@@ -963,7 +971,7 @@ async function onPickImage(event: Event) {
           :rows="1"
           :maxlength="2000"
           :disabled="unmatched"
-          placeholder="说点什么…"
+          :placeholder="composerHint"
           @keydown="onComposerKeydown"
         />
         <EmberButton

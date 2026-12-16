@@ -13,9 +13,17 @@ import type { Candidate } from '@/api/types'
  * - 在线点:直径 11 + `status.success` + 2px `surface.card` 描边,且必须**同时有语义**
  *   (`aria-label="在线"`,§8.4「颜色不是唯一线索」)。
  */
-const props = withDefaults(defineProps<{ candidate: Candidate; online?: boolean }>(), {
-  online: false,
-})
+const props = withDefaults(
+  defineProps<{ candidate: Candidate; online?: boolean; myTagIds?: number[] }>(),
+  { online: false, myTagIds: () => [] },
+)
+
+/**
+ * 共同兴趣(功能 03):拿我自己的标签 id 和候选卡现有标签做交集,命中项在卡上标「共同」。
+ * 只在已有标签上比对,不额外请求资料、不产生访客记录;无交集时卡片保持原样。
+ */
+const sharedTagIds = computed(() => new Set(props.myTagIds))
+const isShared = (id: number) => sharedTagIds.value.has(id)
 
 /** 图片解码失败后不再重试同一张(否则会一直闪),直接落到首字兜底。 */
 const photoBroken = ref(false)
@@ -51,7 +59,15 @@ const initial = computed(() => (Array.from(props.candidate.nickname ?? '')[0] ??
       <p v-if="meta" class="candidate-card__meta">{{ meta }}</p>
       <p v-if="props.candidate.bio" class="candidate-card__bio">{{ props.candidate.bio }}</p>
       <div v-if="tags.length" class="candidate-card__tags">
-        <span v-for="tag in tags" :key="tag.id" class="candidate-card__tag">{{ tag.name }}</span>
+        <span
+          v-for="tag in tags"
+          :key="tag.id"
+          class="candidate-card__tag"
+          :class="{ 'candidate-card__tag--shared': isShared(tag.id) }"
+          :data-shared="isShared(tag.id) ? 'true' : undefined"
+        >
+          <span v-if="isShared(tag.id)" class="candidate-card__tag-mark">共同</span>{{ tag.name }}
+        </span>
       </div>
     </div>
   </article>
@@ -142,6 +158,14 @@ const initial = computed(() => (Array.from(props.candidate.nickname ?? '')[0] ??
   background: color-mix(in srgb, var(--color-overlay-on) 22%, transparent);
   font-size: var(--font-size-micro);
   line-height: var(--font-line-height-micro);
+}
+/* 共同兴趣:同一层白加浓一档 + 前置「共同」文字(颜色不是唯一线索,§8.4) */
+.candidate-card__tag--shared {
+  background: color-mix(in srgb, var(--color-overlay-on) 38%, transparent);
+}
+.candidate-card__tag-mark {
+  margin-right: var(--space-4);
+  font-weight: var(--font-weight-bold);
 }
 /* reduced-motion:取消按压缩放(spec §7.3 / §8.4) */
 @media (prefers-reduced-motion: reduce) {
