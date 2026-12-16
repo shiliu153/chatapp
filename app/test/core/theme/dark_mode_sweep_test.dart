@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/features/auth/login_page.dart';
 import 'package:chatapp_app/features/chat/chat_page.dart';
+import 'package:chatapp_app/features/chat/matches_page.dart';
 import 'package:chatapp_app/features/chat/search_page.dart';
 import 'package:chatapp_app/features/discovery/discovery_page.dart';
 import 'package:chatapp_app/features/discovery/likes_received_page.dart';
@@ -161,6 +162,7 @@ void main() {
           ),
         ),
     'ChatPage': () => const ChatPage(peerId: '9'),
+    'MatchesPage': () => const MatchesPage(),
     'SearchPage': () => const SearchPage(),
     'PostComposePage': () => const PostComposePage(),
     'MyPostsPage': () => const MyPostsPage(),

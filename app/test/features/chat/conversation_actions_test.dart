@@ -154,6 +154,8 @@ void main() {
     await tester.tap(find.byKey(const Key('actionSheet.delete')));
     await tester.pumpAndSettle();
     expect(find.text('删除该会话?'), findsOneWidget);
+    // #867:删会话不等于解除配对,确认框要告诉用户还能从「我的配对」找回对方。
+    expect(find.textContaining('仍可在我的配对中找到对方'), findsOneWidget);
     // 还没确认,什么都没发生
     expect(fake.log.where((line) => line.startsWith('deleteConversation')).length, 0);
 
