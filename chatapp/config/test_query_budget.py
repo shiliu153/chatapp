@@ -62,6 +62,11 @@ BUDGET = {
     # 我关注的人列表:实测 7 条 = 鉴权 4 + 可见总数 COUNT 1 + 当页关注行 1
     # + 头像预取 1;拉黑走 NOT EXISTS(嵌在 SQL 里,不额外往返),重封禁也是子查询。
     "following_users": 7,
+    # 按作者查看公开动态(2026-12-16):实测 15 条 = 鉴权 4
+    # + 目标可见性判断 4(双向拉黑 2 + 用户 1 + 资料 1)
+    # + ``visible_base`` 排拉黑 2 + 可见总数 COUNT 1 + 当页 id 1
+    # + 当页聚合 1 + 头像/配图预取 2。
+    "user_posts": 15,
 }
 
 
@@ -201,6 +206,23 @@ class QueryBudgetTests(APITestCase):
         self._count("/api/v1/feed/following?limit=5")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
         small = self._count("/api/v1/feed/following?limit=5")
         large = self._count("/api/v1/feed/following?limit=10")
+        self.assertEqual(small, large)
+
+    def test_user_posts_budget(self):
+        """按作者查看公开动态:可见性判断 + 两段式分页,固定条数。"""
+        author = User.objects.exclude(id=self.me.id).first()
+        self._count(f"/api/v1/users/{author.id}/posts?limit=10")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
+        self.assertLessEqual(self._count(f"/api/v1/users/{author.id}/posts?limit=10"),
+                             BUDGET["user_posts"])
+
+    def test_user_posts_page_size_does_not_change_query_count(self):
+        """N+1 守卫:按作者看动态每页 5 条与 10 条的 SQL 条数一致。"""
+        author = User.objects.exclude(id=self.me.id).first()
+        for index in range(10):
+            Post.objects.create(author=author, text=f"作者动态{index}")
+        self._count(f"/api/v1/users/{author.id}/posts?limit=5")   # 预热:触发 Preference 懒创建(3 条一次性 SQL)
+        small = self._count(f"/api/v1/users/{author.id}/posts?limit=5")
+        large = self._count(f"/api/v1/users/{author.id}/posts?limit=10")
         self.assertEqual(small, large)
 
     def test_likes_budget(self):

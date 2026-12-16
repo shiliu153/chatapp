@@ -16,7 +16,9 @@
     - 关注:幂等 204、不能关注自己、拉黑/重封禁/不存在一律 404、鉴权与限流;
     - 关注流:只含关注的人、不含自己、拉黑与重封禁作者过滤、游标翻页不重复、限流;
     - 我关注的人列表:按关注时间倒序与游标翻页、不含自己、拉黑/重封禁过滤、
-      字段形状、只返回当前用户的关系、鉴权与限流。
+      字段形状、只返回当前用户的关系、鉴权与限流;
+    - 按作者查看公开动态:只含该作者、游标翻页、互动计数、拉黑/重封禁/不存在 404、
+      看自己按可见性返回、鉴权与限流。
 """
 
 import base64
@@ -1123,6 +1125,136 @@ class MyFollowingTests(FeedApiMixin, APITestCase):
         with patch.dict(FollowingUsersReadThrottle.THROTTLE_RATES,
                         {"following_users_read": "2/hour"}):
             responses = [self.client.get(self.URL) for _ in range(3)]
+        self.assertEqual([resp.status_code for resp in responses], [200, 200, 429])
+        self.assertEqual(responses[-1].json()["code"], 429)
+
+
+class UserPostsTests(FeedApiMixin, APITestCase):
+    """按作者查看公开动态:只含该作者、可见性 404 口径、翻页、互动计数与限流。"""
+
+    def setUp(self):
+        self.clear_throttle_cache()
+        self.me = User.objects.create_user(phone="13800138000")
+        Profile.objects.create(user=self.me, nickname="我")
+        self.alice = User.objects.create_user(phone="13900139000")
+        Profile.objects.create(user=self.alice, nickname="爱丽丝")
+        self.bob = User.objects.create_user(phone="13700137000")
+        Profile.objects.create(user=self.bob, nickname="鲍勃")
+        self.login(self.me)
+
+    def url(self, user_id=None):
+        """按作者看动态的路径(默认指向 ``setUp`` 里的 ``alice``)。
+
+        参数说明:
+            user_id: 目标作者账号 id;``None`` 表示 ``alice``。
+
+        返回参数:
+            接口路径。
+
+        使用示例:
+            ``self.client.get(self.url())``(见 ``feed/tests.py`` 的
+            ``UserPostsTests.test_only_target_author_posts``)
+
+        备注信息:
+            只拼路径,不发起请求;看自己时显式传 ``self.me.id``。
+        """
+        return f"/api/v1/users/{user_id or self.alice.id}/posts"
+
+    def test_only_target_author_posts_newest_first(self):
+        """只返回该作者的动态(不混入他人),按发布时间倒序。"""
+        old = Post.objects.create(author=self.alice, text="旧")
+        new = Post.objects.create(author=self.alice, text="新")
+        Post.objects.create(author=self.bob, text="别人的")
+        data = self.client.get(self.url()).json()
+        self.assertEqual([row["id"] for row in data["results"]], [new.id, old.id])
+        self.assertEqual(data["count"], 2)
+
+    def test_response_shape_is_cursor_page(self):
+        """响应形状与广场一致:``{count, next_cursor, has_more, results}``。"""
+        Post.objects.create(author=self.alice, text="一条")
+        data = self.client.get(self.url()).json()
+        self.assertEqual(set(data), {"count", "next_cursor", "has_more", "results"})
+        self.assertIsNone(data["next_cursor"])
+        self.assertFalse(data["has_more"])
+
+    def test_offset_is_ignored_without_legacy_branch(self):
+        """新接口没有老客户端:带 ``offset`` 也走游标第一页,响应形状不变。"""
+        for index in range(3):
+            Post.objects.create(author=self.alice, text=f"帖{index}")
+        data = self.client.get(self.url(), {"limit": 2, "offset": 2}).json()
+        self.assertEqual(set(data), {"count", "next_cursor", "has_more", "results"})
+        self.assertEqual(data["count"], 3)
+        self.assertEqual(len(data["results"]), 2)   # offset 不生效,仍是第一页
+
+    def test_cursor_second_page_continues_without_duplicates(self):
+        """游标翻页:第二页接在第一页之后,不重复、不漏行。"""
+        for index in range(15):
+            Post.objects.create(author=self.alice, text=f"帖{index}")
+        first = self.client.get(self.url(), {"limit": 10}).json()
+        self.assertEqual(len(first["results"]), 10)
+        self.assertTrue(first["has_more"])
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.client.get(self.url(), {"limit": 10, "before": first["next_cursor"]}).json()
+        self.assertEqual(len(second["results"]), 5)
+        self.assertEqual(second["count"], 15)
+        self.assertFalse(second["has_more"])
+        self.assertIsNone(second["next_cursor"])
+        ids = [row["id"] for row in first["results"] + second["results"]]
+        self.assertEqual(len(ids), 15)
+        self.assertEqual(len(set(ids)), 15)
+
+    def test_interaction_fields(self):
+        """``like_count`` / ``comment_count`` / ``liked_by_me`` / ``is_favorited`` 正确。"""
+        post = Post.objects.create(author=self.alice, text="互动")
+        PostLike.objects.create(post=post, user=self.me)
+        PostComment.objects.create(post=post, author=self.me, text="评论")
+        PostFavorite.objects.create(post=post, user=self.me)
+        row = self.client.get(self.url()).json()["results"][0]
+        self.assertEqual(row["like_count"], 1)
+        self.assertEqual(row["comment_count"], 1)
+        self.assertTrue(row["liked_by_me"])
+        self.assertTrue(row["is_favorited"])
+
+    def test_missing_user_404(self):
+        self.assertEqual(self.client.get(self.url(user_id=999999)).status_code, 404)
+
+    def test_blocked_either_direction_404_and_detail_hidden(self):
+        """双向拉黑(任一方向)一律 404,与资料卡同口径;动态详情同样不可见。"""
+        post = Post.objects.create(author=self.alice, text="拉黑后不可见")
+        Block.objects.create(blocker=self.me, blocked=self.alice)
+        resp = self.client.get(self.url())
+        self.assertEqual(resp.status_code, 404)
+        self.assertEqual(resp.json()["message"], "用户不存在")
+        Block.objects.all().delete()
+        Block.objects.create(blocker=self.alice, blocked=self.me)
+        self.assertEqual(self.client.get(self.url()).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/v1/posts/{post.id}").status_code, 404)
+
+    def test_heavy_banned_author_404(self):
+        Post.objects.create(author=self.alice, text="封号内容")
+        Profile.objects.filter(user=self.alice).update(status=ProfileStatus.BANNED_HEAVY)
+        self.assertEqual(self.client.get(self.url()).status_code, 404)
+
+    def test_light_banned_author_still_visible(self):
+        Post.objects.create(author=self.alice, text="轻封可见")
+        Profile.objects.filter(user=self.alice).update(status=ProfileStatus.BANNED_LIGHT)
+        self.assertEqual(self.client.get(self.url()).json()["count"], 1)
+
+    def test_self_view_returns_own_visible_posts(self):
+        """看自己(``user_id`` 等于当前用户)按可见性返回自己的动态。"""
+        mine = Post.objects.create(author=self.me, text="我的动态")
+        Post.objects.create(author=self.alice, text="别人的")
+        data = self.client.get(self.url(user_id=self.me.id)).json()
+        self.assertEqual([row["id"] for row in data["results"]], [mine.id])
+
+    def test_requires_auth(self):
+        self.client.credentials()   # 清掉令牌
+        self.assertEqual(self.client.get(self.url()).status_code, 401)
+
+    def test_throttled_per_user(self):
+        """复用 ``FollowingReadThrottle``:超限 429(生产额度 240/hour)。"""
+        with patch.dict(FollowingReadThrottle.THROTTLE_RATES, {"following_read": "2/hour"}):
+            responses = [self.client.get(self.url()) for _ in range(3)]
         self.assertEqual([resp.status_code for resp in responses], [200, 200, 429])
         self.assertEqual(responses[-1].json()["code"], 429)
 

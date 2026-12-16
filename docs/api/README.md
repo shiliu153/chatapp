@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **76** paths / **93** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **77** paths / **94** operations。
 
-下表 **93** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **94** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -116,6 +116,7 @@
 | POST | `/api/v1/posts/{post_id}/report` | 举报动态 | [feed](feed.md) |
 | POST | `/api/v1/users/{user_id}/follow` | 关注用户(幂等 204) | [feed](feed.md) |
 | DELETE | `/api/v1/users/{user_id}/follow` | 取消关注(幂等 204) | [feed](feed.md) |
+| GET | `/api/v1/users/{user_id}/posts` | 按作者查看公开动态(游标分页) | [feed](feed.md) |
 | GET | `/api/v1/feed/following` | 关注流(我关注的人的动态) | [feed](feed.md) |
 | GET | `/api/v1/users/me/following` | 我关注的人列表(按关注时间倒序,游标分页) | [feed](feed.md) |
 | GET | `/api/v1/feed/favorites` | 我的收藏(按收藏时间倒序,游标分页) | [feed](feed.md) |
