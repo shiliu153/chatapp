@@ -456,18 +456,23 @@ UTC 时刻区间(`stats/metrics.py::day_range`)。
 | `messages` | IM 库 `im_message` 当日条数(`created_at` 是 epoch 秒) | `—` |
 | `active_hours` | 24 个小时桶各自的人数(看板画横条) | `—` |
 | `retention_d1` / `retention_d7` | **当日注册 cohort** ∩ 次日 / 第 7 日的活跃人数 | `—` |
+| `app_versions` | 当日活跃客户端版本分布 `{平台: {版本: 去重人数}}`:认证成功时读 `X-App-Version` 头,缺头 / 非法记 `unknown`(Redis `activity:ver:{YYYYMMDD}:*`) | `—` |
+| `legacy_offset_users` | 当日命中 `wants_legacy_offset` 旧 offset 分页分支的去重账号数(1.0.4 前老客户端的直接信号;Redis `activity:legacy_offset:{YYYYMMDD}`) | `—` |
 | 配对率 | **不落库**,看板现算 `matches / swipes_like`(分母 0 显示 `—`) | `—` |
 
-两条必须知道的限制:
+三条必须知道的限制:
 
 1. **`profiles_completed` 是近似值** —— `Profile` 没有 `completed_at`,回填历史日期时算的是
    「这批人**现在**完善没完善」;
 2. **DAU / 活跃时段 / 留存只有上线后 45 天内可回看** —— 日活集合(`users/activity.py`)带
    45 天 TTL,`presence` 只有 7 天的时间戳,事后补不出来。所以**首次上线那天起**才有数据,
-   回填更早的日期这几个字段是空的,这是预期的。
+   回填更早的日期这几个字段是空的,这是预期的;
+3. **版本分布 / 旧 offset 分页用户数同样只有 45 天可回看** —— 数据源 `users/app_versions.py`
+   的 Redis 集合与 `activity` 同 TTL;且 <1.0.4 的老 APK 永远不会发 `X-App-Version` 头,
+   它们只会在 `legacy_offset_users` 里出现(`app_versions` 里记成 `unknown` 的还包含新端漏带头的情况)。
 
-另外:`dau` / `messages` / `active_hours` / 留存四个字段**允许为空**,空 ≠ 0 ——
-「当天没采到」和「采到了 0 人」是两件事,看板渲染 `—`。
+另外:`dau` / `messages` / `active_hours` / 留存 / `app_versions` / `legacy_offset_users`
+这些字段**允许为空**,空 ≠ 0 ——「当天没采到」和「采到了 0 人」是两件事,看板渲染 `—`。
 
 ### 9.2 首次上线
 
@@ -540,6 +545,35 @@ imserver 的同名变量,**不入库**)。该账号只需要 `chatapp_im` 的 **
 
 **空表**(一天都没跑过)页面不会 500,只提示一句「还没有数据」;首次上线按 §9.2 跑一次
 `metrics_daily --backfill 30` 就有 30 行了(回填日的 `dau` / 留存仍是 `—`,预期)。
+
+### 9.6 活跃客户端版本分布报告(2026-12-16)
+
+「按客户端退役,等版本分布清零」的自证工具 —— **只读 `stats_dailymetric`**,不查 Redis、
+不查 IM:
+
+```bash
+cd /www/wwwroot/chatapp/chatapp
+<解释器> manage.py app_version_report --days 30 --below 1.0.4
+```
+
+参数:`--days`(窗口天数,缺省 30,含 `--until` 当天)、`--below`(阈值版本,缺省 `1.0.4`,
+必须是三段数字)、`--until`(窗口终点 `YYYY-MM-DD`,缺省昨天)。参数非法退出码 1;
+**退出码 0 只表示报告打印成功,不代表「已清零」**。
+
+口径与读法:
+
+- **`用户·日` = 每日活跃去重用户数之和**,同一人跨天会重复计,不是去重人数;
+- **`< --below` 按语义化版本逐段数值比较**(`1.0.9` > `1.0.4`、`1.0.10` > `1.0.9`),不是字符串比较;
+- **`unknown` 单列**:缺失 `X-App-Version` 头或头非法(非三段数字 / 超长)都记 `unknown`,
+  它留在占比分母里,不会被悄悄忽略;
+- **`legacy_offset_users`**:当天命中 `wants_legacy_offset` 旧 offset 分页分支的去重账号数,
+  逐日列出并合计 —— 这是不会发版本头的 <1.0.4 老客户端的直接信号;
+- **数据覆盖**:`有版本采集数据 N / 窗口 30 天`;`days=30` 且 `N<30` 时明确提示
+  「不足 30 天，不能据此判定清零」;窗口内 `app_versions` 全为 `None` 时打印「暂无版本采集数据」。
+
+`X-App-Version` 请求头由 App / Web 在后续单里开始发送(本单只负责服务端接收);
+服务端只看认证成功请求,匿名请求(如登录)不记;`platform` 取令牌里的 `ct`。
+采集口径的完整说明见 `docs/api/conventions.md`「请求约定」。
 
 ## 10. 部署形态与更新流程
 

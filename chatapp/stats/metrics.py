@@ -15,7 +15,8 @@
 注意事项:
     ``profiles_completed`` 只能按**当前** ``Profile.status`` 近似 —— ``Profile`` 没有
     ``completed_at``,回填历史日期时算的是「这些人**现在**完善没完善」;这是已知近似。
-    DAU / 活跃时段 / 留存依赖 ``users.activity`` 的 45 天 TTL,更早的日期回填不出来。
+    DAU / 活跃时段 / 留存依赖 ``users.activity`` 的 45 天 TTL,更早的日期回填不出来;
+    版本分布与旧 offset 分页用户数依赖 ``users.app_versions`` 的 45 天 TTL,同样只能回看 45 天。
 
 关联文档:
     - 运维手册:docs/ops/runbook.md §9「每日运营指标快照」
@@ -28,7 +29,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from discovery.models import Match, Swipe, SwipeAction
-from users import activity
+from users import activity, app_versions
 from users.models import Profile, ProfileStatus
 
 from . import im_source
@@ -164,6 +165,8 @@ def build_snapshot(day: date) -> dict:
         "active_hours": activity.hourly_counts(day),
         "retention_d1": _retention(cohort, day + timedelta(days=1)),
         "retention_d7": _retention(cohort, day + timedelta(days=7)),
+        "app_versions": app_versions.daily_distribution(day),
+        "legacy_offset_users": app_versions.legacy_offset_count(day),
     }
 
 

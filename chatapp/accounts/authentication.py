@@ -26,6 +26,7 @@
 
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from users import app_versions
 from users.presence import touch
 
 from .device_session import client_type_of_token, current_version, legacy_token_version
@@ -45,9 +46,38 @@ class SessionJwtAuthentication(JWTAuthentication):
         ``"DEFAULT_AUTHENTICATION_CLASSES": ["accounts.authentication.SessionJwtAuthentication"]``
 
     备注信息:
-        只重写 ``get_user``:签名与有效期校验仍走 DRF 原实现,额外比对令牌里的 ``ct``
-        claim 所指那一端的 ``DeviceSession.version``;不一致返回 401 + code=40101。
+        重写 ``get_user`` 比对令牌里的 ``ct`` claim 所指那一端的
+        ``DeviceSession.version``(不一致返回 401 + code=40101);再重写
+        ``authenticate`` 在认证成功时把可选请求头 ``X-App-Version`` 记进当日版本分布。
+        签名与有效期校验仍走 DRF 原实现。
     """
+
+    def authenticate(self, request):
+        """认证通过时顺带记录客户端版本分布,不改变认证行为。
+
+        参数说明:
+            request: DRF / Django 请求对象;``None`` 表示调用方没有请求上下文。
+
+        返回参数:
+            认证成功时是 ``(user, validated_token)``;匿名请求等认证失败场景返回 ``None``。
+
+        使用示例:
+            ``result = SessionJwtAuthentication().authenticate(request)``
+
+        备注信息:
+            只有认证成功(``super().authenticate`` 返回非 ``None``)才读取
+            ``X-App-Version`` 头:anon 登录等失败路径不记版本。``platform`` 取令牌里的
+            ``ct``(与鉴权同一口径,**不看** ``X-Client`` 头);版本规范化与未知兜底在
+            ``users.app_versions`` 里做,该模块吞掉所有 Redis 异常,不影响 401 / 40101
+            与 ``presence.touch`` 等既有行为。
+        """
+        result = super().authenticate(request)
+        if result is None:
+            return None
+        user, validated_token = result
+        version = request.headers.get("X-App-Version", "") if request is not None else ""
+        app_versions.touch(user.id, client_type_of_token(validated_token), version)
+        return result
 
     def get_user(self, validated_token):
         """校验令牌在**本端**的会话版本并取出用户。
