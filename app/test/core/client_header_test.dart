@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:chatapp_app/core/app_info.dart';
 import 'package:chatapp_app/core/client_header.dart';
 import 'package:chatapp_app/core/providers.dart';
 import 'package:chatapp_app/im/self_transport.dart';
@@ -52,6 +53,8 @@ void main() {
     for (final options in adapter.log) {
       expect(options.headers[ClientHeaderInterceptor.headerName], appClientType,
           reason: '${options.method} ${options.path} 漏了端类型头');
+      expect(options.headers[ClientHeaderInterceptor.versionHeaderName], appVersion,
+          reason: '${options.method} ${options.path} 漏了版本头');
     }
   });
 
@@ -66,6 +69,7 @@ void main() {
     // 先确认它真的是 multipart:否则这条用例只是把普通请求又跑了一遍
     expect('${request.headers[Headers.contentTypeHeader]}', contains('multipart/form-data'));
     expect(request.headers[ClientHeaderInterceptor.headerName], appClientType);
+    expect(request.headers[ClientHeaderInterceptor.versionHeaderName], appVersion);
   });
 
   test('调用方显式设了 X-Client 就不覆盖(便于联调 / 测试冒充 web 端)', () async {
@@ -79,6 +83,8 @@ void main() {
     await dio.get<dynamic>('/users/me', options: Options(headers: {'x-client': 'web'}));
 
     expect(adapter.log.first.headers[ClientHeaderInterceptor.headerName], 'web');
+    // 只显式设了 X-Client,版本头仍由拦截器补齐
+    expect(adapter.log.first.headers[ClientHeaderInterceptor.versionHeaderName], appVersion);
     // 小写写法同样算「已显式设置」:不能既保留 web 又补一个 app
     final lowerCased = adapter.log.last.headers;
     expect(lowerCased['x-client'], 'web');
@@ -87,6 +93,7 @@ void main() {
       hasLength(1),
       reason: '同一个头只应出现一次,补头的逻辑不能和调用方的写法叠成两条',
     );
+    expect(lowerCased[ClientHeaderInterceptor.versionHeaderName], appVersion);
   });
 
   test('token 刷新(裸 Dio,不经 AuthInterceptor)也带 X-Client: app', () async {
@@ -98,6 +105,7 @@ void main() {
     expect(newAccess, 'a2');
     expect(adapter.log.single.path, '/auth/token/refresh');
     expect(adapter.log.single.headers[ClientHeaderInterceptor.headerName], appClientType);
+    expect(adapter.log.single.headers[ClientHeaderInterceptor.versionHeaderName], appVersion);
   });
 
   test('IM 的 HTTP 调用(历史 / 会话列表)也带 X-Client: app', () async {
@@ -107,5 +115,28 @@ void main() {
     await http.get('/conversations', const {});
 
     expect(adapter.log.single.headers[ClientHeaderInterceptor.headerName], appClientType);
+    expect(adapter.log.single.headers[ClientHeaderInterceptor.versionHeaderName], appVersion);
+  });
+
+  test('调用方显式设了 X-App-Version 就不覆盖', () async {
+    final dio = container.read(baseDioProvider);
+
+    await dio.get<dynamic>(
+      '/users/me',
+      options: Options(headers: {ClientHeaderInterceptor.versionHeaderName: '9.9.9'}),
+    );
+    await dio.get<dynamic>('/users/me', options: Options(headers: {'x-app-version': '8.8.8'}));
+
+    expect(adapter.log.first.headers[ClientHeaderInterceptor.versionHeaderName], '9.9.9');
+    expect(adapter.log.first.headers[ClientHeaderInterceptor.headerName], appClientType);
+    // 小写写法同样算「已显式设置」:不能既保留调用方的值又补一个 appVersion
+    final lowerCased = adapter.log.last.headers;
+    expect(lowerCased['x-app-version'], '8.8.8');
+    expect(
+      lowerCased.keys.where((key) => key.toLowerCase() == 'x-app-version'),
+      hasLength(1),
+      reason: '同一个头只应出现一次,补头的逻辑不能和调用方的写法叠成两条',
+    );
+    expect(lowerCased[ClientHeaderInterceptor.headerName], appClientType);
   });
 }
