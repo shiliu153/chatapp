@@ -110,6 +110,39 @@ class DiscoveryFilter {
   int get hashCode => Object.hash(ageMin, ageMax, city, Object.hashAll(tagIds));
 }
 
+/// 把临时筛选拼成空态说明里的条件摘要(与 Web #844 的 `filterSummary` 同口径)。
+///
+/// 口径:
+/// - 年龄:临时筛选只填了一端时,另一端用长期偏好 [preference] 补齐,写成 `min–max 岁`;
+///   两端都没填过就不出现;
+/// - 城市:去掉首尾空白后非空才出现;
+/// - 标签:能从 [tags] 取到全部名字时用 ` 或 ` 连接,取不到全部时退成 `N 个兴趣标签`;
+/// - 各段之间用 ` · ` 连接。
+String discoveryFilterSummary(
+  DiscoveryFilter filter, {
+  required Preference preference,
+  required List<Tag> tags,
+}) {
+  final parts = <String>[];
+  if (filter.ageMin != null || filter.ageMax != null) {
+    final min = filter.ageMin ?? preference.ageMin;
+    final max = filter.ageMax ?? preference.ageMax;
+    parts.add('$min–$max 岁');
+  }
+  final city = filter.city?.trim() ?? '';
+  if (city.isNotEmpty) parts.add(city);
+  if (filter.tagIds.isNotEmpty) {
+    final names = [
+      for (final tag in tags)
+        if (filter.tagIds.contains(tag.id)) tag.name,
+    ];
+    parts.add(names.length == filter.tagIds.length
+        ? names.join(' 或 ')
+        : '${filter.tagIds.length} 个兴趣标签');
+  }
+  return parts.join(' · ');
+}
+
 /// 每日喜欢额度快照;字段与 `GET /discovery/quota` 一一对应(discovery.md §3.10)。
 ///
 /// `likeLimit == 0` 表示后端没开额度(`likesRemaining` 为 `null`),此时界面

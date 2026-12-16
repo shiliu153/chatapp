@@ -122,10 +122,13 @@ void main() {
 
     // 前提:确实是「今日精选 + 空态」这一格
     expect(find.byKey(const Key('discovery.daily')), findsOneWidget);
-    expect(find.text('附近暂时没有新的人了'), findsOneWidget);
+    expect(find.text('附近的卡都滑完了'), findsOneWidget);
 
     _expectNoClippedElement(tester);
     _expectPrimaryActionClear(tester, const Key('discovery.refresh'),
+        minGap: tokens.space20);
+    // 无筛选空态的第二主操作(去回声看看)与「刷新」同一行,同样必须整块可见
+    _expectPrimaryActionClear(tester, const Key('discovery.goSquare'),
         minGap: tokens.space20);
     expect(tester.takeException(), isNull);
   });
@@ -139,6 +142,7 @@ void main() {
 
     _expectNoClippedElement(tester);
     _expectPrimaryActionClear(tester, const Key('discovery.refresh'));
+    _expectPrimaryActionClear(tester, const Key('discovery.goSquare'));
     expect(tester.takeException(), isNull);
   });
 
@@ -154,6 +158,8 @@ void main() {
 
     _expectNoClippedElement(tester);
     _expectPrimaryActionClear(tester, const Key('discovery.refresh'),
+        minGap: tokens.space4);
+    _expectPrimaryActionClear(tester, const Key('discovery.goSquare'),
         minGap: tokens.space4);
     expect(tester.takeException(), isNull);
   });
@@ -177,6 +183,8 @@ void main() {
     _expectNoClippedElement(tester);
     _expectPrimaryActionClear(tester, const Key('discovery.refresh'),
         minGap: tokens.space20);
+    _expectPrimaryActionClear(tester, const Key('discovery.goSquare'),
+        minGap: tokens.space20);
   });
 
   testWidgets('411×914 空态布局参数与改前一致(正常屏视觉不许变)', (tester) async {
@@ -192,10 +200,14 @@ void main() {
     // `IndexedStack` 会把四个 tab 都建出来,所以按 `DiscoveryPage` 收窄,别取到别人的滚动视图。
     final topBlock = _topBlockViewport(tester);
     final button = tester.getRect(find.byKey(const Key('discovery.refresh')));
+    final secondary = tester.getRect(find.byKey(const Key('discovery.goSquare')));
     expect(topBlock.top, moreOrLessEquals(0, epsilon: 0.5));
     expect(topBlock.bottom, moreOrLessEquals(468, epsilon: 0.5));
     expect(button.top, moreOrLessEquals(723, epsilon: 0.5));
     expect(button.bottom, moreOrLessEquals(775, epsilon: 0.5));
+    // 两个操作同一行:第二按钮的上下沿与主按钮一致,不额外占高
+    expect(secondary.top, moreOrLessEquals(723, epsilon: 0.5));
+    expect(secondary.bottom, moreOrLessEquals(775, epsilon: 0.5));
     // 正文高度 = 视口 - 底栏:840,空态区域从顶部区块下沿一直到底栏上沿
     expect(_navTop(tester), moreOrLessEquals(840, epsilon: 0.5));
   });

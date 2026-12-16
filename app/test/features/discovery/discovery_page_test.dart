@@ -83,7 +83,7 @@ void main() {
     await pumpApp(tester, adapter, prefs: _loggedIn);
     await pumpFrames(tester); // 空态涟漪是无限动画,不能 pumpAndSettle
 
-    expect(find.text('附近暂时没有新的人了'), findsOneWidget);
+    expect(find.text('附近的卡都滑完了'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('discovery.refresh')));
     await pumpFrames(tester);
@@ -153,7 +153,7 @@ void main() {
 
     // E-5.2 拍板 5:空态用 unDraw 图(不再用灰色图标 / 涟漪占位,§6)
     expect(find.byType(DiscoveryIllustration), findsOneWidget);
-    expect(find.text('附近暂时没有新的人了'), findsOneWidget);
+    expect(find.text('附近的卡都滑完了'), findsOneWidget);
     expect(find.byKey(const Key('discovery.refresh')), findsOneWidget);
   });
 
