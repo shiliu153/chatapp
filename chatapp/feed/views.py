@@ -1,4 +1,4 @@
-"""广场动态接口:发布/列表、我的动态、详情与删除、点赞、收藏、评论、举报、关注流。
+"""广场动态接口:发布/列表、我的动态、详情与删除、点赞、收藏、评论、举报、关注流、我关注的人。
 
 设计要点:
     1. **可见性一律走 ``services.visible_posts`` / ``visible_base``**,它同时排除双向拉黑
@@ -41,15 +41,17 @@ from notifications.services import display_name, notify_on_commit
 from users.models import ProfileStatus
 
 from .models import (Post, PostComment, PostFavorite, PostImage, PostLike, PostReport)
-from .serializers import (POST_LIKER_SCHEMA, PostCommentCreateSerializer,
-                          PostCommentSerializer, PostCreateSerializer,
-                          PostReportCreateSerializer, PostSerializer, author_brief)
+from .serializers import (FOLLOWING_USER_SCHEMA, POST_LIKER_SCHEMA,
+                          PostCommentCreateSerializer, PostCommentSerializer,
+                          PostCreateSerializer, PostReportCreateSerializer,
+                          PostSerializer, author_brief)
 from .services import (create_comment, delete_comment, delete_post, follow,
                        following_base, notify_comment_created, page_favorite_posts,
                        page_visible_posts, unfollow, visible_base, visible_comments,
-                       visible_likers, visible_posts)
+                       visible_follows, visible_likers, visible_posts)
 from .throttles import (CommentRepliesThrottle, FavoritesReadThrottle, FollowThrottle,
-                        FollowingReadThrottle, PostCommentThrottle, PostCreateThrottle,
+                        FollowingReadThrottle, FollowingUsersReadThrottle,
+                        PostCommentThrottle, PostCreateThrottle,
                         PostFavoriteThrottle, PostLikeThrottle, PostLikesReadThrottle,
                         PostReportThrottle)
 
@@ -566,6 +568,43 @@ def following_posts(request):
     return Response(cursor_body(
         PostSerializer(page.rows, many=True, context={"request": request}).data,
         count=page.total, next_cursor=page.next_cursor, has_more=page.has_more))
+
+
+@extend_schema(parameters=cursor_params(),
+               responses={200: cursor_page("FollowingUserPage", FOLLOWING_USER_SCHEMA)})
+@api_view(["GET"])
+@throttle_classes([FollowingUsersReadThrottle])
+def my_following(request):
+    """我关注的人列表(GET /api/v1/users/me/following)。
+
+    参数说明:
+        request: DRF 请求对象,支持 ``limit`` / ``before``。
+
+    返回参数:
+        ``{count, next_cursor, has_more, results}``,``results[]`` 元素为
+        ``{user_id, nickname, avatar_url, followed_at}``。
+
+    使用示例:
+        ``data = self.client.get("/api/v1/users/me/following").json()``(见 ``feed/tests.py`` 的 ``MyFollowingTests``)
+
+    备注信息:
+        只返回**当前登录用户**的关注关系,不接受他人 ``user_id`` 参数。
+        按关注时间倒序(同时间用 ``Follow`` 主键兜底);排除双向拉黑与重封禁账号,
+        ``count`` 是**过滤后**的可见人数。取消关注走既有
+        ``DELETE /api/v1/users/{user_id}/follow``,本接口只读。
+        新接口没有老客户端,不提供 ``offset`` 兼容分支。
+    """
+    follows = visible_follows(request.user)
+    total = follows.count()
+    page = slice_page(request, follows, field="created_at")
+    results = []
+    for follow in page.rows:
+        brief = author_brief(follow.followee, request)
+        results.append({"user_id": brief["user_id"], "nickname": brief["nickname"],
+                        "avatar_url": brief["avatar_url"],
+                        "followed_at": follow.created_at})
+    return Response(cursor_body(results, count=total, next_cursor=page.next_cursor,
+                                has_more=page.has_more))
 
 
 @extend_schema(parameters=cursor_params(),

@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **74** paths / **91** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **75** paths / **92** operations。
 
-下表 **91** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **92** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -116,6 +116,7 @@
 | POST | `/api/v1/users/{user_id}/follow` | 关注用户(幂等 204) | [feed](feed.md) |
 | DELETE | `/api/v1/users/{user_id}/follow` | 取消关注(幂等 204) | [feed](feed.md) |
 | GET | `/api/v1/feed/following` | 关注流(我关注的人的动态) | [feed](feed.md) |
+| GET | `/api/v1/users/me/following` | 我关注的人列表(按关注时间倒序,游标分页) | [feed](feed.md) |
 | GET | `/api/v1/feed/favorites` | 我的收藏(按收藏时间倒序,游标分页) | [feed](feed.md) |
 | GET | `/api/v1/stats/me` | 个人使用报告(周/月/年七项数字) | [stats](stats.md) |
 | GET | `/api/v1/bots/recommended` | 发现页推荐卡片(已绑定则返回当前实例) | [bot](bot.md) |

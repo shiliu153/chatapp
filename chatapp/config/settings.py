@@ -399,6 +399,8 @@ COMMENT_REPLIES_RATE = os.getenv("COMMENT_REPLIES_RATE", _RELAXED or "360/hour")
 POST_LIKES_READ_RATE = os.getenv("POST_LIKES_READ_RATE", _RELAXED or "120/hour")
 POST_FAVORITE_RATE = os.getenv("POST_FAVORITE_RATE", _RELAXED or "300/hour")
 FAVORITES_READ_RATE = os.getenv("FAVORITES_READ_RATE", _RELAXED or "120/hour")
+# 我关注的人列表:与点赞列表 / 我的收藏同档(可见总数 COUNT + 当页行 + 头像预取)。
+FOLLOWING_USERS_READ_RATE = os.getenv("FOLLOWING_USERS_READ_RATE", _RELAXED or "120/hour")
 FEEDBACK_RATE = os.getenv("FEEDBACK_RATE", "50/hour" if DEBUG else "5/hour")
 CHAT_IMAGE_RATE = os.getenv("CHAT_IMAGE_RATE", "30/hour")   # 聊天图片上传,按用户计数
 CHAT_VOICE_RATE = os.getenv("CHAT_VOICE_RATE", "60/hour")   # 聊天语音上传,按用户计数
@@ -501,6 +503,7 @@ REST_FRAMEWORK = {
         "post_likes_read": POST_LIKES_READ_RATE,
         "post_favorite": POST_FAVORITE_RATE,
         "favorites_read": FAVORITES_READ_RATE,
+        "following_users_read": FOLLOWING_USERS_READ_RATE,
         "stats": STATS_RATE,
         "quota": QUOTA_RATE,
         "devices_read": DEVICES_READ_RATE,

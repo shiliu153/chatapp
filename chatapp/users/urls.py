@@ -1,7 +1,7 @@
 """用户资料相关接口的路由。
 
 本文件挂载在 ``/api/v1/users/`` 前缀下;``me`` 系列是当前用户自身资源,
-``<int:user_id>`` 是他人公开资料卡,``<int:user_id>/follow`` 是关注关系
+``<int:user_id>`` 是他人公开资料卡,``<int:user_id>/follow`` 与 ``me/following`` 是关注关系
 (视图在 ``feed.views``:关系语义归 feed,路由仍挂在 users 下)。
 接口契约见 docs/api/users.md 与 docs/api/feed.md。
 
@@ -19,6 +19,8 @@ from . import views
 
 urlpatterns = [
     path("me", views.me),
+    # 我关注的人列表:关系语义归 feed,路由挂在 ``me`` 下(只读当前登录用户的关系)。
+    path("me/following", feed_views.my_following),
     # 我的好友邀请二维码(2026-12-14):``me/qr`` 与 ``me`` 不冲突 —— Django 按整段匹配。
     path("me/qr", views.my_qr),
     path("nickname/available", views.nickname_available),

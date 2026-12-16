@@ -14,7 +14,9 @@
     - 评论:通知作者、自己评自己不通知、违禁词、正序分页、隐藏被拉黑评论者、限流;
     - 举报动态:建待处理、重复幂等、不能举报自己、不可见 404、非法类型、限流;
     - 关注:幂等 204、不能关注自己、拉黑/重封禁/不存在一律 404、鉴权与限流;
-    - 关注流:只含关注的人、不含自己、拉黑与重封禁作者过滤、游标翻页不重复、限流。
+    - 关注流:只含关注的人、不含自己、拉黑与重封禁作者过滤、游标翻页不重复、限流;
+    - 我关注的人列表:按关注时间倒序与游标翻页、不含自己、拉黑/重封禁过滤、
+      字段形状、只返回当前用户的关系、鉴权与限流。
 """
 
 import base64
@@ -37,13 +39,13 @@ from rest_framework.test import APITestCase
 from accounts.tokens import SessionRefreshToken
 from moderation.models import Block, ReportStatus, ReportType
 from notifications.models import InAppNotification
-from users.models import Profile, ProfileStatus
+from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 
 from .models import (Follow, Post, PostComment, PostFavorite, PostImage, PostLike,
                      PostReport)
 from .throttles import (CommentRepliesThrottle, FavoritesReadThrottle,
-                        FollowingReadThrottle, PostFavoriteThrottle,
-                        PostLikesReadThrottle)
+                        FollowingReadThrottle, FollowingUsersReadThrottle,
+                        PostFavoriteThrottle, PostLikesReadThrottle)
 
 User = get_user_model()
 
@@ -960,6 +962,169 @@ class FollowingFeedTests(FeedApiMixin, APITestCase):
             responses = [self.client.get(self.URL) for _ in range(3)]
         self.assertEqual([resp.status_code for resp in responses], [200, 200, 429])
         self.assertEqual(responses[-1].json()["code"], 429)    # 统一错误信封
+
+
+class MyFollowingTests(FeedApiMixin, APITestCase):
+    """我关注的人列表:倒序与游标翻页、不含自己、拉黑/重封禁过滤、字段形状、鉴权与限流。"""
+
+    URL = "/api/v1/users/me/following"
+
+    def setUp(self):
+        self.clear_throttle_cache()
+        self.me = User.objects.create_user(phone="13800138000")
+        Profile.objects.create(user=self.me, nickname="我")
+        self.alice = User.objects.create_user(phone="13900139000")
+        Profile.objects.create(user=self.alice, nickname="爱丽丝")
+        self.bob = User.objects.create_user(phone="13700137000")
+        Profile.objects.create(user=self.bob, nickname="鲍勃")
+        self.login(self.me)
+
+    def _follow(self, followee, at):
+        """建立一条「我关注 followee」的关系,并把关注时间钉死。
+
+        参数说明:
+            followee: 被关注者。
+            at: 关注时间(写进 ``Follow.created_at``)。
+
+        返回参数:
+            新建的 ``Follow`` 行。
+
+        使用示例:
+            ``self._follow(self.alice, now - timedelta(minutes=2))``(见 ``feed/tests.py`` 的
+            ``MyFollowingTests.test_ordered_by_followed_at_desc_and_field_shape``)
+
+        备注信息:
+            关注人固定为 ``self.me``;``auto_now_add`` 不接受显式赋值,落库后再用
+            ``update`` 改写 ``created_at``,用于区分「按关注时间倒序」与其它排序。
+        """
+        follow = Follow.objects.create(follower=self.me, followee=followee)
+        Follow.objects.filter(pk=follow.pk).update(created_at=at)
+        return follow
+
+    def test_empty_when_following_nobody(self):
+        data = self.client.get(self.URL).json()
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(data["results"], [])
+        self.assertIsNone(data["next_cursor"])
+        self.assertFalse(data["has_more"])
+
+    def test_ordered_by_followed_at_desc_and_field_shape(self):
+        """按关注时间倒序;字段固定为 ``user_id`` / ``nickname`` / ``avatar_url`` / ``followed_at``。"""
+        now = timezone.now()
+        Photo.objects.create(user=self.alice, file="photos/a.png",
+                             status=PhotoStatus.APPROVED)
+        self._follow(self.alice, now - timedelta(minutes=2))
+        self._follow(self.bob, now - timedelta(minutes=1))
+        data = self.client.get(self.URL).json()
+        self.assertEqual(data["count"], 2)
+        self.assertEqual([row["user_id"] for row in data["results"]],
+                         [self.bob.id, self.alice.id])
+        first = data["results"][1]
+        self.assertEqual(sorted(first),
+                         ["avatar_url", "followed_at", "nickname", "user_id"])
+        self.assertEqual(first["nickname"], "爱丽丝")
+        self.assertTrue(first["avatar_url"].endswith("/media/photos/a.png"))
+        self.assertEqual(data["results"][0]["nickname"], "鲍勃")
+        self.assertIsNone(data["results"][0]["avatar_url"])   # 无已过审照片 → null
+
+    def test_cursor_pagination_second_page_has_no_duplicates(self):
+        now = timezone.now()
+        followees = []
+        for index in range(5):
+            user = User.objects.create_user(phone=f"1370013{index:04d}")
+            Profile.objects.create(user=user, nickname=f"人{index}")
+            self._follow(user, now - timedelta(minutes=10 - index))
+            followees.append(user)
+        first = self.client.get(self.URL, {"limit": 2}).json()
+        self.assertEqual([row["user_id"] for row in first["results"]],
+                         [followees[4].id, followees[3].id])
+        self.assertTrue(first["has_more"])
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.client.get(self.URL,
+                                 {"limit": 2, "before": first["next_cursor"]}).json()
+        self.assertEqual([row["user_id"] for row in second["results"]],
+                         [followees[2].id, followees[1].id])
+        self.assertTrue(second["has_more"])
+        third = self.client.get(self.URL,
+                                {"limit": 2, "before": second["next_cursor"]}).json()
+        self.assertEqual([row["user_id"] for row in third["results"]], [followees[0].id])
+        self.assertFalse(third["has_more"])
+        self.assertIsNone(third["next_cursor"])
+
+    def test_excludes_self_even_with_dirty_self_follow(self):
+        Follow.objects.create(follower=self.me, followee=self.me)
+        self._follow(self.alice, timezone.now())
+        data = self.client.get(self.URL).json()
+        self.assertEqual([row["user_id"] for row in data["results"]], [self.alice.id])
+        self.assertEqual(data["count"], 1)
+
+    def test_blocked_users_filtered_in_both_directions_and_count_matches(self):
+        now = timezone.now()
+        blocked_by_me = User.objects.create_user(phone="13600136000")
+        Profile.objects.create(user=blocked_by_me, nickname="我拉黑")
+        blocks_me = User.objects.create_user(phone="13600136001")
+        Profile.objects.create(user=blocks_me, nickname="拉黑我")
+        self._follow(self.alice, now - timedelta(minutes=3))
+        self._follow(blocked_by_me, now - timedelta(minutes=2))
+        self._follow(blocks_me, now - timedelta(minutes=1))
+        Block.objects.create(blocker=self.me, blocked=blocked_by_me)
+        Block.objects.create(blocker=blocks_me, blocked=self.me)
+        data = self.client.get(self.URL).json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual([row["user_id"] for row in data["results"]], [self.alice.id])
+
+    def test_heavy_banned_users_filtered_and_count_matches(self):
+        now = timezone.now()
+        self._follow(self.alice, now - timedelta(minutes=2))
+        self._follow(self.bob, now - timedelta(minutes=1))
+        Profile.objects.filter(user=self.bob).update(status=ProfileStatus.BANNED_HEAVY)
+        data = self.client.get(self.URL).json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual([row["user_id"] for row in data["results"]], [self.alice.id])
+
+    def test_followee_without_profile_or_approved_photo_uses_brief_defaults(self):
+        now = timezone.now()
+        bare = User.objects.create_user(phone="13600136002")
+        Photo.objects.create(user=self.alice, file="photos/pending.png",
+                             status=PhotoStatus.PENDING)
+        self._follow(bare, now - timedelta(minutes=2))
+        self._follow(self.alice, now - timedelta(minutes=1))
+        rows = {row["user_id"]: row
+                for row in self.client.get(self.URL).json()["results"]}
+        self.assertEqual(rows[bare.id]["nickname"], "")
+        self.assertIsNone(rows[bare.id]["avatar_url"])
+        self.assertIsNone(rows[self.alice.id]["avatar_url"])   # 未过审不算头像
+
+    def test_requires_auth(self):
+        self.client.credentials()
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+
+    def test_only_returns_current_users_following(self):
+        """接口不接受他人 ``user_id``:别的用户的关注关系看不到。"""
+        other_target = User.objects.create_user(phone="13600136003")
+        Profile.objects.create(user=other_target, nickname="别人关注的人")
+        Follow.objects.create(follower=self.bob, followee=other_target)
+        self._follow(self.alice, timezone.now())
+        data = self.client.get(self.URL, {"user_id": self.bob.id}).json()
+        self.assertEqual([row["user_id"] for row in data["results"]], [self.alice.id])
+        self.assertEqual(
+            self.client.get(f"/api/v1/users/{self.bob.id}/following").status_code, 404)
+
+    def test_unfollow_removes_from_list(self):
+        self._follow(self.alice, timezone.now())
+        self.assertEqual(
+            self.client.delete(f"/api/v1/users/{self.alice.id}/follow").status_code, 204)
+        data = self.client.get(self.URL).json()
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(data["results"], [])
+
+    def test_following_list_is_throttled_per_user(self):
+        """按用户限流,超限 429(生产额度 120/hour)。"""
+        with patch.dict(FollowingUsersReadThrottle.THROTTLE_RATES,
+                        {"following_users_read": "2/hour"}):
+            responses = [self.client.get(self.URL) for _ in range(3)]
+        self.assertEqual([resp.status_code for resp in responses], [200, 200, 429])
+        self.assertEqual(responses[-1].json()["code"], 429)
 
 
 class PostLikesListTests(FeedApiMixin, APITestCase):
