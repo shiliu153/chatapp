@@ -45,7 +45,7 @@
 | 先做：未接通的 embedding 配置 | **已删**（`BOT_RETRIEVAL` / `BOT_EMBEDDING_*` 三个开关 + `BotModelConfig` 四个 `embedding_*` 字段 + 迁移 `bot.0006`），逐处 `git grep` 证过「无读者也无写者」；`bot/memory.py` 的检索实现一行未动 | #766 | 已修 | `git grep -ni "embedding_"` 在 `chatapp/**` 里只剩 `0001` 历史迁移与 `0006` 的 `RemoveField` |
 | 优先收敛：宝塔 / Compose / 调度入口 | 先按 onsite 清单 §3 / §5 核一遍**生产实际消费的队列与调度入口**，再决定文档怎么写；不先改模板 | 未拆单（等现场核验） | 待办 |
 | 按现网使用量：Qdrant 与 AI 存储 | **2026-12-12 拍板：保留独立存储**（删除链路 S4 已落地，兼容迁移成本高于收益）。仓库侧已经齐了：`deploy/ops/chatapp-backup.sh` 每天建 Qdrant 全库快照（03:20、14 天保留），`runbook` §5.3 的恢复清单里有 `bot_memory_purge_pending` 重放（治「MySQL 比快照新」那一类）。**唯一剩的缺口是「含 Qdrant 腿的恢复演练」** —— §5.4 的 2026-11-03 那次只做了 MySQL + 登录链路 | 未拆单（只差一次演练，留给人在便签上跟） | 已验（仓库侧）/ 演练待做 |
-| 按客户端退役：离线推送旧适配器、广场旧分页 | 需要先知道**在用 APK 的版本范围**才敢下线旧 offset 分支；推送通道另行盘点 | 未拆单 | 待办 |
+| 按客户端退役：离线推送旧适配器、广场旧分页 | **按客户端退役，等版本分布清零**（2026-12-16 定）。依据：生产 `min_app_version=1.0.1`（2026-12-16 实测），而游标分页 1.0.4 才上线，1.0.1–1.0.3 仍走旧 offset 分支；**无 30 天版本分布数据源**（telemetry 只收未捕获异常、ops 指标无版本维度、`PushDevice.app_version` 无真实写入），拿不到「清零」证据；推送适配器盘点（`git grep`）三个推送客户端都经 `get_push_client()` 被调用，**无「完全没调用」的适配器**，唯一零调用点 `services.py::enqueue_push` 仅记录不删，`internal` 回调同时承载 bot 收件。本轮不删 offset 分支、不删适配器 | #885 | 待办 |
 | 随安全改动退役：IM 零版本过渡逻辑 | 先由 backend 保证签发 `sv >= 1` 并迁移 0 值，再收紧 imserver 的 `sv=0` 放行 | #744（backend 前置）→ #745（imserver） | 待派 |
 | 保留职责、减少漂移 | 说明项，不需要动作；跨栈仍只认 OpenAPI / WS fixture / design token 三个源契约 | — | 明确不做（不需要） |
 
