@@ -11,7 +11,9 @@
 import io
 import json
 import logging
+import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -1127,6 +1129,39 @@ class MetricsRenderTests(SimpleTestCase):
         """没配 ``PROMETHEUS_MULTIPROC_DIR`` 时保持单进程语义(本地/测试/单 worker)。"""
         self.assertFalse(metrics.multiprocess_enabled())
 
+    def test_missing_multiproc_dir_is_created(self):
+        """重启清空 /dev/shm 后目录不在:导入前必须把它补建出来,否则 worker 起不来。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "chatapp-prometheus")
+            with patch.dict(os.environ, {"PROMETHEUS_MULTIPROC_DIR": path}):
+                metrics._ensure_multiproc_dir()
+                self.assertTrue(os.path.isdir(path))
+                self.assertEqual(os.environ.get("PROMETHEUS_MULTIPROC_DIR"), path)
+
+    def test_unusable_multiproc_dir_falls_back_to_single_process(self):
+        """目录建不出来时摘掉环境变量退回单进程,不能把整个服务拖死。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            blocker = os.path.join(tmp, "not-a-dir")
+            Path(blocker).write_text("x", encoding="utf-8")
+            bad = os.path.join(blocker, "sub")
+            with patch.dict(os.environ, {"PROMETHEUS_MULTIPROC_DIR": bad}):
+                metrics._ensure_multiproc_dir()
+                self.assertNotIn("PROMETHEUS_MULTIPROC_DIR", os.environ)
+
+    def test_import_survives_missing_multiproc_dir_after_reboot(self):
+        """子进程复现事故:目录不存在时导入 ``config.metrics`` 不能抛 FileNotFoundError。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "chatapp-prometheus")
+            env = dict(os.environ)
+            env["PROMETHEUS_MULTIPROC_DIR"] = path
+            env["DJANGO_SETTINGS_MODULE"] = "config.settings"
+            outcome = subprocess.run(
+                [sys.executable, "-c", "import config.metrics"],
+                cwd=str(settings.BASE_DIR), env=env,
+                capture_output=True, text=True)
+            self.assertEqual(outcome.returncode, 0, outcome.stderr)
+            self.assertTrue(os.path.isdir(path))
+
     def test_render_falls_back_when_merge_fails(self):
         """多进程合并抛异常时必须降级成本进程视图,不能让抓取变 500。"""
         before = metric_value("cache_errors_total", name="metrics_multiprocess")
@@ -1143,6 +1178,54 @@ class MetricsRenderTests(SimpleTestCase):
         payload = metrics.render()
         for name in (b"logins_total", b"swipes_total", b"matches_total", b"im_calls_total"):
             self.assertIn(name, payload)
+
+
+class GunicornConfTests(SimpleTestCase):
+    """``gunicorn.conf.py``:master 启动前建好多进程指标目录,只清理死进程的 mmap 文件。"""
+
+    def _load_conf(self):
+        """从磁盘加载 ``chatapp/gunicorn.conf.py`` 并返回模块对象。
+
+        返回参数:
+            已执行的模块对象。
+
+        使用示例:
+            ``conf = self._load_conf(); conf.on_starting(None)``
+
+        备注信息:
+            该文件不在包里,只能按路径用 importlib 加载;每次加载都是新模块。
+        """
+        import importlib.util
+
+        path = Path(settings.BASE_DIR) / "gunicorn.conf.py"
+        spec = importlib.util.spec_from_file_location("gunicorn_conf_under_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_on_starting_creates_missing_multiproc_dir(self):
+        """``on_starting`` 要自己读到环境并建出缺失的目录(重启后 /dev/shm 是空的)。"""
+        conf = self._load_conf()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "chatapp-prometheus")
+            with patch.dict(os.environ, {"PROMETHEUS_MULTIPROC_DIR": path}):
+                conf.on_starting(None)
+                self.assertTrue(os.path.isdir(path))
+
+    def test_cleanup_keeps_live_process_files(self):
+        """只删已死进程的 ``*.db``;仍在运行的同目录进程(Celery)的文件要留着。"""
+        conf = self._load_conf()
+        with tempfile.TemporaryDirectory() as tmp:
+            live = os.path.join(tmp, f"counter_{os.getpid()}.db")
+            dead = os.path.join(tmp, "counter_999999999.db")
+            live_gauge = os.path.join(tmp, f"gauge_livesum_{os.getpid()}.db")
+            Path(live).write_text("", encoding="utf-8")
+            Path(live_gauge).write_text("", encoding="utf-8")
+            Path(dead).write_text("", encoding="utf-8")
+            conf._cleanup_stale_db_files(tmp)
+            self.assertTrue(os.path.exists(live))
+            self.assertTrue(os.path.exists(live_gauge))
+            self.assertFalse(os.path.exists(dead))
 
 
 class _BoomView(APIView):

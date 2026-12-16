@@ -29,6 +29,29 @@ import glob
 import os
 
 
+def _load_dotenv() -> None:
+    """把同目录 ``.env`` 读进 gunicorn master 的环境变量。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``on_starting`` 里调用;不依赖 supervisor 把变量写进进程环境。
+
+    备注信息:
+        ``on_starting`` 在 master 里执行,早于 worker 里 Django 的 ``load_dotenv``。
+        只靠 ``os.environ`` 读不到 ``.env`` 里的 ``PROMETHEUS_MULTIPROC_DIR``
+        (2026-12-17 重启事故的根因之一)。``load_dotenv`` 默认不覆盖已有值;
+        这里**不能** import ``prometheus_client``(理由见模块头),dotenv 与它无关。
+    """
+    env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv(env_file)
+
+
 def _multiproc_dir() -> str:
     """读取多进程指标目录。
 
@@ -43,6 +66,62 @@ def _multiproc_dir() -> str:
         读到 .env 之前就被触发。
     """
     return os.environ.get("PROMETHEUS_MULTIPROC_DIR", "")
+
+
+def _pid_alive(pid: int) -> bool:
+    """判断进程是否还活着(只用于清理 mmap 残留)。
+
+    参数说明:
+        pid: 从 ``*.db`` 文件名里解析出的进程号。
+
+    返回参数:
+        True 表示进程存在;False 表示已死。
+
+    使用示例:
+        ``if _pid_alive(pid): continue``
+
+    备注信息:
+        只用来区分「上一个已死 worker 的残留」与「仍在运行的 Celery 进程的文件」
+        (两者共用同一个 ``PROMETHEUS_MULTIPROC_DIR``)。``PermissionError`` 说明进程存在。
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _cleanup_stale_db_files(path: str) -> None:
+    """删除已死进程留下的 mmap 指标文件。
+
+    参数说明:
+        path: ``PROMETHEUS_MULTIPROC_DIR`` 目录。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_cleanup_stale_db_files(path)``
+
+    备注信息:
+        不能无脑删 ``*.db``:Celery 进程也在这个目录写自己的 ``*.db``。文件名格式为
+        ``<type>_<pid>.db`` 或 ``gauge_<mode>_<pid>.db``,pid 是去掉扩展名后的最后一段;
+        只删已死进程的文件,删不掉静默跳过。
+    """
+    for name in glob.glob(os.path.join(path, "*.db")):
+        pid_text = os.path.basename(name)[:-3].rsplit("_", 1)[-1]
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if _pid_alive(pid):
+            continue
+        try:
+            os.remove(name)
+        except OSError:
+            pass
 
 
 def on_starting(server):
@@ -60,19 +139,21 @@ def on_starting(server):
 
     备注信息:
         未配置 ``PROMETHEUS_MULTIPROC_DIR`` 时直接返回,不做任何改动。
-        会删除目录下所有 ``*.db``(上次 ``kill -9`` 留下的残留),失败静默跳过。
+        先 ``_load_dotenv()``:master 启动早于 worker 里 Django 的 ``load_dotenv``,
+        不读 ``.env`` 就看不到这个变量,目录永远建不出来(2026-12-17 重启事故)。
+        只清理已死进程的 ``*.db``(Celery 也共用该目录),失败静默跳过。
     """
+    _load_dotenv()
     path = _multiproc_dir()
     if not path:
         return
-    os.makedirs(path, exist_ok=True)
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        return
     # 上一次若被 kill -9,worker 的 .db 文件会留在原地:不清掉的话,新进程会带着旧数值
-    # 继续累加(计数器看起来凭空多了一截)。
-    for name in glob.glob(os.path.join(path, "*.db")):
-        try:
-            os.remove(name)
-        except OSError:
-            pass
+    # 继续累加(计数器看起来凭空多了一截)。只清死进程的文件,别误删 Celery 的。
+    _cleanup_stale_db_files(path)
 
 
 def child_exit(server, worker):

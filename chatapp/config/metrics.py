@@ -12,6 +12,9 @@
        把「另一个 worker 的数更小」当成计数器重置。配好该目录后各 worker 写共享 mmap 文件,
        抓取时用 ``MultiProcessCollector`` 合并(见 ``chatapp/gunicorn.conf.py``);
     5. 只做进程内聚合,不落库、不发网络请求(响应路径禁止第三方调用的约定)。
+    6. ``PROMETHEUS_MULTIPROC_DIR`` 在 tmpfs(``/dev/shm``)上,重启后目录会消失 ——
+       必须赶在 ``import prometheus_client`` **之前**补建(``_ensure_multiproc_dir``),
+       否则 worker 一导入本模块就抛 ``FileNotFoundError``、gunicorn 起不来(2026-12-17 事故)。
 """
 
 import hmac
@@ -21,10 +24,44 @@ import os
 
 from django.conf import settings
 from django.http import HttpResponse
-from prometheus_client import (CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Gauge,
-                               Histogram, generate_latest, multiprocess)
 
 logger = logging.getLogger(__name__)
+
+
+def _ensure_multiproc_dir() -> None:
+    """确保 ``PROMETHEUS_MULTIPROC_DIR`` 目录可用;不可用时退回单进程指标。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        本模块导入时在 ``import prometheus_client`` 之前自动调用一次。
+
+    备注信息:
+        ``prometheus_client`` 在 **import 时** 按环境变量一次性选定 mmap 实现,并在构造
+        第一个指标时就在该目录里建 ``*.db`` —— 目录不存在直接抛 ``FileNotFoundError``,
+        gunicorn worker 随之启动失败。``/dev/shm`` 是 tmpfs,机器重启后会被清空,这就是
+        2026-12-17 服务器重启后 Django 起不来的根因。这里先补建目录;建不出来或不可写
+        就摘掉环境变量,让指标退回进程内视图(``multiprocess_enabled()`` 为 False),
+        先让服务起来,抓取不会 500。
+    """
+    path = os.environ.get("PROMETHEUS_MULTIPROC_DIR", "")
+    if not path:
+        return
+    try:
+        os.makedirs(path, exist_ok=True)
+        writable = os.access(path, os.W_OK | os.X_OK)
+    except OSError:
+        writable = False
+    if not writable:
+        logger.warning("PROMETHEUS_MULTIPROC_DIR=%s 不可用,退回单进程指标", path)
+        os.environ.pop("PROMETHEUS_MULTIPROC_DIR", None)
+
+
+_ensure_multiproc_dir()
+
+from prometheus_client import (CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Gauge,
+                               Histogram, generate_latest, multiprocess)
 
 REGISTRY = CollectorRegistry(auto_describe=True)
 

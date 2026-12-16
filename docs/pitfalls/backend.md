@@ -14,6 +14,11 @@
 - ⚠️ **Docker Hub 国内不可达**:拉 redis 要先从镜像源拉再打标签——
   `docker pull docker.m.daocloud.io/library/redis:7-alpine && docker tag docker.m.daocloud.io/library/redis:7-alpine redis:7-alpine`。
 - ⚠️ **Celery worker 不 autoreload**:改 `im/tasks.py` 等任务代码后必须**手动重启 worker**,否则跑旧代码、新任务报 unregistered task(踩过:runserver 自动重载了,worker 还是几小时前的旧进程)。
+- ⚠️ **`/dev/shm` 重启即空,而 `PROMETHEUS_MULTIPROC_DIR` 指向它**:`prometheus_client` 在 import 时
+  按环境变量定 mmap 实现、构造指标时往目录里建 `*.db`;目录不在就 `FileNotFoundError`,gunicorn
+  worker 直接起不来(2026-12-17 事故)。补建在 `config.metrics._ensure_multiproc_dir()`(必须在
+  `import prometheus_client` 之前),`gunicorn.conf.py::on_starting` 也自己读 `.env` 再建 —— 别指望
+  supervisor 的进程环境里已经有这个变量。
 
 ## 接口与契约(细节)
 
