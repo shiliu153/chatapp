@@ -210,6 +210,15 @@ echo 'PROMETHEUS_MULTIPROC_DIR=/dev/shm/chatapp-prometheus' >> /www/wwwroot/chat
 - 命令行里的 `-b / -w / --threads` 优先级高于配置文件,不会被覆盖。
 - 合并失败(目录被删/权限变化)时 `render()` 会**退回本进程视图**并记一次
   `cache_errors_total{name="metrics_multiprocess"}` —— 抓取宁可少几个数,也不能返回 500。
+- ⚠️ **重启后 `/dev/shm/chatapp-prometheus` 会被清空**(2026-12-17 事故):`PROMETHEUS_MULTIPROC_DIR`
+  指向 tmpfs,而 `gunicorn.conf.py::on_starting` 在 master 里执行、早于 worker 里 Django 的
+  `load_dotenv`,读不到 `.env` 里的变量 → 目录一直没人建 → worker 导入 `config.metrics` 时
+  `prometheus_client` 往目录建 `*.db` 直接 `FileNotFoundError` → gunicorn 报
+  `Worker failed to boot`,supervisor 反复拉起失败(`chatapp-web` / `chatapp-celery` 都起不来)。
+  **已修**:`config.metrics._ensure_multiproc_dir()` 在 `import prometheus_client` 之前补建目录
+  (建不出来/不可写就摘掉环境变量退回单进程);`on_starting` 自己读 `.env`,并只清理**已死进程**的
+  `*.db`(Celery 也共用该目录,不能无脑全删)。回归用例见 `config.tests.MetricsRenderTests`
+  与 `GunicornConfTests`。
 
 ### 2.4 镜像钉 digest 后拉不到(manifest unknown,2026-11-16)
 
@@ -433,4 +442,3 @@ curl -s http://127.0.0.1:8000/metrics | head        # 未配 METRICS_TOKEN 时�
 
 上线后复查发现并修掉的两个问题(都记在 backlog E-4 的完成note里):**gunicorn 多 worker 指标分裂**、
 **探针把 Django 的 301 当不健康**。两条都是「看着绿的,其实不准」,只有真的去对数字才会发现。
-
