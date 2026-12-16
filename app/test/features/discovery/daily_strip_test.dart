@@ -122,7 +122,7 @@ void main() {
     await pumpFrames(tester, frames: 24);
 
     expect(tester.takeException(), isNull);
-    expect(find.text('附近暂时没有新的人了'), findsOneWidget);
+    expect(find.text('附近的卡都滑完了'), findsOneWidget);
   });
 
   testWidgets('资料未完善 → 不请求精选,也不渲染区块', (tester) async {

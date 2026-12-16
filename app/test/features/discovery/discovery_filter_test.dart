@@ -176,7 +176,8 @@ void main() {
     await tester.tap(find.byKey(const Key('filter.apply')));
     await pumpFrames(tester); // 空态涟漪是无限动画,不能 pumpAndSettle
 
-    expect(find.text('附近暂时没有新的人了'), findsOneWidget);
+    expect(find.text('这个范围里暂时没人'), findsOneWidget);
+    expect(find.text('本次筛选 · 拉萨'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

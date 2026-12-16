@@ -17,6 +17,7 @@ import '../chat/match_cache.dart';
 import '../presence/presence_controller.dart';
 import '../profile/models.dart';
 import '../profile/profile_controller.dart';
+import '../shell/shell_tab.dart';
 import 'discovery_clock.dart';
 import 'discovery_controller.dart';
 import 'like_quota_controller.dart';
@@ -57,6 +58,10 @@ const _deckReservedHeight = SwipeDeck.actionRowHeight + tokens.space20;
 ///
 /// 合计约 290dp。**它是版面预算的一半**(另一半是顶部区块的 `maxHeight`),所以随视口
 /// 一起缩放:360×640、360×600、411×914 都由同一套加减算出来。
+///
+/// 空态的两个操作(主 + 次)放在同一行 `Wrap`(与 Web #844 一致),行高仍是
+/// `sizeControlHeight`,所以本预算不变;只有系统字号过大导致换行时由
+/// [_CenteredScrollable] 的滚动兜底。
 ///
 /// 为什么必须由父层算:三态与卡组共用同一个 `Expanded`,顶部区块的上限 = 视口 −
 /// 本预算。预算给小了(比如只按卡组的 [_deckReservedHeight]),360×640 + 今日精选下
@@ -332,9 +337,9 @@ Widget _stateEmpty(
   required DiscoveryIllustrationKind illustration,
   required String title,
   String? description,
-  required String actionLabel,
-  required Key actionKey,
-  required VoidCallback onAction,
+  String? actionLabel,
+  Key? actionKey,
+  VoidCallback? onAction,
 }) {
   final extent = compact
       ? EmberComponentSizes.illustrationMin
@@ -553,7 +558,7 @@ class _DeckView extends ConsumerWidget {
   }
 }
 
-class _EmptyView extends StatelessWidget {
+class _EmptyView extends ConsumerWidget {
   const _EmptyView({required this.onRefresh, this.undoAction});
 
   final VoidCallback onRefresh;
@@ -561,9 +566,34 @@ class _EmptyView extends StatelessWidget {
   /// 撤销按钮:把最后一张也划掉时,卡组空了但还应该能把那张要回来。
   final Widget? undoAction;
 
+  /// 打开既有筛选面板;应用后的新筛选写进 [discoveryFilterProvider],
+  /// 候选池 provider 会跟着 watch 自动重拉。
+  Future<void> _adjustFilter(BuildContext context, WidgetRef ref) async {
+    final preference =
+        ref.read(profileProvider).value?.preference ?? const Preference();
+    final picked = await showDiscoveryFilterSheet(
+      context,
+      preference: preference,
+      initial: ref.read(discoveryFilterProvider),
+    );
+    if (picked == null) return;
+    ref.read(discoveryFilterProvider.notifier).apply(picked);
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final undo = undoAction;
+    final filter = ref.watch(discoveryFilterProvider);
+    final filtered = !filter.isEmpty;
+    final preference =
+        ref.read(profileProvider).value?.preference ?? const Preference();
+    // 只有要列标签名时才拉 tagsProvider(没筛标签的空态不该多发一次请求);
+    // 拉不到(加载中 / 失败)时摘要退成「N 个兴趣标签」,不挡住空态。
+    final tags = filter.tagIds.isEmpty
+        ? const <Tag>[]
+        : (ref.watch(tagsProvider).value ?? const <Tag>[]);
+    final summary =
+        discoveryFilterSummary(filter, preference: preference, tags: tags);
     return _CenteredScrollable(
       builder: (context, compact) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -572,11 +602,48 @@ class _EmptyView extends StatelessWidget {
             context,
             compact: compact,
             illustration: DiscoveryIllustrationKind.emptyNearby,
-            title: '附近暂时没有新的人了',
-            description: '过会儿再来看看吧',
-            actionLabel: '刷新',
-            actionKey: const Key('discovery.refresh'),
-            onAction: onRefresh,
+            title: filtered ? '这个范围里暂时没人' : '附近的卡都滑完了',
+            description: filtered
+                ? (summary.isEmpty ? '本次筛选' : '本次筛选 · $summary')
+                : '过一会儿再来看看，或者去回声逛逛',
+          ),
+          SizedBox(height: tokens.space24),
+          // 主 + 次两个操作同一行:行高与单按钮一致,不额外吃 [_stateColumnBudget];
+          // 系统字号过大时 Wrap 自己换行,再由外层滚动兜底。
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: tokens.space12,
+            runSpacing: tokens.space12,
+            children: filtered
+                ? [
+                    EmberButton(
+                      key: const Key('discovery.adjustFilter'),
+                      label: '调整筛选',
+                      onPressed: () => _adjustFilter(context, ref),
+                    ),
+                    EmberButton(
+                      key: const Key('discovery.resetFilter'),
+                      label: '恢复我的偏好',
+                      variant: EmberButtonVariant.secondary,
+                      onPressed: () =>
+                          ref.read(discoveryFilterProvider.notifier).reset(),
+                    ),
+                  ]
+                : [
+                    EmberButton(
+                      key: const Key('discovery.refresh'),
+                      label: '刷新',
+                      onPressed: onRefresh,
+                    ),
+                    EmberButton(
+                      key: const Key('discovery.goSquare'),
+                      label: '去回声看看',
+                      variant: EmberButtonVariant.secondary,
+                      onPressed: () => ref
+                          .read(shellTabIndexProvider.notifier)
+                          .select(ShellTab.square),
+                    ),
+                  ],
           ),
           if (undo != null) ...[
             SizedBox(height: tokens.space16),
