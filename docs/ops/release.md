@@ -181,7 +181,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.14 | 2026-11-23 | `v1.0.14` | [v1.0.14 — 第五轮安全整改与发版工程收口](https://github.com/shiliu153/chatapp/releases/tag/v1.0.14)(附件 `chatapp-1.0.14.apk`,61,538,738 字节,SHA-1 `058640b31f6c330b30e633beb11b5e76a1c597de`) | `a98a4ce` | `chatapp-1.0.14.apk` |
 | 1.0.15 | 2026-11-24 | `v1.0.15` | [v1.0.15 — 修复 release 包无网络(补 INTERNET 权限)](https://github.com/shiliu153/chatapp/releases/tag/v1.0.15)(附件 `chatapp-1.0.15.apk`,61,720,000 字节,SHA-1 `af63c9844157b74dbf3c7a3b9b1309c736522535`) | `4589436` | `chatapp-1.0.15.apk` |
 | 1.0.16 | 2026-12-10 | `v1.0.16` | [v1.0.16 — 余烬 Ember 全端迁移 + 感情 bot 上线](https://github.com/shiliu153/chatapp/releases/tag/v1.0.16)(附件 `chatapp-1.0.16.apk`,62,335,565 字节,SHA-1 `b70d24675fd3c0ccdcca44a9e630efb45cdcf8ea`) | `81e2b1d` | `chatapp-1.0.16.apk` |
-| 1.0.17 | 2026-12-16 | `v1.0.17` | [v1.0.17 — PIN 登录、二维码加好友与 App 新功能批次](https://github.com/shiliu153/chatapp/releases/tag/v1.0.17)(附件 `chatapp-1.0.17.apk`) | — | `chatapp-1.0.17.apk` |
+| 1.0.17 | 2026-12-16 | `v1.0.17` | [v1.0.17 — PIN 登录、二维码加好友与 App 新功能批次](https://github.com/shiliu153/chatapp/releases/tag/v1.0.17)(附件 `chatapp-1.0.17.apk`,79,253,776 字节,SHA-1 `e023dbb90fed3252f421106d9c240ef48bdab8ae`) | `32abd1f7` | `chatapp-1.0.17.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1033,6 +1033,45 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
   `docs/reports/2026-12-12-code-security-review-remediation-status.md` §3(PR #840)。
 - **留给人验(未做)**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`,窗口内固定码仍有效);
   checklist §6.3 记忆开关真实语义(要抓一轮 BotTurn 请求体)。
+
+## 6.11 v1.0.17 上线实况(2026-12-16,12-11 起的 App 改动首次随包发出)
+
+**目标**:`origin/main` `32abd1f7`(版本号 PR #883 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑 contract、backend、web;必跑轨全绿 ✓」)。1.0.16 之后 12-11 起的 App 改动首次随包发出
+(#753 / #773 / #776 / #806 / #797 / #794 / #881 / #874 / #875 / #876 / #823 / #882),并把 12-15 `8e038ae6`
+之后合入的后端 / Web(#877 / #878 / #879 / #842 / #843 / #844 / #880)一并部署到同一 SHA。
+
+- **回滚点(先记录后动手)**:后端 `8e038ae6`;imserver 镜像 `imserver:8e038ae6`(本版未动);
+  `.env` `/www/backup/chatapp-env-pre-1.0.17-20261216-160339.bak`;
+  旧 Web:`index.html.bak.20261216-160419` / `assets.old.20261216-160419` / `fonts.old.20261216-160419`;
+  旧 APK `chatapp-1.0.16.apk` 仍在站点根。
+- **后端**:`git reset --hard 32abd1f7` → `manage.py check` 0 issues → `migrate --noinput`(No migrations to apply)
+  → `migrate --check` clean → `collectstatic`(0 copied / 156 unmodified)→ 重启 `chatapp-web:*` / `chatapp-celery:*`
+  (本版 `im/tasks.py::sync_profile` 的 avatar 分支有改动,worker 必须重启)。
+- **imserver**:无运行时改动(只有测试 / 注释路径改动),镜像保持 `imserver:8e038ae6`,不重建。
+- **Web**:`npm run build`(Node 22)→ dist 打包上传 → 旧 `assets` / `fonts` 改名 `*.old.20261216-160419`、
+  `index.html` 另存 → 解压覆盖站点根(`index-Be9SKTfy.js` / `index-CUOIRgMq.css`)。
+- **APK**:`chatapp-1.0.17.apk`,79,253,776 字节,SHA-1 `e023dbb90fed3252f421106d9c240ef48bdab8ae`
+  (本机构建自 `32abd1f7`,`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` →「权限 / URL / 版本号 全部通过」;服务器 `sha1sum` 一致),版本名 `1.0.17+18`。
+- **`.env`**:`LATEST_APP_VERSION=1.0.17`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.17.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`(老客户端不被挡)。
+- **tag / Release**:`v1.0.17` → `32abd1f7`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.17.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.17","download_url":"https://chat.shiliu153.cn/chatapp-1.0.17.apk"}` |
+| `/health` `/readyz` `/api/v1/readyz` | 200 / 200 / `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| 站点根 / 新 chunk | 200 / 200(`index-Be9SKTfy.js`,`index.html` 已指向它) |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Range: bytes 0-1023/79253776` |
+| 新接口未认证探针 | `GET /api/v1/users/me/following` 401;`GET /api/v1/users/1/posts` 401 |
+| supervisor | `chatapp-web:*` / `chatapp-celery:*` RUNNING(重启后) |
+| 日志 | 重启后尾部 0 个 5xx |
+
+- **留给人验**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`);
+  1.0.17 装机手测(补验 #753 / #767 草稿账号隔离等)。
 
 ## 7. 为什么这条约束值得存在
 
