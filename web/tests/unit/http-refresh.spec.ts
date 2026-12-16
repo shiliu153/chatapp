@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { http } from '@/api/http'
 import { sessionEvents } from '@/api/session-events'
 import { tokenStore } from '@/api/token-store'
+import { APP_VERSION } from '@/features/settings/appInfo'
 import { server } from '../support/server'
 
 const unauthorized = () =>
@@ -44,13 +45,15 @@ describe('401 刷新通道', () => {
     expect(localStorage.getItem('hb.refresh')).toBeNull()
   })
 
-  it('刷新请求带 X-Client 头、请求体为空(靠 HttpOnly Cookie)', async () => {
+  it('刷新请求带 X-Client / X-App-Version 头、请求体为空(靠 HttpOnly Cookie)', async () => {
     let header: string | null = null
+    let version: string | null = null
     let body = ''
     server.use(
       guardedMe(),
       mswHttp.post('/api/v1/auth/token/refresh', async ({ request }) => {
         header = request.headers.get('X-Client')
+        version = request.headers.get('X-App-Version')
         body = await request.text()
         return HttpResponse.json({ access: 'new-access' })
       }),
@@ -59,6 +62,7 @@ describe('401 刷新通道', () => {
     await http.get('/users/me')
 
     expect(header).toBe('web')
+    expect(version).toBe(APP_VERSION)
     expect(JSON.parse(body)).toEqual({})
   })
 
@@ -130,6 +134,23 @@ describe('401 刷新通道', () => {
     await http.get('/users/me')
 
     expect(seen).toBe('Bearer expired')
+  })
+
+  it('普通请求带 X-Client 与 X-App-Version 头', async () => {
+    let client: string | null = null
+    let version: string | null = null
+    server.use(
+      mswHttp.get('/api/v1/users/me', ({ request }) => {
+        client = request.headers.get('X-Client')
+        version = request.headers.get('X-App-Version')
+        return HttpResponse.json({ id: 1 })
+      }),
+    )
+
+    await http.get('/users/me')
+
+    expect(client).toBe('web')
+    expect(version).toBe(APP_VERSION)
   })
 
   it('非 401 错误原样抛出为 ApiError', async () => {
