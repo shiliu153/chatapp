@@ -49,6 +49,7 @@ from .serializers import (DeleteAccountSerializer, PhotoSerializer, PhotoUploadS
                           PublicProfileSerializer, TagSerializer)
 from .services import (delete_account, get_profile, record_profile_view, set_photo_as_avatar,
                        sync_im_avatar, sync_im_nickname)
+from .visibility import visible_profile_or_404
 from .throttles import (NicknameCheckThrottle, PhotoUploadThrottle, PresenceThrottle,
                         ProfileVoiceThrottle, PublicProfileThrottle, QrInviteThrottle)
 
@@ -242,16 +243,12 @@ def public_profile(request, user_id):
 
     备注信息:
         对方与当前用户互相拉黑、资料不存在,或对方处于重封禁状态时统一抛 ``NotFound``,
-        按「用户不存在」处理,不泄漏账号是否存在。
+        按「用户不存在」处理,不泄漏账号是否存在(判断集中在
+        ``users.visibility.visible_profile_or_404``,与关注、按作者看动态同口径)。
         关注态一次算好注入 context,单条资料卡只多一条聚合 SQL。
     """
     # 双向拉黑 = 互相不存在;heavy 封禁的人对外不可见(轻封禁仍可见,还能聊天)
-    if user_id in blocked_user_ids(request.user):
-        raise NotFound("用户不存在")
-    target = get_object_or_404(User, id=user_id)
-    profile = getattr(target, "profile", None)
-    if profile is None or profile.status == ProfileStatus.BANNED_HEAVY:
-        raise NotFound("用户不存在")
+    target, profile = visible_profile_or_404(request.user, user_id)
     record_profile_view(request.user.id, target.id)   # 抓取广度监控,失败不影响响应
     # 关注态一次算好注入(单条资料卡只多一条聚合 SQL),序列化器不再逐字段查库
     follow_state = follow_state_for_profiles([profile], request.user)

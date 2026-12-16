@@ -1,4 +1,4 @@
-"""广场动态接口:发布/列表、我的动态、详情与删除、点赞、收藏、评论、举报、关注流、我关注的人。
+"""广场动态接口:发布/列表、我的动态、按作者查看、详情与删除、点赞、收藏、评论、举报、关注流、我关注的人。
 
 设计要点:
     1. **可见性一律走 ``services.visible_posts`` / ``visible_base``**,它同时排除双向拉黑
@@ -7,8 +7,9 @@
        审核台里悬空(作者自删与运营删除共用同一条路径);
     3. 点赞与举报都幂等:重复点赞返回 200(首次为 201),重复举报返回已有记录;
        收藏恒 204(与关注同口径,接口不区分「是不是第一次」);
-    4. **关注接口挂在 ``/users/{user_id}/follow``**(路由写在 ``users/urls.py``,视图在本文件):
-       它操作的是「用户关系」而不是「广场动态」,但关系语义归 feed,所以视图放这里;
+    4. **关注接口挂在 ``/users/{user_id}/follow``、按作者查看动态挂在 ``/users/{user_id}/posts``**
+       (路由写在 ``users/urls.py``,视图在本文件):前者操作「用户关系」,后者返回该作者的
+       广场可见动态,语义都归 feed,所以视图放这里;
     5. 收藏**不发通知、不产生 IM 灰条**:它是私密书签,只动 ``PostFavorite`` 一张表。
 
 关联文档:
@@ -17,14 +18,13 @@
 
 import uuid
 
-from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Prefetch
 from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import serializers
 from rest_framework.decorators import api_view, throttle_classes
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 
@@ -35,10 +35,9 @@ from config.pagination import DefaultLimitOffsetPagination
 from config.params import int_param
 from config.schema_helpers import cursor_page, cursor_params, offset_page, offset_params
 from moderation.models import ReportStatus
-from moderation.services import blocked_user_ids
 from notifications.models import NotificationKind, NotificationTarget
 from notifications.services import display_name, notify_on_commit
-from users.models import ProfileStatus
+from users.visibility import visible_profile_or_404
 
 from .models import (Post, PostComment, PostFavorite, PostImage, PostLike, PostReport)
 from .serializers import (FOLLOWING_USER_SCHEMA, POST_LIKER_SCHEMA,
@@ -54,8 +53,6 @@ from .throttles import (CommentRepliesThrottle, FavoritesReadThrottle, FollowThr
                         PostCommentThrottle, PostCreateThrottle,
                         PostFavoriteThrottle, PostLikeThrottle, PostLikesReadThrottle,
                         PostReportThrottle)
-
-User = get_user_model()
 
 # 点赞/举报的回执是纯字典,给 schema 用的内联序列化器(200 与 201 共用同一个组件)
 POST_LIKE_SCHEMA = inline_serializer("PostLikeResult", fields={
@@ -664,14 +661,47 @@ def follow_user(request, user_id):
     """
     if user_id == request.user.id:
         raise ValidationError("不能关注自己")
-    if user_id in blocked_user_ids(request.user):
-        raise NotFound("用户不存在")
-    target = get_object_or_404(User, id=user_id)
-    profile = getattr(target, "profile", None)
-    if profile is None or profile.status == ProfileStatus.BANNED_HEAVY:
-        raise NotFound("用户不存在")
+    target, _ = visible_profile_or_404(request.user, user_id)
     if request.method == "POST":
         follow(request.user, target)
     else:
         unfollow(request.user, target)
     return Response(status=204)
+
+
+@extend_schema(parameters=cursor_params(),
+               responses={200: cursor_page("UserPostPage", PostSerializer)})
+@api_view(["GET"])
+@throttle_classes([FollowingReadThrottle])
+def user_posts(request, user_id):
+    """按作者查看公开动态(GET /api/v1/users/{user_id}/posts)。
+
+    参数说明:
+        request: DRF 请求对象,支持 ``limit`` / ``before``。
+        user_id: 目标作者账号 id。
+
+    返回参数:
+        ``{count, next_cursor, has_more, results}``,``results[]`` 为动态对象(按发布时间倒序)。
+
+    使用示例:
+        ``data = self.client.get(f"/api/v1/users/{self.alice.id}/posts").json()``(见 ``feed/tests.py``
+        的 ``UserPostsTests``)
+
+    备注信息:
+        可见性复用广场口径(``visible_base`` 排除双向拉黑与重封禁作者,再按 ``author_id``
+        收窄到该作者),**不**复用 ``/posts/mine`` 的裸 ``filter(author=...)`` 查询。
+        目标不存在、与我双向拉黑、对方被重封禁一律 404(与资料卡同一处判断,
+        见 ``users.visibility.visible_profile_or_404``);查看自己(``user_id`` 等于当前用户)
+        按可见性返回自己的动态。
+        游标分页,响应形状与广场列表一致;新接口没有老客户端,不提供 ``offset`` 兼容分支。
+        限流复用 ``FollowingReadThrottle``(与关注流同档 240 次/小时):两者都是两段式
+        可见性分页,成本同级。
+    """
+    visible_profile_or_404(request.user, user_id)
+    limit = int_param(request, "limit", default=DefaultLimitOffsetPagination.default_limit,
+                      minimum=1, maximum=DefaultLimitOffsetPagination.max_limit)
+    base = visible_base(request.user).filter(author_id=user_id)
+    page = page_visible_posts(request.user, limit, before=read_before(request), base=base)
+    return Response(cursor_body(
+        PostSerializer(page.rows, many=True, context={"request": request}).data,
+        count=page.total, next_cursor=page.next_cursor, has_more=page.has_more))
