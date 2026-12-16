@@ -83,7 +83,11 @@ void main() {
       'GET /users/me': (options) => ok(profileJson()),
       'DELETE /users/me': (options) => ok({}, status: 204),
     });
-    await pumpApp(tester, adapter, prefs: _loggedIn);
+    await pumpApp(tester, adapter, prefs: {
+      ..._loggedIn,
+      // 注销成功后本机当前账号的动态草稿必须清掉(对齐 Web 的 deleteAccount)
+      'post_draft:7': '注销前没发出去的话',
+    });
     await tester.pumpAndSettle();
 
     await _openSettings(tester);
@@ -110,6 +114,7 @@ void main() {
     expect(delete.data, {'phone': '13800138000'});
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString('auth.refresh'), isNull);
+    expect(prefs.getString('post_draft:7'), isNull);
 
     await drainToast(tester); // 注销成功 Toast 的 2s Timer 必须推过去
   });

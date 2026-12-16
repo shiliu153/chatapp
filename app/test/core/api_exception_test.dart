@@ -28,6 +28,16 @@ void main() {
     expect(ApiException.from(error).message, '网络不给力,请检查网络后重试');
   });
 
+  test('网络超时标成结果不明(timedOut)', () {
+    final error = DioException(
+      requestOptions: RequestOptions(path: '/posts'),
+      type: DioExceptionType.receiveTimeout,
+    );
+    final apiError = ApiException.from(error);
+    expect(apiError.message, '网络不给力,请检查网络后重试');
+    expect(apiError.timedOut, isTrue);
+  });
+
   test('已经是 ApiException 就原样返回', () {
     final original = ApiException('原样', statusCode: 400);
     expect(ApiException.from(original), same(original));

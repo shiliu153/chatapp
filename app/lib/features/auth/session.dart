@@ -13,6 +13,7 @@ import '../moderation/moderation_controller.dart';
 import '../profile/profile_controller.dart';
 import '../profile/profile_repository.dart';
 import '../settings/devices_controller.dart';
+import '../square/post_draft_store.dart';
 import 'auth_repository.dart';
 
 /// 登录态心跳间隔;override 成 null 可关闭(测试用)。
@@ -143,12 +144,14 @@ class SessionController extends Notifier<SessionState> {
 
   /// 草稿按账号隔离(报告 §S11):绑定当前账号 = 清空镜像 → 只读这个账号的盘。
   ///
-  /// 登录时就绑,而不是「进会话才读」:会话列表一进来就要渲染「[草稿] 」前缀。
+  /// 聊天草稿与发动态文字草稿都走这一处:登录时就绑,而不是「进页面才读」——
+  /// 会话列表一进来就要渲染「[草稿] 」前缀,发布页也要能立刻回填/提示。
   ///
   /// Args:
   ///   accountId: 账号 id(`/auth/sms/verify` 的 `user_id`),不是手机号。
   void _bindDraftAccount(int accountId) {
     unawaited(ref.read(draftStoreProvider.notifier).bindAccount(accountId));
+    unawaited(ref.read(postDraftStoreProvider).bindAccount(accountId));
   }
 
   Future<LoginResult> login(String phone, String code) async {
@@ -182,6 +185,7 @@ class SessionController extends Notifier<SessionState> {
     // 不清的话,下一个登录的账号会在列表里看到上一个号的「[草稿] 」。磁盘不动,
     // 原账号重登还能接着写。挂在这条唯一通道上,三条路径不会漏。
     ref.read(draftStoreProvider.notifier).reset();
+    ref.read(postDraftStoreProvider).reset();
     if (state is! SessionLoggedOut) {
       state = const SessionLoggedOut();
     }

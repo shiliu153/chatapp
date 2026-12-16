@@ -5,7 +5,13 @@ const singleDeviceCode = 40101;
 
 /// 统一的接口错误:message 一定是可直接展示给用户的中文。
 class ApiException implements Exception {
-  ApiException(this.message, {this.statusCode, this.code, this.retryAfter});
+  ApiException(
+    this.message, {
+    this.statusCode,
+    this.code,
+    this.retryAfter,
+    this.timedOut = false,
+  });
 
   /// 把任意异常翻译成 ApiException;后端错误体固定是 {code, message}。
   factory ApiException.from(Object error) {
@@ -25,6 +31,8 @@ class ApiException implements Exception {
         case DioExceptionType.connectionTimeout:
         case DioExceptionType.sendTimeout:
         case DioExceptionType.receiveTimeout:
+          // 超时意味着请求可能已经送达服务端:结果不明,调用方不要自动重发。
+          return ApiException('网络不给力,请检查网络后重试', timedOut: true);
         case DioExceptionType.connectionError:
           return ApiException('网络不给力,请检查网络后重试');
         default:
@@ -52,6 +60,9 @@ class ApiException implements Exception {
 
   /// 后端要求的等待时长(429 的 `Retry-After`,如每日喜欢额度用完要等到次日 0 点)。
   final Duration? retryAfter;
+
+  /// 是否是网络超时导致的失败:请求可能已送达,结果不明,不要自动重发。
+  final bool timedOut;
 
   @override
   String toString() => 'ApiException($statusCode/$code): $message';
