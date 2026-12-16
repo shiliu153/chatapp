@@ -8,7 +8,10 @@ import '../../core/theme/ember_theme_context.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
 import 'models.dart';
+import 'nickname_availability.dart';
 import 'profile_controller.dart';
+import 'profile_repository.dart';
+import 'widgets/nickname_hint.dart';
 import 'widgets/photo_grid.dart';
 import 'widgets/profile_form_fields.dart';
 import 'widgets/profile_illustration.dart';
@@ -52,8 +55,27 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
   /// 提交失败的提示条文案;`null` 时不出提示条。
   String? _submitError;
 
+  /// 昵称实时预检(400ms 防抖,计划 Task 12)。
+  late final NicknameCheckController _nicknameCheck;
+
+  @override
+  void initState() {
+    super.initState();
+    _nicknameCheck = NicknameCheckController(
+      check: (value) => ref.read(profileRepositoryProvider).checkNickname(value),
+    );
+    _nicknameCheck.addListener(_onNicknameCheckChanged);
+  }
+
+  void _onNicknameCheckChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _nicknameCheck
+      ..removeListener(_onNicknameCheckChanged)
+      ..dispose();
     _nickname.dispose();
     _city.dispose();
     _bio.dispose();
@@ -140,7 +162,9 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
               label: '保存',
               expand: true,
               loading: _saving,
-              onPressed: _save,
+              // 昵称被占用时不允许提交(§8.3 disabled = 不可点):预检已经知道结果,
+              // 没必要让用户多跑一次必然 409/40902 的请求。
+              onPressed: _nicknameCheck.state.canSubmit ? _save : null,
             ),
           ],
         ),
@@ -179,6 +203,11 @@ class _ProfileEditPageState extends ConsumerState<ProfileEditPage> {
                   NicknameField(
                     controller: _nickname,
                     errorText: _nicknameError,
+                    onChanged: _nicknameCheck.onChanged,
+                    helper: NicknameHint(
+                      state: _nicknameCheck.state,
+                      onRetry: () => _nicknameCheck.retry(_nickname.text),
+                    ),
                   ),
                   GenderSelector(
                     value: _gender,

@@ -9,6 +9,7 @@ import '../../core/providers.dart';
 import '../../im/upload_idempotency.dart';
 import '../../im/voice_transcode.dart';
 import 'models.dart';
+import 'nickname_availability.dart';
 
 class ProfileRepository {
   /// 参数说明:
@@ -39,6 +40,23 @@ class ProfileRepository {
 
   Future<Profile> update(Map<String, dynamic> patch) async =>
       Profile.fromJson(await _api.patch('/users/me', data: patch) as Map<String, dynamic>);
+
+  /// 问后端「这个昵称能不能用」(`GET /users/nickname/available`,docs/api/users.md §2.14)。
+  ///
+  /// 输入框预检用;提交时的硬拦截在 [update] 撞唯一索引(`409` + `40902`)那一步。
+  /// **输入不合法也回 200**(用 `available=false` + `reason` 表达),所以这里不吞错、
+  /// 也不把 `available=false` 当异常 —— 只有真失败(断网 / 401 / 429)才抛。
+  ///
+  /// 参数说明:
+  /// - [value]:用户输入的昵称(服务端会 strip;本地也 trim 一次,免得把首尾空格
+  ///   编码进查询串)。
+  ///
+  /// 返回参数:可用性对象;`degraded=true` 表示服务端走了数据库兜底。
+  Future<NicknameAvailability> checkNickname(String value) async {
+    final data = await _api.get('/users/nickname/available',
+        query: {'nickname': value.trim()}) as Map<String, dynamic>;
+    return NicknameAvailability.fromJson(data);
+  }
 
   Future<List<Tag>> fetchTags() async {
     final data = await _api.get('/users/tags') as List<dynamic>;

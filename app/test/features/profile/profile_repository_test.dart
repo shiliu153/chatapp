@@ -275,4 +275,35 @@ void main() {
       expect(sleeps, isEmpty);
     });
   });
+
+  group('checkNickname', () {
+    test('带上 nickname 查询参数并解析可用性', () async {
+      adapter.routes['GET /users/nickname/available'] = (options) => ok({
+            'nickname': '小明',
+            'available': false,
+            'reason': 'taken',
+            'degraded': false,
+          });
+      final result = await repository.checkNickname('  小明 ');
+
+      expect(adapter.log.last.method, 'GET');
+      // 本地也 trim 一次:首尾空格不该进查询串(服务端还会再 strip)。
+      expect(adapter.log.last.queryParameters, {'nickname': '小明'});
+      expect(result.available, isFalse);
+      expect(result.reason, 'taken');
+      expect(result.degraded, isFalse);
+    });
+
+    test('degraded=true 原样透出(客户端据此不画绿勾)', () async {
+      adapter.routes['GET /users/nickname/available'] = (options) => ok({
+            'nickname': '小明',
+            'available': true,
+            'reason': null,
+            'degraded': true,
+          });
+      final result = await repository.checkNickname('小明');
+      expect(result.available, isTrue);
+      expect(result.degraded, isTrue);
+    });
+  });
 }
