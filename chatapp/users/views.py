@@ -47,8 +47,8 @@ from .serializers import (DeleteAccountSerializer, PhotoSerializer, PhotoUploadS
                           PreferenceSerializer, ProfileSerializer, ProfileVoiceSerializer,
                           ProfileVoiceUploadSerializer, ProfileUpdateSerializer,
                           PublicProfileSerializer, TagSerializer)
-from .services import (delete_account, get_profile, record_profile_view, sync_im_avatar,
-                       sync_im_nickname)
+from .services import (delete_account, get_profile, record_profile_view, set_photo_as_avatar,
+                       sync_im_avatar, sync_im_nickname)
 from .throttles import (NicknameCheckThrottle, PhotoUploadThrottle, PresenceThrottle,
                         ProfileVoiceThrottle, PublicProfileThrottle, QrInviteThrottle)
 
@@ -325,14 +325,42 @@ def delete_photo(request, photo_id):
     备注信息:
         只允许删除本人照片(查询集限定在 ``request.user.photos`` 上);
         删除后重算资料完善状态,照片不足会掉回「未完善」并失去候选资格。
+        删除的是已过审照片时经 ``sync_im_avatar`` 同步 IM 头像(自动回退到下一张已过审照片)。
         非本人或不存在时 ``get_object_or_404`` 抛 404。
     """
     photo = get_object_or_404(request.user.photos, id=photo_id)
+    was_approved = photo.status == PhotoStatus.APPROVED
     photo.file.delete(save=False)   # 连磁盘文件一起删
     photo.delete()
     get_profile(request.user).refresh_status()
+    if was_approved:
+        sync_im_avatar(request.user.id)
     invalidate_pool_globally()
     invalidate_candidates(request.user.id)
+    return Response(status=204)
+
+
+@extend_schema(request=None, responses={204: None})
+@api_view(["POST"])
+def set_photo_avatar(request, photo_id):
+    """把本人已过审照片设为头像(POST /api/v1/users/me/photos/{photo_id}/avatar)。
+
+    参数说明:
+        request: DRF 请求对象。
+        photo_id: 照片主键。
+
+    返回参数:
+        204 空响应;照片不存在或非本人 404,照片未过审 422 + ``42201``。
+
+    使用示例:
+        ``self.client.post(f"/api/v1/users/me/photos/{photo.id}/avatar")``(见 ``users/tests.py`` 的 ``PhotoAvatarTests``)
+
+    备注信息:
+        成功即把该照片置为 ``order`` 最小的照片(头像),其余照片保持相对顺序;
+        已过审照片重复置首同样 204(幂等)。提交后经 ``sync_im_avatar`` 异步同步 IM。
+    """
+    photo = get_object_or_404(request.user.photos, id=photo_id)
+    set_photo_as_avatar(request.user, photo)
     return Response(status=204)
 
 

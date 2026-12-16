@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **75** paths / **92** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **76** paths / **93** operations。
 
-下表 **92** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **93** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -55,6 +55,7 @@
 | GET | `/api/v1/users/tags` | 获取标签池 | [users](users.md) |
 | POST | `/api/v1/users/me/photos` | 上传照片 | [users](users.md) |
 | DELETE | `/api/v1/users/me/photos/{photo_id}` | 删除照片 | [users](users.md) |
+| POST | `/api/v1/users/me/photos/{photo_id}/avatar` | 设为头像 | [users](users.md) |
 | POST | `/api/v1/users/me/voice` | 上传 / 覆盖资料语音自我介绍(≤30 秒,覆盖式;抢不到转码槽回 202) | [users](users.md) |
 | GET | `/api/v1/users/me/voice` | 查询资料语音转码状态(pending / ready / failed) | [users](users.md) |
 | DELETE | `/api/v1/users/me/voice` | 删除资料语音(幂等 204) | [users](users.md) |

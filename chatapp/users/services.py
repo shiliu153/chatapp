@@ -24,6 +24,7 @@ from accounts.device_session import CLIENT_TYPES
 from im import tasks as im_tasks
 
 from . import presence
+from .exceptions import PhotoNotApproved
 from .models import (Photo, PhotoStatus, Preference, Profile, ProfileStatus, ProfileVisit,
                      ProfileVoice)
 
@@ -180,7 +181,7 @@ def get_profile(user):
 
 
 def review_photos(queryset, status, operator=None) -> int:
-    """通过/驳回照片:落审核审计 + 重算资料完善状态;过审时把头像同步到 IM。admin 与 ops 共用。
+    """通过/驳回照片:落审核审计 + 重算资料完善状态;状态变化后同步 IM 头像。admin 与 ops 共用。
 
     参数说明:
         queryset: 待审核照片的查询集。
@@ -195,17 +196,47 @@ def review_photos(queryset, status, operator=None) -> int:
 
     备注信息:
         照片数量变化会影响「资料完善」判定(掉回未完善 = 失去候选资格),所以必然重算;
-        过审才同步 IM 头像,驳回不触发外部副作用。
+        审核状态变化会改变头像来源(通过 = 可能新增头像,驳回 = 回退到下一张已过审照片),
+        所以任何状态变更后都同步 IM 头像。
     """
     user_ids = set(queryset.values_list("user_id", flat=True))
     count = queryset.update(status=status, reviewed_by=operator, reviewed_at=timezone.now())
     # 照片数量变化会影响「资料完善」判定(掉回未完善 = 失去候选资格),必须重算
     for profile in Profile.objects.filter(user_id__in=user_ids):
         profile.refresh_status()
-    if status == PhotoStatus.APPROVED:
-        for user_id in user_ids:
-            sync_im_avatar(user_id)
+    for user_id in user_ids:
+        sync_im_avatar(user_id)
     return count
+
+
+def set_photo_as_avatar(user, photo) -> None:
+    """把本人已过审照片设为头像:置首并显式重排,再经既有入口同步 IM 头像。
+
+    参数说明:
+        user: 照片所属用户(当前登录账号)。
+        photo: 目标照片,必须属于 ``user`` 且 ``status=approved``。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``set_photo_as_avatar(request.user, photo)``(见 ``users/views.py`` 的 ``set_photo_avatar``)
+
+    备注信息:
+        按显式序号 ``0..n-1`` 重排,消除历史数据里同 ``order`` 并列的歧义;目标照片置首,
+        其余照片保持相对顺序不变。非已过审照片抛 ``PhotoNotApproved``(422/``42201``)。
+        照片行在事务提交后才由 ``sync_im_avatar`` 入队同步,响应路径不直接调 IM。
+    """
+    if photo.status != PhotoStatus.APPROVED:
+        raise PhotoNotApproved()
+    with transaction.atomic():
+        photos = list(Photo.objects.select_for_update().filter(user=user)
+                      .order_by("order", "id"))
+        ordered = [photo] + [item for item in photos if item.pk != photo.pk]
+        for index, item in enumerate(ordered):
+            item.order = index
+        Photo.objects.bulk_update(ordered, ["order"])
+    sync_im_avatar(user.id)
 
 
 def sync_im_nickname(user) -> None:
@@ -231,7 +262,7 @@ def sync_im_nickname(user) -> None:
 
 
 def sync_im_avatar(user_id: int) -> None:
-    """照片过审后把头像同步到 IM(任务内部取第一张过审照片的绝对 URL)。
+    """把当前头像同步到 IM(任务内部取第一张已过审照片的绝对 URL,没有则清空)。
 
     参数说明:
         user_id: 目标用户账号 id。
@@ -244,6 +275,7 @@ def sync_im_avatar(user_id: int) -> None:
 
     备注信息:
         同样挂在 ``transaction.on_commit`` 上:照片行先提交,IM 侧才读得到过审照片。
+        上传/设为头像/删除/审核状态变化后都走这一个入口。
     """
     transaction.on_commit(lambda: im_tasks.sync_profile.delay(user_id, "avatar"), robust=True)
 

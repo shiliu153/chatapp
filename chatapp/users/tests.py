@@ -457,6 +457,113 @@ class PhotoTests(AuthMixin, APITestCase):
             self.assertEqual(self.upload().status_code, 201)
 
 
+class PhotoAvatarTests(AuthMixin, APITestCase):
+    """设为头像:已过审照片置首、其余相对顺序不变、404/422、幂等、IM 同步与删除/驳回回落。"""
+
+    def setUp(self):
+        self.user = User.objects.create_user(phone="13800138000")
+        self.login(self.user)
+        Profile.objects.create(
+            user=self.user, nickname="小明", gender="male", birthday="2000-01-01",
+            city="上海", bio="喜欢音乐", status=ProfileStatus.COMPLETE)
+        self.photos = [
+            Photo.objects.create(user=self.user, file=f"photos/{index}.png",
+                                 order=index, status=PhotoStatus.APPROVED)
+            for index in range(3)
+        ]
+
+    def test_set_avatar_moves_photo_to_front_and_keeps_others_relative_order(self):
+        resp = self.client.post(f"/api/v1/users/me/photos/{self.photos[2].id}/avatar")
+        self.assertEqual(resp.status_code, 204)
+        self.assertEqual(resp.content, b"")
+        orders = dict(Photo.objects.filter(user=self.user).values_list("id", "order"))
+        self.assertEqual(orders, {self.photos[2].id: 0,
+                                  self.photos[0].id: 1,
+                                  self.photos[1].id: 2})
+        me = self.client.get("/api/v1/users/me").json()
+        self.assertEqual(me["photos"][0]["id"], self.photos[2].id)
+        public = self.client.get(f"/api/v1/users/{self.user.id}").json()
+        self.assertEqual(public["photos"][0]["id"], self.photos[2].id)
+
+    def test_set_avatar_requires_auth(self):
+        self.client.credentials()
+        resp = self.client.post(f"/api/v1/users/me/photos/{self.photos[0].id}/avatar")
+        self.assertEqual(resp.status_code, 401)
+
+    def test_set_avatar_rejects_other_users_photo_and_missing_photo(self):
+        other = User.objects.create_user(phone="13900139000")
+        foreign = Photo.objects.create(user=other, file="photos/x.png",
+                                       status=PhotoStatus.APPROVED)
+        resp = self.client.post(f"/api/v1/users/me/photos/{foreign.id}/avatar")
+        self.assertEqual(resp.status_code, 404)
+        resp = self.client.post("/api/v1/users/me/photos/999999/avatar")
+        self.assertEqual(resp.status_code, 404)
+
+    def test_set_avatar_rejects_unapproved_photo(self):
+        for status in (PhotoStatus.PENDING, PhotoStatus.REJECTED):
+            photo = Photo.objects.create(user=self.user, file=f"photos/{status}.png",
+                                         order=10, status=status)
+            resp = self.client.post(f"/api/v1/users/me/photos/{photo.id}/avatar")
+            self.assertEqual(resp.status_code, 422)
+            body = resp.json()
+            self.assertEqual(body["code"], 42201)
+            self.assertEqual(body["message"], "只有已通过审核的照片可以设为头像")
+            self.assertIn("request_id", body)
+        orders = dict(Photo.objects.filter(user=self.user, id__in=[p.id for p in self.photos])
+                      .values_list("id", "order"))
+        self.assertEqual(orders, {self.photos[0].id: 0,
+                                  self.photos[1].id: 1,
+                                  self.photos[2].id: 2})
+
+    def test_set_avatar_is_idempotent(self):
+        url = f"/api/v1/users/me/photos/{self.photos[2].id}/avatar"
+        self.assertEqual(self.client.post(url).status_code, 204)
+        first = dict(Photo.objects.filter(user=self.user).values_list("id", "order"))
+        self.assertEqual(self.client.post(url).status_code, 204)
+        second = dict(Photo.objects.filter(user=self.user).values_list("id", "order"))
+        self.assertEqual(second, first)
+
+    @patch("im.tasks.sync_profile.delay")
+    def test_set_avatar_enqueues_im_avatar_sync(self, delay):
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(f"/api/v1/users/me/photos/{self.photos[2].id}/avatar")
+        self.assertEqual(resp.status_code, 204)
+        delay.assert_called_once_with(self.user.id, "avatar")
+
+    @patch("im.tasks.sync_profile.delay")
+    def test_delete_avatar_photo_falls_back_to_next_approved(self, delay):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(
+                f"/api/v1/users/me/photos/{self.photos[2].id}/avatar").status_code, 204)
+        delay.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.delete(f"/api/v1/users/me/photos/{self.photos[2].id}")
+        self.assertEqual(resp.status_code, 204)
+        delay.assert_called_once_with(self.user.id, "avatar")
+        me = self.client.get("/api/v1/users/me").json()
+        self.assertEqual(me["photos"][0]["id"], self.photos[0].id)
+        public = self.client.get(f"/api/v1/users/{self.user.id}").json()
+        self.assertEqual(public["photos"][0]["id"], self.photos[0].id)
+        with patch("im.client.set_profile_avatar", return_value=True) as avatar, \
+                self.settings(MEDIA_BASE_URL="http://cdn.test"):
+            im_tasks.sync_profile.run(self.user.id, "avatar")
+        avatar.assert_called_once_with(
+            self.user.im_user_id, "http://cdn.test/media/photos/0.png")
+
+    @patch("im.tasks.sync_profile.delay")
+    def test_rejecting_avatar_photo_falls_back_and_syncs_im(self, delay):
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.client.post(
+                f"/api/v1/users/me/photos/{self.photos[2].id}/avatar").status_code, 204)
+        delay.reset_mock()
+        with self.captureOnCommitCallbacks(execute=True):
+            services.review_photos(Photo.objects.filter(id=self.photos[2].id),
+                                   PhotoStatus.REJECTED)
+        delay.assert_called_once_with(self.user.id, "avatar")
+        public = self.client.get(f"/api/v1/users/{self.user.id}").json()
+        self.assertEqual(public["photos"][0]["id"], self.photos[0].id)
+
+
 class ProfileVoiceTests(AuthMixin, APITestCase):
     """资料语音自我介绍(批次 R + L-7):上传/覆盖/删除、30 秒上限、限时签名 URL、配额不落盘,
     以及 ``Idempotency-Key`` 的幂等语义(同 key 重放、失败释放、``pending`` 同 id)。"""

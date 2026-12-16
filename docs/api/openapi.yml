@@ -3369,7 +3369,40 @@ paths:
         备注信息:
             只允许删除本人照片(查询集限定在 ``request.user.photos`` 上);
             删除后重算资料完善状态,照片不足会掉回「未完善」并失去候选资格。
+            删除的是已过审照片时经 ``sync_im_avatar`` 同步 IM 头像(自动回退到下一张已过审照片)。
             非本人或不存在时 ``get_object_or_404`` 抛 404。
+      parameters:
+      - in: path
+        name: photo_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - users
+      security:
+      - bearerAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/users/me/photos/{photo_id}/avatar:
+    post:
+      operationId: users_me_photos_avatar_create
+      description: |-
+        把本人已过审照片设为头像(POST /api/v1/users/me/photos/{photo_id}/avatar)。
+
+        参数说明:
+            request: DRF 请求对象。
+            photo_id: 照片主键。
+
+        返回参数:
+            204 空响应;照片不存在或非本人 404,照片未过审 422 + ``42201``。
+
+        使用示例:
+            ``self.client.post(f"/api/v1/users/me/photos/{photo.id}/avatar")``(见 ``users/tests.py`` 的 ``PhotoAvatarTests``)
+
+        备注信息:
+            成功即把该照片置为 ``order`` 最小的照片(头像),其余照片保持相对顺序;
+            已过审照片重复置首同样 204(幂等)。提交后经 ``sync_im_avatar`` 异步同步 IM。
       parameters:
       - in: path
         name: photo_id
