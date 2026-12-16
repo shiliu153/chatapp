@@ -8,6 +8,7 @@ import 'features/auth/session.dart';
 import 'features/auth/splash_page.dart';
 import 'features/bot/memories_page.dart';
 import 'features/chat/chat_page.dart';
+import 'features/chat/matches_page.dart';
 import 'features/chat/search_page.dart';
 import 'features/discovery/likes_received_page.dart';
 import 'features/discovery/visits_page.dart';
@@ -132,6 +133,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             focusMsgId: state.uri.queryParameters['focus'],
           ),
         ),
+      ),
+      // 我的配对(issue #867):二级页 shell,从对话首页顶栏进入。
+      GoRoute(
+        path: '/matches',
+        pageBuilder: (context, state) => subPageRoute(context, state, const MatchesPage()),
       ),
       GoRoute(path: '/search', builder: (context, state) => const SearchPage()),
       GoRoute(

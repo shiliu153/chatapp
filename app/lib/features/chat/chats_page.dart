@@ -65,6 +65,13 @@ class ChatsPage extends ConsumerWidget {
                       style: AppText.display.copyWith(color: colors.textPrimary),
                     ),
                   ),
+                  // 「我的配对」入口(issue #867):删会话后只配对过、没聊过的人还能在这里找到。
+                  EmberButton(
+                    key: const Key('chats.matches'),
+                    label: '我的配对',
+                    variant: EmberButtonVariant.text,
+                    onPressed: () => context.push('/matches'),
+                  ),
                   // 搜索入口:仅支持搜索的实现显示
                   if (ref.read(imClientProvider).capabilities.search)
                     _HeaderIcon(

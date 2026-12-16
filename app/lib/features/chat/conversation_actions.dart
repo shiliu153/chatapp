@@ -227,7 +227,7 @@ Future<void> _delete(BuildContext context, WidgetRef ref, String peerId) async {
     context,
     icon: PhosphorIconsRegular.trash,
     title: '删除该会话?',
-    message: '聊天记录会从你的列表里移除,对方不受影响。',
+    message: '聊天记录会从你的列表里移除,对方不受影响;仍可在我的配对中找到对方。',
     confirmLabel: '删除会话',
     confirmKey: const Key('chats.delete.confirm'),
     danger: true,
