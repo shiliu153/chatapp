@@ -12,7 +12,11 @@
        「每天只跑昨天」时前一天 / 七天前的留存靠端点外补算、时区按 Asia/Shanghai 日切、
        参数非法退出码 1;
     7. IM 库只读客户端:DSN 密码含 ``@`` 的切分、缺省端口、DSN 为空 / 连不上时降级为
-       ``None``、查询参数是 epoch 秒。
+       ``None``、查询参数是 epoch 秒;
+    8. ``app_version_report``:用户·日汇总与占比、``--below`` 语义化版本逐段比较、
+       ``unknown`` 单列不忽略、不足 30 天提示、无数据提示与非法参数退出码 1;
+    9. ``DailyMetric`` 的 ``app_versions`` / ``legacy_offset_users`` 由 ``build_snapshot``
+       从 ``users.app_versions`` 的 Redis 日去重集合读出,无数据时为 ``None``。
 """
 
 from datetime import date, datetime, time, timedelta
@@ -30,7 +34,7 @@ from accounts.tokens import SessionRefreshToken
 
 from discovery.models import Match, Swipe, SwipeAction
 from feed.models import Follow, Post, PostLike
-from users import activity
+from users import activity, app_versions
 from users.models import Profile, ProfileStatus, ProfileVisit
 
 from . import im_source
@@ -365,7 +369,13 @@ class MetricsDailyCommandTests(TestCase):
         for day in ACTIVITY_DAYS:
             keys.append(activity.day_key(day))
             keys.extend(activity.hour_key(day, hour) for hour in range(24))
-        activity._client().delete(*keys)
+        client = activity._client()
+        client.delete(*keys)
+        for day in ACTIVITY_DAYS:
+            app_keys = list(client.keys(f"activity:ver:{day:%Y%m%d}:*"))
+            app_keys.extend(client.keys(f"activity:legacy_offset:{day:%Y%m%d}"))
+            if app_keys:
+                client.delete(*app_keys)
 
     def _user(self, phone, joined=None, complete=False):
         """造一个账号,可指定注册时刻并可置为「资料已完善」。
@@ -582,6 +592,31 @@ class MetricsDailyCommandTests(TestCase):
             self._run("--date", day.isoformat())
         self.assertEqual(DailyMetric.objects.get(date=day).messages, 42)
 
+    def test_snapshot_includes_app_versions_and_legacy_offset(self):
+        """``build_snapshot`` 填 ``app_versions`` / ``legacy_offset_users``,并写进 DailyMetric。"""
+        day = SNAPSHOT_DAY
+        a = self._user("13900000601")
+        b = self._user("13900000602")
+        app_versions.touch(a.id, "app", "1.0.18", at=_local(day, 10))
+        app_versions.touch(b.id, "app", "1.0.18", at=_local(day, 10))
+        app_versions.touch(a.id, "web", "1.0.17", at=_local(day, 10))
+        app_versions.touch_legacy_offset(a.id, at=_local(day, 10))
+
+        self._run("--date", day.isoformat())
+
+        row = DailyMetric.objects.get(date=day)
+        self.assertEqual(
+            row.app_versions, {"app": {"1.0.18": 2}, "web": {"1.0.17": 1}})
+        self.assertEqual(row.legacy_offset_users, 1)
+
+    def test_snapshot_version_fields_are_none_without_data(self):
+        """没有版本 / 旧分页采集数据时两个字段为 None,不是 0。"""
+        day = SNAPSHOT_DAY
+        self._run("--date", day.isoformat())
+        row = DailyMetric.objects.get(date=day)
+        self.assertIsNone(row.app_versions)
+        self.assertIsNone(row.legacy_offset_users)
+
     def test_match_rate(self):
         """配对率分母为 0 时返回 None,否则返回比值。"""
         row = DailyMetric(date=SNAPSHOT_DAY, swipes_like=0, matches=3)
@@ -595,6 +630,132 @@ class MetricsDailyCommandTests(TestCase):
             DailyMetric.objects.create(date=SNAPSHOT_DAY - timedelta(days=offset))
         dates = [row.date for row in recent_rows(2)]
         self.assertEqual(dates, [SNAPSHOT_DAY, SNAPSHOT_DAY - timedelta(days=1)])
+
+
+class AppVersionReportCommandTests(TestCase):
+    """``app_version_report``:用户·日汇总、语义化比较、unknown 单列、覆盖提示与参数校验。"""
+
+    DAY = date(2026, 12, 10)
+
+    def _run(self, *args):
+        """跑一次 ``app_version_report`` 并返回完整 stdout。
+
+        参数说明:
+            *args: 命令行参数。
+
+        返回参数:
+            命令的完整 stdout。
+
+        使用示例:
+            ``out = self._run("--days", "2", "--until", "2026-12-10")``
+
+        备注信息:
+            走 ``call_command``(与真实入口同一份参数解析)。
+        """
+        out = StringIO()
+        call_command("app_version_report", *args, stdout=out)
+        return out.getvalue()
+
+    def test_aggregates_user_days_and_ratios(self):
+        """按平台 / 版本累加用户·日并算占比;``< below`` 与 ``unknown`` 单列。"""
+        day = self.DAY
+        DailyMetric.objects.create(
+            date=day - timedelta(days=1),
+            app_versions={
+                "app": {"1.0.17": 12, "1.0.4": 5, "1.0.3": 2, "unknown": 1},
+                "web": {"1.0.17": 4},
+            },
+            legacy_offset_users=3,
+        )
+        DailyMetric.objects.create(
+            date=day,
+            app_versions={
+                "app": {"1.0.17": 8, "1.0.10": 10},
+                "web": {"1.0.17": 6, "unknown": 1},
+            },
+            legacy_offset_users=None,
+        )
+        # 窗口外的行不计入
+        DailyMetric.objects.create(
+            date=day - timedelta(days=2),
+            app_versions={"app": {"1.0.17": 999}},
+            legacy_offset_users=99,
+        )
+
+        out = self._run(
+            "--days", "2", "--until", day.isoformat(), "--below", "1.0.4")
+
+        self.assertIn("有版本采集数据 2 / 窗口 2 天", out)
+        self.assertIn("1.0.17: 20 用户·日", out)
+        self.assertIn("1.0.10: 10 用户·日", out)
+        self.assertIn("app:", out)
+        self.assertIn("web:", out)
+        # 全部用户·日 = 12+5+2+1+4 + 8+10+6+1 = 49
+        self.assertIn("全部用户·日: 49", out)
+        self.assertIn("< 1.0.4: 2 用户·日", out)
+        self.assertIn("unknown: 2 用户·日", out)
+        # 旧 offset 分页逐日与合计
+        self.assertIn(f"{(day - timedelta(days=1)):%Y-%m-%d}: 3", out)
+        self.assertIn("合计: 3 用户·日", out)
+        self.assertNotIn("999", out)
+
+    def test_below_compares_semantically(self):
+        """``--below`` 逐段数值比较:1.0.9 < 1.0.10,1.0.4 < 1.0.9,不许按字符串比。"""
+        day = self.DAY
+        DailyMetric.objects.create(
+            date=day, app_versions={"app": {"1.0.4": 1, "1.0.9": 2, "1.0.10": 4}})
+
+        out = self._run("--days", "1", "--until", day.isoformat(), "--below", "1.0.9")
+        self.assertIn("< 1.0.9: 1 用户·日", out)
+
+        out = self._run("--days", "1", "--until", day.isoformat(), "--below", "1.0.10")
+        # 1.0.4 + 1.0.9 = 3,1.0.10 不算低于自己
+        self.assertIn("< 1.0.10: 3 用户·日", out)
+
+    def test_unknown_is_listed_separately_and_kept_in_denominator(self):
+        """unknown 单列但留在分母里:9 + 1 = 10 的用户·日,unknown 占 10.0%。"""
+        day = self.DAY
+        DailyMetric.objects.create(
+            date=day, app_versions={"app": {"1.0.17": 9, "unknown": 1}})
+
+        out = self._run("--days", "1", "--until", day.isoformat())
+
+        self.assertIn("全部用户·日: 10", out)
+        self.assertIn("unknown: 1 用户·日 (10.0%)", out)
+        self.assertIn(">= 1.0.4: 9 用户·日 (90.0%)", out)
+
+    def test_under_30_days_prints_warning(self):
+        """``days=30`` 且覆盖不足 30 天时明确提示不能据此判定清零。"""
+        day = self.DAY
+        DailyMetric.objects.create(date=day, app_versions={"app": {"1.0.17": 1}})
+
+        out = self._run("--until", day.isoformat())
+        self.assertIn("有版本采集数据 1 / 窗口 30 天", out)
+        self.assertIn("不足 30 天，不能据此判定清零", out)
+
+        short = self._run("--days", "5", "--until", day.isoformat())
+        self.assertNotIn("不足 30 天", short)
+
+    def test_no_version_data_prints_hint(self):
+        """窗口内 app_versions 全为 None 时打印「暂无版本采集数据」与 0 覆盖。"""
+        day = self.DAY
+        DailyMetric.objects.create(date=day, app_versions=None, legacy_offset_users=None)
+
+        out = self._run("--days", "2", "--until", day.isoformat())
+
+        self.assertIn("暂无版本采集数据", out)
+        self.assertIn("有版本采集数据 0 / 窗口 2 天", out)
+        self.assertIn("暂无数据", out)
+
+    def test_invalid_arguments_raise_command_error(self):
+        """``--days`` 非正、``--below`` 非三段数字、``--until`` 解析失败都退出码 1。"""
+        for args in (
+            ("--days", "0"), ("--days", "-1"),
+            ("--below", "1.0"), ("--below", "abc"),
+            ("--until", "2026-13-01"),
+        ):
+            with self.assertRaises(CommandError):
+                call_command("app_version_report", *args, stdout=StringIO())
 
 
 class ImSourceTests(TestCase):

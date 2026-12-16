@@ -27,6 +27,7 @@
 | 请求方法 | `GET` 查询 / `POST` 创建 / `PATCH` 局部更新 / `DELETE` 删除 |
 | 请求体 | JSON 接口用 `Content-Type: application/json`;文件上传用 `multipart/form-data` |
 | 请求 ID | 请求头可带 `X-Request-Id`;不带则服务端生成,响应头 `X-Request-Id` 回填 |
+| 客户端版本 | 请求头可带 `X-App-Version`(可选,严格三段数字版本号,如 `1.0.17`);服务端只用于活跃版本分布统计,缺失 / 非法不报错、按 `unknown` 计 |
 | 幂等键 | 上传类接口可带请求头 `Idempotency-Key`(可选,见下节);不带时行为与服务端不支持它时完全一致 |
 | 字符编码 | UTF-8 |
 

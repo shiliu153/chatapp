@@ -33,6 +33,8 @@ from django.db.models import Q
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from users.app_versions import record_legacy_offset
+
 from .pagination import DefaultLimitOffsetPagination
 from .params import int_param
 
@@ -285,8 +287,10 @@ def paginated_response(request, queryset, serialize, *, field: str = "created_at
     备注信息:
         请求带 ``offset`` 且不带 ``before`` 时(``wants_legacy_offset``)走旧的
         ``LimitOffsetPagination``,响应形状也随之切换,老客户端才不会被卡住。
+        进入这个兼容分支时顺带记一次「旧 offset 分页使用用户数」(只计数,不改分页行为)。
     """
     if wants_legacy_offset(request):
+        record_legacy_offset(request)
         paginator = DefaultLimitOffsetPagination()
         page = paginator.paginate_queryset(queryset, request)
         return paginator.get_paginated_response(serialize(page))

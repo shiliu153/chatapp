@@ -5,10 +5,13 @@
 看板读历史趋势。
 
 设计要点:
-    1. ``dau`` / ``messages`` / ``active_hours`` / 留存四个字段**允许 NULL**:它们有
-       「当天没采到」与「采到了但是 0」两种状态,看板必须能区分(显示 ``—`` 而不是
-       ``0``);其余计数在库里一定有源,缺省 0;
-    2. ``date`` 唯一 —— 命令用 ``update_or_create`` 幂等 upsert,同一天跑几次都只有一行。
+    1. ``dau`` / ``messages`` / ``active_hours`` / 留存 / ``app_versions`` /
+       ``legacy_offset_users`` 这些字段**允许 NULL**:它们有「当天没采到」与「采到了
+       但是 0」两种状态,看板必须能区分(显示 ``—`` 而不是 ``0``);其余计数在库里
+       一定有源,缺省 0;
+    2. ``date`` 唯一 —— 命令用 ``update_or_create`` 幂等 upsert,同一天跑几次都只有一行;
+    3. ``app_versions`` / ``legacy_offset_users`` 来自 ``users.app_versions`` 的 Redis
+       日去重集合,45 天 TTL 之前可回填,更早的日期为 ``None``。
 
 注意事项:
     ``date`` 是 ``Asia/Shanghai`` 自然日,不是 UTC 日;切日一律走
@@ -32,6 +35,8 @@ class DailyMetric(models.Model):
     active_hours = models.JSONField("活跃时段分布", null=True)      # 24 个整数;无数据 None
     retention_d1 = models.PositiveIntegerField("次日留存", null=True)
     retention_d7 = models.PositiveIntegerField("7 日留存", null=True)
+    app_versions = models.JSONField("活跃客户端版本分布", null=True)      # {platform: {version: 人数}};无数据 None
+    legacy_offset_users = models.PositiveIntegerField("旧 offset 分页活跃用户数", null=True)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 

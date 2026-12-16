@@ -37,6 +37,7 @@ from config.schema_helpers import cursor_page, cursor_params, offset_page, offse
 from moderation.models import ReportStatus
 from notifications.models import NotificationKind, NotificationTarget
 from notifications.services import display_name, notify_on_commit
+from users.app_versions import record_legacy_offset
 from users.visibility import visible_profile_or_404
 
 from .models import (Post, PostComment, PostFavorite, PostImage, PostLike, PostReport)
@@ -137,6 +138,7 @@ def _page_visible_posts(request):
         响应形状保持 ``{count, next, previous, results}``(审查 N-5 / backlog D-1)。
     """
     if wants_legacy_offset(request):
+        record_legacy_offset(request)
         return _legacy_page_visible_posts(request)
     limit = int_param(request, "limit", default=DefaultLimitOffsetPagination.default_limit,
                       minimum=1, maximum=DefaultLimitOffsetPagination.max_limit)
