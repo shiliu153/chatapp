@@ -366,14 +366,14 @@ describe('SettingsPage', () => {
     stubIm()
     const { w } = await mountPage()
 
-    const tabs = w.findAll('.ember-segmented__tab')
+    const tabs = w.findAll('.settings__appearance .ember-segmented__tab')
     expect(tabs.map((tab) => tab.text())).toEqual(['跟随系统', '浅色', '深色'])
 
     await tabs[2].trigger('click')
     await flushPromises()
 
     expect(localStorage.getItem(THEME_MODE_KEY)).toBe('dark')
-    expect(w.findAll('.ember-segmented__tab')[2].attributes('aria-selected')).toBe('true')
+    expect(w.findAll('.settings__appearance .ember-segmented__tab')[2].attributes('aria-selected')).toBe('true')
   })
 
   // ---------- 感情 bot(P2 / T14;page spec 2026-12-06 §5)----------

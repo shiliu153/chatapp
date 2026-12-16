@@ -178,7 +178,7 @@ describe('ProfileEditPage', () => {
 
     await w.find('input[type="text"]').setValue('阿泽')
     await w.get('textarea').setValue('改坏了')
-    const restore = w.get('[data-test="profile-edit-bio-restore"]')
+    const restore = w.find('[data-test="profile-edit-bio-restore"]')
     expect(restore.exists()).toBe(true)
     await restore.trigger('click')
 
