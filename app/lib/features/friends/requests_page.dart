@@ -14,7 +14,10 @@ import 'friends_repository.dart';
 import 'models.dart';
 
 /// 收件箱的两段:别人申请我 / 我申请别人。
-enum _Box { received, sent }
+///
+/// 路由 query `tab`(`received` / `sent`)与这里的名字一一对应;从通知等入口
+/// 直达时用它指定初始页签(默认「收到的」)。
+enum FriendRequestsTab { received, sent }
 
 /// 好友申请收件箱(`/friends/requests`,计划 Task 15)。
 ///
@@ -31,17 +34,27 @@ class FriendRequestsPage extends ConsumerStatefulWidget {
   /// 参数说明:
   /// - [onOpenChat]:同意成功后打开与对方的聊天,缺省跳 `/chat/u<peerId>`;
   ///   测试注入回调,免得为一次跳转搭整棵路由。
-  const FriendRequestsPage({super.key, this.onOpenChat});
+  /// - [initialTab]:初始选中的页签,缺省「收到的」。好友申请通知直达时由路由
+  ///   `/friends/requests?tab=received` 显式指定,保证用户上次停在「我发出的」
+  ///   也落到「收到的」。
+  const FriendRequestsPage({
+    super.key,
+    this.onOpenChat,
+    this.initialTab = FriendRequestsTab.received,
+  });
 
   /// 打开聊天的回调;`null` 时用 go_router 跳转。
   final void Function(int peerId)? onOpenChat;
+
+  /// 初次构建时选中的页签。
+  final FriendRequestsTab initialTab;
 
   @override
   ConsumerState<FriendRequestsPage> createState() => _FriendRequestsPageState();
 }
 
 class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
-  _Box _box = _Box.received;
+  FriendRequestsTab _box = FriendRequestsTab.received;
 
   FriendRequestList? _page;
   Object? _error;
@@ -59,7 +72,19 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
   @override
   void initState() {
     super.initState();
+    _box = widget.initialTab;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant FriendRequestsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 同一路由实例被复用(例如从通知再次直达)时也强制回到参数指定的页签。
+    if (oldWidget.initialTab != widget.initialTab && _box != widget.initialTab) {
+      _box = widget.initialTab;
+      _page = null;
+      _load();
+    }
   }
 
   /// 拉当前这一段(`status=pending`:收件箱只看待处理)。
@@ -71,7 +96,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
     });
     try {
       final page = await ref.read(friendsRepositoryProvider).requests(
-            direction: _box == _Box.received ? 'in' : 'out',
+            direction: _box == FriendRequestsTab.received ? 'in' : 'out',
           );
       // 过期响应直接丢:这期间可能已经切了段或又重拉过一次。
       if (!mounted || token != _loadToken) return;
@@ -89,7 +114,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
   }
 
   /// 切段:清掉上一段的列表,避免闪一眼别人的数据。
-  void _switchBox(_Box box) {
+  void _switchBox(FriendRequestsTab box) {
     if (box == _box) return;
     setState(() {
       _box = box;
@@ -167,15 +192,15 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
                 EmberChip(
                   key: const Key('requests.tab.received'),
                   label: '收到的',
-                  selected: _box == _Box.received,
-                  onTap: () => _switchBox(_Box.received),
+                  selected: _box == FriendRequestsTab.received,
+                  onTap: () => _switchBox(FriendRequestsTab.received),
                 ),
                 SizedBox(width: tokens.space8),
                 EmberChip(
                   key: const Key('requests.tab.sent'),
                   label: '我发出的',
-                  selected: _box == _Box.sent,
-                  onTap: () => _switchBox(_Box.sent),
+                  selected: _box == FriendRequestsTab.sent,
+                  onTap: () => _switchBox(FriendRequestsTab.sent),
                 ),
               ],
             ),
@@ -228,7 +253,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
             key: Key('requests.row.${item.id}'),
             request: item,
             busy: _busyId == item.id,
-            sentBox: _box == _Box.sent,
+            sentBox: _box == FriendRequestsTab.sent,
             onAccept: () => _accept(item),
             onReject: () => _rejectOrCancel(item, cancel: false),
             onCancel: () => _rejectOrCancel(item, cancel: true),
@@ -239,7 +264,7 @@ class _FriendRequestsPageState extends ConsumerState<FriendRequestsPage> {
   }
 
   Widget _buildEmpty() {
-    final received = _box == _Box.received;
+    final received = _box == FriendRequestsTab.received;
     return Center(
       child: Padding(
         padding: EdgeInsets.all(tokens.space20),

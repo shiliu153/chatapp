@@ -17,8 +17,10 @@ import 'notifications_controller.dart';
 
 /// 站内通知页:列表 + 下拉刷新 + 游标分页 + 全部已读(E-5.6d page spec §1 D 组)。
 ///
-/// 入口是消息页顶栏的铃铛(带未读角标)。点击一条:先标已读,再按
-/// `target.kind` 跳转(`post` → 动态详情;`user` → 与该用户聊天;`none` → 只标已读)。
+/// 入口是消息页顶栏的铃铛(带未读角标)。点击一条:先标已读,再按事件类型 /
+/// `target.kind` 跳转:好友申请(`kind=friend_request`)→ 好友申请收件箱「收到的」
+/// (不能直接进聊天,同意后才建配对);其余 `post` → 动态详情;`user` → 与该用户
+/// 聊天;`none` → 只标已读。
 ///
 /// 本单只换视觉与动效,`notifications_controller` / `notifications_repository` 一行没动。
 /// 用户看得见的变化(page spec §1 的表):
@@ -44,7 +46,12 @@ class NotificationsPage extends ConsumerWidget {
     }
     if (!context.mounted) return;
     final target = item.target;
-    if (target.isPost) {
+    if (item.isFriendRequest) {
+      // 好友申请的 target 也是 `user`,但同意之前双方还不能聊天:固定进收件箱的
+      // 「收到的」页签(显式带 `tab=received`,即使上次停在「我发出的」也落这里)。
+      // 只跳列表:不定位某条申请,也不自动同意 / 拒绝。
+      context.push('/friends/requests?tab=received');
+    } else if (target.isPost) {
       context.push('/posts/${target.id}');
     } else if (target.isUser) {
       context.push('/chat/u${target.id}');
@@ -202,13 +209,24 @@ class _NotificationRow extends StatelessWidget {
                   ),
                 ),
                 SizedBox(height: tokens.space4),
-                Text(
-                  time,
-                  style: TextStyle(
-                    fontSize: tokens.fontSizeCaption,
-                    height: tokens.fontLineHeightCaption,
-                    color: colors.textSecondary,
-                  ),
+                Row(
+                  children: [
+                    if (item.kindLabel != null) ...[
+                      _KindLabel(
+                        key: Key('notifications.kind.${item.id}'),
+                        label: item.kindLabel!,
+                      ),
+                      SizedBox(width: tokens.space8),
+                    ],
+                    Text(
+                      time,
+                      style: TextStyle(
+                        fontSize: tokens.fontSizeCaption,
+                        height: tokens.fontLineHeightCaption,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -232,7 +250,9 @@ class _NotificationRow extends StatelessWidget {
     return Semantics(
       container: true,
       button: true,
-      label: '${item.text}，$time',
+      label: item.kindLabel == null
+          ? '${item.text}，$time'
+          : '${item.text}，${item.kindLabel}，$time',
       onTap: onTap,
       child: ExcludeSemantics(
         child: EmberPressable(
@@ -261,6 +281,41 @@ class _NotificationRow extends StatelessWidget {
 
   /// 行高下沿 68(与 `EmberSettingsTile` 同一口径)。
   static const double _minRowHeight = 68;
+}
+
+/// 通知行上的事件类型标签(目前只有「好友申请」有,见 [AppNotification.kindLabel])。
+///
+/// 取值走 Ember Chip 的 default 档(`surface.sunken` 底 + `text.secondary` 字)与
+/// `micro` 字阶(spec §4.2「角标、标签」);与时间同一行,不把行高撑出 68–76。
+class _KindLabel extends StatelessWidget {
+  const _KindLabel({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.ember;
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: tokens.space8,
+        vertical: tokens.space4,
+      ),
+      decoration: BoxDecoration(
+        color: colors.surfaceSunken,
+        borderRadius: BorderRadius.circular(tokens.radiusXs),
+      ),
+      child: Text(
+        label,
+        textScaler: TextScaler.noScaling,
+        style: TextStyle(
+          fontSize: tokens.fontSizeMicro,
+          fontWeight: FontWeight.w500,
+          height: tokens.fontLineHeightMicro,
+          color: colors.textSecondary,
+        ),
+      ),
+    );
+  }
 }
 
 /// 系统通知(没有触发者)的头像位:40 圆 + Phosphor `bell`。
