@@ -1,5 +1,15 @@
 // 站内通知数据;字段与后端 GET /notifications 的单项一一对应(只取 UI 用得到的)。
 
+/// 站内通知事件类型(`kind`)里 App 需要分支处理的取值。
+///
+/// 取值与后端 `chatapp/notifications/models.py::NotificationKind` 以及 Web
+/// `NotificationsPage.vue` 的 `KIND_LABELS` 键逐字一致。只列 App 会判断的类型,
+/// 完整枚举归后端。
+abstract final class NotificationKinds {
+  /// 好友申请:目标也是 `user`,但同意之前不能进聊天(见 [AppNotification.isFriendRequest])。
+  static const friendRequest = 'friend_request';
+}
+
 /// 通知里的触发者摘要。`id` 是**账号 id**(即 IM 的 `u{id}`),可直接拼成 `/chat/u{id}`。
 class NotificationActor {
   const NotificationActor({
@@ -67,6 +77,16 @@ class AppNotification {
 
   final int id;
   final String kind;
+
+  /// 是否为好友申请通知(后端 `NotificationKind.FRIEND_REQUEST`)。
+  ///
+  /// 判定看事件类型 `kind` 而不是 `target.kind`:好友申请的目标也是 `user`
+  /// (与配对成功同形,同意后才建配对),只看 target 会把用户误送进聊天页;
+  /// 口径与 Web #842 一致。
+  bool get isFriendRequest => kind == NotificationKinds.friendRequest;
+
+  /// 通知行上的事件类型标签;只有好友申请需要额外标注,其余类型返回 `null`。
+  String? get kindLabel => isFriendRequest ? '好友申请' : null;
 
   /// 服务端生成的正文,直接展示(不要自己拼文案)。
   final String text;

@@ -133,7 +133,17 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/friends/requests',
-        pageBuilder: (context, state) => subPageRoute(context, state, const FriendRequestsPage()),
+        // `?tab=sent` 指定初始页签「我发出的」;缺省(以及通知直达用的
+        // `?tab=received`)都落到「收到的」。
+        pageBuilder: (context, state) => subPageRoute(
+          context,
+          state,
+          FriendRequestsPage(
+            initialTab: state.uri.queryParameters['tab'] == 'sent'
+                ? FriendRequestsTab.sent
+                : FriendRequestsTab.received,
+          ),
+        ),
       ),
       // 申请页的 payload 走查询参数(二维码内容里可能有 `?` / `&`,所以扫码页会先
       // `Uri.encodeComponent` 再拼;这里原样取出,不再解码一次)。

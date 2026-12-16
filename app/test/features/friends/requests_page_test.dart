@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:chatapp_app/core/ui/ember_ui.dart';
 import 'package:chatapp_app/features/friends/requests_page.dart';
 
 import '../../support/harness.dart';
@@ -55,12 +56,13 @@ void main() {
     WidgetTester tester,
     Map<String, Responder> routes, {
     void Function(int peerId)? onOpenChat,
+    FriendRequestsTab initialTab = FriendRequestsTab.received,
   }) async {
     final adapter = ScriptedAdapter(routes);
     await pumpPage(
       tester,
       adapter,
-      FriendRequestsPage(onOpenChat: onOpenChat),
+      FriendRequestsPage(onOpenChat: onOpenChat, initialTab: initialTab),
       prefs: _loggedIn,
     );
     await pumpFrames(tester);
@@ -170,6 +172,27 @@ void main() {
 
     expect(find.text('还没有人申请加你'), findsOneWidget);
     expect(find.text('把你的二维码发给朋友吧'), findsOneWidget);
+  });
+
+  testWidgets('initialTab=sent:初始就落在「我发出的」并拉 out 列表(#873 参数化)', (tester) async {
+    final adapter = await pumpRequests(
+      tester,
+      {
+        'GET /friends/requests': (options) => ok(cursorPageJson(const [])),
+      },
+      initialTab: FriendRequestsTab.sent,
+    );
+
+    expect(
+      tester.widget<EmberChip>(find.byKey(const Key('requests.tab.sent'))).selected,
+      isTrue,
+    );
+    expect(
+      tester.widget<EmberChip>(find.byKey(const Key('requests.tab.received'))).selected,
+      isFalse,
+    );
+    expect(adapter.log.single.queryParameters['direction'], 'out');
+    expect(find.text('你还没申请过别人'), findsOneWidget);
   });
 
   testWidgets('加载失败给错误态 + 重试', (tester) async {
