@@ -40,6 +40,8 @@ const gender = ref('')
 const birthday = ref('')
 const city = ref('')
 const bio = ref('')
+/** 上次保存的简介基线(功能 09):只用于「恢复上次保存的简介」,保存成功后同步更新 */
+const savedBio = ref('')
 const tagIds = ref<number[]>([])
 const error = ref('')
 const saved = ref(false)
@@ -77,8 +79,16 @@ onMounted(async () => {
   birthday.value = store.profile?.birthday ?? ''
   city.value = store.profile?.city ?? ''
   bio.value = store.profile?.bio ?? ''
+  savedBio.value = bio.value
   tagIds.value = (store.profile?.tags ?? []).map((t) => t.id) ?? []
 })
+
+/** 简介改过之后才给「恢复上次保存的简介」(功能 09);只还原这一栏 */
+const bioChanged = computed(() => bio.value !== savedBio.value)
+
+function restoreBio(): void {
+  bio.value = savedBio.value
+}
 
 async function onSubmit() {
   error.value = ''
@@ -94,6 +104,8 @@ async function onSubmit() {
       // 空数组 = 清空标签,不能用 undefined —— 否则后端不替换(users.md §2.2)
       tag_ids: tagIds.value,
     })
+    // 保存成功:基线跟着换成刚保存的简介(下次再改才又能恢复)
+    savedBio.value = store.profile?.bio ?? bio.value
     saved.value = true
   } catch (e) {
     // 未满 18 岁等校验一律用后端文案,不在前端自己编(users.md §2.2)
@@ -139,6 +151,15 @@ async function onSubmit() {
         :maxlength="200"
         :rows="3"
       />
+      <EmberButton
+        v-if="bioChanged"
+        class="profile-edit__restore"
+        variant="text"
+        data-test="profile-edit-bio-restore"
+        @click="restoreBio"
+      >
+        恢复上次保存的简介
+      </EmberButton>
       <EmberTagPicker v-model="tagIds" />
       <ProfileVoiceCard />
       <EmberPhotoGrid />
@@ -187,5 +208,8 @@ async function onSubmit() {
   color: var(--color-status-success);
   font-size: var(--font-size-caption);
   line-height: var(--font-line-height-caption);
+}
+.profile-edit__restore {
+  align-self: flex-start;
 }
 </style>

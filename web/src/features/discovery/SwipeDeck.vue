@@ -28,8 +28,10 @@ const props = withDefaults(
      */
     likeDisabled?: boolean
     online?: boolean
+    /** 我自己的标签 id(共同兴趣标记用,功能 03) */
+    myTagIds?: number[]
   }>(),
-  { submitting: false, likeDisabled: false, online: false },
+  { submitting: false, likeDisabled: false, online: false, myTagIds: () => [] },
 )
 const emit = defineEmits<{ decide: ['like' | 'pass'] }>()
 
@@ -116,7 +118,7 @@ const likeLabel = computed(() => (props.likeDisabled ? '喜欢(今日额度已�
       :style="cardStyle"
       @pointerdown="onPointerDown"
     >
-      <CandidateCard :candidate="props.candidate" :online="props.online" />
+      <CandidateCard :candidate="props.candidate" :online="props.online" :my-tag-ids="props.myTagIds" />
     </div>
 
     <div v-if="props.candidate" class="swipe-deck__actions">

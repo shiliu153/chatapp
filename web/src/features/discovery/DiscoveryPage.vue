@@ -79,6 +79,9 @@ const currentOnline = computed(() => {
   return id ? presence.isOnline(id) : false
 })
 
+/** 我自己的标签 id(功能 03):候选卡据此标出共同兴趣,不做额外请求 */
+const myTagIds = computed(() => (profileStore.profile?.tags ?? []).map((tag) => tag.id))
+
 // 只关心当前这张卡:在线状态每 45 秒由 presence store 自己刷新
 watch(
   () => store.current?.user_id,
@@ -211,6 +214,7 @@ function onChat() {
       :submitting="store.submitting"
       :like-disabled="store.likeBlocked"
       :online="currentOnline"
+      :my-tag-ids="myTagIds"
       @decide="onDecide"
     />
 

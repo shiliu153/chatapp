@@ -47,4 +47,28 @@ describe('CandidateCard', () => {
       mount(CandidateCard, { props: { candidate } }).find('.candidate-card__online').exists(),
     ).toBe(false)
   })
+
+  it('共同兴趣(功能 03):命中本人标签的卡面标签标「共同」,其余标签不变', () => {
+    const w = mount(CandidateCard, { props: { candidate, myTagIds: [2, 99] } })
+    const tags = w.findAll('.candidate-card__tag')
+    expect(tags).toHaveLength(3)
+    expect(tags[0].classes()).not.toContain('candidate-card__tag--shared')
+    expect(tags[0].text()).toBe('旅行')
+    expect(tags[1].classes()).toContain('candidate-card__tag--shared')
+    expect(tags[1].attributes('data-shared')).toBe('true')
+    expect(tags[1].text()).toBe('共同电影')
+    expect(tags[2].classes()).not.toContain('candidate-card__tag--shared')
+  })
+
+  it('共同兴趣(功能 03):没有本人标签或没有交集时不标记', () => {
+    for (const myTagIds of [undefined, [], [99]]) {
+      const w = mount(CandidateCard, { props: { candidate, myTagIds } })
+      expect(w.findAll('.candidate-card__tag--shared')).toHaveLength(0)
+      expect(w.findAll('.candidate-card__tag').map((tag) => tag.text())).toEqual([
+        '旅行',
+        '电影',
+        '咖啡',
+      ])
+    }
+  })
 })

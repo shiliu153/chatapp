@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { parseApiError } from '@/api/error'
+import type { Photo } from '@/api/types'
+import EmberButton from '@/components/ember/EmberButton.vue'
+import EmberDialog from '@/components/ember/EmberDialog.vue'
 import IconX from '@/components/icons/IconX.vue'
 import { useProfileStore } from '@/stores/profile'
 
@@ -41,9 +44,17 @@ const store = useProfileStore()
 /** 最近一次上传 / 删除的失败原因(用后端文案) */
 const hint = ref('')
 const busy = ref(false)
+/** 待确认删除的照片 id:只有删「最后一张通过审核的照片」时才进入确认框(功能 07) */
+const pendingDelete = ref<number | null>(null)
+/** 隐藏的上传 input:确认框里的「先补一张」直接点它,退出删除流程 */
+const fileInput = ref<HTMLInputElement | null>(null)
 
 const photos = computed(() => store.profile?.photos ?? [])
+/** 已通过审核的照片数:删除推荐资格只看它,待审 / 被驳回的照片不顶数 */
+const approvedCount = computed(() => photos.value.filter((photo) => photo.status === 'approved').length)
 const canUpload = computed(() => props.editable && photos.value.length < MAX_COUNT && !busy.value)
+/** 「先补一张」只在还有空位时给(到 6 张上限时没有可补的位置) */
+const canBackfill = computed(() => props.editable && photos.value.length < MAX_COUNT)
 /** 只读且一张都没有:摆空位 + 一句说明,而不是整屏空态 */
 const showEmptySlots = computed(() => !props.editable && photos.value.length === 0)
 /** 到上限(只在可编辑时有意义) */
@@ -64,6 +75,8 @@ async function onPick(event: Event) {
   busy.value = true
   try {
     await store.uploadPhoto(file)
+    // 上传完成后重新拉一次资料,拿到最新审核状态(功能 07「先补一张」之后也是这条路径)
+    await store.load()
   } catch (e) {
     hint.value = parseApiError(e).message
   } finally {
@@ -71,13 +84,34 @@ async function onPick(event: Event) {
   }
 }
 
-async function onRemove(id: number) {
-  hint.value = ''
+async function deletePhoto(id: number) {
   try {
     await store.removePhoto(id)
   } catch (e) {
     hint.value = parseApiError(e).message
   }
+}
+
+async function onRemove(photo: Photo) {
+  hint.value = ''
+  // 删除最后一张通过审核的照片前提醒:另有待审照片时仍提醒(推荐资格只看已过审数量)
+  if (props.editable && photo.status === 'approved' && approvedCount.value <= 1) {
+    pendingDelete.value = photo.id
+    return
+  }
+  await deletePhoto(photo.id)
+}
+
+async function onConfirmLastDelete() {
+  const id = pendingDelete.value
+  pendingDelete.value = null
+  if (id !== null) await deletePhoto(id)
+}
+
+/** 「先补一张」:退出删除流程,直接打开选图;上传成功后由 onPick 重新拉审核状态 */
+function onBackfill() {
+  pendingDelete.value = null
+  fileInput.value?.click()
 }
 </script>
 
@@ -98,7 +132,7 @@ async function onRemove(id: number) {
         type="button"
         class="ember-photo-grid__remove"
         :aria-label="`删除第 ${index + 1} 张照片`"
-        @click="onRemove(photo.id)"
+        @click="onRemove(photo)"
       >
         <span class="ember-photo-grid__remove-dot"><IconX :size="16" /></span>
       </button>
@@ -116,6 +150,7 @@ async function onRemove(id: number) {
 
     <label v-if="canUpload" class="ember-photo-grid__slot ember-photo-grid__add">
       <input
+        ref="fileInput"
         type="file"
         accept="image/*"
         class="photo-grid__input"
@@ -136,5 +171,56 @@ async function onRemove(id: number) {
     <p v-if="showEmptySlots" class="ember-photo-grid__hint">先传一张照片吧</p>
     <p v-else-if="atLimit" class="ember-photo-grid__hint">最多 {{ MAX_COUNT }} 张</p>
     <p v-if="hint" class="ember-photo-grid__hint ember-photo-grid__hint--error">{{ hint }}</p>
+
+    <!-- 删除最后一张过审照片前的提醒(功能 07):「先补一张」退出删除流程,「删除」才真的删 -->
+    <EmberDialog
+      v-if="pendingDelete !== null"
+      title="删除最后一张通过审核的照片？"
+      @close="pendingDelete = null"
+    >
+      <p class="ember-photo-grid__dialog-text">
+        删除后你会暂时退出推荐，直到有新照片通过审核。
+      </p>
+      <div class="ember-photo-grid__dialog-actions">
+        <EmberButton
+          variant="secondary"
+          data-test="photo-delete-cancel"
+          @click="pendingDelete = null"
+        >
+          取消
+        </EmberButton>
+        <EmberButton
+          v-if="canBackfill"
+          variant="secondary"
+          data-test="photo-delete-backfill"
+          @click="onBackfill"
+        >
+          先补一张
+        </EmberButton>
+        <EmberButton
+          variant="danger"
+          data-test="photo-delete-confirm"
+          @click="onConfirmLastDelete"
+        >
+          删除
+        </EmberButton>
+      </div>
+    </EmberDialog>
   </div>
 </template>
+
+<style scoped>
+.ember-photo-grid__dialog-text {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
+}
+.ember-photo-grid__dialog-actions {
+  display: flex;
+  gap: var(--space-12);
+}
+.ember-photo-grid__dialog-actions > * {
+  flex: 1;
+}
+</style>

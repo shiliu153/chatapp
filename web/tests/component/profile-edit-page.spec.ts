@@ -170,4 +170,46 @@ describe('ProfileEditPage', () => {
 
     expect(w.text()).toContain('未满 18 周岁不能使用本服务')
   })
+
+  it('改简介后可恢复上次保存的简介,只还原简介一栏(功能 09)', async () => {
+    const w = await mountPage()
+    // 没改过简介 → 不显示恢复入口
+    expect(w.find('[data-test="profile-edit-bio-restore"]').exists()).toBe(false)
+
+    await w.find('input[type="text"]').setValue('阿泽')
+    await w.get('textarea').setValue('改坏了')
+    const restore = w.find('[data-test="profile-edit-bio-restore"]')
+    expect(restore.exists()).toBe(true)
+    await restore.trigger('click')
+
+    expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('你好')
+    expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('阿泽')
+    // 恢复只改表单,不发请求
+    expect(w.find('[data-test="profile-edit-bio-restore"]').exists()).toBe(false)
+  })
+
+  it('保存成功后基线同步:恢复到刚保存的简介(功能 09)', async () => {
+    server.use(
+      mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)),
+      mswHttp.get('/api/v1/users/tags', () => HttpResponse.json(tags)),
+      nicknameAvailableHandler(),
+      mswHttp.patch('/api/v1/users/me', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...me, bio: body.bio })
+      }),
+    )
+    const pinia = freshPinia()
+    const store = useProfileStore()
+    await store.load()
+    const w = mount(ProfileEditPage, { global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } } })
+    await flushPromises()
+
+    await w.get('textarea').setValue('新简介')
+    await w.find('.profile-edit__submit').trigger('click')
+    await flushPromises()
+
+    await w.get('textarea').setValue('又改坏了')
+    await w.get('[data-test="profile-edit-bio-restore"]').trigger('click')
+    expect((w.get('textarea').element as HTMLTextAreaElement).value).toBe('新简介')
+  })
 })
