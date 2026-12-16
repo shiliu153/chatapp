@@ -9,6 +9,7 @@ import '../../core/ui/ember_ui.dart';
 import '../auth/session.dart';
 import '../bot/bot_card_controller.dart';
 import '../bot/bot_repository.dart';
+import '../square/post_draft_store.dart';
 import 'settings_repository.dart';
 import 'widgets/delete_account_dialog.dart';
 import 'widgets/settings_rows.dart';
@@ -64,6 +65,9 @@ class SettingsPage extends ConsumerWidget {
     if (phone == null) return;
     if (!context.mounted) return;
 
+    // 先拿到仓库,再跨 async gap:注销成功要清掉当前账号的本机动态草稿
+    // (对齐 Web session.deleteAccount;接口失败时保留草稿)。
+    final postDrafts = ref.read(postDraftStoreProvider);
     try {
       await ref.read(settingsRepositoryProvider).deleteAccount(phone);
     } on ApiException catch (error) {
@@ -71,6 +75,7 @@ class SettingsPage extends ConsumerWidget {
       EmberToast.show(context, error.message);
       return;
     }
+    await postDrafts.clear();
     if (!context.mounted) return;
     EmberToast.show(context, '账号已注销');
     await ref.read(sessionProvider.notifier).logout();
