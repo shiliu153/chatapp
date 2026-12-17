@@ -4,6 +4,7 @@ import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import SquarePage from '@/features/square/SquarePage.vue'
 import { primevuePlugin } from '../support/ember'
+import { freshPinia } from '../support/pinia'
 import { server } from '../support/server'
 import type { Post } from '@/api/types'
 
@@ -57,6 +58,31 @@ describe('SquarePage', () => {
 
     expect(w.find('.square__title').text()).toBe('回声')
     expect(w.text()).not.toContain('广场')
+  })
+
+  it('离开回声再回来,不会把同一条动态显示两次', async () => {
+    // store 是全局单例:离开页面后 items 与游标都还在。再次进入时要重新拉第一页(替换),
+    // 不能沿用 append 语义把同一页再拼一遍(2026-12-17 线上手测:同一条动态出现了两次)。
+    server.use(
+      mswHttp.get('/api/v1/posts', () => HttpResponse.json(page([post(1), post(2)]))),
+    )
+    const pinia = freshPinia()
+    const options = {
+      global: {
+        plugins: [pinia, primevuePlugin],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    }
+
+    const first = mount(SquarePage, options)
+    await flushPromises()
+    expect(first.findAll('.post-card')).toHaveLength(2)
+    first.unmount()
+
+    const second = mount(SquarePage, options)
+    await flushPromises()
+
+    expect(second.findAll('.post-card')).toHaveLength(2)
   })
 
   it('没有动态时展示空态', async () => {

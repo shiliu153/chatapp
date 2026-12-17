@@ -96,7 +96,9 @@ async function onReport(type: ReportType, detail: string): Promise<void> {
 }
 
 onMounted(() => {
-  feed.load().catch(() => {})
+  // 每次进入回声都重新拉第一页(`reset=true`):`feed` 是全局 store,离开页面后
+  // items 与游标还在;沿用追加语义(`load()`)会把同一页再拼一遍,同一条动态就显示两次。
+  feed.load(true).catch(() => {})
 })
 </script>
 
