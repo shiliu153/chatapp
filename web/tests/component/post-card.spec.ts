@@ -105,27 +105,53 @@ describe('PostCard', () => {
     expect(mountCard({ images: ['a', 'b', 'c'] }).find('.post-card__images--many').exists()).toBe(true)
   })
 
-  it('是自己的动态才显示删除', () => {
-    expect(mountCard({}, true).find('.post-card__delete').exists()).toBe(true)
-    expect(mountCard({}, false).find('.post-card__delete').exists()).toBe(false)
+  it('右上角有更多按钮,菜单默认收起,点开才出现', async () => {
+    const w = mountCard()
+    const more = w.find('.post-card__more')
+    expect(more.exists()).toBe(true)
+    expect(more.attributes('aria-haspopup')).toBe('menu')
+    expect(more.attributes('aria-expanded')).toBe('false')
+    expect(w.find('.post-card__menu').exists()).toBe(false)
+
+    await more.trigger('click')
+    expect(w.find('.post-card__more').attributes('aria-expanded')).toBe('true')
+    expect(w.find('.post-card__menu').exists()).toBe(true)
   })
 
-  it('删除 / 举报按归属二选一:自己的只给删除,别人的只给举报', async () => {
+  it('右上角菜单按 Esc 或点外面关闭', async () => {
+    const w = mountCard()
+    await w.find('.post-card__more').trigger('click')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await w.vm.$nextTick()
+    expect(w.find('.post-card__menu').exists()).toBe(false)
+
+    await w.find('.post-card__more').trigger('click')
+    document.body.click()
+    await w.vm.$nextTick()
+    expect(w.find('.post-card__menu').exists()).toBe(false)
+  })
+
+  it('删除 / 举报按归属二选一:自己的菜单只给删除,别人的只给举报', async () => {
     const mine = mountCard({}, true)
-    expect(mine.find('.post-card__delete').exists()).toBe(true)
-    expect(mine.find('.post-card__report').exists()).toBe(false)
+    await mine.find('.post-card__more').trigger('click')
+    expect(mine.find('.post-card__menu-delete').exists()).toBe(true)
+    expect(mine.find('.post-card__menu-report').exists()).toBe(false)
 
     const other = mountCard({}, false)
-    expect(other.find('.post-card__delete').exists()).toBe(false)
-    const report = other.find('.post-card__report')
+    await other.find('.post-card__more').trigger('click')
+    expect(other.find('.post-card__menu-delete').exists()).toBe(false)
+    const report = other.find('.post-card__menu-report')
     expect(report.exists()).toBe(true)
     await report.trigger('click')
     expect(other.emitted('report')).toHaveLength(1)
+    // 点完菜单收起,不把弹层留在原地
+    expect(other.find('.post-card__menu').exists()).toBe(false)
   })
 
   it('删除要过确认:取消则不删除', async () => {
     const w = mountCard({}, true)
-    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-delete').trigger('click')
 
     expect(w.find('.post-card__dialog').exists()).toBe(true)
     await w.find('.post-card__dialog-cancel').trigger('click')
@@ -136,7 +162,8 @@ describe('PostCard', () => {
 
   it('删除要过确认:确认才删除', async () => {
     const w = mountCard({}, true)
-    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-delete').trigger('click')
     await w.find('.post-card__dialog-confirm').trigger('click')
 
     expect(w.emitted('delete')).toHaveLength(1)

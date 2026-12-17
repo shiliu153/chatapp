@@ -7,13 +7,16 @@
  * - 作者头像取 28/32/40/48/56/96 六档里的 **40**(原 36 不在档位内,§8.2);
  * - 点赞 / 评论 / 收藏走 Phosphor 图标(`heart` / `chat-circle` / `bookmark`,选中用 Fill),
  *   不再用 emoji —— emoji 的字形、颜色、基线都跟着系统字体跑,与 Ember 无关;
- * - 时间 `caption` 13 `text.tertiary`;「举报」= 文字按钮(§8.2)。
+ * - 时间 `caption` 13 `text.tertiary`。
+ * - 右上角 `···` 菜单(`.ember-popover`):举报(别人的动态)/ 删除(自己的动态)
+ *   按归属二选一,与 App `post_card.dart` 的 `_MoreMenu` 同口径 —— 操作不再摊在
+ *   底部操作行里,底部只留点赞 / 评论 / 收藏 / 时间;
  *
  * 删除是**破坏性操作**,改成 Dialog 二次确认(§9.3):点「删除」只开弹层,
  * 取消什么都不发生,确认后才派发 `delete`。弹层用 `primevue/dialog`
  * (真焦点陷阱 + `aria-modal`)套 `.ember-dialog-panel`。
  */
-import { computed, ref, useId } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
@@ -21,6 +24,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import IconBookmark from '@/components/icons/IconBookmark.vue'
 import IconBookmarkFill from '@/components/icons/IconBookmarkFill.vue'
 import IconChatCircle from '@/components/icons/IconChatCircle.vue'
+import IconDotsThree from '@/components/icons/IconDotsThree.vue'
 import IconHeart from '@/components/icons/IconHeart.vue'
 import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import type { Post } from '@/api/types'
@@ -53,6 +57,48 @@ const createdAtText = computed(() => {
 /** 删除确认弹层:弹层的 `id` 决定 `aria-labelledby`,下面那个标题必须用同一个值拼 */
 const dialogId = `post-card-delete-${useId()}`
 const confirmOpen = ref(false)
+
+/**
+ * 右上角 `···` 菜单:打开时挂「点外面 / Esc 关闭」。
+ *
+ * 与 `ChatMoreMenu` 同一套时序:打开菜单的那次点击还在冒泡链上,所以菜单内部点击
+ * 一律 `@click.stop`,而外部点击用「目标是否在容器里」判定 —— 不用 `mousedown`,
+ * 否则按下那一刻菜单就卸载,随后的 click 落在不存在的节点上。
+ */
+const menuOpen = ref(false)
+const moreWrap = ref<HTMLElement | null>(null)
+
+function onWindowClick(event: MouseEvent): void {
+  if (!menuOpen.value) return
+  if (moreWrap.value?.contains(event.target as Node)) return
+  menuOpen.value = false
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') menuOpen.value = false
+}
+
+onMounted(() => {
+  window.addEventListener('click', onWindowClick)
+  window.addEventListener('keydown', onKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('click', onWindowClick)
+  window.removeEventListener('keydown', onKeydown)
+})
+
+/** 菜单里的「举报」:先收起菜单,再把意图抛给父级(弹举报弹层) */
+function onMenuReport(): void {
+  menuOpen.value = false
+  emit('report')
+}
+
+/** 菜单里的「删除」:先收起菜单再走已有的二次确认 */
+function onMenuDelete(): void {
+  menuOpen.value = false
+  askDelete()
+}
 
 const pt: DialogPassThroughOptions = {
   root: { class: 'ember-dialog-panel post-card__dialog', style: {} },
@@ -93,15 +139,45 @@ function onConfirmDelete(): void {
         />
         <span class="post-card__name">{{ props.post.author.nickname || '神秘人' }}</span>
       </RouterLink>
-      <EmberButton
-        v-if="props.mine"
-        class="post-card__delete"
-        variant="danger"
-        size="md"
-        @click="askDelete"
-      >
-        删除
-      </EmberButton>
+      <!-- 右上角 `···` 菜单:热区 44(§8.4),图标本体 20;菜单浮层走 `.ember-popover` -->
+      <div ref="moreWrap" class="post-card__more-wrap">
+        <button
+          type="button"
+          class="post-card__more"
+          aria-label="更多"
+          aria-haspopup="menu"
+          :aria-expanded="menuOpen"
+          @click="menuOpen = !menuOpen"
+        >
+          <IconDotsThree :size="20" />
+        </button>
+        <div
+          v-if="menuOpen"
+          class="post-card__menu ember-popover"
+          role="menu"
+          aria-label="动态操作"
+        >
+          <!-- 删除 / 举报按归属二选一(与 App post_card 口径一致):自己的动态只给删除 -->
+          <button
+            v-if="props.mine"
+            type="button"
+            class="post-card__menu-delete ember-popover__item ember-popover__item--danger"
+            role="menuitem"
+            @click.stop="onMenuDelete"
+          >
+            删除
+          </button>
+          <button
+            v-else
+            type="button"
+            class="post-card__menu-report ember-popover__item"
+            role="menuitem"
+            @click.stop="onMenuReport"
+          >
+            举报
+          </button>
+        </div>
+      </div>
     </header>
 
     <RouterLink
@@ -156,16 +232,6 @@ function onConfirmDelete(): void {
       </button>
 
       <span class="post-card__time">{{ createdAtText }}</span>
-
-      <!-- 删除 / 举报按归属二选一(与 App post_card 口径一致):自己的动态只给删除 -->
-      <EmberButton
-        v-if="!props.mine"
-        class="post-card__report"
-        variant="text"
-        @click="emit('report')"
-      >
-        举报
-      </EmberButton>
     </footer>
 
     <Dialog
@@ -229,6 +295,44 @@ function onConfirmDelete(): void {
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
   line-height: var(--font-line-height-body);
+}
+/* 右上角 `···`:按钮与菜单同一容器,菜单以容器右下角为锚点(不引 primevue/menu) */
+.post-card__more-wrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.post-card__more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-touch-web);
+  height: var(--size-touch-web);
+  margin-inline-end: calc(var(--space-8) * -1);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition:
+    color var(--ember-duration-fast) var(--ember-ease-fast),
+    background-color var(--ember-duration-fast) var(--ember-ease-fast);
+}
+.post-card__more:hover {
+  background-color: var(--color-surface-sunken);
+}
+.post-card__more:focus-visible {
+  outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
+  outline-offset: var(--ember-focus-ring-width);
+}
+/* z-index 130:高于卡片内容、低于 Toast(150)与顶号遮罩(160) */
+.post-card__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 130;
+  min-width: 120px;
 }
 .post-card__body {
   display: flex;

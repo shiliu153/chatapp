@@ -92,7 +92,8 @@ describe('MyPostsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-delete').trigger('click')
     await flushPromises()
     expect(w.find('.post-card__dialog').exists()).toBe(true)
 
@@ -113,7 +114,8 @@ describe('MyPostsPage', () => {
     await flushPromises()
     expect(w.findAll('.post-card')).toHaveLength(2)
 
-    await w.findAll('.post-card__delete')[0].trigger('click')
+    await w.findAll('.post-card__more')[0].trigger('click')
+    await w.findAll('.post-card__menu-delete')[0].trigger('click')
     await flushPromises()
     await w.findAll('.post-card__dialog-confirm')[0].trigger('click')
     await flushPromises()
@@ -135,7 +137,8 @@ describe('MyPostsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-delete').trigger('click')
     await flushPromises()
     await w.find('.post-card__dialog-confirm').trigger('click')
     await flushPromises()
@@ -149,8 +152,9 @@ describe('MyPostsPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.post-card__delete').exists()).toBe(true)
-    expect(w.find('.post-card__report').exists()).toBe(false)
+    await w.find('.post-card__more').trigger('click')
+    expect(w.find('.post-card__menu-delete').exists()).toBe(true)
+    expect(w.find('.post-card__menu-report').exists()).toBe(false)
   })
 
   afterEach(() => vi.restoreAllMocks())
