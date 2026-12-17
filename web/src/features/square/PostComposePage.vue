@@ -5,6 +5,8 @@ import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useFeedStore } from '@/stores/feed'
 import { useSessionStore } from '@/stores/session'
 import { dailyQuestion } from './dailyQuestion'
@@ -16,6 +18,7 @@ const MAX_BYTES = 5 * 1024 * 1024
 const MAX_TEXT = 500
 
 const router = useRouter()
+const scrolled = usePageScrolled()
 const store = useFeedStore()
 const session = useSessionStore()
 const owner = computed(() => session.status === 'loggedIn' ? session.userId : null)
@@ -72,6 +75,12 @@ function revokeAll() {
 function refreshPreviews() {
   revokeAll()
   previews.value = images.value.map((file) => URL.createObjectURL(file))
+}
+
+/** 二级页返回:直接打开链接时没有上一页,退回回声 */
+function goBack(): void {
+  if (window.history.length > 1) void router.back()
+  else void router.push({ name: 'square' })
 }
 
 function onPick(event: Event) {
@@ -156,106 +165,140 @@ async function onSubmit() {
 </script>
 
 <template>
-  <EmberFormCard
-    :title="previewing ? '动态预览' : '发动态'"
-    :description="previewing ? '仅你可见，点击发布后才会出现在回声里。' : '正文最多 500 字，图片最多 9 张'"
-    :error="submitError"
-  >
-    <section v-if="previewing" class="post-compose__preview" aria-label="动态预览">
-      <PostContent :text="text.trim()" :images="previews" />
-    </section>
-    <template v-else>
-      <div v-if="!text.trim()" class="post-compose__question">
-        <div>
-          <strong>今日一问</strong>
-          <p>{{ question }}</p>
-        </div>
-        <EmberButton variant="text" :disabled="submitting" @click="useQuestion">
-          用这个开头
-        </EmberButton>
-      </div>
+  <div class="post-compose">
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <button
+        type="button"
+        class="ember-page-header__back"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <IconCaretLeft :size="22" />
+      </button>
+      <h1 class="ember-page-header__title">发动态</h1>
+      <div class="ember-page-header__right" />
+    </header>
 
-      <div ref="editor">
-        <EmberTextarea
-          :model-value="text"
-          class="post-compose__text"
-          label="正文"
-          placeholder="此刻在想什么？"
-          :maxlength="MAX_TEXT"
-          :rows="5"
-          :error="textError"
-          :disabled="submitting"
-          @update:model-value="updateText"
-        />
-        <div class="post-compose__draft">
-          <span role="status" :class="{ 'post-compose__error': saveFailed }">
-            <template v-if="saveFailed">无法保存草稿，请勿关闭页面</template>
-            <template v-else-if="restored">已恢复本机文字草稿</template>
-            <template v-else-if="text.trim()">文字草稿已存到本机</template>
-            <template v-else>草稿只在本机保存文字</template>
-          </span>
+    <div class="post-compose__body">
+      <EmberFormCard
+        :title="previewing ? '动态预览' : '动态内容'"
+        :description="previewing ? '仅你可见，点击发布后才会出现在回声里。' : '正文最多 500 字，图片最多 9 张'"
+        :error="submitError"
+      >
+        <section v-if="previewing" class="post-compose__preview" aria-label="动态预览">
+          <PostContent :text="text.trim()" :images="previews" />
+        </section>
+        <template v-else>
+          <div v-if="!text.trim()" class="post-compose__question">
+            <div>
+              <strong>今日一问</strong>
+              <p>{{ question }}</p>
+            </div>
+            <EmberButton variant="text" :disabled="submitting" @click="useQuestion">
+              用这个开头
+            </EmberButton>
+          </div>
+
+          <div ref="editor">
+            <EmberTextarea
+              :model-value="text"
+              class="post-compose__text"
+              label="正文"
+              placeholder="此刻在想什么？"
+              :maxlength="MAX_TEXT"
+              :rows="5"
+              :error="textError"
+              :disabled="submitting"
+              @update:model-value="updateText"
+            />
+            <div class="post-compose__draft">
+              <span role="status" :class="{ 'post-compose__error': saveFailed }">
+                <template v-if="saveFailed">无法保存草稿，请勿关闭页面</template>
+                <template v-else-if="restored">已恢复本机文字草稿</template>
+                <template v-else-if="text.trim()">文字草稿已存到本机</template>
+                <template v-else>草稿只在本机保存文字</template>
+              </span>
+              <EmberButton
+                v-if="text.trim()"
+                variant="text"
+                :disabled="submitting"
+                @click="discardText"
+              >
+                丢弃草稿
+              </EmberButton>
+            </div>
+          </div>
+
+          <div class="post-compose__images">
+            <figure v-for="(src, i) in previews" :key="src" class="post-compose__item">
+              <img :src="src" :alt="`已选图片 ${i + 1}`" class="post-compose__img" />
+              <button
+                type="button"
+                class="post-compose__remove"
+                :aria-label="`移除图片 ${i + 1}`"
+                :disabled="submitting"
+                @click="removeImage(i)"
+              >
+                ×
+              </button>
+            </figure>
+            <label v-if="images.length < MAX_IMAGES" class="post-compose__add">
+              <input
+                type="file"
+                accept="image/*"
+                aria-label="添加图片"
+                multiple
+                class="post-compose__input"
+                :disabled="submitting"
+                @change="onPick"
+              />
+              <span aria-hidden="true">+</span>
+            </label>
+          </div>
+          <p v-if="imageError" class="post-compose__error" role="alert">{{ imageError }}</p>
+          <p v-if="images.length" class="post-compose__hint">图片不会存入草稿，离开后需要重新选择。</p>
+        </template>
+
+        <div class="post-compose__actions">
           <EmberButton
-            v-if="text.trim()"
-            variant="text"
-            :disabled="submitting"
-            @click="discardText"
+            variant="secondary"
+            :disabled="submitting || !canSubmit"
+            @click="previewing = !previewing"
           >
-            丢弃草稿
+            {{ previewing ? '继续编辑' : '预览' }}
+          </EmberButton>
+          <EmberButton
+            class="post-compose__submit"
+            :loading="submitting"
+            :disabled="owner === null"
+            @click="onSubmit"
+          >
+            发布
           </EmberButton>
         </div>
-      </div>
-
-      <div class="post-compose__images">
-        <figure v-for="(src, i) in previews" :key="src" class="post-compose__item">
-          <img :src="src" :alt="`已选图片 ${i + 1}`" class="post-compose__img" />
-          <button
-            type="button"
-            class="post-compose__remove"
-            :aria-label="`移除图片 ${i + 1}`"
-            :disabled="submitting"
-            @click="removeImage(i)"
-          >
-            ×
-          </button>
-        </figure>
-        <label v-if="images.length < MAX_IMAGES" class="post-compose__add">
-          <input
-            type="file"
-            accept="image/*"
-            aria-label="添加图片"
-            multiple
-            class="post-compose__input"
-            :disabled="submitting"
-            @change="onPick"
-          />
-          <span aria-hidden="true">+</span>
-        </label>
-      </div>
-      <p v-if="imageError" class="post-compose__error" role="alert">{{ imageError }}</p>
-      <p v-if="images.length" class="post-compose__hint">图片不会存入草稿，离开后需要重新选择。</p>
-    </template>
-
-    <div class="post-compose__actions">
-      <EmberButton
-        variant="secondary"
-        :disabled="submitting || !canSubmit"
-        @click="previewing = !previewing"
-      >
-        {{ previewing ? '继续编辑' : '预览' }}
-      </EmberButton>
-      <EmberButton
-        class="post-compose__submit"
-        :loading="submitting"
-        :disabled="owner === null"
-        @click="onSubmit"
-      >
-        发布
-      </EmberButton>
+      </EmberFormCard>
     </div>
-  </EmberFormCard>
+  </div>
 </template>
 
 <style scoped>
+.post-compose {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background-color: var(--color-surface-page);
+}
+.post-compose__body {
+  flex: 1;
+  padding: var(--space-20);
+}
+/* `EmberFormCard` 自带的外壳是按「整页准入表单」写的(100vh + 居中 + 页面底色),
+   这里是带顶栏的二级页,三件事已由页面与顶栏承担 —— 退掉 100vh/底色,不改卡片宽度 */
+.post-compose__body :deep(.ember-auth-card-wrap) {
+  min-height: 0;
+  padding: 0;
+  background-color: transparent;
+}
 .post-compose__preview {
   display: flex;
   flex-direction: column;

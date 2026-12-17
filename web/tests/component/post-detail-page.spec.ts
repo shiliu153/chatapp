@@ -1,8 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { beforeEach, describe, expect, it } from 'vitest'
 import PostDetailPage from '@/features/square/PostDetailPage.vue'
+import { useSessionStore } from '@/stores/session'
+import { freshPinia } from '../support/pinia'
 import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
 
@@ -41,6 +44,28 @@ function mountPage(id = '5') {
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
     },
   })
+}
+
+/** 带 router 的挂载:顶栏返回、删除后回回声都走 router */
+async function mountPageWithRouter(id = '5') {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/', component: { template: '<div/>' } },
+      { path: '/home/square', name: 'square', component: { template: '<div/>' } },
+    ],
+  })
+  await router.push('/')
+  await router.isReady()
+  const pinia = freshPinia()
+  const w = mount(PostDetailPage, {
+    props: { id },
+    global: {
+      plugins: [pinia, primevuePlugin, router],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
+  })
+  return { w, router, pinia }
 }
 
 describe('PostDetailPage', () => {
@@ -96,6 +121,92 @@ describe('PostDetailPage', () => {
     await flushPromises()
 
     expect(w.findAll('.comment-list__item')[0].text()).toContain('沙发')
+  })
+
+  it('含楼中楼回复时,顶层评论已取完就不显示「加载更多评论」', async () => {
+    const withReply = {
+      ...comment,
+      reply_count: 1,
+      replies: [
+        {
+          ...comment,
+          id: 2,
+          parent_id: 1,
+          reply_to: { user_id: 4, nickname: '阿哲' },
+          text: '回复一',
+        },
+      ],
+    }
+    server.use(
+      mswHttp.get('/api/v1/posts/5', () => HttpResponse.json({ ...post, comment_count: 2 })),
+      mswHttp.get('/api/v1/posts/5/comments', () =>
+        HttpResponse.json({ count: 1, next: null, previous: null, results: [withReply] }),
+      ),
+    )
+    const w = mountPage()
+    await flushPromises()
+
+    expect(w.text()).toContain('评论 2')
+    expect(w.find('.comment-list__load-more').exists()).toBe(false)
+  })
+
+  it('二级页顶栏:返回按钮 + 标题「动态详情」', async () => {
+    server.use(
+      mswHttp.get('/api/v1/posts/5', () => HttpResponse.json(post)),
+      mswHttp.get('/api/v1/posts/5/comments', () => HttpResponse.json(paged([comment]))),
+    )
+    const { w } = await mountPageWithRouter()
+    await flushPromises()
+
+    expect(w.find('.ember-page-header__title').text()).toBe('动态详情')
+    expect(w.find('.ember-page-header__back').attributes('aria-label')).toBe('返回')
+  })
+
+  it('自己的动态在详情页只给删除:确认后 DELETE 并回回声', async () => {
+    let deleted = false
+    server.use(
+      mswHttp.get('/api/v1/posts/5', () => HttpResponse.json(post)),
+      mswHttp.get('/api/v1/posts/5/comments', () => HttpResponse.json(paged([comment]))),
+      mswHttp.delete('/api/v1/posts/5', () => {
+        deleted = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    const { w, router, pinia } = await mountPageWithRouter()
+    useSessionStore(pinia).$patch({ userId: 3 }) // post.author.user_id
+    await flushPromises()
+
+    expect(w.find('.post-card__report').exists()).toBe(false)
+    await w.find('.post-card__delete').trigger('click')
+    await flushPromises()
+    await w.find('.post-card__dialog-confirm').trigger('click')
+    await flushPromises()
+
+    expect(deleted).toBe(true)
+    expect(router.currentRoute.value.name).toBe('square')
+  })
+
+  it('点举报打开举报弹窗并提交', async () => {
+    let body: unknown = null
+    server.use(
+      mswHttp.get('/api/v1/posts/5', () => HttpResponse.json(post)),
+      mswHttp.get('/api/v1/posts/5/comments', () => HttpResponse.json(paged([comment]))),
+      mswHttp.post('/api/v1/posts/5/report', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({}, { status: 201 })
+      }),
+    )
+    const { w } = await mountPageWithRouter()
+    await flushPromises()
+
+    await w.find('.post-card__report').trigger('click')
+    await flushPromises()
+    await w.find('input[value="harassment"]').setValue(true)
+    await w.find('.report-dialog__submit').trigger('click')
+    await flushPromises()
+
+    expect(body).toMatchObject({ type: 'harassment' })
+    expect(w.find('.post-detail__notice').text()).toContain('已收到举报')
   })
 
   it('动态 404 时展示提示,不重试', async () => {

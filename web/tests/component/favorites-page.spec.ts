@@ -2,6 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { describe, expect, it } from 'vitest'
 import FavoritesPage from '@/features/square/FavoritesPage.vue'
+import { useSessionStore } from '@/stores/session'
 import { freshPinia } from '../support/pinia'
 import { primevuePlugin } from '../support/ember'
 import { server } from '../support/server'
@@ -109,5 +110,38 @@ describe('FavoritesPage', () => {
     expect(w.find('.post-card__favorite').classes()).not.toContain(
       'post-card__favorite--active',
     )
+  })
+
+  it('收藏里别人的动态给举报,点举报提交并给回执', async () => {
+    let body: unknown = null
+    server.use(
+      mswHttp.get('/api/v1/feed/favorites', () => HttpResponse.json(page([post(1)]))),
+      mswHttp.post('/api/v1/posts/1/report', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({}, { status: 201 })
+      }),
+    )
+    const w = mountPage()
+    await flushPromises()
+
+    expect(w.find('.post-card__report').exists()).toBe(true)
+    await w.find('.post-card__report').trigger('click')
+    await flushPromises()
+    await w.find('input[value="harassment"]').setValue(true)
+    await w.find('.report-dialog__submit').trigger('click')
+    await flushPromises()
+
+    expect(body).toMatchObject({ type: 'harassment' })
+    expect(w.find('.favorites__notice').text()).toContain('已收到举报')
+  })
+
+  it('收藏里自己的动态只给删除(不显示举报)', async () => {
+    server.use(mswHttp.get('/api/v1/feed/favorites', () => HttpResponse.json(page([post(1)]))))
+    const w = mountPage()
+    useSessionStore().$patch({ userId: 9 }) // post.author.user_id
+    await flushPromises()
+
+    expect(w.find('.post-card__delete').exists()).toBe(true)
+    expect(w.find('.post-card__report').exists()).toBe(false)
   })
 })

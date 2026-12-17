@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
-import * as feedApi from '@/api/feed'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import ReportDialog from '@/features/moderation/ReportDialog.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
-import type { Post, ReportType } from '@/api/types'
+import type { Post } from '@/api/types'
 import { useFeedStore } from '@/stores/feed'
 import PostCard from './PostCard.vue'
 
@@ -20,15 +18,12 @@ import PostCard from './PostCard.vue'
  * `:confirm-delete="false"`、也不再 `window.confirm` —— 二次确认只有一处实现,
  * 取消什么都不发生,确认后才派发 `delete`。
  *
- * **业务逻辑零改动**:store(`feed` 的 `mine` 流)、举报与删除失败的后端文案照旧展示。
+ * **业务逻辑零改动**:store(`feed` 的 `mine` 流)、删除失败的后端文案照旧展示。
+ * 全是自己的动态 → `PostCard` 只给「删除」;举报只在别人的动态上出现(回声 / 收藏)。
  */
 const store = useFeedStore()
 const scrolled = usePageScrolled()
 const notice = ref('')
-const reportTarget = ref<Post | null>(null)
-const reportError = ref('')
-/** 举报请求在飞:交给弹层把「提交举报」换成转圈并禁用 */
-const reportPending = ref(false)
 
 const showEmpty = computed(() => !store.loading && !store.error && store.items.length === 0)
 
@@ -52,28 +47,6 @@ async function onDelete(post: Post) {
     await store.removePost(post.id)
   } catch (e) {
     notice.value = parseApiError(e).message
-  }
-}
-
-function openReport(post: Post): void {
-  reportError.value = ''
-  reportTarget.value = post
-}
-
-async function onReport(type: ReportType, detail: string) {
-  const target = reportTarget.value
-  if (!target) return
-  reportPending.value = true
-  try {
-    await feedApi.reportPost(target.id, type, detail)
-    reportTarget.value = null
-    reportError.value = ''
-    notice.value = '已收到举报,我们会尽快核实'
-  } catch (e) {
-    // 失败留在弹层里:理由与补充说明都还在,改完能直接再提交
-    reportError.value = parseApiError(e).message
-  } finally {
-    reportPending.value = false
   }
 }
 </script>
@@ -120,19 +93,9 @@ async function onReport(type: ReportType, detail: string) {
           @like="store.toggleLike(item)"
           @favorite="store.toggleFavorite(item)"
           @delete="onDelete(item)"
-          @report="openReport(item)"
         />
       </div>
     </div>
-
-    <ReportDialog
-      :open="reportTarget !== null"
-      target="post"
-      :error="reportError"
-      :submitting="reportPending"
-      @close="reportTarget = null"
-      @submitted="onReport"
-    />
   </section>
 </template>
 
@@ -154,9 +117,12 @@ async function onReport(type: ReportType, detail: string) {
   line-height: var(--font-line-height-caption);
 }
 .my-posts__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  justify-content: center;
-  gap: var(--space-16);
+  /* 瀑布流:卡片高度随内容,列内自然流排(同 SquarePage 口径) */
+  column-width: 360px;
+  column-gap: var(--space-16);
+}
+.my-posts__grid > * {
+  break-inside: avoid;
+  margin-bottom: var(--space-16);
 }
 </style>

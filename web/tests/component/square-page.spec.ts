@@ -161,6 +161,28 @@ describe('SquarePage', () => {
     expect(w.find('.post-card__favorite').classes()).toContain('post-card__favorite--active')
   })
 
+  it('点举报打开举报弹窗,提交后给出回执', async () => {
+    let body: unknown = null
+    server.use(
+      mswHttp.get('/api/v1/posts', () => HttpResponse.json(page([post(1)]))),
+      mswHttp.post('/api/v1/posts/1/report', async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({}, { status: 201 })
+      }),
+    )
+    const w = mountPage()
+    await flushPromises()
+
+    await w.find('.post-card__report').trigger('click')
+    await flushPromises()
+    await w.find('input[value="harassment"]').setValue(true)
+    await w.find('.report-dialog__submit').trigger('click')
+    await flushPromises()
+
+    expect(body).toMatchObject({ type: 'harassment' })
+    expect(w.find('.square__notice').text()).toContain('已收到举报')
+  })
+
   it('关注 tab 空态:提示去推荐看看', async () => {
     server.use(
       mswHttp.get('/api/v1/posts', () => HttpResponse.json(page([]))),

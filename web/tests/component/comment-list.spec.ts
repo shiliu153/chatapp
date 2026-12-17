@@ -34,9 +34,9 @@ function reply(id: number, text: string): Comment {
   })
 }
 
-function mountList(comments: Comment[], count = comments.length) {
+function mountList(comments: Comment[], count = comments.length, total?: number) {
   return mount(CommentList, {
-    props: { postId: 5, comments, count },
+    props: { postId: 5, comments, count, ...(total === undefined ? {} : { total }) },
     global: {
       plugins: [createPinia(), primevuePlugin],
       stubs: { RouterLink: { template: '<a><slot /></a>' } },
@@ -149,6 +149,16 @@ describe('CommentList 楼中楼', () => {
     expect(w.find('.comment-list__dialog').exists()).toBe(false)
     expect(deletes).toEqual([])
     expect(w.emitted('deleted')).toBeUndefined()
+  })
+
+  it('「加载更多评论」按顶层评论数判断,不把楼中楼回复算成还有下一页', () => {
+    const withReply = comment({ reply_count: 1, replies: [reply(2, '回复一')] })
+    // post.comment_count(标题「评论 N」)含回复 = 2;顶层评论数(接口 count)= 1
+    const w = mountList([withReply], 2, 1)
+    expect(w.find('.comment-list__load-more').exists()).toBe(false)
+
+    const w2 = mountList([withReply], 2, 2)
+    expect(w2.find('.comment-list__load-more').exists()).toBe(true)
   })
 
   it('头像走规范六档:主评论 32、楼中楼 28', () => {

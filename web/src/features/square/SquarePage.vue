@@ -11,12 +11,16 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberSegmented from '@/components/ember/EmberSegmented.vue'
+import ReportDialog from '@/features/moderation/ReportDialog.vue'
+import type { Post, ReportType } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
 import { useFeedStore, useFollowingFeedStore } from '@/stores/feed'
 import PostCard from './PostCard.vue'
+import * as feedApi from '@/api/feed'
 
 /** 空态用 `square_empty`,错误态用 `square_error`(与 App 侧同一批 unDraw 导出物) */
 const EMPTY_ART = {
@@ -64,6 +68,33 @@ function goCompose(): void {
   router.push({ name: 'post-compose' })
 }
 
+/** 举报弹窗:与 FavoritesPage 同一套(state + 失败文案留在弹层内) */
+const notice = ref('')
+const reportTarget = ref<Post | null>(null)
+const reportError = ref('')
+const reportPending = ref(false)
+
+function openReport(post: Post): void {
+  reportError.value = ''
+  reportTarget.value = post
+}
+
+async function onReport(type: ReportType, detail: string): Promise<void> {
+  const target = reportTarget.value
+  if (!target) return
+  reportPending.value = true
+  try {
+    await feedApi.reportPost(target.id, type, detail)
+    reportTarget.value = null
+    reportError.value = ''
+    notice.value = '已收到举报,我们会尽快核实'
+  } catch (e) {
+    reportError.value = parseApiError(e).message
+  } finally {
+    reportPending.value = false
+  }
+}
+
 onMounted(() => {
   feed.load().catch(() => {})
 })
@@ -91,6 +122,8 @@ onMounted(() => {
       :model-value="tab"
       @update:model-value="switchTab"
     />
+
+    <p v-if="notice" class="square__notice">{{ notice }}</p>
 
     <!-- 加载中:卡面形骨架(radius.lg + surface.sunken,透明度 .5↔1、1.2s),形状按动态卡 -->
     <div v-if="current.loading" class="square__grid" aria-hidden="true">
@@ -144,6 +177,7 @@ onMounted(() => {
         @like="current.toggleLike(item)"
         @favorite="current.toggleFavorite(item)"
         @delete="current.removePost(item.id)"
+        @report="openReport(item)"
       />
     </div>
 
@@ -157,6 +191,15 @@ onMounted(() => {
         加载更多
       </EmberButton>
     </div>
+
+    <ReportDialog
+      :open="reportTarget !== null"
+      target="post"
+      :error="reportError"
+      :submitting="reportPending"
+      @close="reportTarget = null"
+      @submitted="onReport"
+    />
   </section>
 </template>
 
@@ -183,11 +226,14 @@ onMounted(() => {
   line-height: var(--font-line-height-title);
 }
 .square__grid {
-  display: grid;
-  /* 列数随宽度自适应:单卡在 360px–520px 之间,CSS 自己算列数 */
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  justify-content: center;
-  gap: var(--space-16);
+  /* 瀑布流:列数随宽度自适应(单列宽 360),卡片高度随内容多少;按列自然堆叠,不留行内空白 */
+  column-width: 360px;
+  column-gap: var(--space-16);
+}
+/* 多列布局里卡片不能跨列折断;列间距用 margin-bottom 补(column-gap 只管横向) */
+.square__grid > * {
+  break-inside: avoid;
+  margin-bottom: var(--space-16);
 }
 /* 骨架:形状按动态卡(圆角与表面色差取自卡片口径),呼吸由 .ember-skeleton 提供 */
 .square__skeleton {
@@ -201,5 +247,11 @@ onMounted(() => {
 .square__footer {
   display: flex;
   justify-content: center;
+}
+.square__notice {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: var(--font-line-height-caption);
 }
 </style>

@@ -34,6 +34,13 @@ describe('PostComposePage', () => {
   enableAutoUnmount(afterEach)
   afterEach(() => { vi.restoreAllMocks() })
 
+  it('二级页顶栏:标题「发动态」+ 返回按钮;卡片标题不重复', async () => {
+    const { w } = await mountPage()
+    expect(w.get('.ember-page-header__title').text()).toBe('发动态')
+    expect(w.get('.ember-page-header__back').attributes('aria-label')).toBe('返回')
+    expect(w.get('.ember-auth-card__title').text()).toBe('动态内容')
+  })
+
   it('今日一问按本地日期轮换，点选才填入，已有正文时不会覆盖', async () => {
     const morning = dailyQuestion(new Date(2026, 11, 15, 1))
     expect(dailyQuestion(new Date(2026, 11, 15, 23))).toBe(morning)

@@ -72,4 +72,18 @@ describe('PreferencePage', () => {
 
     expect(w.text()).toContain('最小年龄不能小于 18')
   })
+
+  it('二级页顶栏:标题「想找的人」+ 返回按钮,卡片标题是「我的偏好」', async () => {
+    server.use(mswHttp.get('/api/v1/users/me', () => HttpResponse.json(me)))
+    const pinia = freshPinia()
+    await useProfileStore().load()
+    const w = mount(PreferencePage, {
+      global: { plugins: [pinia, primevuePlugin], stubs: { RouterLink: true } },
+    })
+    await flushPromises()
+
+    expect(w.find('.ember-page-header__title').text()).toBe('想找的人')
+    expect(w.find('.ember-page-header__back').attributes('aria-label')).toBe('返回')
+    expect(w.find('.ember-auth-card__title').text()).toBe('我的偏好')
+  })
 })

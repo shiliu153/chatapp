@@ -241,10 +241,12 @@
   color: var(--color-status-on-danger);
 }
 
-/* 禁用:surface.sunken 底 + text.tertiary 字 + 无光晕无按压(spec §8.3) */
+/* 禁用:surface.sunken 底 + text.tertiary 字 + border.divider 描边 + 无光晕无按压(spec §8.3)。
+   深色下 surface.sunken 与 surface.page 几乎同色,不描边的话放在页面底上的禁用按钮
+   (聊天页禁用「发送」)整个形状会消失。 */
 .ember-button:disabled {
   background-color: var(--color-surface-sunken);
-  border-color: transparent;
+  border-color: var(--color-border-divider);
   color: var(--color-text-tertiary);
   box-shadow: none;
   cursor: not-allowed;
@@ -370,8 +372,9 @@
   min-height: var(--size-control-height);
   padding-block: var(--space-12);
   line-height: var(--font-line-height-body);
-  /* 高度自适应由 primevue/textarea 的 autoResize 负责;这里只允许用户再手拉高,不许压到一行的矮条 */
-  resize: vertical;
+  /* 高度自适应由 primevue/textarea 的 autoResize 负责(输入时按内容重算内联高度);
+     手拉的高度下一次输入就会被覆写,还会露出浏览器原生的右下角拖拽手柄 —— 关掉 */
+  resize: none;
 }
 /* ============================================================
    EmberCheckbox(primevue/checkbox + 原生 label)

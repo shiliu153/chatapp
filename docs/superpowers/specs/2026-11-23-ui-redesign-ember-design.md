@@ -368,7 +368,7 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | default | 底 `brand.default` / 字 `brand.on` / `emberGlow` | 底 `surface.card` / 描边 1px `border.divider` / 字 `text.primary` | 字 `brand.default` 15/w600，无底 | 描边 1px `status.danger` / 字 `status.danger` |
 | pressed | `scale .97` + 光晕降至 50% | 底 `surface.sunken` + `scale .97` | 底 `surface.sunken` | 底 `status.danger` + 字 `status.onDanger`（**仅在二次确认后**） |
 | focus | 外扩 2px `brand.default` + 2px 间隙 | 同左 | 同左 | 外扩 2px `status.danger` |
-| disabled | 底 `surface.sunken` / 字 `text.tertiary` / 无光晕 / 无按压 | 同左，描边透明 | 字 `text.tertiary` | 同左 |
+| disabled | 底 `surface.sunken` / 字 `text.tertiary` / 描边 1px `border.divider` / 无光晕 / 无按压 | 同左 | 字 `text.tertiary` / 描边 1px `border.divider` | 同左 |
 | loading | 保持底与字，尾随 16 白色转圈，禁点击 | 同左，转圈取 `brand.default` | 保持字号，转圈替换文字 | 同主按钮 |
 
 **输入 / 卡片 / 头像**

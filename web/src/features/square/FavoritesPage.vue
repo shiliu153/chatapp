@@ -9,6 +9,7 @@ import ReportDialog from '@/features/moderation/ReportDialog.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import type { Post, ReportType } from '@/api/types'
 import { useFavoritesStore } from '@/stores/feed'
+import { useSessionStore } from '@/stores/session'
 import PostCard from './PostCard.vue'
 
 /**
@@ -22,6 +23,7 @@ import PostCard from './PostCard.vue'
  * 而不是关掉弹层再在页面顶上飘一句 —— 失败时填写的内容不该被一起清掉。
  */
 const store = useFavoritesStore()
+const session = useSessionStore()
 const scrolled = usePageScrolled()
 const notice = ref('')
 const reportTarget = ref<Post | null>(null)
@@ -72,6 +74,16 @@ async function onReport(type: ReportType, detail: string) {
     reportPending.value = false
   }
 }
+
+/** 收藏里自己的动态也能删(PostCard 的删除确认后派发 delete):删成功即从列表移除 */
+async function onDelete(post: Post): Promise<void> {
+  notice.value = ''
+  try {
+    await store.removePost(post.id)
+  } catch (e) {
+    notice.value = parseApiError(e).message
+  }
+}
 </script>
 
 <template>
@@ -116,8 +128,10 @@ async function onReport(type: ReportType, detail: string) {
           v-for="item in store.items"
           :key="item.id"
           :post="item"
+          :mine="item.author.user_id === session.userId"
           @like="store.toggleLike(item)"
           @favorite="store.toggleFavorite(item)"
+          @delete="onDelete(item)"
           @report="openReport(item)"
         />
       </div>
@@ -169,10 +183,13 @@ async function onReport(type: ReportType, detail: string) {
   line-height: var(--font-line-height-caption);
 }
 .favorites__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
-  justify-content: center;
-  gap: var(--space-16);
+  /* 瀑布流:卡片高度随内容,列内自然流排(同 SquarePage 口径) */
+  column-width: 360px;
+  column-gap: var(--space-16);
+}
+.favorites__grid > * {
+  break-inside: avoid;
+  margin-bottom: var(--space-16);
 }
 .favorites__skeleton {
   height: 280px;
