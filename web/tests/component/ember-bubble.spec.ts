@@ -154,3 +154,51 @@ describe('MessageBubble:头像 40、⋯ 在气泡右侧、行垂直居中(#902)'
     expect(sfcRule('.message-bubble--self .message-bubble__more')).toContain('order: -1;')
   })
 })
+
+describe('MessageBubble:「已读」是气泡外独立一条(#904)', () => {
+  const mountRead = () =>
+    mount(MessageBubble, {
+      props: {
+        message: message({ isSelf: true }),
+        isRead: true,
+        readReceiptEnabled: true,
+      },
+    })
+
+  it('chat-read 存在,但不在 .message-bubble__body 内', () => {
+    const w = mountRead()
+    expect(w.find('[data-testid="chat-read"]').exists()).toBe(true)
+    expect(w.find('.message-bubble__body [data-testid="chat-read"]').exists()).toBe(false)
+  })
+
+  it('chat-read 是 .message-bubble 的直接子项,且 DOM 顺序在 .message-bubble__stack 之后', () => {
+    const w = mountRead()
+    const children = Array.from(w.get('.message-bubble').element.children)
+    const stackIndex = children.findIndex((el) => el.classList.contains('message-bubble__stack'))
+    const readIndex = children.findIndex((el) => el.getAttribute('data-testid') === 'chat-read')
+    expect(stackIndex).toBeGreaterThanOrEqual(0)
+    expect(readIndex).toBeGreaterThan(stackIndex)
+    expect(children[readIndex]?.classList.contains('message-bubble__read')).toBe(true)
+  })
+
+  it('SFC 源码:.message-bubble__read 单独成条,micro + text.tertiary,不加 order', () => {
+    const read = sfcRule('.message-bubble__read')
+    expect(read, '找不到 .message-bubble__read 的规则').not.toBe('')
+    expect(read).toContain('font-size: var(--font-size-micro);')
+    expect(read).toContain('color: var(--color-text-tertiary);')
+    // 普通 order(0)才会在 row-reverse 下落到自己气泡左侧;负 order 会跑回右边
+    expect(read).not.toContain('order:')
+  })
+
+  it('「发送中」仍留在气泡内,规则不受影响', () => {
+    const pending = mount(MessageBubble, {
+      props: {
+        message: message({ isSelf: true, isPending: true }),
+        isRead: true,
+        readReceiptEnabled: true,
+      },
+    })
+    expect(pending.find('.message-bubble__body .message-bubble__pending').exists()).toBe(true)
+    expect(sfcRule('.message-bubble__pending')).toContain('opacity: 0.8;')
+  })
+})

@@ -133,11 +133,12 @@ describe('已读回执:store', () => {
 })
 
 describe('已读回执:气泡', () => {
-  it('支持已读时,我方已读消息显示「已读」', () => {
+  it('支持已读时,我方已读消息显示「已读」(在气泡外,不在 body 内)', () => {
     const w = mount(MessageBubble, {
       props: { message: msg({ seq: 2 }), isRead: true, readReceiptEnabled: true },
     })
     expect(w.find('[data-testid="chat-read"]').exists()).toBe(true)
+    expect(w.find('.message-bubble__body [data-testid="chat-read"]').exists()).toBe(false)
   })
 
   it('实现不支持已读回执时不显示「已读」', () => {
