@@ -81,15 +81,16 @@ sudo bash deploy/oneclick.sh --domain chat.example.com --email ops@example.com \
 脚本会依次完成:
 
 1. 检查系统/端口/域名解析;缺 Docker 则安装 Docker CE + compose 插件;
-2. 生成密钥(`SECRET_KEY`、数据库口令、IM JWT/HMAC、媒体签名密钥、管理员口令),
+2. 把宿主机 `vm.swappiness` 设成 `10`(`ops/sysctl-swappiness.sh`,写 `/etc/sysctl.conf`;见 §12.2);
+3. 生成密钥(`SECRET_KEY`、数据库口令、IM JWT/HMAC、媒体签名密钥、管理员口令),
    写入 `/opt/chatapp/secrets/`(权限 600);
-3. 渲染 `docker-compose.yml`、nginx 配置、应用 `.env`、MySQL 初始化 SQL;
-4. 构建后端、Web、imserver 镜像;
-5. 启动 MySQL/Redis → 建库 → `migrate` → 启动 web/worker/imserver → 启动 nginx;
-6. 创建运营管理员(`/ops/` 用);
-7. 启用 HTTPS 时:certbot 签发证书 → 切 nginx 到 443 → 重启 web/worker →
+4. 渲染 `docker-compose.yml`、nginx 配置、应用 `.env`、MySQL 初始化 SQL;
+5. 构建后端、Web、imserver 镜像;
+6. 启动 MySQL/Redis → 建库 → `migrate` → 启动 web/worker/imserver → 启动 nginx;
+7. 创建运营管理员(`/ops/` 用);
+8. 启用 HTTPS 时:certbot 签发证书 → 切 nginx 到 443 → 重启 web/worker →
    安装每日续期 systemd timer;
-8. 健康检查 `/healthz`、`/api/v1/health`、`/api/v1/readyz`。
+9. 健康检查 `/healthz`、`/api/v1/health`、`/api/v1/readyz`。
 
 只跑 HTTP(IP 或域名):
 
@@ -226,6 +227,8 @@ bash deploy/oneclick.sh --render-only --no-tls --app-dir ./deploy-render
    `/opt/chatapp/.env` 里有没有 `REDIS_PASSWORD`);带口令
    `... exec redis sh -c 'redis-cli --no-auth-warning -a "$REDIS_PASSWORD" ping'` 应回 `PONG`。
    再确认应用侧没断:`curl -s https://<域名>/api/v1/readyz` 的 `checks.redis` 必须是 `ok`。
+8. **核对 `vm.swappiness`**:`cat /proc/sys/vm/swappiness` 应为 `10`(不是就用
+   `sudo bash deploy/ops/sysctl-swappiness.sh` 补齐;配方与原因见 §12.2)。
 
 ## 7. 日常运维
 
@@ -472,3 +475,17 @@ MySQL 与 Redis 换小版本前先按 §8 备份;`db-init` 那行的 digest 必�
    落在 `/www/server/observability`,步骤在
    [`docs/ops/observability.md`](../docs/ops/observability.md) §2.4。合并成一份清单只会把两套
    动作、两个目录混在一起,而两边互相指一次就够了。
+
+### 12.2 宿主机内核参数:`vm.swappiness=10`
+
+- **配方 = [`ops/sysctl-swappiness.sh`](ops/sysctl-swappiness.sh)**(2026-12-17 主人授权入仓)。
+  出处:2026-12-10 生产机手工把 `/etc/sysctl.conf` 的 `vm.swappiness` 从 `0` 改成 `10`
+  (改前备份 `/etc/sysctl.conf.bak.20261210`);为什么这样改见
+  [`docs/ops/capacity-and-reliability.md`](../docs/ops/capacity-and-reliability.md) §8。
+- **怎么用**:`oneclick.sh` 正式部署时自动调用(幂等);已部署的机器:
+  `sudo bash deploy/ops/sysctl-swappiness.sh`;只读核对:
+  `bash deploy/ops/sysctl-swappiness.sh --check`(配置文件与运行时都应为 `10`,不符退出 1)。
+- **必须写 `/etc/sysctl.conf`,不要在 `/etc/sysctl.d/` 里放 `99-*.conf`**:systemd-sysctl
+  最后才读 `/etc/sysctl.conf`,同名键以它为准 —— 阿里云默认的 `vm.swappiness=0` 在
+  `/etc/sysctl.d/50-aliyun.conf`,放在 `sysctl.d/` 的覆盖文件会被 `/etc/sysctl.conf` 盖掉
+  (2026-12-10 实测)。脚本改之前会把原文件备份成 `/etc/sysctl.conf.bak.<时间戳>`。

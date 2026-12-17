@@ -114,6 +114,7 @@
 | IM 协议与运维口径 | [docs/ops/imserver.md](../ops/imserver.md)(帧格式归 fixtures,见 §2.1) | 人工:**每次改 IM / imserver 前**必读 | 已落地 |
 | 容量与可靠性口径(数字与测法) | [docs/ops/capacity-and-reliability.md](../ops/capacity-and-reliability.md) | 人工:**每轮压测后**更新,引用前先看日期 | 已落地 |
 | 观测栈配置 | [`deploy/observability/*`](../../deploy/observability)(**配置即事实**) | 机械:`python -m unittest discover -s deploy/observability -p 'test_*.py'`(`contract` 轨) | 已落地 |
+| 宿主机内核参数配方(`vm.swappiness=10`) | [`deploy/ops/sysctl-swappiness.sh`](../../deploy/ops/sysctl-swappiness.sh)(**配置即事实**) | 机械:`bash -n` / `shellcheck`(`contract` 轨两道 shell 门禁)+ `scripts/test_sysctl_swappiness.sh`(发现制 shell 自测);人工:**每次部署后**按 [runbook §10.1](../ops/runbook.md) 核对 | 已落地(2026-12-17 主人授权收编) |
 
 ### 2.7 工程脚本(`flow` 域,D5-A 已拍板)
 
