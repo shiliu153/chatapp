@@ -182,7 +182,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.15 | 2026-11-24 | `v1.0.15` | [v1.0.15 — 修复 release 包无网络(补 INTERNET 权限)](https://github.com/shiliu153/chatapp/releases/tag/v1.0.15)(附件 `chatapp-1.0.15.apk`,61,720,000 字节,SHA-1 `af63c9844157b74dbf3c7a3b9b1309c736522535`) | `4589436` | `chatapp-1.0.15.apk` |
 | 1.0.16 | 2026-12-10 | `v1.0.16` | [v1.0.16 — 余烬 Ember 全端迁移 + 感情 bot 上线](https://github.com/shiliu153/chatapp/releases/tag/v1.0.16)(附件 `chatapp-1.0.16.apk`,62,335,565 字节,SHA-1 `b70d24675fd3c0ccdcca44a9e630efb45cdcf8ea`) | `81e2b1d` | `chatapp-1.0.16.apk` |
 | 1.0.17 | 2026-12-16 | `v1.0.17` | [v1.0.17 — PIN 登录、二维码加好友与 App 新功能批次](https://github.com/shiliu153/chatapp/releases/tag/v1.0.17)(附件 `chatapp-1.0.17.apk`,79,253,776 字节,SHA-1 `e023dbb90fed3252f421106d9c240ef48bdab8ae`) | `32abd1f7` | `chatapp-1.0.17.apk` |
-| 1.0.18 | 2026-12-17 | `v1.0.18` | [v1.0.18 — 好巧 / HeyChance 品牌更名与新 App 图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.18)(附件 `chatapp-1.0.18.apk`) | — | `chatapp-1.0.18.apk` |
+| 1.0.18 | 2026-12-17 | `v1.0.18` | [v1.0.18 — 好巧 / HeyChance 品牌更名与新 App 图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.18)(附件 `chatapp-1.0.18.apk`,79,283,672 字节,SHA-1 `db634cbf399ff4b8e97fad10c4b4252be64c8e5f`) | `73662dc1` | `chatapp-1.0.18.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1073,6 +1073,44 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 
 - **留给人验**:S1 生产 PIN 分发(`allowlist_pins_issue`,30 个启用号均无 `pin_hash`);
   1.0.17 装机手测(补验 #753 / #767 草稿账号隔离等)。
+
+## 6.12 v1.0.18 上线实况(2026-12-17,产品更名「好巧 / HeyChance」+ 全套 App 图标)
+
+**目标**:`origin/main` `73662dc1`(版本号 PR #897 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑 contract、backend、web;必跑轨全绿 ✓」)。包含品牌更名 + 图标更换(#896)
+及 1.0.17 之后的后端 / Web 改动。
+
+- **回滚点(先记录后动手)**:后端 `32abd1f7`;imserver 镜像未动;
+  `.env` `/www/backup/chatapp-env-pre-1.0.18-20261217-201626.bak`;
+  旧 Web:`index.html.bak.20261217-201707` / `assets.old.20261217-201707` / `fonts.old.20261217-201707`;
+  旧 APK `chatapp-1.0.17.apk` 仍在站点根。
+- **后端**:`git reset --hard 73662dc1` → `manage.py check` 0 issues → `migrate --noinput`
+  (**应用 `stats.0002_dailymetric_app_versions_and_more`**)→ `migrate --check` clean →
+  `collectstatic`(0 copied / 156 unmodified)→ 重启 `chatapp-web:*` / `chatapp-celery:*`。
+- **imserver**:无运行时改动,镜像保持原样,不重建。
+- **Web**:`npm run build`(Node 22)→ dist 打包上传 → 旧 `assets` / `fonts` 改名 `*.old.20261217-201707`、
+  `index.html` 另存 → 解压覆盖站点根(`index-CDID4MjE.js` / `index-CDhR6DD6.css`,`<title>好巧</title>`)。
+- **APK**:`chatapp-1.0.18.apk`,79,283,672 字节,SHA-1 `db634cbf399ff4b8e97fad10c4b4252be64c8e5f`
+  (本机构建自 `73662dc1`,`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` →「权限 / URL / 版本号 全部通过」;`application-label:'好巧'`,versionName `1.0.18`,
+  versionCode `19`;服务器 `sha1sum` 一致)。
+- **`.env`**:`LATEST_APP_VERSION=1.0.18`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.18.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`(老客户端不被挡)。
+- **tag / Release**:`v1.0.18` → `73662dc1`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.18.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.18","download_url":"https://chat.shiliu153.cn/chatapp-1.0.18.apk"}` |
+| `/health` `/readyz` `/api/v1/readyz` | 200 / 200 / `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| 站点根 / 新 chunk | 200 / 200(`index-CDID4MjE.js`,标题「好巧」) |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Range: bytes 0-1023/79283672` |
+| supervisor | `chatapp-web:*` / `chatapp-celery:*` RUNNING(重启后) |
+| 日志 | 重启后尾部 0 个 5xx |
+
+- **留给人验**:1.0.18 装机手测(桌面应用名「好巧」、新图标、启动 / 登录 / 关于 / 协议弹窗文案,
+  协议因 `legalVersion` 5 → 6 会重新同意一次)。
 
 ## 7. 为什么这条约束值得存在
 
