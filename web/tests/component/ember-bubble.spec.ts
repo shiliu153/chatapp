@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import MessageBubble from '@/features/chat/MessageBubble.vue'
 import type { ChatMessage } from '@/im/types'
 
@@ -19,10 +20,17 @@ import type { ChatMessage } from '@/im/types'
  * 另外判组件层真的用上了这两个类(类名漂了,上面两条读 CSS 的断言会变成「判了个没人用的规则」)。
  */
 const CSS = readFileSync(resolve(process.cwd(), 'src/styles/ember-components.css'), 'utf8')
+const SFC = readFileSync(resolve(process.cwd(), 'src/features/chat/MessageBubble.vue'), 'utf8')
 
 /** 取一条类规则体(本文件没有嵌套块,按 `}` 切够用)。 */
 function rule(selector: string): string {
   return new RegExp(`\\${selector} \\{([^}]*)\\}`).exec(CSS)?.[1] ?? ''
+}
+
+/** 从 SFC 源码取一条选择器的规则体(选择器里的 `.` 等要转义)。 */
+function sfcRule(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`${escaped} \\{([^}]*)\\}`).exec(SFC)?.[1] ?? ''
 }
 
 const selfBubble = rule('.ember-bubble--self')
@@ -112,5 +120,37 @@ describe('MessageBubble:类名真的挂上了', () => {
       props: { message: message(), selecting: true, selectable: true, selected: false },
     })
     expect(w.get('.message-bubble__body').classes()).not.toContain('ember-bubble--selected')
+  })
+})
+
+describe('MessageBubble:头像 40、⋯ 在气泡右侧、行垂直居中(#902)', () => {
+  it('对方消息的头像用 40(对齐 App 的 avatarMd)', () => {
+    const w = mount(MessageBubble, { props: { message: message(), peerName: '小雨' } })
+    const avatar = w.findComponent(EmberAvatar)
+    expect(avatar.exists()).toBe(true)
+    expect(avatar.props('size')).toBe(40)
+    expect(avatar.classes()).toContain('ember-avatar--40')
+  })
+
+  it('对方消息的 ⋯ 紧跟 .message-bubble__stack 之后(在气泡右侧)', () => {
+    const w = mount(MessageBubble, { props: { message: message() } })
+    const children = Array.from(w.get('.message-bubble').element.children)
+    const stackIndex = children.findIndex((el) => el.classList.contains('message-bubble__stack'))
+    expect(stackIndex).toBeGreaterThanOrEqual(0)
+    expect(children[stackIndex + 1]?.classList.contains('message-bubble__more')).toBe(true)
+  })
+
+  it('多选模式不渲染 ⋯', () => {
+    const w = mount(MessageBubble, {
+      props: { message: message(), selecting: true, selectable: true },
+    })
+    expect(w.find('.message-bubble__more').exists()).toBe(false)
+  })
+
+  it('SFC 源码:行 align-items: center;自己的消息靠 order: -1 把 ⋯ 翻回最右', () => {
+    const base = sfcRule('.message-bubble')
+    expect(base).toContain('align-items: center;')
+    expect(base).not.toContain('align-items: flex-end')
+    expect(sfcRule('.message-bubble--self .message-bubble__more')).toContain('order: -1;')
   })
 })
