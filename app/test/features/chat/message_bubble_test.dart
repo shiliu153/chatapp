@@ -133,4 +133,56 @@ void main() {
     expect(find.byKey(const Key('chat.sticker.unknown')), findsOneWidget);
     expect(find.text('[贴纸]'), findsOneWidget);
   });
+
+  // 头像与气泡垂直居中对齐(issue #908):消息行 Row 是 crossAxisAlignment.center。
+  // 用 dy 比中心(容差 0.5)—— 改回 start 时单行会差约 3–4,多行差得更多。
+  void expectAvatarCentered(WidgetTester tester) {
+    final avatarCenter = tester.getCenter(find.byType(EmberAvatar));
+    final bubbleCenter =
+        tester.getCenter(find.byKey(const Key('chat.bubble:m1')));
+    expect(
+      avatarCenter.dy,
+      moreOrLessEquals(bubbleCenter.dy, epsilon: 0.5),
+      reason: '头像垂直中心 ${avatarCenter.dy} 应与气泡垂直中心 ${bubbleCenter.dy} 重合',
+    );
+  }
+
+  testWidgets('对齐:单行对方文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+    await _pump(tester, MessageBubble(message: _m(), peerName: '小红'));
+    expectAvatarCentered(tester);
+  });
+
+  testWidgets('对齐:单行自己文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+    await _pump(tester, MessageBubble(message: _m(isSelf: true), peerName: '小红'));
+    expectAvatarCentered(tester);
+  });
+
+  testWidgets('对齐:多行对方文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+    await _pump(
+        tester,
+        MessageBubble(
+            message: _m(text: '第一行消息\n第二行消息\n第三行消息\n第四行消息'),
+            peerName: '小红'));
+    // 确认这确实是「足够高的气泡」,不是退化成单行。
+    expect(
+      tester.getSize(find.byKey(const Key('chat.bubble:m1'))).height,
+      greaterThan(tester.getSize(find.byType(EmberAvatar)).height),
+    );
+    expectAvatarCentered(tester);
+  });
+
+  testWidgets('对齐:多行自己文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+    await _pump(
+        tester,
+        MessageBubble(
+            message: _m(
+                isSelf: true,
+                text: '第一行消息\n第二行消息\n第三行消息\n第四行消息'),
+            peerName: '小红'));
+    expect(
+      tester.getSize(find.byKey(const Key('chat.bubble:m1'))).height,
+      greaterThan(tester.getSize(find.byType(EmberAvatar)).height),
+    );
+    expectAvatarCentered(tester);
+  });
 }

@@ -228,7 +228,8 @@ class MessageBubble extends StatelessWidget {
         ),
         child: Row(
           mainAxisAlignment: isSelf ? MainAxisAlignment.end : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          // 行内各类文字(失败 / 转码 / 已读)、气泡与头像一律按垂直中心对齐(issue #908)。
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             // 勾选圈与左右无关,一律在最左边(微信口径):多选时视线从左边扫下来
             // 对齐的是勾,不是头像。
