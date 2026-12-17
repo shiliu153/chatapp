@@ -183,6 +183,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.16 | 2026-12-10 | `v1.0.16` | [v1.0.16 — 余烬 Ember 全端迁移 + 感情 bot 上线](https://github.com/shiliu153/chatapp/releases/tag/v1.0.16)(附件 `chatapp-1.0.16.apk`,62,335,565 字节,SHA-1 `b70d24675fd3c0ccdcca44a9e630efb45cdcf8ea`) | `81e2b1d` | `chatapp-1.0.16.apk` |
 | 1.0.17 | 2026-12-16 | `v1.0.17` | [v1.0.17 — PIN 登录、二维码加好友与 App 新功能批次](https://github.com/shiliu153/chatapp/releases/tag/v1.0.17)(附件 `chatapp-1.0.17.apk`,79,253,776 字节,SHA-1 `e023dbb90fed3252f421106d9c240ef48bdab8ae`) | `32abd1f7` | `chatapp-1.0.17.apk` |
 | 1.0.18 | 2026-12-17 | `v1.0.18` | [v1.0.18 — 好巧 / HeyChance 品牌更名与新 App 图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.18)(附件 `chatapp-1.0.18.apk`,79,283,672 字节,SHA-1 `db634cbf399ff4b8e97fad10c4b4252be64c8e5f`) | `73662dc1` | `chatapp-1.0.18.apk` |
+| 1.0.19 | 2026-12-17 | `v1.0.19` | [v1.0.19 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.19)(附件 `chatapp-1.0.19.apk`) | — | `chatapp-1.0.19.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
