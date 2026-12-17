@@ -131,17 +131,24 @@ export const useChatStore = defineStore('chat', () => {
     conversations.value = [...pinnedConversations.value, ...otherConversations.value]
   }
 
-  function upsertConversation(message: ChatMessage): void {
+  /**
+   * 新消息落到会话列表。
+   *
+   * `autoRead` 为真 = 这个会话**正停在聊天页里**(`activePeerId`),按已读处理:
+   * 未读不累加、保持 0(与 App `chat_controller` 的「正看着这个会话,来了就算已读」同口径)。
+   * 不能只看 `!isSelf` 一律 +1 —— 那样停留在聊天页期间收到消息退出后就会挂红点。
+   */
+  function upsertConversation(message: ChatMessage, autoRead = false): void {
     const existing = conversations.value.find((item) => item.peerId === message.peerId)
     if (existing) {
       existing.lastMessage = message
-      if (!message.isSelf) existing.unreadCount += 1
+      if (!message.isSelf) existing.unreadCount = autoRead ? 0 : existing.unreadCount + 1
     } else {
       conversations.value = [
         ...conversations.value,
         {
           peerId: message.peerId,
-          unreadCount: message.isSelf ? 0 : 1,
+          unreadCount: message.isSelf || autoRead ? 0 : 1,
           // 新会话首次收到消息时,名字/头像就用消息自带的(SDK 已带上发送者资料)
           showName:
             message.peerId === SYSTEM_NOTICE_PEER_ID
@@ -331,8 +338,14 @@ export const useChatStore = defineStore('chat', () => {
 
   client.onEvent((event) => {
     if (event.type === 'newMessage') {
-      appendMessage(event.message.peerId, event.message)
-      upsertConversation(event.message)
+      const message = event.message
+      appendMessage(message.peerId, message)
+      // 正看着这个会话 → 来了就算已读:未读不累加,并**再发一次** `read` 帧让服务端收敛。
+      // 只在打开会话时发一次是不够的:停留期间服务端 `unread` 会累加,随后
+      // `conversationsChanged` 触发的 `loadConversations()` 就把这个 1 拉回列表,退出即挂红点。
+      const viewing = !message.isSelf && message.peerId === activePeerId.value
+      upsertConversation(message, viewing)
+      if (viewing) void client.markConversationRead(message.peerId).catch(() => {})
       return
     }
     if (event.type === 'conversationsChanged') {
@@ -509,9 +522,17 @@ export const useChatStore = defineStore('chat', () => {
     //    from/time/nick 全空;userProfile 也空)。整体替换会把本地已经知道的名字、
     //    头像与完整摘要冲掉,所以按 peerId 合并、只认服务端更完整的字段。
     const previous = new Map(conversations.value.map((item) => [item.peerId, item]))
+    // 正在看的会话(`activePeerId`)服务端可能仍回 `unreadCount ≥ 1`:上行 `read` 帧与
+    // `conversationsChanged` 触发的这次 HTTP 拉取是并发的(竞态)。以「正在看 = 已读」为准
+    // 保住 0,并补发一次 `markConversationRead` 让服务端尽快收敛;失败吞掉(下一轮还会补)。
+    const active = activePeerId.value
+    let staleActiveUnread = false
     conversations.value = fresh.map((item) => {
+      const viewing = item.peerId === active
+      if (viewing && item.unreadCount > 0) staleActiveUnread = true
+      const unreadCount = viewing ? 0 : item.unreadCount
       const old = previous.get(item.peerId)
-      if (!old) return item
+      if (!old) return { ...item, unreadCount }
       const serverMessage = item.lastMessage
       const serverSummaryComplete = Boolean(serverMessage && serverMessage.timestamp > 0)
       return {
@@ -519,9 +540,10 @@ export const useChatStore = defineStore('chat', () => {
         showName: item.showName || old.showName,
         faceUrl: item.faceUrl ?? old.faceUrl,
         lastMessage: serverSummaryComplete ? serverMessage : old.lastMessage,
-        unreadCount: item.unreadCount,
+        unreadCount,
       }
     })
+    if (staleActiveUnread && active) void client.markConversationRead(active).catch(() => {})
     sortConversations()
   }
 
@@ -583,6 +605,16 @@ export const useChatStore = defineStore('chat', () => {
       /* 忽略:已读态拿不到不影响聊天 */
     }
     return list
+  }
+
+  /**
+   * 离开会话页(ChatPage 卸载):只有还停在同一个会话时才清 `activePeerId`。
+   *
+   * 不清的话「是否还在看这个会话」在离开后仍为真 —— 已读自动处理会翻出反向 bug:
+   * 退出后对端再发消息也会被当成已读。带 peerId 匹配是为了不误清用户已经切过去的新会话。
+   */
+  function leaveConversation(peerId: string): void {
+    if (activePeerId.value === peerId) activePeerId.value = null
   }
 
   async function sendText(peerId: string, text: string): Promise<ChatMessage> {
@@ -947,6 +979,8 @@ export const useChatStore = defineStore('chat', () => {
     notifyTyping,
     /** 离开会话页时立即清掉「正在输入…」(批次 L-1) */
     clearPeerTyping: clearTyping,
+    /** 离开会话页(仅匹配当前会话时清 activePeerId,离开后新消息不再自动已读) */
+    leaveConversation,
     /** 当前会话的引用目标(批次 L-2);输入栏上方的引用条读它 */
     quoteTarget,
     /** 自己的 IM id(引用条署名用) */

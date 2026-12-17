@@ -319,6 +319,84 @@ describe('chat store', () => {
     expect(store.conversations.find((c) => c.peerId === 'u8')?.unreadCount).toBe(0)
   })
 
+  it('正在看的会话收到新消息:按已读处理(不累加未读,并重发 markConversationRead)', async () => {
+    const { client, emit } = fakeClient()
+    setImClientFactory(() => client as unknown as ImClient)
+    const store = useChatStore()
+    await store.loadConversations()
+    await store.openConversation('u8')
+    client.markConversationRead.mockClear()
+
+    emit({
+      type: 'newMessage',
+      message: msg({ msgId: 'm9', peerId: 'u8', text: '还在吗', timestamp: 2 }),
+    })
+
+    expect(store.conversations.find((c) => c.peerId === 'u8')?.unreadCount).toBe(0)
+    expect(client.markConversationRead).toHaveBeenCalledTimes(1)
+    expect(client.markConversationRead).toHaveBeenCalledWith('u8')
+
+    // 别的会话照常累加:自动已读只认当前正在看的那个
+    emit({
+      type: 'newMessage',
+      message: msg({ msgId: 'm10', peerId: 'u9', text: '你好', timestamp: 3 }),
+    })
+    expect(store.conversations.find((c) => c.peerId === 'u9')?.unreadCount).toBe(1)
+  })
+
+  it('离开会话(leaveConversation)后对端新消息恢复累加未读', async () => {
+    const { client, emit } = fakeClient()
+    setImClientFactory(() => client as unknown as ImClient)
+    const store = useChatStore()
+    await store.loadConversations()
+    await store.openConversation('u8')
+    client.markConversationRead.mockClear()
+
+    // 传别人的 peerId 不误清当前会话
+    store.leaveConversation('u9')
+    emit({
+      type: 'newMessage',
+      message: msg({ msgId: 'm8', peerId: 'u8', text: '还在吗', timestamp: 2 }),
+    })
+    expect(store.conversations.find((c) => c.peerId === 'u8')?.unreadCount).toBe(0)
+    expect(client.markConversationRead).toHaveBeenCalledWith('u8')
+
+    client.markConversationRead.mockClear()
+    store.leaveConversation('u8')
+    emit({
+      type: 'newMessage',
+      message: msg({ msgId: 'm9', peerId: 'u8', text: '走了还发', timestamp: 3 }),
+    })
+    expect(store.conversations.find((c) => c.peerId === 'u8')?.unreadCount).toBe(1)
+    expect(client.markConversationRead).not.toHaveBeenCalled()
+  })
+
+  it('loadConversations 竞态:active peer 服务端仍回未读 1 → 本地保 0 并补发 read', async () => {
+    const { client } = fakeClient()
+    setImClientFactory(() => client as unknown as ImClient)
+    const store = useChatStore()
+    await store.loadConversations()
+    await store.openConversation('u8')
+    client.markConversationRead.mockClear()
+    client.fetchConversations = vi.fn(async () => [
+      {
+        peerId: 'u8',
+        unreadCount: 1,
+        showName: '小雨',
+        faceUrl: null,
+        lastMessage: null,
+        peerReadSeq: 0,
+        pinned: false,
+        muted: false,
+      },
+    ])
+
+    await store.loadConversations()
+
+    expect(store.conversations.find((c) => c.peerId === 'u8')?.unreadCount).toBe(0)
+    expect(client.markConversationRead).toHaveBeenCalledWith('u8')
+  })
+
   it('收到 messageRevoked 事件:对应消息标记 isRevoked', () => {
     const { client, emit } = fakeClient()
     setImClientFactory(() => client as unknown as ImClient)
