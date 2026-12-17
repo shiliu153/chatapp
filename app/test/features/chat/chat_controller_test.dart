@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/providers.dart';
 import 'package:chatapp_app/features/chat/chat_controller.dart';
+import 'package:chatapp_app/features/chat/conversations_controller.dart';
 import 'package:chatapp_app/im/im_client.dart';
 import 'package:chatapp_app/im/im_manager.dart';
 import 'package:chatapp_app/im/voice_transcode.dart';
@@ -91,6 +92,88 @@ void main() {
     await pumpEventQueue();
 
     expect(fake.log.where((l) => l.startsWith('read:')).toList(), isEmpty);
+  });
+
+  // #910:markConversationRead 不给自己产生事件(self_read 只发本人的其他端),
+  // 所以读完会话后列表未读要本地清 0,否则一直挂红点。
+  test('打开有未读的会话 → 列表该会话未读清零,其它会话不受影响,退出后保持 0(#910)',
+      () async {
+    fake.conversations = [
+      const ImConversation(peerId: 'u9', unreadCount: 2),
+      const ImConversation(peerId: 'u8', unreadCount: 1),
+    ];
+    final container = makeContainer();
+    await container.read(imStatusProvider.notifier).login();
+    await container.read(conversationsProvider.future);
+    expect(container.read(unreadTotalProvider), 3);
+
+    final sub = container.listen(chatProvider('u9'), (_, _) {});
+    await container.read(chatProvider('u9').future);
+    expect(fake.log, contains('read:u9'));
+
+    final list = container.read(conversationsProvider).value!;
+    expect(list.firstWhere((item) => item.peerId == 'u9').unreadCount, 0);
+    expect(list.firstWhere((item) => item.peerId == 'u8').unreadCount, 1);
+    expect(container.read(unreadTotalProvider), 1);
+
+    // 退出聊天页(autoDispose 回收)后,该会话仍是 0
+    sub.close();
+    await pumpEventQueue();
+    expect(container.read(activeChatPeerProvider).peerId, isNull);
+    expect(
+      container
+          .read(conversationsProvider)
+          .value!
+          .firstWhere((item) => item.peerId == 'u9')
+          .unreadCount,
+      0,
+    );
+  });
+
+  test('聊天页内收到当前会话新消息:重拉回 unreadCount:1 也保持 0(#910)', () async {
+    fake.conversations = [const ImConversation(peerId: 'u9', unreadCount: 0)];
+    final container = makeContainer();
+    await container.read(imStatusProvider.notifier).login();
+    await container.read(conversationsProvider.future);
+
+    openChat(container);
+    await container.read(chatProvider('u9').future);
+
+    // ImNewMessage 的 reload() 与上行 read 帧并发:服务端这次仍回 unreadCount: 1
+    fake.conversations = [const ImConversation(peerId: 'u9', unreadCount: 1)];
+    fake.log.clear();
+    fake.emitIncoming('u9', '在吗');
+    await pumpEventQueue();
+
+    final list = container.read(conversationsProvider).value!;
+    expect(list.single.unreadCount, 0);
+    expect(container.read(unreadTotalProvider), 0);
+    expect(fake.log.where((l) => l == 'read:u9'), isNotEmpty,
+        reason: '正在看 = 已读,收到消息要再补一次 read 让服务端收敛');
+  });
+
+  test('离开聊天页后新消息重新累加未读(不自动已读,#910 反向保护)', () async {
+    fake.conversations = [const ImConversation(peerId: 'u9', unreadCount: 0)];
+    final container = makeContainer();
+    await container.read(imStatusProvider.notifier).login();
+    await container.read(conversationsProvider.future);
+
+    final sub = container.listen(chatProvider('u9'), (_, _) {});
+    await container.read(chatProvider('u9').future);
+    expect(container.read(unreadTotalProvider), 0);
+
+    sub.close();
+    await pumpEventQueue();
+    expect(container.read(activeChatPeerProvider).peerId, isNull);
+    fake.log.clear();
+
+    // 人已在列表页:服务端未读累加,事件触发 reload → 列表要出红点
+    fake.conversations = [const ImConversation(peerId: 'u9', unreadCount: 1)];
+    fake.emitIncoming('u9', '在吗');
+    await pumpEventQueue();
+
+    expect(container.read(unreadTotalProvider), 1);
+    expect(fake.log.where((l) => l.startsWith('read:')), isEmpty);
   });
 
   test('实时消息追加并去重(多端回显同一条不重复上屏)', () async {

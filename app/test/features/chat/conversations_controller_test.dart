@@ -139,4 +139,46 @@ void main() {
     expect(fake.log, contains('deleteConversation:u9'));
     expect(container.read(conversationsProvider).value!.map((item) => item.peerId), ['u8']);
   });
+
+  // #910:聊天页内新消息触发的 reload() 与上行 read 帧并发,服务端可能仍回
+  // unreadCount > 0。正在看的会话按「正在看 = 已读」保 0,并补发 read 收敛;
+  // 其它会话不受影响,离开后回归服务端真值。
+  test('reload 对「正在看的会话」保 0 并补发 read(#910)', () async {
+    fake.conversations = [conv('u9', unread: 2), conv('u8', unread: 1)];
+    final container = makeContainer();
+    await container.read(imStatusProvider.notifier).login();
+    await container.read(conversationsProvider.future);
+
+    container.read(activeChatPeerProvider).enter('u9');
+    fake.log.clear();
+    await container.read(conversationsProvider.notifier).reload();
+
+    final list = container.read(conversationsProvider).value!;
+    expect(list.firstWhere((item) => item.peerId == 'u9').unreadCount, 0);
+    expect(list.firstWhere((item) => item.peerId == 'u8').unreadCount, 1,
+        reason: '其它会话的未读不受影响');
+    expect(container.read(unreadTotalProvider), 1);
+    expect(fake.log, contains('read:u9'), reason: '服务端还挂着未读,补发 read 让它收敛');
+
+    // 离开聊天页后不再按「正在看」保 0,回到服务端真值
+    container.read(activeChatPeerProvider).leave('u9');
+    await container.read(conversationsProvider.notifier).reload();
+    expect(
+      container
+          .read(conversationsProvider)
+          .value!
+          .firstWhere((item) => item.peerId == 'u9')
+          .unreadCount,
+      2,
+    );
+  });
+
+  test('activeChatPeer.leave 只清当前会话,不误清已切过去的新会话(#910)', () {
+    final container = makeContainer();
+    container.read(activeChatPeerProvider).enter('u8');
+    container.read(activeChatPeerProvider).leave('u9');
+    expect(container.read(activeChatPeerProvider).peerId, 'u8');
+    container.read(activeChatPeerProvider).leave('u8');
+    expect(container.read(activeChatPeerProvider).peerId, isNull);
+  });
 }
