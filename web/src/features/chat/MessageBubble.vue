@@ -189,25 +189,13 @@ const quoteText = computed(() => {
       {{ props.selected ? '✓' : '' }}
     </span>
 
-    <!-- 气泡头像:32 是 §8.3 六档里最接近原来 36 的一档(40 会跟顶栏头像抢份量) -->
+    <!-- 气泡头像:40 对齐 App 的气泡头像 avatarMd(§8.2 头像六档里的 40;32 比 App 偏小) -->
     <EmberAvatar
       v-if="!props.message.isSelf"
       :src="props.peerAvatar"
       :name="props.peerName"
-      :size="32"
+      :size="40"
     />
-
-    <!-- 悬停出现的 ⋯:与右键菜单是同一组件、同一入口函数(spec §6.4)。
-         热区 44(§8.4),图标本体 20;垂直方向用负外边距抵消,免得把行高压起来。 -->
-    <button
-      v-if="!props.selecting"
-      type="button"
-      class="message-bubble__more"
-      aria-label="消息操作"
-      @click="$emit('menu', $event)"
-    >
-      <IconDotsThree :size="20" />
-    </button>
 
     <div class="message-bubble__stack">
       <!-- 引用块在气泡**上方**:它是「我在回应什么」,不该抢正文的视线 -->
@@ -296,6 +284,19 @@ const quoteText = computed(() => {
         <span v-else-if="showRead" class="message-bubble__read" data-testid="chat-read">已读</span>
       </div>
     </div>
+
+    <!-- 悬停出现的 ⋯:在气泡右侧(与右键菜单是同一组件、同一入口函数,spec §6.4)。
+         自己的消息是 row-reverse,由 `.message-bubble--self .message-bubble__more` 的负 order 翻回最右。
+         热区 44(§8.4),图标本体 20;垂直方向用负外边距抵消,免得把行高压起来。 -->
+    <button
+      v-if="!props.selecting"
+      type="button"
+      class="message-bubble__more"
+      aria-label="消息操作"
+      @click="$emit('menu', $event)"
+    >
+      <IconDotsThree :size="20" />
+    </button>
   </div>
 </template>
 
@@ -304,7 +305,7 @@ const quoteText = computed(() => {
    气泡自己的百分比会落在「由内容撑出来的」父级宽度上,越算越宽(见 `.ember-bubble` 注释)。 */
 .message-bubble {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   gap: var(--space-8);
   max-width: var(--ember-bubble-max-ratio);
 }
@@ -318,7 +319,6 @@ const quoteText = computed(() => {
 /* 多选模式:勾选圈放在最外侧(自己的消息在右、对方的在左) */
 .message-bubble--selecting {
   cursor: pointer;
-  align-items: center;
 }
 .message-bubble__check {
   flex: none;
@@ -460,7 +460,7 @@ const quoteText = computed(() => {
   opacity: 0.85;
   text-align: right;
 }
-/* 只有悬停/聚焦时才露出,平时不干扰阅读。热区 44(§8.4),垂直负外边距抵消行高 */
+/* 气泡右侧的 ⋯:只有悬停/聚焦时才露出,平时不干扰阅读。热区 44(§8.4),垂直负外边距抵消行高 */
 .message-bubble__more {
   flex: none;
   align-self: center;
@@ -478,6 +478,10 @@ const quoteText = computed(() => {
   opacity: 0;
   cursor: pointer;
   transition: opacity var(--ember-duration-fast) var(--ember-ease-fast);
+}
+/* 自己的消息是 row-reverse:负 order 把 ⋯ 翻回气泡右侧(最右) */
+.message-bubble--self .message-bubble__more {
+  order: -1;
 }
 .message-bubble:hover .message-bubble__more,
 .message-bubble__more:focus-visible {
