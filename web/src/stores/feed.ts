@@ -18,7 +18,7 @@ type Fetcher<T> = (limit: number, cursor: string | null) => Promise<CursorPage<T
  * 元素类型是泛型:动态流与收藏是 `Post`,点赞列表是 `PostLiker` —— 它们只有 `results`
  * 的元素不同,分页协议(`count` / `next_cursor` / `has_more`)完全一样。
  */
-function createFeedState<T>() {
+function createFeedState<T>(keyOf: (item: T) => number | string) {
   /** 列表元素(动态 / 点赞者,由泛型决定;不叫 posts 是因为点赞列表里不是动态) */
   const items = ref([]) as Ref<T[]>
   const count = ref(0)
@@ -40,7 +40,16 @@ function createFeedState<T>() {
     error.value = ''
     try {
       const page = await fetcher(PAGE_SIZE, cursor.value)
-      items.value = [...items.value, ...page.results]
+      // 追加时按主键去重:游标重叠或并发请求先后返回时,下一页可能带回已有的条目,
+      // 直接拼接会让同一条内容在列表里出现两次(与 App `PostFeedController.loadMore` 同口径)。
+      const seen = new Set(items.value.map(keyOf))
+      const fresh = page.results.filter((item) => {
+        const key = keyOf(item)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      items.value = [...items.value, ...fresh]
       count.value = page.count
       cursor.value = page.next_cursor
     } catch (e) {
@@ -105,7 +114,7 @@ async function removePostIn(
 
 /** 广场「推荐」tab(全站可见动态)+ 我的动态 + 发布。 */
 export const useFeedStore = defineStore('feed', () => {
-  const state = createFeedState<Post>()
+  const state = createFeedState<Post>((post) => post.id)
   const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchPosts, reset)
@@ -149,7 +158,7 @@ export const useFeedStore = defineStore('feed', () => {
  * 否则切一下 tab 就串数据。
  */
 export const useFollowingFeedStore = defineStore('following-feed', () => {
-  const state = createFeedState<Post>()
+  const state = createFeedState<Post>((post) => post.id)
   const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchFollowing, reset)
@@ -178,7 +187,7 @@ export const useFollowingFeedStore = defineStore('following-feed', () => {
  * 可见性由后端负责(收藏了但已不可见的动态既不返回也不计入 `count`)。
  */
 export const useFavoritesStore = defineStore('favorites', () => {
-  const state = createFeedState<Post>()
+  const state = createFeedState<Post>((post) => post.id)
   const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchFavorites, reset)
@@ -208,7 +217,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
  * 可能小于动态上的 `like_count`。
  */
 export const usePostLikesStore = defineStore('post-likes', () => {
-  const state = createFeedState<PostLiker>()
+  const state = createFeedState<PostLiker>((liker) => liker.user_id)
   const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
   const currentId = ref<number | null>(null)
 

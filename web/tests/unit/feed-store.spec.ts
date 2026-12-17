@@ -58,6 +58,26 @@ describe('feed store', () => {
     expect(store.hasMore).toBe(false)
   })
 
+  it('下一页里出现已经有的 id(游标重叠)时不重复追加', async () => {
+    let calls = 0
+    server.use(
+      mswHttp.get('/api/v1/posts', () => {
+        calls += 1
+        return HttpResponse.json(
+          calls === 1
+            ? paged([post(1), post(2)], { count: 3, next_cursor: 'c2', has_more: true })
+            : paged([post(2), post(3)], { count: 3 }),
+        )
+      }),
+    )
+    const store = useFeedStore()
+
+    await store.load()
+    await store.load()
+
+    expect(store.items.map((p) => p.id)).toEqual([1, 2, 3])
+  })
+
   it('点赞先行更新界面,失败时回滚', async () => {
     server.use(
       mswHttp.get('/api/v1/posts', () => HttpResponse.json(paged([post(1)]))),
