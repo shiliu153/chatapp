@@ -10,7 +10,7 @@ import { primevuePlugin } from '../support/ember'
  */
 function mountCard(props: Record<string, unknown> = {}, slot = '<input />') {
   return mount(EmberFormCard, {
-    props: { title: '心跳', ...props },
+    props: { title: '好巧', ...props },
     slots: { default: slot },
     global: { plugins: [primevuePlugin] },
   })
@@ -20,7 +20,7 @@ describe('EmberFormCard', () => {
   it('标题是一级标题(浏览器与读屏都按 heading 认),卡片壳类齐全', () => {
     const w = mountCard()
     const heading = w.find('h1.ember-auth-card__title')
-    expect(heading.text()).toBe('心跳')
+    expect(heading.text()).toBe('好巧')
     expect(w.find('.ember-auth-card-wrap').exists()).toBe(true)
     expect(w.find('.ember-auth-card').exists()).toBe(true)
   })

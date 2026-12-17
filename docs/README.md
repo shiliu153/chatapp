@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **94** 份 / **14** 个目录(不含本文件)。
+共 **95** 份 / **14** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -183,7 +183,7 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 
-### `docs/superpowers/specs/`(5 份)
+### `docs/superpowers/specs/`(6 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -192,6 +192,7 @@ owner: scripts/docs_index.py
 | [2026-11-13-aws-distributed-deployment-design.md](superpowers/specs/2026-11-13-aws-distributed-deployment-design.md) | AWS 两台悉尼机的分布式部署设计 |
 | [2026-11-23-ui-redesign-ember-design.md](superpowers/specs/2026-11-23-ui-redesign-ember-design.md) | UI 设计语言「余烬 Ember」— 从零重建的设计规范 |
 | [2026-12-14-nickname-unique-and-qr-friend-design.md](superpowers/specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | 昵称唯一(布隆过滤器实时预检)与二维码互加好友 — 设计 |
+| [2026-12-17-product-rename-heychance-design.md](superpowers/specs/2026-12-17-product-rename-heychance-design.md) | 产品更名「好巧 / HeyChance」— 修改方案 |
 
 ## 2. 归档
 

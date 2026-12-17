@@ -4,6 +4,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberCheckbox from '@/components/ember/EmberCheckbox.vue'
+import { APP_NAME } from '@/constants'
 import { isAgreed, markAgreed } from './agreed'
 
 /**
@@ -70,7 +71,7 @@ watch(visible, (open) => {
     unstyled
   >
     <!-- PrimeVue 用 `${id}_header` 拼 aria-labelledby,这个 id 必须真实存在(否则 axe 判 critical) -->
-    <h2 :id="`${GATE_ID}_header`" class="legal-gate__title">欢迎来到心跳</h2>
+    <h2 :id="`${GATE_ID}_header`" class="legal-gate__title">欢迎来到{{ APP_NAME }}</h2>
     <p class="legal-gate__desc">开始之前,请阅读并同意以下文件:</p>
     <ul class="legal-gate__list">
       <li>

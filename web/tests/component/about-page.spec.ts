@@ -24,7 +24,7 @@ describe('AboutPage', () => {
   it('展示应用名、版本与协议入口', async () => {
     const w = await mountPage()
 
-    expect(w.text()).toContain('心跳')
+    expect(w.text()).toContain('好巧')
     // 版本号来自 package.json,经 vite.config 的 define 注入成 __APP_VERSION__ ——
     // 断言对着 package.json 读,升版本号时不需要手改本文件。
     expect(w.find('.about__version').text()).toContain(pkg.version)

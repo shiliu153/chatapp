@@ -15,6 +15,7 @@ import IconUsersThree from './icons/IconUsersThree.vue'
 import IconUsersThreeFill from './icons/IconUsersThreeFill.vue'
 import IconWaves from './icons/IconWaves.vue'
 import IconWavesFill from './icons/IconWavesFill.vue'
+import { APP_NAME } from '@/constants'
 import { useProfileStore } from '@/stores/profile'
 
 /**
@@ -113,10 +114,10 @@ function onHandleDown(event: PointerEvent): void {
     :class="{ 'app-sidebar--icon-only': props.iconOnly }"
     :style="{ width: `${props.width}px` }"
   >
-    <!-- 品牌行:Phosphor heart(Fill)+ 朱砂 + 产品名(Fraunces 17)。产品名仍是「心跳」 -->
+    <!-- 品牌行:Phosphor heart(Fill)+ 朱砂 + 产品名(Fraunces 17)。产品名读 `APP_NAME`(好巧) -->
     <div class="app-sidebar__brand">
       <IconHeartFill class="app-sidebar__brand-icon" :size="20" />
-      <span v-if="!props.iconOnly" class="app-sidebar__brand-name">心跳</span>
+      <span v-if="!props.iconOnly" class="app-sidebar__brand-name">{{ APP_NAME }}</span>
     </div>
 
     <nav class="app-sidebar__nav">

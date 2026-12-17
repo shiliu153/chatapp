@@ -3,7 +3,7 @@
  * ⚠️ 必须与 App 的 app/lib/features/legal/legal_texts.dart 逐字一致
  * (商店审核会比对 App 与网页版本);改文案时两边一起改,并把 legalVersion +1。
  */
-export const agreementText = `欢迎使用「交友 Chat」。在使用本应用前,请阅读并同意以下条款。
+export const agreementText = `欢迎使用「好巧」。在使用本应用前,请阅读并同意以下条款。
 
 一、账号与资格
 1. 本应用面向年满 18 周岁的用户;注册时填写的生日未满 18 周岁的,无法使用本应用。
