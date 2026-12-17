@@ -261,8 +261,12 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 
 ### 8.3 已落地与待定
 
-- **已落地(2026-12-10)**:`/etc/sysctl.conf` 的 `vm.swappiness=0` 改成 `=10`(改前备份为
-  `/etc/sysctl.conf.bak.20261210`)。
+- **已落地(2026-12-10 手工改;2026-12-17 收进仓库)**:`/etc/sysctl.conf` 的
+  `vm.swappiness=0` 改成 `=10`(生产机那次改前备份为 `/etc/sysctl.conf.bak.20261210`)。
+  **仓库事实来源 = [`deploy/ops/sysctl-swappiness.sh`](../../deploy/ops/sysctl-swappiness.sh)**
+  (2026-12-17 主人拍板收编:`deploy/oneclick.sh` 正式部署时自动调用;已部署的机器可
+  `sudo bash deploy/ops/sysctl-swappiness.sh` 幂等补齐,只读核对加 `--check`;用法见
+  [deploy/README.md](../../deploy/README.md) §12.2)。
   **踩坑**:只在 `/etc/sysctl.d/` 里放 `99-*.conf` / `zz-*.conf` **都不生效** ——
   systemd-sysctl 最后才读 `/etc/sysctl.conf`,它会把前面所有同名键盖掉。要改就改 `/etc/sysctl.conf`。
 - **swap 计数器不会自己回落**:冷页只有在被访问时才换回。要真正把它清零,只有两条路 ——

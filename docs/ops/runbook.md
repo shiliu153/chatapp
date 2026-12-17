@@ -635,6 +635,7 @@ git diff -U0 <旧SHA> <新SHA> | grep -E '^\+.*@shared_task'         # 新增/�
 | 感情 bot 出站白名单 | `grep -n BOT_LLM_ALLOWED_HOSTS /www/wwwroot/chatapp/chatapp/.env` | 非空,且含当前在用的模型主机(现网 `wb.shiliu153.me`);**留空时生产 fail-closed**:模型保存 400、探针不发请求、bot 一直 deferred(不是故障,见 [bot-model.md](bot-model.md) §5) |
 | 会话版本下限自检(#744) | `cd /www/wwwroot/chatapp/chatapp && python manage.py session_version_audit` | 退出码 0,两处计数都为 0(`accounts.User.session_version` 与 `accounts.DeviceSession.version`);非 0 说明库里还有 `sv=0` 的会话 —— 先看 `python manage.py showmigrations accounts` 里 `0010` 跑没跑,再查那些行是哪来的。**收紧 imserver 的 `sv=0` 放行之前必须单独过这一条**(并在 imserver 库核一次 `im_device_session` 有没有 `version = 0` 的行) |
 | 语音异步转码端到端 | 先按下方命令占住转码槽,再上传一段语音拿到 `202 + status=pending`;放槽后按 `retry_after` 轮询 `GET /api/v1/im/voices/{id}`;最后跑 `cd /www/wwwroot/chatapp/chatapp && python manage.py voice_transcode_cleanup` | 两次轮询内(间隔默认 5 秒)变 `status=ready`(worker 抢不到槽时也按同一个 `retry_after` 退避);清理命令输出 `pending 行:0 条;临时文件:0 个`(只统计 24 小时前的残骸) |
+| 宿主机 `vm.swappiness` | `cat /proc/sys/vm/swappiness`;`bash deploy/ops/sysctl-swappiness.sh --check` | `10`(配方唯一来源 [`deploy/ops/sysctl-swappiness.sh`](../../deploy/ops/sysctl-swappiness.sh);必须写 `/etc/sysctl.conf`,不是 `sysctl.d/`;不符就 `sudo bash deploy/ops/sysctl-swappiness.sh`。背景见 [capacity-and-reliability.md](capacity-and-reliability.md) §8) |
 
 Celery 侧确认 worker 真在消费(不是只有 web 绿):`/www/server/panel/pyenv/bin/supervisorctl tail chatapp-celery:chatapp-celery_00`
 看任务日志,或在 web 容器里 `manage.py shell` 入队一条任务。

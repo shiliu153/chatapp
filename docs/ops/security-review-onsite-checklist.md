@@ -155,7 +155,7 @@ python scripts/deploy_gate.py --sha <当前线上 SHA>
 free -m; vmstat 1 5; cat /proc/sys/vm/swappiness
 ```
 
-- 判据：**不看 swap 使用率**。看 `si` 是否持续 >1 MB/s、`wa` 是否持续高、`Mem available` 是否够。swappiness 应为 `10`（`/etc/sysctl.conf`，不是 `sysctl.d/`）。
+- 判据：**不看 swap 使用率**。看 `si` 是否持续 >1 MB/s、`wa` 是否持续高、`Mem available` 是否够。swappiness 应为 `10`（`/etc/sysctl.conf`，不是 `sysctl.d/`；唯一事实来源 `deploy/ops/sysctl-swappiness.sh`）。
 - 实测：`available=330  si=0~91(首采样)  wa=0~1  swappiness=10`（Mem 1870M / Swap 1024M 用 808M；清零见便签「撑一次生产重启把 swap 清零」）
 
 **5.2 观测栈 mem_limit 与仓库是否同值**（只读）

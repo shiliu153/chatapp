@@ -878,6 +878,18 @@ if [ "$TLS" = 1 ]; then
     fi
 fi
 
+# --- 宿主机内核参数:vm.swappiness=10 -----------------------------------------
+# 2026-12-17 主人授权把生产机 2026-12-10 的手工配置收进仓库,配方只有一份:
+# deploy/ops/sysctl-swappiness.sh(写 /etc/sysctl.conf —— systemd-sysctl 最后才读它,
+# 放在 /etc/sysctl.d/ 里的同名键会被它盖掉)。背景见
+# docs/ops/capacity-and-reliability.md §8。失败只 warn:它不是应用起不来的原因,
+# 不该让整条 oneclick 以退出码 1 结束。
+if bash "$SCRIPT_DIR/ops/sysctl-swappiness.sh"; then
+    ok "宿主机 vm.swappiness=10 已生效"
+else
+    warn "宿主机 vm.swappiness 未设成 10:看 deploy/ops/sysctl-swappiness.sh 的输出后手工重跑"
+fi
+
 # --- 构建与启动 -------------------------------------------------------------
 log "构建镜像(首次约 5–15 分钟;imserver C++ 构建在 2C2G 上较慢)"
 if [ "$NO_BUILD" = 0 ]; then
