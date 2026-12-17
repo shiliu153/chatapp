@@ -124,8 +124,9 @@ describe('FavoritesPage', () => {
     const w = mountPage()
     await flushPromises()
 
-    expect(w.find('.post-card__report').exists()).toBe(true)
-    await w.find('.post-card__report').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    expect(w.find('.post-card__menu-report').exists()).toBe(true)
+    await w.find('.post-card__menu-report').trigger('click')
     await flushPromises()
     await w.find('input[value="harassment"]').setValue(true)
     await w.find('.report-dialog__submit').trigger('click')
@@ -141,7 +142,8 @@ describe('FavoritesPage', () => {
     useSessionStore().$patch({ userId: 9 }) // post.author.user_id
     await flushPromises()
 
-    expect(w.find('.post-card__delete').exists()).toBe(true)
-    expect(w.find('.post-card__report').exists()).toBe(false)
+    await w.find('.post-card__more').trigger('click')
+    expect(w.find('.post-card__menu-delete').exists()).toBe(true)
+    expect(w.find('.post-card__menu-report').exists()).toBe(false)
   })
 })

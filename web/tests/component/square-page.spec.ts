@@ -173,7 +173,8 @@ describe('SquarePage', () => {
     const w = mountPage()
     await flushPromises()
 
-    await w.find('.post-card__report').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-report').trigger('click')
     await flushPromises()
     await w.find('input[value="harassment"]').setValue(true)
     await w.find('.report-dialog__submit').trigger('click')

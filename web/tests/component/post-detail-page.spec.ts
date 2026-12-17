@@ -176,8 +176,9 @@ describe('PostDetailPage', () => {
     useSessionStore(pinia).$patch({ userId: 3 }) // post.author.user_id
     await flushPromises()
 
-    expect(w.find('.post-card__report').exists()).toBe(false)
-    await w.find('.post-card__delete').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    expect(w.find('.post-card__menu-report').exists()).toBe(false)
+    await w.find('.post-card__menu-delete').trigger('click')
     await flushPromises()
     await w.find('.post-card__dialog-confirm').trigger('click')
     await flushPromises()
@@ -199,7 +200,8 @@ describe('PostDetailPage', () => {
     const { w } = await mountPageWithRouter()
     await flushPromises()
 
-    await w.find('.post-card__report').trigger('click')
+    await w.find('.post-card__more').trigger('click')
+    await w.find('.post-card__menu-report').trigger('click')
     await flushPromises()
     await w.find('input[value="harassment"]').setValue(true)
     await w.find('.report-dialog__submit').trigger('click')
