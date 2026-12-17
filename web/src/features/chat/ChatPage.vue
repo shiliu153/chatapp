@@ -646,6 +646,8 @@ onMounted(async () => {
   if (disposed) return
   // 会话列表里没有这个人(例如从配对列表点进来)→ 先拉一次,免得标题只剩 u41
   if (!conversation.value) await store.loadConversations().catch(() => {})
+  // 拉列表期间可能已经离开页面:不能再 openConversation,否则会把 activePeerId 又设回去
+  if (disposed) return
   await store.openConversation(props.peerId).catch(() => {})
   // 「更多」菜单要不要多一行「Ta 的记忆」取决于对面是不是 bot(会话内只拉一次)
   void bot.ensureCard().catch(() => {})
@@ -660,6 +662,9 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onEscape)
   // 离开聊天页立即清掉「正在输入…」(批次 L-1):不能把上一个人的提示留到下次进来
   store.clearPeerTyping(props.peerId)
+  // 离开会话页要清掉 activePeerId:否则「正在看这个会话」在退出后仍为真,
+  // 对端随后发的新消息会被自动当成已读,列表就不出未读红点了。
+  store.leaveConversation(props.peerId)
   // 草稿:把没落盘的那 300ms 立刻补上,否则「打完最后一个字就走」会丢字
   cancelDraftTimer()
   saveDraft(props.peerId, draft.value)
@@ -679,6 +684,8 @@ watch(
     await ensureMatchedPeer()
     if (disposed || props.peerId !== _next) return
     if (!conversation.value) await store.loadConversations().catch(() => {})
+    // 同上:等列表的间隙里可能已卸载 / 又换了人,不能把旧的值设回 activePeerId
+    if (disposed || props.peerId !== _next) return
     await store.openConversation(props.peerId).catch(() => {})
     await scrollToBottom()
   },

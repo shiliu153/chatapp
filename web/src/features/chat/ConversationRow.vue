@@ -94,13 +94,16 @@ function onContextMenu(event: MouseEvent): void {
               <IconBellSlash :size="16" />
             </span>
           </span>
-          <span class="chats__time">{{ time }}</span>
         </div>
         <p class="chats__summary">
           <span v-if="drafted" class="chats__draft" data-testid="chats-draft">[草稿] </span>
           {{ summary }}
         </p>
       </div>
+      <!-- 时间从名字行(`.chats__line` 是 baseline 行)挪出来,成为整行 `.chats__row`
+           (align-items: center)的直接子元素 → 垂直中心与头像 / 未读徽标 / 「…」按钮一致,
+           对齐 App `ConversationTile` 把时间放到右侧的口径。 -->
+      <span class="chats__time">{{ time }}</span>
       <span
         v-if="mutedUnread"
         class="chats__unread-dot"
@@ -161,7 +164,6 @@ function onContextMenu(event: MouseEvent): void {
 .chats__line {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
   gap: var(--space-8);
 }
 .chats__name {

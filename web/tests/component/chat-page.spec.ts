@@ -698,6 +698,20 @@ describe('ChatPage', () => {
     expect(localStorage.getItem(draftKeyOf('u8'))).toBe('打了一半就走')
   })
 
+  it('离开聊天页会清掉 activePeerId(退出后对端新消息不再自动已读)', async () => {
+    const leaveConversation = vi.fn()
+    const { w } = await mountPage([msg()], {
+      beforeMount: (store) => {
+        store.leaveConversation = leaveConversation
+      },
+    })
+    await flushPromises()
+
+    w.unmount()
+
+    expect(leaveConversation).toHaveBeenCalledWith('u8')
+  })
+
   /**
    * 预置「对面就是当前绑定的那位 bot」:bot 的账号 id 8 == 本用例的 `peerId`。
    * 聊天页挂载时会 `bot.ensureCard()`,所以直接写 store(`cardLoaded` 一起置位,免掉那一发请求)。

@@ -305,6 +305,23 @@ describe('ChatsPage', () => {
     expect(rows[0].find('.ember-badge').text()).toBe('1')
   })
 
+  it('会话行的时间挪到名字行外,是整行(.chats__row)的直接子元素', async () => {
+    const { pinia } = stubChatStore([
+      { ...conversationWithText('u8', '小雨', '你好'), unreadCount: 2 },
+    ])
+    const w = mountPage(pinia)
+    await flushPromises()
+
+    const row = w.get('.chats__row')
+    // 不再贴在名字行(.chats__line 是 baseline 行)里
+    expect(row.get('.chats__line').find('.chats__time').exists()).toBe(false)
+    // 直接挂到整行上 → 由 `.chats__row` 的 align-items: center 相对整行垂直居中
+    expect(w.get('.chats__time').element.parentElement).toBe(row.element)
+    // 未读徽标 / 「…」按钮的位置语义没动:徽标仍在行内,按钮仍在行外
+    expect(row.find('.ember-badge').exists()).toBe(true)
+    expect(w.find('.chats__item > .chats__more').exists()).toBe(true)
+  })
+
   it('连接中展示骨架', async () => {
     // 计划的用例写的是 'loading',但 6.4 定义的状态机里没有这个值 —— 用 'connecting'
     const { pinia } = stubChatStore([], 'connecting')
