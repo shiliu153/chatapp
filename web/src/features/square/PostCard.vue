@@ -157,7 +157,13 @@ function onConfirmDelete(): void {
 
       <span class="post-card__time">{{ createdAtText }}</span>
 
-      <EmberButton class="post-card__report" variant="text" @click="emit('report')">
+      <!-- 删除 / 举报按归属二选一(与 App post_card 口径一致):自己的动态只给删除 -->
+      <EmberButton
+        v-if="!props.mine"
+        class="post-card__report"
+        variant="text"
+        @click="emit('report')"
+      >
         举报
       </EmberButton>
     </footer>

@@ -64,6 +64,13 @@ describe('ProfileEditPage', () => {
     expect((w.find('input[type="text"]').element as HTMLInputElement).value).toBe('小雨')
   })
 
+  it('二级页顶栏:标题「编辑资料」+ 返回按钮,卡片标题不再重复', async () => {
+    const w = await mountPage()
+    expect(w.find('.ember-page-header__title').text()).toBe('编辑资料')
+    expect(w.find('.ember-page-header__back').attributes('aria-label')).toBe('返回')
+    expect(w.find('.ember-auth-card__title').text()).toBe('资料')
+  })
+
   it('预览使用未保存的表单,只展示公开资料和过审照片,关闭后仍可继续编辑', async () => {
     const w = await mountPage()
     const store = useProfileStore()

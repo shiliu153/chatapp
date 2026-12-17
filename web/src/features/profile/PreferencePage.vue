@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberSegmented from '@/components/ember/EmberSegmented.vue'
+import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useProfileStore } from '@/stores/profile'
 import type { Gender } from '@/api/types'
 
@@ -19,6 +22,14 @@ import type { Gender } from '@/api/types'
  * —— 语义仍在提交那一刻落定,不在模板里散着。
  */
 const store = useProfileStore()
+const router = useRouter()
+const scrolled = usePageScrolled()
+
+/** 二级页返回:直接打开链接时没有上一页,退回「我」 */
+function goBack(): void {
+  if (window.history.length > 1) void router.back()
+  else void router.push({ name: 'mine' })
+}
 
 const GENDER_OPTIONS = [
   { value: 'any', label: '不限' },
@@ -63,58 +74,92 @@ async function onSubmit() {
 </script>
 
 <template>
-  <EmberFormCard
-    title="想找的人"
-    description="偏好只影响推荐,随时可以改"
-    :error="error"
-  >
-    <div class="preference__form">
-      <div class="preference__gender">
-        <EmberSegmented v-model="genderTab" :options="GENDER_OPTIONS" label="想找的性别" />
-      </div>
+  <div class="preference">
+    <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
+      <button
+        type="button"
+        class="ember-page-header__back"
+        aria-label="返回"
+        @click="goBack"
+      >
+        <IconCaretLeft :size="22" />
+      </button>
+      <h1 class="ember-page-header__title">想找的人</h1>
+      <div class="ember-page-header__right" />
+    </header>
 
-      <div class="preference__ages">
-        <EmberField
-          :model-value="String(ageMin)"
-          class="preference__age"
-          type="numeric"
-          label="最小年龄"
-          placeholder="最小年龄"
-          @update:model-value="ageMin = Number($event)"
-        />
-        <span class="preference__dash" aria-hidden="true">—</span>
-        <EmberField
-          :model-value="String(ageMax)"
-          class="preference__age"
-          type="numeric"
-          label="最大年龄"
-          placeholder="最大年龄"
-          @update:model-value="ageMax = Number($event)"
-        />
-      </div>
+    <div class="preference__body">
+      <EmberFormCard
+        title="我的偏好"
+        description="偏好只影响推荐,随时可以改"
+        :error="error"
+      >
+        <div class="preference__form">
+          <div class="preference__gender">
+            <EmberSegmented v-model="genderTab" :options="GENDER_OPTIONS" label="想找的性别" />
+          </div>
 
-      <EmberField
-        v-model="city"
-        label="城市"
-        placeholder="想找的城市(留空=不限)"
-        :maxlength="50"
-      />
+          <div class="preference__ages">
+            <EmberField
+              :model-value="String(ageMin)"
+              class="preference__age"
+              type="numeric"
+              label="最小年龄"
+              placeholder="最小年龄"
+              @update:model-value="ageMin = Number($event)"
+            />
+            <span class="preference__dash" aria-hidden="true">—</span>
+            <EmberField
+              :model-value="String(ageMax)"
+              class="preference__age"
+              type="numeric"
+              label="最大年龄"
+              placeholder="最大年龄"
+              @update:model-value="ageMax = Number($event)"
+            />
+          </div>
+
+          <EmberField
+            v-model="city"
+            label="城市"
+            placeholder="想找的城市(留空=不限)"
+            :maxlength="50"
+          />
+        </div>
+
+        <p v-if="saved" class="preference__saved">已保存</p>
+        <EmberButton
+          class="preference__submit"
+          variant="primary"
+          size="lg"
+          block
+          @click="onSubmit"
+        >
+          保存
+        </EmberButton>
+      </EmberFormCard>
     </div>
-
-    <p v-if="saved" class="preference__saved">已保存</p>
-    <EmberButton
-      class="preference__submit"
-      variant="primary"
-      size="lg"
-      block
-      @click="onSubmit"
-    >
-      保存
-    </EmberButton>
-  </EmberFormCard>
+  </div>
 </template>
 
 <style scoped>
+.preference {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  background-color: var(--color-surface-page);
+}
+.preference__body {
+  flex: 1;
+  padding: var(--space-20);
+}
+/* `EmberFormCard` 自带的外壳是按「整页准入表单」写的(100vh + 居中 + 页面底色),
+   这里是带顶栏的二级页,三件事已由页面与顶栏承担 —— 退掉 100vh/底色,不改卡片宽度 */
+.preference__body :deep(.ember-auth-card-wrap) {
+  min-height: 0;
+  padding: 0;
+  background-color: transparent;
+}
 .preference__form {
   display: flex;
   flex-direction: column;

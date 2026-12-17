@@ -24,7 +24,7 @@ import * as feedApi from '@/api/feed'
 import type { Comment } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
 
-const props = defineProps<{ postId: number; comments: Comment[]; count: number }>()
+const props = defineProps<{ postId: number; comments: Comment[]; count: number; total?: number }>()
 const emit = defineEmits<{ added: [Comment]; deleted: [Comment] }>()
 
 const session = useSessionStore()
@@ -46,7 +46,7 @@ const pt: DialogPassThroughOptions = {
   mask: { class: 'ember-dialog-panel-mask' },
 }
 
-const hasMore = computed(() => props.comments.length < props.count)
+const hasMore = computed(() => props.comments.length < (props.total ?? props.count))
 
 /** 弹层说明:删主评论会连带回复,这个数必须写出来(否则用户以为只删一条) */
 const deleteHint = computed(() => {

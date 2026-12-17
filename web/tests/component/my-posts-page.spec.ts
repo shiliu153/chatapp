@@ -144,27 +144,13 @@ describe('MyPostsPage', () => {
     expect(w.findAll('.post-card')).toHaveLength(1)
   })
 
-  it('举报走 /posts/{id}/report 并给出回执', async () => {
-    let body: unknown = null
-    server.use(
-      mswHttp.get('/api/v1/posts/mine', () => HttpResponse.json(page([post(7)]))),
-      mswHttp.post('/api/v1/posts/7/report', async ({ request }) => {
-        body = await request.json()
-        return HttpResponse.json({}, { status: 201 })
-      }),
-    )
+  it('自己的动态没有举报按钮(删除 / 举报按归属二选一)', async () => {
+    server.use(mswHttp.get('/api/v1/posts/mine', () => HttpResponse.json(page([post(7)]))))
     const w = mountPage()
     await flushPromises()
 
-    await w.find('.post-card__report').trigger('click')
-    await flushPromises()
-    // 弹窗里选一个理由并提交
-    await w.find('input[value="harassment"]').setValue(true)
-    await w.find('.report-dialog__submit').trigger('click')
-    await flushPromises()
-
-    expect(body).toMatchObject({ type: 'harassment' })
-    expect(w.find('.my-posts__notice').text()).toContain('已收到举报')
+    expect(w.find('.post-card__delete').exists()).toBe(true)
+    expect(w.find('.post-card__report').exists()).toBe(false)
   })
 
   afterEach(() => vi.restoreAllMocks())

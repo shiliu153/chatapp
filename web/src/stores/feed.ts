@@ -184,8 +184,20 @@ export const useFavoritesStore = defineStore('favorites', () => {
   const load = (reset = false) => loadPage(feedApi.fetchFavorites, reset)
   const toggleLike = (target: Post) => toggleLikeIn(items, target)
   const toggleFavorite = (target: Post) => toggleFavoriteIn(items, target)
+  const removePost = (id: number) => removePostIn(items, count, id)
 
-  return { items, count, loading, loadingMore, error, hasMore, load, toggleLike, toggleFavorite }
+  return {
+    items,
+    count,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    load,
+    toggleLike,
+    toggleFavorite,
+    removePost,
+  }
 })
 
 /**

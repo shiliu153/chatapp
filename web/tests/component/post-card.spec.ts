@@ -110,6 +110,19 @@ describe('PostCard', () => {
     expect(mountCard({}, false).find('.post-card__delete').exists()).toBe(false)
   })
 
+  it('删除 / 举报按归属二选一:自己的只给删除,别人的只给举报', async () => {
+    const mine = mountCard({}, true)
+    expect(mine.find('.post-card__delete').exists()).toBe(true)
+    expect(mine.find('.post-card__report').exists()).toBe(false)
+
+    const other = mountCard({}, false)
+    expect(other.find('.post-card__delete').exists()).toBe(false)
+    const report = other.find('.post-card__report')
+    expect(report.exists()).toBe(true)
+    await report.trigger('click')
+    expect(other.emitted('report')).toHaveLength(1)
+  })
+
   it('删除要过确认:取消则不删除', async () => {
     const w = mountCard({}, true)
     await w.find('.post-card__delete').trigger('click')

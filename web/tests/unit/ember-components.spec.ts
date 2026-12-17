@@ -158,3 +158,17 @@ describe('ember-components.css:层级与焦点(spec §5.3 / §8.4)', () => {
     }
   })
 })
+
+describe('ember-components.css:第二批 UI 细节', () => {
+  it('禁用按钮有 border.divider 描边(深色 surface.sunken 与 surface.page 同色,否则按钮形状消失)', () => {
+    const block = /\.ember-button:disabled \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(block, '.ember-button:disabled 缺失').not.toBe('')
+    expect(block).toContain('border-color: var(--color-border-divider);')
+  })
+
+  it('EmberTextarea 不显示浏览器原生拖拽手柄(resize: none)', () => {
+    const block = /\.ember-textarea__input \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(block, '.ember-textarea__input 缺失').not.toBe('')
+    expect(block).toContain('resize: none;')
+  })
+})

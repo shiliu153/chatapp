@@ -210,6 +210,7 @@ function formatLikedAt(iso: string): string {
 .likes__meta {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   flex-direction: column;
   gap: var(--space-4);
 }

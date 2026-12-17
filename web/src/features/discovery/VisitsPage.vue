@@ -209,6 +209,7 @@ function formatVisitedAt(iso: string): string {
 .visits__meta {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   flex-direction: column;
   gap: var(--space-4);
 }
