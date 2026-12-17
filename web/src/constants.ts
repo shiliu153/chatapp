@@ -1,5 +1,5 @@
 /** 应用名(与 App、软著、备案名保持一致,改名要全栈同步)。 */
-export const APP_NAME = '心跳'
+export const APP_NAME = '好巧'
 
 /** 移动端引导页的「下载 App」入口开关:商店上架后改 true 即出现真实入口。 */
 export const DOWNLOADS_ENABLED = false

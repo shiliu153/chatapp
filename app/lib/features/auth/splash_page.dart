@@ -153,7 +153,7 @@ class _SplashPageState extends ConsumerState<SplashPage> {
                   const EmberBrandMark(key: Key('splash.brand')),
                   SizedBox(height: tokens.space20),
                   Text(
-                    '交友 Chat',
+                    appDisplayName,
                     style: AppText.display.copyWith(color: colors.textPrimary),
                   ),
                   SizedBox(height: tokens.space4),

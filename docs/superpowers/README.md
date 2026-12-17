@@ -29,6 +29,7 @@
 | [specs/2026-11-13-aws-distributed-deployment-design.md](specs/2026-11-13-aws-distributed-deployment-design.md) | **设计稿,待拍板**(无实施计划) | AWS 两台悉尼机的分布式部署设计:把「单机 + 宝塔」换成「两台机 + 托管数据库」。输入是 [双机 v2 设计](archive/specs/2026-10-28-dual-server-load-balancing-design.md) 与 [双机 vs 升配决策](../ops/dual-server-vs-upgrade-2026-11-04.md)。**未改任何业务代码**,是否实施等主人拍板 |
 | [specs/2026-12-14-nickname-unique-and-qr-friend-design.md](specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | **进行中**(2026-12-14 拍板;B1/B2/W1 已合并,A1 在审) | 昵称全站唯一(MySQL 表达式唯一索引兜底 + 布隆过滤器承担实时预检)与二维码互加好友(扫码 → 好友申请 → 对方同意 → 建配对)。四个岔路口已逐条拍板,含存量重名自动改名规则与 MySQL 无部分唯一索引的绕法 |
 | [plans/2026-12-14-nickname-unique-and-qr-friend.md](plans/2026-12-14-nickname-unique-and-qr-friend.md) | **进行中**(B1 #812 / B2 #817 / W1 #824 已合并;A1 #823 待模拟器验收) | 上面那份 spec 的实施计划:拆成 **B1 / B2(backend)、A1(app)、W1(web)** 四张工单,每个 Task 带文件、关键代码与验收命令;顺序固定 `B1 → B2 → (A1 ∥ W1)` |
+| [specs/2026-12-17-product-rename-heychance-design.md](specs/2026-12-17-product-rename-heychance-design.md) | **待拍板**(无实施计划) | 产品更名「好巧 / HeyChance」的修改方案:仓库现有三套品牌名(心跳 / 交友 Chat / chatapp_app)的逐文件改动清单,区分旧 UI 设计语言「心跳」与品牌,含协议正文与 `legalVersion` 升版口径、app / web / docs 工单切分。**未改任何代码** |
 
 **已交付并归档(2026-12-15 收口)**:facts-numbers 设计、emotion-bot spec+plan、bot-pages spec、E-5.1–E-5.6 与 W-5.0–W-5.6 页面规格 13 份、S1–S12 安全整改 spec(9 份)。逐份清单见 [archive/INDEX.md](archive/INDEX.md);状态与交付记录见 [docs/milestones.md](../milestones.md)。
 

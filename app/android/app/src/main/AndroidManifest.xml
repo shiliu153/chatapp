@@ -13,7 +13,7 @@
     <!-- 相机不是必需硬件:平板 / 模拟器无相机时仍应能装、能用其它功能。 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application
-        android:label="chatapp_app"
+        android:label="好巧"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

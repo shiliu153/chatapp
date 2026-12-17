@@ -5,10 +5,11 @@
 // 「请妥善保管手机号与验证码」改 PIN 口径,隐私正文「交给短信服务商用于发送验证码」
 // 改为手机号只保存在我方服务器 —— PIN 由运营生成、当面向本人交付,项目没有短信商。
 // 正文必须与 web/src/features/legal/{agreement,privacy}.ts 逐字一致。
-const int legalVersion = 5;
+// 6(2026-12-17):产品更名「好巧 / HeyChance」,正文「交友 Chat」→「好巧」。
+const int legalVersion = 6;
 
 const String userAgreementText = '''
-欢迎使用「交友 Chat」。在使用本应用前,请阅读并同意以下条款。
+欢迎使用「好巧」。在使用本应用前,请阅读并同意以下条款。
 
 一、账号与资格
 1. 本应用面向年满 18 周岁的用户;注册时填写的生日未满 18 周岁的,无法使用本应用。
@@ -28,7 +29,7 @@ const String userAgreementText = '''
 ''';
 
 const String privacyPolicyText = '''
-本政策说明「交友 Chat」收集和使用你个人信息的方式。
+本政策说明「好巧」收集和使用你个人信息的方式。
 
 一、我们收集的信息
 1. 手机号:用于注册、登录与账号安全,不会展示给其他用户。

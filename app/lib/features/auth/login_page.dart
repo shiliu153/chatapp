@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api_exception.dart';
+import '../../core/app_info.dart';
 import '../../core/providers.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/ember_theme_context.dart';
@@ -132,7 +133,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             const Center(child: EmberBrandMark(key: Key('login.brand'))),
             SizedBox(height: tokens.space20),
             Text(
-              '交友 Chat',
+              appDisplayName,
               textAlign: TextAlign.center,
               style: AppText.display.copyWith(color: colors.textPrimary),
             ),

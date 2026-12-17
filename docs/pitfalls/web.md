@@ -80,8 +80,8 @@
     `--maxWorkers=4`,本地与 CI 同口径;改完在同样压力下连跑两次 137/137 绿。判回归的口径不变:
     **同一套栈上 `main` 是否同样红**。
 
-17. **Playwright 定位器要防 strict mode**:`getByText('心跳')` 会同时命中标题与首启弹窗的
-    「欢迎来到心跳」→ 用 `getByRole('heading', { name: '心跳', exact: true })`。
+17. **Playwright 定位器要防 strict mode**:`getByText('好巧')` 会同时命中标题与首启弹窗的
+    「欢迎来到好巧」→ 用 `getByRole('heading', { name: '好巧', exact: true })`。
 
 ## 部署
 

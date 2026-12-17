@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_glyphs/phosphor_glyphs.dart';
 
+import '../../core/app_info.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
 import '../../core/ui/ember_ui.dart';
 
@@ -17,7 +18,7 @@ Future<bool?> showAgreementDialog(BuildContext context) => showEmberDialog(
       context,
       icon: PhosphorIconsRegular.scroll,
       title: '用户协议与隐私政策',
-      message: '欢迎使用「交友 Chat」。请阅读并同意以下文件后再开始使用:',
+      message: '欢迎使用「$appDisplayName」。请阅读并同意以下文件后再开始使用:',
       // 不同意 / 同意都必须是明确动词(§9.3);「不同意」本身是信息量充足的表达。
       cancelLabel: '不同意',
       confirmLabel: '同意并继续',

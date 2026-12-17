@@ -36,7 +36,12 @@ void main() {
     expect(privacyPolicyText, isNot(contains('验证码')));
   });
 
-  test('协议版本已升到 5', () {
-    expect(legalVersion, 5);
+  // 2026-12-17:产品更名「好巧 / HeyChance」,两份正文的「交友 Chat」→「好巧」。
+  test('协议版本已随改名升到 6,正文使用新品牌名', () {
+    expect(legalVersion, 6);
+    expect(userAgreementText, contains('「好巧」'));
+    expect(privacyPolicyText, contains('「好巧」'));
+    expect(userAgreementText, isNot(contains('交友 Chat')));
+    expect(privacyPolicyText, isNot(contains('交友 Chat')));
   });
 }

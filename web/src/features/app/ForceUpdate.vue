@@ -5,13 +5,15 @@
  * 下载入口用「主按钮外观的 `<a>`」(复用 `ember-components.css` 的 `.ember-button` 类);
  * 没有 `download_url` 时只显示文案。
  */
+import { APP_NAME } from '@/constants'
+
 defineProps<{ current: string; min: string; downloadUrl: string }>()
 </script>
 
 <template>
   <main class="force-update">
     <h1 class="force-update__title">需要更新后才能继续使用</h1>
-    <p class="force-update__desc">请下载最新版本后重新打开心跳。</p>
+    <p class="force-update__desc">请下载最新版本后重新打开{{ APP_NAME }}。</p>
     <p class="force-update__version">当前版本 {{ current }} · 最低要求 {{ min }}</p>
     <a
       v-if="downloadUrl"

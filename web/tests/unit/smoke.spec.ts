@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { APP_NAME, DOWNLOADS_ENABLED, HEARTBEAT_INTERVAL_MS } from '@/constants'
 
 describe('工程冒烟', () => {
-  it('应用名与设计语言一致', () => {
-    expect(APP_NAME).toBe('心跳')
+  it('应用名是「好巧」', () => {
+    expect(APP_NAME).toBe('好巧')
   })
 
   it('商店未上架前下载入口关闭', () => {

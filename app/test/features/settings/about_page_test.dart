@@ -78,7 +78,7 @@ void main() {
     expect(match, isNotNull, reason: 'pubspec.yaml 必须有 version 行');
     final version = match!.group(1)!.split('+').first;
 
-    expect(find.text('心跳'), findsOneWidget);
+    expect(find.text('好巧'), findsOneWidget);
     expect(find.byKey(const Key('about.version')), findsOneWidget);
     expect(find.text('版本 $version'), findsOneWidget);
     expect(find.byKey(const Key('about.checkUpdate')), findsOneWidget);

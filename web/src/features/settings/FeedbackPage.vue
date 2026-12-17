@@ -11,6 +11,7 @@ import EmberTextarea from '@/components/ember/EmberTextarea.vue'
 import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
 import IconSparkle from '@/components/icons/IconSparkle.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
+import { APP_NAME } from '@/constants'
 
 /**
  * 意见反馈(W-5.5b page spec §3.4「反馈页」):`EmberFormCard` + `EmberTextarea` + 主按钮。
@@ -87,7 +88,7 @@ async function onSubmit() {
       <div v-if="submitted" class="ember-card feedback--done">
         <span class="feedback__check" aria-hidden="true"><IconSparkle :size="28" /></span>
         <h2 class="feedback__done-title">已收到你的反馈</h2>
-        <p class="feedback__done-desc">我们会认真看每一条建议,感谢你帮助心跳变得更好。</p>
+        <p class="feedback__done-desc">我们会认真看每一条建议,感谢你帮助{{ APP_NAME }}变得更好。</p>
         <EmberButton block size="lg" @click="router.push({ name: 'settings' })">
           返回设置
         </EmberButton>

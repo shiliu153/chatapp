@@ -6,7 +6,7 @@ describe('MobileGuard', () => {
   it('提示去电脑打开、手机用 App', () => {
     const w = mount(MobileGuard)
     expect(w.text()).toContain('请在电脑上打开网页版')
-    expect(w.text()).toContain('手机上请使用「心跳」App')
+    expect(w.text()).toContain('手机上请使用「好巧」App')
   })
 
   it('商店未上架时下载按钮为「敬请期待」且不可点', () => {

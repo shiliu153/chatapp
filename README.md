@@ -1,5 +1,7 @@
 # chat_app · 交友应用全栈工程
 
+> 产品名:**好巧**(英文名 **HeyChance**)。仓库名 `chat_app`、包名与域名保留原名,不随产品名改。
+
 > Flutter 客户端 + Django REST 业务后端 + 自建 C++ 长连接服务：三个进程、两个数据库、一套契约。
 > **业务事实**(账号、资料、滑卡、配对、广场、举报、通知偏好)留在 Django/MySQL；
 > **会话与消息状态**(消息体、序号、已读位点、配对镜像)由 imserver/MySQL 持有。
@@ -208,7 +210,7 @@ iOS 仅工程层面就绪;**不做离线推送**(服务端保留设备/偏好接
 
 ## English Abstract
 
-**chat_app** is a full-stack dating application built as three cooperating processes: a **Flutter** client,
+**chat_app** (product name **HeyChance**, Chinese **好巧**) is a full-stack dating application built as three cooperating processes: a **Flutter** client,
 a **Django 5.2 + DRF** business backend, and a **self-hosted C++20 IM server** for long-lived connections.
 Business facts live in MySQL behind Django; conversation and message state live in a separate MySQL database
 owned by the IM server. The two sides interact only through a signature-verified internal API and asynchronous

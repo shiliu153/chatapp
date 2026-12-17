@@ -43,10 +43,12 @@ describe('LegalGate', () => {
     expect(mount(LegalGate, { global }).find('.legal-gate').exists()).toBe(true)
   })
 
-  // #802:准入凭证是每账号 6 位 PIN(报告 S1 方案 A),协议正文不能再教用户保管「验证码」,
-  // 隐私正文里「发送验证码」同类残留一并改。这条把「只改正文忘了升版」判红。
-  it('同意版本号已随 #802 正文改动抬到 5', () => {
-    expect(LEGAL_VERSION).toBe(5)
+  // 2026-12-17:产品更名「好巧 / HeyChance」,两份正文的「交友 Chat」→「好巧」——
+  // 这条把「只改正文忘了升版」判红(上一版是 #802 抬到 5)。
+  it('同意版本号已随改名正文改动抬到 6', () => {
+    expect(LEGAL_VERSION).toBe(6)
+    expect(agreementText).toContain('「好巧」')
+    expect(privacyText).toContain('「好巧」')
   })
 
   it('协议与隐私正文是 PIN 口径,不再提验证码(与 App 逐字一致)', () => {

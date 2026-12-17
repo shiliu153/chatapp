@@ -5,6 +5,7 @@ import { parseApiError } from '@/api/error'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
+import { APP_NAME } from '@/constants'
 import { useSessionStore } from '@/stores/session'
 
 /**
@@ -75,7 +76,7 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <EmberFormCard title="心跳" description="手机号登录,未注册将自动创建账号" :error="formError">
+  <EmberFormCard :title="APP_NAME" description="手机号登录,未注册将自动创建账号" :error="formError">
     <div class="login__fields">
       <EmberField
         v-model="phone"

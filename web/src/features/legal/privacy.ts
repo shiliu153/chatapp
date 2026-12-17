@@ -12,7 +12,7 @@
  * 项目没有短信商 —— 这句改成手机号只保存在我方服务器,与 App 的 `legalVersion = 5` 同一次升版。
  * 改文案时把 `agreed.ts` 的 `LEGAL_VERSION` +1,启动弹窗会重新出现一次。
  */
-export const privacyText = `本政策说明「交友 Chat」收集和使用你个人信息的方式。
+export const privacyText = `本政策说明「好巧」收集和使用你个人信息的方式。
 
 一、我们收集的信息
 1. 手机号:用于注册、登录与账号安全,不会展示给其他用户。

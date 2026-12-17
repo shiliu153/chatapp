@@ -67,7 +67,7 @@ test('未同意协议时首启弹窗出现', async ({ browser }) => {
   await page.goto('/login')
 
   await expect(page.locator('.legal-gate')).toBeVisible()
-  await expect(page.locator('.legal-gate__title')).toHaveText('欢迎来到心跳')
+  await expect(page.locator('.legal-gate__title')).toHaveText('欢迎来到好巧')
 
   // 不勾选直接提交 → 提示而不是放行
   await page.locator('.legal-gate__submit').click()
