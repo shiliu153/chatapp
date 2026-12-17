@@ -34,7 +34,7 @@
 | S8 | P2 | 模型管理与记忆查看拆两个权限点（`bot.manage_model` / `bot.view_memory`）、模型出站只认 https + 主机白名单 + 按解析结果做 SSRF 兜底（fail-closed，`BOT_LLM_ALLOWLIST_STRICT=0` 是唯一逃生口） | #754 | 已修 | 低权限运营三个入口全 403 且留审计；`BOT_LLM_ALLOWED_HOSTS` 未配即全拒。**部署前必须先在 `.env` 配好当前在用的模型主机**，见 `docs/ops/bot-model.md` |
 | S9 | P2 | 记忆开关扩成「三层语义」：A 当前会话上下文（不受控）/ B 跨会话摘要（受控）/ C 长期记忆（受控）；关掉后 B 不生成不注入、C 不检索不抽取；开关只停「用不用」不删数据；`purge=1` 与「清空记忆」连摘要一起清；开关变更留审计（`BotMemorySwitchEvent`） | 设计 #716；**#768（backend，已合）· #776（app 隐私正文，已合）· #777（web 隐私正文，已合）** | 已修 | 替身直接读 `bot.llm.chat_complete` 收到的 messages：关记忆时无摘要段、无记忆段，但历史轮次仍在；`bot/test_memory.py` 新增 10 条 |
 | S10 | P2 | 普通退出撤销**该端整条会话**（版本 +1 + 打下线标记 + 入队 IM 撤销），与 `DELETE /devices/{ct}` 共用 `_revoke_client_session`；宽限缓存不单独清理，靠版本推进让派生令牌失效 | #763 | 已修 | `test_logout_revocation.py` 10 条，核心是「先刷出宽限令牌、再用已轮换掉的那条退出 ⇒ 宽限里的 refresh 也 40101」；生产上两个真浏览器标签页的并发刷新+退出留给人验 |
-| S11 | P2 | 草稿键按 `chat_draft:{账号 id}:{对端 id}` 隔离（两端同名同义），会话重置清内存镜像，旧格式键（不含第二段冒号）登录时一次性删除并留 `chat_draft.migrated:{账号 id}` 标记；未绑定账号时读空、写丢弃 | #753（app）· #767（web） | 已修 | App：`chat_draft_test.dart` / `session_test.dart`（换号不可见、回到原账号还在、`40101` 清镜像）；Web：`draft.spec.ts` / `session-store.spec.ts`（换号、回原账号、旧键清理、多标签页）；两端真机/真浏览器手测留给人验 |
+| S11 | P2 | 草稿键按 `chat_draft:{账号 id}:{对端 id}` 隔离（两端同名同义），会话重置清内存镜像，旧格式键（不含第二段冒号）登录时一次性删除并留 `chat_draft.migrated:{账号 id}` 标记；未绑定账号时读空、写丢弃 | #753（app）· #767（web） | 已验 | App：`chat_draft_test.dart` / `session_test.dart`（换号不可见、回到原账号还在、`40101` 清镜像）；Web：`draft.spec.ts` / `session-store.spec.ts`（换号、回原账号、旧键清理、多标签页）；主人 2026-12-17 在 1.0.17 上线后手测通过（App 模拟器 + PC 浏览器） |
 | S12 | P2 | 同步转码去掉 `preexec_fn`，资源上限改子进程自设（`bash -c 'ulimit …; exec "$@"'`，`bash` 并入部署依赖） | #750 | 已修 | 用例：假 ffmpeg 读回 rlimit / 吃 900MB 被挡 / 写 20MB 被挡；PR 正文有 gthread 下的 p99 实测 |
 
 ## 2. 架构复杂度与可删减
