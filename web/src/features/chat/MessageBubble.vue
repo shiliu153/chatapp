@@ -281,9 +281,13 @@ const quoteText = computed(() => {
           <span class="message-bubble__spinner" aria-hidden="true" />
           <span class="message-bubble__pending">{{ pendingLabel }}</span>
         </template>
-        <span v-else-if="showRead" class="message-bubble__read" data-testid="chat-read">已读</span>
       </div>
     </div>
+
+    <!-- 已读:气泡外独立一条(与 App 一致:自己气泡左侧的小字)。
+         DOM 在 `.message-bubble__stack` 之后、普通 order(0):自己那侧是 row-reverse,
+         所以它落在气泡**左侧**;`__more` 的 `order: -1` 仍把它翻在最右。 -->
+    <span v-if="showRead" class="message-bubble__read" data-testid="chat-read">已读</span>
 
     <!-- 悬停出现的 ⋯:在气泡右侧(与右键菜单是同一组件、同一入口函数,spec §6.4)。
          自己的消息是 row-reverse,由 `.message-bubble--self .message-bubble__more` 的负 order 翻回最右。
@@ -382,8 +386,7 @@ const quoteText = computed(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 气泡内一行:正文 + 右侧的状态位(转圈 / 已读 / 重发)。
-   几何与两向底色由 `.ember-bubble` 给,这里只补「一行怎么排」。 */
+/* 气泡内一行:正文 + 右侧的状态位(转圈 / 重发;已读不在这里,见下方 `__read`)。 */
 .message-bubble__body {
   display: flex;
   align-items: center;
@@ -491,13 +494,21 @@ const quoteText = computed(() => {
   outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
   outline-offset: var(--ember-focus-ring-width);
 }
-/* 发送中 / 已读:同一个位置,弱化处理(不抢内容的视线) */
-.message-bubble__pending,
-.message-bubble__read {
+/* 发送中:在气泡内,弱化处理(不抢内容的视线) */
+.message-bubble__pending {
   flex: none;
   font-size: var(--font-size-micro);
   line-height: var(--font-line-height-micro);
   opacity: 0.8;
+}
+/* 已读:气泡外的独立一条(自己气泡左侧),micro + text.tertiary;
+   不再继承气泡里的 brand.on。不加 order —— 普通 order 在 row-reverse 下才落在左侧。 */
+.message-bubble__read {
+  flex: none;
+  font-size: var(--font-size-micro);
+  line-height: var(--font-line-height-micro);
+  color: var(--color-text-tertiary);
+  white-space: nowrap;
 }
 /* 系统灰条 / 撤回提示:居中、弱化,不抢视线 */
 .message-bubble--notice {
