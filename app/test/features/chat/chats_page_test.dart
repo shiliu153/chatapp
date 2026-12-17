@@ -196,6 +196,41 @@ void main() {
     expect(find.text('你好呀'), findsOneWidget); // 历史里的那条
   });
 
+  testWidgets('读完有未读的会话返回列表 → 行角标与底栏未读都消失(#910)', (tester) async {
+    final fake = FakeImClient()
+      ..conversations = [_conversation()] // u9 unread=2
+      ..history = {
+        'u9': [
+          ChatMessage(
+            msgId: 'm1',
+            peerId: 'u9',
+            isSelf: false,
+            timestamp: DateTime.now().millisecondsSinceEpoch,
+            kind: ChatMessageKind.text,
+            text: '在吗',
+          ),
+        ],
+      };
+    await pumpApp(tester, _adapter(), prefs: _loggedIn, imClient: fake);
+    await tester.pumpAndSettle();
+    await tester.tap(navTab('对话'));
+    await tester.pumpAndSettle();
+
+    // 行角标一个、底栏未读总数一个
+    expect(find.text('2'), findsNWidgets(2));
+
+    await tester.tap(find.byKey(const Key('chats.tile:u9')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat.input')), findsOneWidget);
+    expect(fake.log, contains('read:u9'));
+
+    await tester.tap(find.byKey(const Key('chat.back')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('chats.tile:u9')), findsOneWidget);
+    expect(find.text('2'), findsNothing, reason: '读完会话后列表未读数要清零');
+  });
+
   testWidgets('点新配对头像 → 直达聊天页', (tester) async {
     final fake = FakeImClient()..conversations = [_newMatch()];
     await pumpApp(tester, _adapter(), prefs: _loggedIn, imClient: fake);

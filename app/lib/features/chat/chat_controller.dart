@@ -54,6 +54,7 @@ class ChatController extends AsyncNotifier<List<ChatMessage>> {
     ref.onDispose(sub.cancel);
     ref.onDispose(() => _typingCooldown?.cancel());
     ref.onDispose(() => _disposed = true);
+    _enterActivePeer();
     _markRead(client);
     unawaited(_seedPeerReadSeq(client));
     return client.fetchHistory(peerId);
@@ -69,6 +70,19 @@ class ChatController extends AsyncNotifier<List<ChatMessage>> {
     ref.read(chatPeerTypingProvider(peerId).notifier).clear();
     // 引用条也不能跨会话残留:离开页面就等于「不引用了」。
     ref.read(chatQuoteTargetProvider(peerId).notifier).clear();
+    // 现场同步清掉「正在看谁」:provider 回收是异步的,不然退出瞬间来的新消息
+    // 还会被当成已读。`leave(peerId)` 只清当前会话,不误清已切过去的新会话。
+    ref.read(activeChatPeerProvider).leave(peerId);
+  }
+
+  /// 登记「正在看这个会话」:会话列表对它的未读按 0 处理(#910)。
+  ///
+  /// 离开时两处清:页面 dispose 同步调 [leaveChat];provider 异步回收时由
+  /// `ref.onDispose` 兜底(直接销毁 provider 的路径,例如 `ref.invalidate`)。
+  void _enterActivePeer() {
+    final active = ref.read(activeChatPeerProvider);
+    active.enter(peerId);
+    ref.onDispose(() => active.leave(peerId));
   }
 
   /// 输入框有变化时调用(批次 L-1):按 3 秒节流发一次 `typing`。
@@ -102,6 +116,11 @@ class ChatController extends AsyncNotifier<List<ChatMessage>> {
   /// 清未读是尽力而为:失败只影响角标,不该炸聊天页。
   void _markRead(ImClient client) {
     unawaited(client.markConversationRead(peerId).catchError((Object _) {}));
+    // `markConversationRead` 不给自己产生事件(`self_read` 只发给本人的**其他**端),
+    // 所以本地立刻把该会话未读清 0,否则读完列表还挂红点(#910)。
+    // 改的是另一个 provider 的状态,放微任务 —— `build()` 里调用时还在构建期。
+    final conversations = ref.read(conversationsProvider.notifier);
+    Future<void>.microtask(() => conversations.clearUnread(peerId));
   }
 
   void _append(ChatMessage message) {
