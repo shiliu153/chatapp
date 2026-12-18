@@ -334,8 +334,10 @@ class _NavItemState extends State<_NavItem> with SingleTickerProviderStateMixin 
         pressedScale: EmberComponentSizes.cardPressedScale,
         borderRadius: BorderRadius.circular(tokens.radiusPill),
         builder: (context, state) => Column(
+          // 撑满整格(高 64)再垂直居中:若写 `MainAxisSize.min`,Column 会缩成
+          // 内容高度并被 Stack 顶到 y=0,选中图标就会跑到胶囊上方 12px(实测),
+          // 白色图标落在白底上像从胶囊里「缺了一块」——这就是「图标超出框」。
           mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
               // 固定 24 的图标格:选中时图标缩到 20,格子不缩 —— 否则标签会上下跳一下。
@@ -368,7 +370,11 @@ class _NavItemState extends State<_NavItem> with SingleTickerProviderStateMixin 
                 ],
               ),
             ),
-            const SizedBox(height: tokens.space4),
+            // 图标与标签的间距取 `space4` 的一半(2):选中胶囊高 40,而
+            // 图标格 24 + 标签行高约 14 已经占 38,再叠 `space4` 就是 42 ——
+            // 超出的 2px 会把选中图标顶出胶囊上沿(与「图标超出框」同源)。
+            // 用 token 派生而不是另立新值,间距视觉上仍由标签行高留白补足。
+            const SizedBox(height: tokens.space4 / 2),
             Text(
               widget.spec.label,
               maxLines: 1,
