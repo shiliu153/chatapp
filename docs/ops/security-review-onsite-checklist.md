@@ -176,8 +176,8 @@ ls -lt /www/wwwroot/chatapp/backups/qdrant | head -3
 tail -3 /www/wwwlogs/chatapp-backup.log
 ```
 
-- 判据：当天有 `chatapp-qdrant-<时间>.snapshot` 且日志摘要带 `qdrant=`；**树莓派侧是否也拉走了 `qdrant/`** 单独确认（便签板有这一条）。
-- 实测：`snapshot=有 chatapp-qdrant-20261215-180327.snapshot(412KB)  日志=qdrant=2.1M(03:20 完成)  树莓派=未核`（便签「树莓派异地备份补拉 qdrant/ 目录」）
+- 判据：当天有 `chatapp-qdrant-<时间>.snapshot` 且日志摘要带 `qdrant=`；**树莓派侧是否也拉走了 `qdrant/`** 单独确认（`ls -lt ~/chatapp-backups/qdrant | head -3`，或看 `pull-backup.log` 里的「sha256 校验通过 N 份 qdrant 快照」）。
+- 实测：`snapshot=有 chatapp-qdrant-20261215-180327.snapshot(412KB)  日志=qdrant=2.1M(03:20 完成)`（2026-12-15）；**树莓派侧 2026-12-18 已补齐并纳入每日拉取**：10 份快照 sha256 全通过（最新 `chatapp-qdrant-20261218-032001.snapshot`），`pull-backup-pi.sh` 拉取范围已含 `qdrant/`。
 
 **6.2 模型出站白名单与权限点**（随 S8 实现单）
 

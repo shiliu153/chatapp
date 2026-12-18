@@ -216,9 +216,11 @@ Alertmanager 告警与 `notify` 邮件记录,最后在 `$OUT_DIR/summary.txt` �
 | 服务器侧账号 | `backup`(专用、只读:能读 `backups/`,能写 `/var/lib/chatapp-backup/offsite-status.txt`,**没有 sudo**) |
 | 密钥 | 树莓派 `~/.ssh/id_ed25519_backup` → 服务器 `/home/backup/.ssh/authorized_keys` |
 | 脚本 | 仓库 `deploy/ops/pull-backup-pi.sh` → 树莓派 `~/bin/chatapp-pull-backup.sh` |
-| 本地目录 | 树莓派 `~/chatapp-backups/`(db / media / config,保留 14 天,约 5 MB/天) |
+| 本地目录 | 树莓派 `~/chatapp-backups/`(db / media / config / qdrant,保留 14 天,约 5 MB/天) |
 | 日志 | 树莓派 `~/chatapp-backups/pull-backup.log` |
 | cron(树莓派) | `10 4 * * * flock -xn ~/chatapp-backups/.pull.lock -c ~/bin/chatapp-pull-backup.sh >> ~/chatapp-backups/pull-backup.log 2>&1` |
+
+拉取范围与服务器一致:`db / media / config / qdrant` 四个目录,每个文件都用同名 `.sha256` 逐个校验(2026-12-18 起包含 `qdrant/` 快照;此前脚本只拉前三个目录)。
 
 **为什么要单独建 `backup` 账号**:树莓派上放的是能登录服务器的密钥。若直接用 root 的密钥,树莓派一旦被拿下就等于服务器 root;用只读账号,最坏情况是「备份被别人读走」,而不是「生产被接管」。
 
@@ -228,7 +230,7 @@ Alertmanager 告警与 `notify` 邮件记录,最后在 `$OUT_DIR/summary.txt` �
 # 服务器上
 cat /var/lib/chatapp-backup/offsite-status.txt
 # 树莓派上
-tail -3 ~/chatapp-backups/pull-backup.log && ls -lt ~/chatapp-backups/db | head -3
+tail -3 ~/chatapp-backups/pull-backup.log && ls -lt ~/chatapp-backups/db | head -3 && ls -lt ~/chatapp-backups/qdrant | head -3
 ```
 
 **这条链的诚实边界**:
