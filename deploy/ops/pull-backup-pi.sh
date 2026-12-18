@@ -52,11 +52,11 @@ die() {
     exit 1
 }
 
-mkdir -p "$LOCAL_DIR"/db "$LOCAL_DIR"/media "$LOCAL_DIR"/config
+mkdir -p "$LOCAL_DIR"/db "$LOCAL_DIR"/media "$LOCAL_DIR"/config "$LOCAL_DIR"/qdrant
 [ -r "$KEY" ] || die "读不到私钥 $KEY"
 
 # 1) 先确认能连上,并列出远端文件
-REMOTE_FILES=$($SSH "$TARGET" "cd $REMOTE_DIR && find db media config -type f -print" 2>/dev/null) \
+REMOTE_FILES=$($SSH "$TARGET" "cd $REMOTE_DIR && find db media config qdrant -type f -print" 2>/dev/null) \
     || die "连不上 $TARGET 或读不到 $REMOTE_DIR"
 [ -n "$REMOTE_FILES" ] || die "远端备份目录是空的"
 
@@ -92,9 +92,20 @@ while IFS= read -r f; do
 done < <(find "$LOCAL_DIR" -name '*.sql.gz' -type f)
 log "sha256 校验通过 $checked 份 dump"
 
+# 3b) Qdrant 快照同样逐个校验(感情 bot 的长期记忆,可降级但也要完整)
+qchecked=0
+while IFS= read -r f; do
+    [ -f "$f.sha256" ] || continue
+    want=$(awk '{print $1}' "$f.sha256")
+    got=$(sha256sum "$f" | awk '{print $1}')
+    [ "$want" = "$got" ] || die "校验失败: $f"
+    qchecked=$((qchecked + 1))
+done < <(find "$LOCAL_DIR/qdrant" -name '*.snapshot' -type f)
+log "sha256 校验通过 $qchecked 份 qdrant 快照"
+
 # 4) 本地保留
 find "$LOCAL_DIR" -type f \
-    \( -name 'chatapp-*.sql.gz*' -o -name 'chatapp-*.tar.gz*' \) \
+    \( -name 'chatapp-*.sql.gz*' -o -name 'chatapp-*.tar.gz*' -o -name 'chatapp-*.snapshot*' \) \
     -mtime +"$KEEP_DAYS" -print -delete | sed 's/^/  rm /'
 
 # 5) 回写状态给服务器日报
@@ -103,6 +114,6 @@ NEWEST=$(find "$LOCAL_DIR" -name 'chatapp-db-*.sql.gz' -type f -printf '%f\n' | 
 [ -n "$NEWEST" ] || NEWEST='-'
 TOTAL=$(du -sh "$LOCAL_DIR" | cut -f1)
 FREE=$(df -h "$LOCAL_DIR" | awk 'NR==2 {print $4}')
-write_status ok "checked=$checked free=$FREE" "$FILES" "$NEWEST" "$TOTAL"
+write_status ok "checked=$checked qdrant=$qchecked free=$FREE" "$FILES" "$NEWEST" "$TOTAL"
 
-log "完成: 本地 $FILES 份 dump,最新 $NEWEST,共 $TOTAL,磁盘剩余 $FREE"
+log "完成: 本地 $FILES 份 dump,$qchecked 份 qdrant 快照,最新 $NEWEST,共 $TOTAL,磁盘剩余 $FREE"
