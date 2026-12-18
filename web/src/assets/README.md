@@ -17,12 +17,12 @@
 ## 浏览器标签页图标(`web/public/favicon.*`)
 
 2026-12-18 补:此前 `web/index.html` 没有 `<link rel="icon">`、`web/public/` 也没有 favicon,
-PC 浏览器标签页只能显示默认地球图标。
+PC 浏览器标签页只能显示默认地球图标。**当天主人要求 favicon 不要白底**,所以是透明底(与侧栏同一份图形,
+不垫米白底,标签栏底色直接透出来)。
 
-- **来源**:同 `brand-mark.png` —— 把它压在 App 图标的米白底 `#FAF7F4` 上(与 `app/web/favicon.png`
-  同形态,浅 / 深色标签栏都看得清)。**只从已入库的 `brand-mark.png` 生成**,不再依赖 gitignored 的
-  `.local/app_icon_source.png`。
+- **来源**:同 `brand-mark.png` 的**透明底**图形(只做 LANCZOS 缩放,不合成 `#FAF7F4` 底)。
+  **只从已入库的 `brand-mark.png` 生成**,不再依赖 gitignored 的 `.local/app_icon_source.png`。
 - **产物**:`web/public/favicon.png`(64×64)与 `web/public/favicon.ico`(16/32/48/64 多尺寸);
   `web/index.html` 的 `<head>` 用 `<link rel="icon">` 声明,Vite 会把 `public/` 原样拷到 `dist/` 根。
-- **重生成**:`brand-mark.png` 合成到 `#FAF7F4` 底 → 64×64 PNG + 多尺寸 ICO。
-  `web/tests/unit/favicon.spec.ts` 守着 link 与文件存在 / PNG 尺寸。
+- **重生成**:`brand-mark.png` 直接缩到 64×64 PNG + 多尺寸 ICO(保留 alpha,不要垫底)。
+  `web/tests/unit/favicon.spec.ts` 守着 link 与文件存在 / PNG 尺寸 / 四角透明。
