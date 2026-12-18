@@ -185,7 +185,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.18 | 2026-12-17 | `v1.0.18` | [v1.0.18 — 好巧 / HeyChance 品牌更名与新 App 图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.18)(附件 `chatapp-1.0.18.apk`,79,283,672 字节,SHA-1 `db634cbf399ff4b8e97fad10c4b4252be64c8e5f`) | `73662dc1` | `chatapp-1.0.18.apk` |
 | 1.0.19 | 2026-12-17 | `v1.0.19` | [v1.0.19 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.19)(附件 `chatapp-1.0.19.apk`,79,283,672 字节,SHA-1 `1317007b51a035dac0635c53e2275e778e6bd3cb`) | `1e6e7bb7` | `chatapp-1.0.19.apk` |
 | 1.0.20 | 2026-12-18 | `v1.0.20` | [v1.0.20 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.20)(附件 `chatapp-1.0.20.apk`,79,283,672 字节,SHA-1 `be995b76219cb4a37f2f590a5ae84560c0f8268e`) | `a166310b` | `chatapp-1.0.20.apk` |
-| 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`) | — | `chatapp-1.0.21.apk` |
+| 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`) | `e11cb571` | `chatapp-1.0.21.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1182,6 +1182,45 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 | APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Range: bytes 0-1023/79283672` |
 | supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery_00` 未重启 |
 | 日志 | 重启后 nginx 访问日志最近 200 行 0 个 5xx |
+
+## 6.15 v1.0.21 上线实况(2026-12-18,底栏图标超出胶囊修复)
+
+**目标**:`origin/main` `e11cb571`(版本号 PR #929 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑 contract、backend、web;必跑轨全绿 ✓」)。包含 App 侧 #925(底栏选中项图标不再超出胶囊,
+含模拟器验收截图分支 `screenshots/app-verify-2026-12-18`),以及 1.0.20 之后的网页端 #920 / #923 / #926 与运维 #928。
+
+- **回滚点(先记录后动手)**:后端 `c064642a`(后端代码零变化);imserver 镜像未动;
+  `.env` `/www/backup/chatapp-env-pre-1.0.21-20261218-143022.bak`;
+  旧 Web `/www/backup/chatapp-web-dist-pre-1.0.21-20261218-143022.tar.gz` +
+  `index.html.bak.20261218-143022` / `assets.old.20261218-143022` / `fonts.old.20261218-143022`;
+  旧 APK `chatapp-1.0.20.apk` 仍在站点根。
+- **后端**:`git fetch origin main` → `git reset --hard e11cb571`(无后端改动 → 无 migrate / collectstatic);
+  `manage.py check` 0 issues;`migrate --check` 无待执行;只重启 `chatapp-web:*` 让新 `.env` 生效(celery 未动)。
+- **imserver**:无运行时改动,镜像保持原样,不重建。
+- **Web**:`npm run build`(Node 22)→ dist 打包上传(sha256 两侧一致)→ 旧 `assets` / `fonts` 改名 `*.old.20261218-143022`、
+  `index.html` 另存 → 解压覆盖站点根(`index-BBLlyfTn.js` / `index-B1tdRqM-.css`)。
+- **APK**:`chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`
+  (本机构建自 `e11cb571`,`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` →「权限 / URL / 版本号 全部通过」;服务器 `sha1sum` 一致)。
+- **`.env`**:`LATEST_APP_VERSION=1.0.21`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.21.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`(老客户端不被挡)。
+- **tag / Release**:`v1.0.21` → `e11cb571`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.21.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **模拟器验收**:Windows Pixel_7(`emulator-5554`)装 1.0.21 包逐一 tab 确认:选中图标与标签完整落在朱砂胶囊内、
+  切换弹跳不越界(修复前 1.0.20 选中图标跑到胶囊上方 12px);截图在 `screenshots/app-verify-2026-12-18` 分支
+  `screenshots/app-regression/2026-12-18/`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.21","download_url":"https://chat.shiliu153.cn/chatapp-1.0.21.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200 |
+| 站点根 / 新 chunk | 200(`index.html` 指向 `index-BBLlyfTn.js`) / 200(新 CSS `index-B1tdRqM-.css` 200) |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Range: bytes 0-1023/79283672` |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery_00` 未重启 |
+| 日志 | 重启后 nginx 访问日志最近 300 行 0 个 5xx |
+
+- **留给人**:把 `deploy/ops/pull-backup-pi.sh` 同步到树莓派 `~/bin/chatapp-pull-backup.sh`(#928,树莓派侧脚本不在本次部署内)。
 
 ## 7. 为什么这条约束值得存在
 
