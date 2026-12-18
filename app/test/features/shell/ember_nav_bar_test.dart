@@ -158,6 +158,49 @@ void main() {
       }
     });
 
+    testWidgets('选中项的图标与标签完整落在 40 高胶囊内(内容垂直居中,不顶出胶囊)', (tester) async {
+      await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 0, onTap: (_) {})));
+
+      final item = tester.getRect(find.byKey(EmberNavBar.navTabKey(0)));
+      final capsule = tester.getRect(find.byKey(EmberNavBar.capsuleKey));
+      final icon = tester.getRect(
+        find.descendant(
+          of: find.byKey(EmberNavBar.navTabKey(0)),
+          matching: find.byType(Icon),
+        ),
+      );
+      final label = tester.getRect(
+        find.descendant(
+          of: find.byKey(EmberNavBar.navTabKey(0)),
+          matching: find.byType(Text),
+        ),
+      );
+
+      // 整格必须撑满 64 高:若 Column 缩成内容高度,Stack 会把它顶到 y=0
+      // (2026-12-18 的「图标超出框」回归:选中图标整个跑到胶囊上方 12px)。
+      expect(item.height, tokens.sizeNavHeight);
+      expect(icon.top, greaterThanOrEqualTo(capsule.top));
+      expect(icon.bottom, lessThanOrEqualTo(capsule.bottom));
+      expect(label.top, greaterThanOrEqualTo(capsule.top));
+      expect(label.bottom, lessThanOrEqualTo(capsule.bottom));
+    });
+
+    testWidgets('选中弹跳(scale 1.1)后图标仍不越出胶囊上沿', (tester) async {
+      await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 0, onTap: (_) {})));
+      await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 3, onTap: (_) {})));
+      await settleSpring(tester);
+
+      final capsule = tester.getRect(find.byKey(EmberNavBar.capsuleKey));
+      final icon = tester.getRect(
+        find.descendant(
+          of: find.byKey(EmberNavBar.navTabKey(3)),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icon.top, greaterThanOrEqualTo(capsule.top));
+      expect(icon.bottom, lessThanOrEqualTo(capsule.bottom));
+    });
+
     testWidgets('选中项 = Fill 白图标 20 + 白字 11/w700;未选中 = Regular 24 + text.tertiary', (tester) async {
       await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 2, onTap: (_) {})));
 
