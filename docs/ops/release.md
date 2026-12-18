@@ -185,6 +185,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.18 | 2026-12-17 | `v1.0.18` | [v1.0.18 — 好巧 / HeyChance 品牌更名与新 App 图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.18)(附件 `chatapp-1.0.18.apk`,79,283,672 字节,SHA-1 `db634cbf399ff4b8e97fad10c4b4252be64c8e5f`) | `73662dc1` | `chatapp-1.0.18.apk` |
 | 1.0.19 | 2026-12-17 | `v1.0.19` | [v1.0.19 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.19)(附件 `chatapp-1.0.19.apk`,79,283,672 字节,SHA-1 `1317007b51a035dac0635c53e2275e778e6bd3cb`) | `1e6e7bb7` | `chatapp-1.0.19.apk` |
 | 1.0.20 | 2026-12-18 | `v1.0.20` | [v1.0.20 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.20)(附件 `chatapp-1.0.20.apk`,79,283,672 字节,SHA-1 `be995b76219cb4a37f2f590a5ae84560c0f8268e`) | `a166310b` | `chatapp-1.0.20.apk` |
+| 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`) | — | `chatapp-1.0.21.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
