@@ -10,7 +10,7 @@ import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
 import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
 import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import NicknameField from './NicknameField.vue'
 import ProfileVoiceCard from './ProfileVoiceCard.vue'
@@ -136,7 +136,7 @@ async function onSubmit() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">编辑资料</h1>
       <div class="ember-page-header__right" />

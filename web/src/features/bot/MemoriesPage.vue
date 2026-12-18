@@ -8,7 +8,7 @@ import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
 import EmberSwitch from '@/components/ember/EmberSwitch.vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { useToast } from '@/composables/useToast'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useBotStore } from '@/stores/bot'
@@ -121,7 +121,7 @@ async function onLoadMore(): Promise<void> {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">Ta 的记忆</h1>
       <div class="ember-page-header__right" />

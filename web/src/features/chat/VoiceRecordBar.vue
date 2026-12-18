@@ -13,8 +13,7 @@
  * 本单只换视觉,一行提示逻辑都没动。
  */
 import EmberActionButton from '@/components/ember/EmberActionButton.vue'
-import IconPaperPlaneRight from '@/components/icons/IconPaperPlaneRight.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhPaperPlaneRight, PhX } from '@phosphor-icons/vue'
 import type { VoicePhase } from './useVoiceRecorder'
 
 const props = withDefaults(
@@ -70,7 +69,7 @@ function clock(total: number): string {
         :disabled="props.phase === 'sending'"
         @click="$emit('cancel')"
       >
-        <IconX :size="24" />
+        <PhX :size="24" aria-hidden="true" />
       </EmberActionButton>
       <EmberActionButton
         class="voice-bar__send"
@@ -79,7 +78,7 @@ function clock(total: number): string {
         :loading="props.phase === 'sending'"
         @click="$emit('send')"
       >
-        <IconPaperPlaneRight :size="24" />
+        <PhPaperPlaneRight :size="24" aria-hidden="true" />
       </EmberActionButton>
     </span>
   </div>

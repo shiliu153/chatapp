@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { PhMicrophone, PhPause, PhPlay } from '@phosphor-icons/vue'
 import MessageVoice from '@/features/chat/MessageVoice.vue'
 import type { VoiceProgress } from '@/im/voicePlayer'
 
@@ -62,7 +63,7 @@ describe('MessageVoice', () => {
       expect.any(Function),
     )
     // 假播放器立即回调 onEnd,图标回到播放态
-    expect(w.text()).toContain('▶')
+    expect(w.findComponent(PhPlay).exists()).toBe(true)
   })
 
   it('没有 URL 时点击不播放', async () => {
@@ -76,7 +77,7 @@ describe('MessageVoice', () => {
     const w = mount(MessageVoice, { props: { url: null, durationMs: 3000 } })
     expect(w.find('.voice--empty').exists()).toBe(true)
     expect(w.get('.voice__play').attributes('aria-disabled')).toBe('true')
-    expect(w.text()).toContain('🎙')
+    expect(w.findComponent(PhMicrophone).exists()).toBe(true)
     // 不能播时连倍速按钮都不该出现
     expect(w.find('[data-testid="voice-rate"]').exists()).toBe(false)
   })
@@ -112,11 +113,11 @@ describe('MessageVoice', () => {
   it('播放中再点一次是停止', async () => {
     const w = mount(MessageVoice, { props: { url: CHAT_URL, durationMs: 4000 } })
     await startPlaying(w)
-    expect(w.text()).toContain('❚❚')
+    expect(w.findComponent(PhPause).exists()).toBe(true)
 
     await w.get('.voice__play').trigger('click')
     expect(stopVoice).toHaveBeenCalled()
-    expect(w.text()).toContain('▶')
+    expect(w.findComponent(PhPlay).exists()).toBe(true)
   })
 
   // --- 进度(批次 T)---

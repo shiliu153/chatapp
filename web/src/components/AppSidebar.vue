@@ -1,20 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type Component } from 'vue'
 import { useRoute } from 'vue-router'
+import { PhChatCircle, PhGear, PhHeart, PhUser, PhUsersThree, PhWaves } from '@phosphor-icons/vue'
+import brandMark from '@/assets/brand-mark.png'
 import EmberAvatar from './ember/EmberAvatar.vue'
 import EmberNavItem from './ember/EmberNavItem.vue'
-import IconChatCircle from './icons/IconChatCircle.vue'
-import IconChatCircleFill from './icons/IconChatCircleFill.vue'
-import IconGear from './icons/IconGear.vue'
-import IconGearFill from './icons/IconGearFill.vue'
-import IconHeart from './icons/IconHeart.vue'
-import IconHeartFill from './icons/IconHeartFill.vue'
-import IconUser from './icons/IconUser.vue'
-import IconUserFill from './icons/IconUserFill.vue'
-import IconUsersThree from './icons/IconUsersThree.vue'
-import IconUsersThreeFill from './icons/IconUsersThreeFill.vue'
-import IconWaves from './icons/IconWaves.vue'
-import IconWavesFill from './icons/IconWavesFill.vue'
 import { APP_NAME } from '@/constants'
 import { useProfileStore } from '@/stores/profile'
 
@@ -22,7 +12,7 @@ import { useProfileStore } from '@/stores/profile'
  * 侧栏(W-5.0 page spec §1 / §3.2 / §4):**每页都在里面渲染的壳**。
  *
  * **文件名保留 `AppSidebar.vue` 的原因**(W-5.6c 拍板,page spec §3.3 第 2 条 / §8 第 4 条):
- * 内容早已是 Ember 口径(EmberNavItem / EmberAvatar / Phosphor 图标 / brand 药丸行),
+ * 内容早已是 Ember 口径(EmberNavItem / EmberAvatar / @phosphor-icons/vue 图标 / brand 药丸行),
  * 名字里那个 `App` 是旧设计体系(`AppXxx` 那批)的前缀,不是兼容层的标记。改名会牵连 `layouts/DesktopShell.vue`
  * 的 import、`src/layout.ts` 的几何契约与 `tests/component/app-sidebar.spec.ts` 的挂载路径,
  * 收益只是命名整齐,所以就地保留、在此注明。它是**壳层**,不是被退役的那批存量组件。
@@ -31,7 +21,7 @@ import { useProfileStore } from '@/stores/profile'
  * - 一级入口名称对齐规范 §9.1(发现→遇见、消息→对话、广场→回声、我的→我),
  *   **路由 `name` 一行不改**(`discovery` / `chats` / `square` / `mine`),`currentSection`
  *   的二级页归属逻辑原样保留 —— 它是 e2e 与既有测试的定位依据;
- * - 图标 emoji → Phosphor(`components/icons/`),未选中 Regular、选中 Fill;
+ * - 图标 emoji → Phosphor(`@phosphor-icons/vue`),未选中 Regular、选中 Fill;
  * - 选中态:昔日的淡底 + 品牌色字 → 12% 朱砂药丸行(规范 §8.3 只给了底栏胶囊,Web 侧栏按
  *   最接近的语义复用同一组 token,见 page spec §3.3);
  * - **props / emit API 一行不改**(`width` / `iconOnly` / `unreadTotal` /
@@ -58,17 +48,16 @@ interface NavEntry {
   name: NavName
   label: string
   icon: Component
-  iconActive: Component
   /** 是否挂未读角标(只有「对话」有) */
   unread?: boolean
 }
 
-/** 四个一级入口:名称按规范 §9.1,图标按规范 §6(Regular 未选中 → Fill 选中)。 */
+/** 四个一级入口:名称按规范 §9.1,图标按规范 §6(同一 Phosphor 组件,未选中 Regular → 选中 Fill)。 */
 const navItems: NavEntry[] = [
-  { name: 'discovery', label: '遇见', icon: IconHeart, iconActive: IconHeartFill },
-  { name: 'chats', label: '对话', icon: IconChatCircle, iconActive: IconChatCircleFill, unread: true },
-  { name: 'square', label: '回声', icon: IconWaves, iconActive: IconWavesFill },
-  { name: 'mine', label: '我', icon: IconUser, iconActive: IconUserFill },
+  { name: 'discovery', label: '遇见', icon: PhHeart },
+  { name: 'chats', label: '对话', icon: PhChatCircle, unread: true },
+  { name: 'square', label: '回声', icon: PhWaves },
+  { name: 'mine', label: '我', icon: PhUser },
 ]
 
 /** 当前子路由名(用于选中态);二级页高亮其所属一级页。 */
@@ -114,9 +103,16 @@ function onHandleDown(event: PointerEvent): void {
     :class="{ 'app-sidebar--icon-only': props.iconOnly }"
     :style="{ width: `${props.width}px` }"
   >
-    <!-- 品牌行:Phosphor heart(Fill)+ 朱砂 + 产品名(Fraunces 17)。产品名读 `APP_NAME`(好巧) -->
+    <!-- 品牌行:App 图标(透明底品牌 mark,见 assets/brand-mark.png)+ 产品名(Fraunces 17)。
+         产品名读 `APP_NAME`(好巧)。图标是装饰(紧邻 APP_NAME 文本),读屏只读产品名。 -->
     <div class="app-sidebar__brand">
-      <IconHeartFill class="app-sidebar__brand-icon" :size="20" />
+      <img
+        class="app-sidebar__brand-icon"
+        :src="brandMark"
+        :alt="props.iconOnly ? APP_NAME : ''"
+        width="24"
+        height="24"
+      />
       <span v-if="!props.iconOnly" class="app-sidebar__brand-name">{{ APP_NAME }}</span>
     </div>
 
@@ -126,7 +122,6 @@ function onHandleDown(event: PointerEvent): void {
         :key="item.name"
         :to="item.name"
         :icon="item.icon"
-        :icon-active="item.iconActive"
         :label="item.label"
         :active="currentSection === item.name"
         :badge="item.unread ? (props.unreadTotal ?? 0) : 0"
@@ -142,16 +137,14 @@ function onHandleDown(event: PointerEvent): void {
       -->
       <EmberNavItem
         to="friends-requests"
-        :icon="IconUsersThree"
-        :icon-active="IconUsersThreeFill"
+        :icon="PhUsersThree"
         label="好友"
         :active="currentSection === 'friends-requests'"
         :icon-only="props.iconOnly"
       />
       <EmberNavItem
         to="settings"
-        :icon="IconGear"
-        :icon-active="IconGearFill"
+        :icon="PhGear"
         label="设置"
         :active="currentSection === 'settings'"
         :icon-only="props.iconOnly"
@@ -211,7 +204,10 @@ function onHandleDown(event: PointerEvent): void {
 }
 .app-sidebar__brand-icon {
   flex: none;
-  color: var(--color-brand-default);
+  display: block;
+  width: var(--size-icon-24);
+  height: var(--size-icon-24);
+  object-fit: contain;
 }
 .app-sidebar__brand-name {
   color: var(--color-text-primary);

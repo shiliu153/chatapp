@@ -18,8 +18,7 @@
  */
 import { computed } from 'vue'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
-import IconDotsThree from '@/components/icons/IconDotsThree.vue'
-import IconWarning from '@/components/icons/IconWarning.vue'
+import { PhCheck, PhDotsThree, PhWarning } from '@phosphor-icons/vue'
 import MessageImage from './MessageImage.vue'
 import MessageVoice from './MessageVoice.vue'
 import { stickerById, UNKNOWN_STICKER_LABEL } from './stickers'
@@ -186,7 +185,12 @@ const quoteText = computed(() => {
       :data-testid="props.selectable ? 'select-check' : 'select-check-disabled'"
       aria-hidden="true"
     >
-      {{ props.selected ? '✓' : '' }}
+      <PhCheck
+        v-if="props.selected"
+        :size="12"
+        weight="bold"
+        aria-hidden="true"
+      />
     </span>
 
     <!-- 气泡头像:40 对齐 App 的气泡头像 avatarMd(§8.2 头像六档里的 40;32 比 App 偏小) -->
@@ -255,7 +259,7 @@ const quoteText = computed(() => {
           v-if="props.message.isFailed && !props.message.localFileGone"
           class="message-bubble__failed"
         >
-          <IconWarning :size="16" />
+          <PhWarning :size="16" aria-hidden="true" />
         </span>
         <button
           v-if="props.message.isFailed && !props.message.localFileGone"
@@ -299,7 +303,7 @@ const quoteText = computed(() => {
       aria-label="消息操作"
       @click="$emit('menu', $event)"
     >
-      <IconDotsThree :size="20" />
+      <PhDotsThree :size="20" aria-hidden="true" />
     </button>
   </div>
 </template>
@@ -335,8 +339,6 @@ const quoteText = computed(() => {
   border: 1px solid var(--color-text-tertiary);
   border-radius: var(--radius-pill);
   color: var(--color-brand-on);
-  font-size: var(--font-size-caption);
-  line-height: 1;
 }
 .message-bubble__check--on {
   border-color: var(--color-brand-default);

@@ -2,10 +2,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { PhHeart } from '@phosphor-icons/vue'
 import MatchMoment from '@/features/discovery/MatchMoment.vue'
 import { REDUCED_MOTION_QUERY } from '@/features/discovery/swipe'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 import type { Candidate } from '@/api/types'
 import { primevuePlugin } from '../support/ember'
 
@@ -109,7 +109,9 @@ describe('MatchMoment', () => {
     }
     // 对方头像走 `photos[0]`
     expect(avatars[1].props('src')).toBe('https://cdn/a.jpg')
-    expect(w.findComponent(IconHeartFill).exists()).toBe(true)
+    const heart = w.findComponent(PhHeart)
+    expect(heart.exists()).toBe(true)
+    expect(heart.props('weight')).toBe('fill')
   })
 
   it('默认播放编排:staggered 装饰层在位', () => {

@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { useLikesStore } from '@/stores/likes'
@@ -94,7 +94,7 @@ function formatLikedAt(iso: string): string {
   <section class="likes">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'discovery' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">喜欢我的人</h1>
       <div class="ember-page-header__right" />

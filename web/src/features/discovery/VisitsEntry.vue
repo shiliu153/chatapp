@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useVisitsStore } from '@/stores/visits'
-import IconEyeFill from '@/components/icons/IconEyeFill.vue'
+import { PhEye } from '@phosphor-icons/vue'
 import TopEntry from './TopEntry.vue'
 
 const store = useVisitsStore()
@@ -13,6 +13,6 @@ onMounted(() => {
 
 <template>
   <TopEntry label="谁看过我" :to="{ name: 'visits' }" :count="store.count">
-    <IconEyeFill :size="20" />
+    <PhEye :size="20" weight="fill" aria-hidden="true" />
   </TopEntry>
 </template>

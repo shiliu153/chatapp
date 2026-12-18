@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useLikesStore } from '@/stores/likes'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import { PhHeart } from '@phosphor-icons/vue'
 import TopEntry from './TopEntry.vue'
 
 const store = useLikesStore()
@@ -13,6 +13,6 @@ onMounted(() => {
 
 <template>
   <TopEntry label="喜欢我的人" :to="{ name: 'likes' }" :count="store.count">
-    <IconHeartFill :size="20" />
+    <PhHeart :size="20" weight="fill" aria-hidden="true" />
   </TopEntry>
 </template>

@@ -6,7 +6,7 @@ import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberSegmented from '@/components/ember/EmberSegmented.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useFriendsStore } from '@/stores/friends'
 
@@ -88,7 +88,7 @@ const cooling = computed(() => store.cooldownLeft > 0)
   <section class="friend-requests">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'mine' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">好友申请</h1>
       <div class="ember-page-header__right">

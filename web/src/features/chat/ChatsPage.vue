@@ -19,8 +19,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberChip from '@/components/ember/EmberChip.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberField from '@/components/ember/EmberField.vue'
-import IconBell from '@/components/icons/IconBell.vue'
-import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
+import { PhBell, PhMagnifyingGlass } from '@phosphor-icons/vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
 import { parseApiError } from '@/api/error'
@@ -243,7 +242,7 @@ function goDiscovery(): void {
           title="搜索聊天记录"
           @click="router.push({ name: 'search' })"
         >
-          <IconMagnifyingGlass :size="20" />
+          <PhMagnifyingGlass :size="20" aria-hidden="true" />
         </button>
         <!-- 站内通知入口(批次 H):铃铛 + 未读角标,不加第 5 个底栏 tab -->
         <button
@@ -253,7 +252,7 @@ function goDiscovery(): void {
           title="通知"
           @click="router.push({ name: 'notifications' })"
         >
-          <IconBell :size="20" />
+          <PhBell :size="20" aria-hidden="true" />
           <EmberBadge class="chats__notifications-badge" :count="notifications.unread" />
         </button>
       </div>
@@ -307,7 +306,7 @@ function goDiscovery(): void {
           autocomplete="off"
           @keydown.esc="!$event.isComposing && (query = '')"
         >
-          <template #prefix><IconMagnifyingGlass :size="20" /></template>
+          <template #prefix><PhMagnifyingGlass :size="20" aria-hidden="true" /></template>
         </EmberField>
         <div class="chats__filters" role="group" aria-label="筛选对话">
           <EmberChip

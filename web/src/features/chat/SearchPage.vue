@@ -15,8 +15,7 @@ import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberField from '@/components/ember/EmberField.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
+import { PhCaretLeft, PhMagnifyingGlass } from '@phosphor-icons/vue'
 import { useChatStore } from '@/stores/chat'
 import type { ImSearchHit } from '@/im/types'
 
@@ -144,7 +143,7 @@ function timeOf(timestamp: number): string {
         title="返回对话"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <EmberField
         ref="field"
@@ -154,7 +153,7 @@ function timeOf(timestamp: number): string {
         label="搜索聊天记录"
         placeholder="搜索聊天记录"
       >
-        <template #prefix><IconMagnifyingGlass :size="20" /></template>
+        <template #prefix><PhMagnifyingGlass :size="20" aria-hidden="true" /></template>
       </EmberField>
     </header>
 

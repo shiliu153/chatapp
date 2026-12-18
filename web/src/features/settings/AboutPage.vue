@@ -5,8 +5,7 @@ import { parseApiError } from '@/api/error'
 import { fetchAppConfig } from '@/api/settings'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import { PhCaretLeft, PhHeart } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { isNewerVersion } from '@/features/app/version'
 import { APP_ICP, APP_NAME, APP_VERSION } from './appInfo'
@@ -76,7 +75,7 @@ function goBack(): void {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">关于</h1>
       <div class="ember-page-header__right" />
@@ -86,7 +85,7 @@ function goBack(): void {
       <div class="ember-card about__card">
         <div class="about__brand">
           <span class="about__mark" aria-hidden="true">
-            <IconHeartFill :size="32" />
+            <PhHeart :size="32" weight="fill" aria-hidden="true" />
           </span>
           <span class="about__name">{{ APP_NAME }}</span>
           <span class="about__version">版本 {{ APP_VERSION }}</span>

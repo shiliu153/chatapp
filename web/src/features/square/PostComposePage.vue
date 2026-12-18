@@ -5,7 +5,7 @@ import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useFeedStore } from '@/stores/feed'
 import { useSessionStore } from '@/stores/session'
@@ -173,7 +173,7 @@ async function onSubmit() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">发动态</h1>
       <div class="ember-page-header__right" />

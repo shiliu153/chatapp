@@ -18,8 +18,7 @@
 import { computed } from 'vue'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberBadge from '@/components/ember/EmberBadge.vue'
-import IconBellSlash from '@/components/icons/IconBellSlash.vue'
-import IconDotsThree from '@/components/icons/IconDotsThree.vue'
+import { PhBellSlash, PhDotsThree } from '@phosphor-icons/vue'
 import type { ImConversation } from '@/im/types'
 import { conversationNameOf, conversationSummaryOf, conversationTimeOf } from './conversation'
 import { hasDraft } from './draft'
@@ -91,7 +90,7 @@ function onContextMenu(event: MouseEvent): void {
               aria-label="消息免打扰"
               title="消息免打扰"
             >
-              <IconBellSlash :size="16" />
+              <PhBellSlash :size="16" aria-hidden="true" />
             </span>
           </span>
         </div>
@@ -119,7 +118,7 @@ function onContextMenu(event: MouseEvent): void {
       title="更多操作"
       @click.stop="onMoreClick"
     >
-      <IconDotsThree :size="20" />
+      <PhDotsThree :size="20" aria-hidden="true" />
     </button>
   </div>
 </template>

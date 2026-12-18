@@ -4,7 +4,7 @@ import { parseApiError } from '@/api/error'
 import * as feedApi from '@/api/feed'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import ReportDialog from '@/features/moderation/ReportDialog.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import type { Post, ReportType } from '@/api/types'
@@ -90,7 +90,7 @@ async function onDelete(post: Post): Promise<void> {
   <section class="favorites">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'settings' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">我的收藏</h1>
       <div class="ember-page-header__right" />

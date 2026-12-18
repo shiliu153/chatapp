@@ -4,7 +4,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import { PhHeart } from '@phosphor-icons/vue'
 import type { Candidate, Tag } from '@/api/types'
 import { matchIcebreaker } from './icebreaker'
 import { prefersReducedMotion } from './swipe'
@@ -154,7 +154,7 @@ function onSkip(): void {
           />
         </span>
         <span class="match-moment__heart" aria-hidden="true">
-          <IconHeartFill :size="30" />
+          <PhHeart :size="30" weight="fill" aria-hidden="true" />
         </span>
       </div>
 

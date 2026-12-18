@@ -3,7 +3,7 @@ import { computed, useId } from 'vue'
 import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
-import IconWarning from '@/components/icons/IconWarning.vue'
+import { PhWarning } from '@phosphor-icons/vue'
 
 /**
  * 「清空全部记忆」的二次确认(page spec `2026-12-06-bot-pages-spec.md` §4.1 第 3 条)。
@@ -52,7 +52,7 @@ const pt: DialogPassThroughOptions = {
     unstyled
   >
     <div class="bot-clear-dialog__card">
-      <span class="bot-clear-dialog__icon" aria-hidden="true"><IconWarning :size="24" /></span>
+      <span class="bot-clear-dialog__icon" aria-hidden="true"><PhWarning :size="24" aria-hidden="true" /></span>
       <h2 :id="`${dialogId}_header`" class="bot-clear-dialog__title">清空全部记忆?</h2>
       <p class="bot-clear-dialog__body">
         清空后 Ta 就不记得这些事了,而且找不回来。你们的聊天记录不受影响。
