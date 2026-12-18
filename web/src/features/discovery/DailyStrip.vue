@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useDiscoveryStore } from '@/stores/discovery'
-import IconSparkle from '@/components/icons/IconSparkle.vue'
+import { PhSparkle } from '@phosphor-icons/vue'
 import type { Candidate } from '@/api/types'
 
 /**
@@ -36,7 +36,7 @@ function initialOf(candidate: Candidate): string {
 <template>
   <section v-if="cards.length" class="daily-strip">
     <h2 class="daily-strip__title">
-      <span class="daily-strip__icon"><IconSparkle :size="16" /></span>
+      <span class="daily-strip__icon"><PhSparkle :size="16" aria-hidden="true" /></span>
       今日精选
     </h2>
     <ul class="daily-strip__list">

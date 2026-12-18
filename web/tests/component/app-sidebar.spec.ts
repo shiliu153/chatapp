@@ -46,6 +46,20 @@ describe('AppSidebar', () => {
     expect(w.classes()).not.toContain('app-sidebar--icon-only')
   })
 
+  it('品牌行用 App 图标(透明底 brand-mark img),不再是手绘心形', async () => {
+    const { w } = await mountSidebar(240)
+    const mark = w.get('.app-sidebar__brand-icon')
+    expect(mark.element.tagName).toBe('IMG')
+    // 宽态旁边就是产品名文本:图标当装饰,alt 留空
+    expect(mark.attributes('alt')).toBe('')
+    expect(mark.attributes('src')).toBeTruthy()
+  })
+
+  it('窄态品牌行只剩 App 图标时,alt 念出产品名', async () => {
+    const { w } = await mountSidebar(120)
+    expect(w.get('.app-sidebar__brand-icon').attributes('alt')).toBe('好巧')
+  })
+
   it('窄态只显示图标,并给出 tooltip(文案进 aria-label)', async () => {
     const { w } = await mountSidebar(120)
     expect(w.classes()).toContain('app-sidebar--icon-only')

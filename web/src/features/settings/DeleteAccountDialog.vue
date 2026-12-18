@@ -18,7 +18,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
-import IconWarning from '@/components/icons/IconWarning.vue'
+import { PhWarning } from '@phosphor-icons/vue'
 
 const props = withDefaults(
   defineProps<{ open: boolean; busy?: boolean; error?: string }>(),
@@ -98,7 +98,7 @@ function onSubmit(): void {
     <div class="delete-dialog__card">
       <!-- 破坏性确认必须带图标 + 明确动词(§9.3):红色警示图标,不靠颜色单独表达 -->
       <span class="delete-dialog__icon" aria-hidden="true">
-        <IconWarning :size="24" />
+        <PhWarning :size="24" aria-hidden="true" />
       </span>
       <h2 :id="`${dialogId}_header`" class="delete-dialog__title">注销账号</h2>
       <p class="delete-dialog__desc">以下内容将被永久删除,且无法恢复:</p>

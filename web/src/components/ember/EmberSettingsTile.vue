@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { RouterLink } from 'vue-router'
-import IconCaretRight from '@/components/icons/IconCaretRight.vue'
+import { PhCaretRight } from '@phosphor-icons/vue'
 
 /**
  * 设置行 / 列表入口(W-5.5a page spec §3.2 / §3.4;W-5.5b 的设置七页只消费)。
@@ -85,7 +85,7 @@ function onClick(event: MouseEvent): void {
     </span>
     <slot />
     <span v-if="showChevron" class="ember-settings-tile__chevron">
-      <IconCaretRight :size="18" />
+      <PhCaretRight :size="18" aria-hidden="true" />
     </span>
   </component>
 </template>

@@ -1,8 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
+import { PhHeart } from '@phosphor-icons/vue'
 import EmberActionButton from '@/components/ember/EmberActionButton.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 
 /**
  * `EmberActionButton` 覆盖 W-5.2 page spec §3.2 与 §4 里与圆钮有关的每一格:
@@ -13,7 +13,7 @@ import IconHeartFill from '@/components/icons/IconHeartFill.vue'
 function mountButton(props: Record<string, unknown> = {}) {
   return mount(EmberActionButton, {
     props: { label: '喜欢', ...props },
-    slots: { default: () => h(IconHeartFill, { size: 24 }) },
+    slots: { default: () => h(PhHeart, { size: 24, weight: 'fill', 'aria-hidden': 'true' }) },
   })
 }
 

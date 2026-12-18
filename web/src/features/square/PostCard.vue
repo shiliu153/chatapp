@@ -21,12 +21,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
-import IconBookmark from '@/components/icons/IconBookmark.vue'
-import IconBookmarkFill from '@/components/icons/IconBookmarkFill.vue'
-import IconChatCircle from '@/components/icons/IconChatCircle.vue'
-import IconDotsThree from '@/components/icons/IconDotsThree.vue'
-import IconHeart from '@/components/icons/IconHeart.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
+import { PhBookmark, PhChatCircle, PhDotsThree, PhHeart } from '@phosphor-icons/vue'
 import type { Post } from '@/api/types'
 import PostContent from './PostContent.vue'
 
@@ -149,7 +144,7 @@ function onConfirmDelete(): void {
           :aria-expanded="menuOpen"
           @click="menuOpen = !menuOpen"
         >
-          <IconDotsThree :size="20" />
+          <PhDotsThree :size="20" aria-hidden="true" />
         </button>
         <div
           v-if="menuOpen"
@@ -198,8 +193,13 @@ function onConfirmDelete(): void {
           aria-label="点赞"
           @click="emit('like')"
         >
-          <IconHeartFill v-if="props.post.liked_by_me" :size="20" />
-          <IconHeart v-else :size="20" />
+          <PhHeart
+            v-if="props.post.liked_by_me"
+            :size="20"
+            weight="fill"
+            aria-hidden="true"
+          />
+          <PhHeart v-else :size="20" aria-hidden="true" />
         </button>
         <RouterLink
           v-if="props.post.like_count > 0"
@@ -215,7 +215,7 @@ function onConfirmDelete(): void {
         class="post-card__comment"
         :to="{ name: 'post-detail', params: { id: props.post.id } }"
       >
-        <IconChatCircle :size="20" />
+        <PhChatCircle :size="20" aria-hidden="true" />
         <span>{{ props.post.comment_count }}</span>
       </RouterLink>
 
@@ -227,8 +227,13 @@ function onConfirmDelete(): void {
         :aria-label="props.post.is_favorited ? '取消收藏' : '收藏'"
         @click="emit('favorite')"
       >
-        <IconBookmarkFill v-if="props.post.is_favorited" :size="20" />
-        <IconBookmark v-else :size="20" />
+        <PhBookmark
+          v-if="props.post.is_favorited"
+          :size="20"
+          weight="fill"
+          aria-hidden="true"
+        />
+        <PhBookmark v-else :size="20" aria-hidden="true" />
       </button>
 
       <span class="post-card__time">{{ createdAtText }}</span>

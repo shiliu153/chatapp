@@ -13,7 +13,7 @@ import { useRouter } from 'vue-router'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberChip from '@/components/ember/EmberChip.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconFunnel from '@/components/icons/IconFunnel.vue'
+import { PhFunnel } from '@phosphor-icons/vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
 import { useToast } from '@/composables/useToast'
 import type { DiscoveryFilters, Preference } from '@/api/types'
@@ -150,7 +150,7 @@ function onChat() {
         :label="store.filtersActive ? '筛选,已生效' : '筛选'"
         @click="filterOpen = true"
       >
-        <IconFunnel :size="16" />
+        <PhFunnel :size="16" aria-hidden="true" />
         筛选
       </EmberChip>
       <p v-if="store.quotaVisible" class="discovery__quota">{{ store.quotaText }}</p>

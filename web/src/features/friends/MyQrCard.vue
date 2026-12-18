@@ -6,7 +6,7 @@ import { fetchMyQr } from '@/api/users'
 import type { MyQrPayload } from '@/api/types'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconArrowsClockwise from '@/components/icons/IconArrowsClockwise.vue'
+import { PhArrowsClockwise } from '@phosphor-icons/vue'
 
 /**
  * 我的邀请二维码(W1 / 计划 Task 17,契约 `users.md` §2.15)。
@@ -106,7 +106,7 @@ onBeforeUnmount(stopTicker)
         :loading="loading"
         @click="load"
       >
-        <IconArrowsClockwise :size="16" />
+        <PhArrowsClockwise :size="16" aria-hidden="true" />
         换一张
       </EmberButton>
       <p class="my-qr__note">扫码请在 App 里操作</p>

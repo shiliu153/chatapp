@@ -14,17 +14,14 @@ import EmberSegmented from '@/components/ember/EmberSegmented.vue'
 import EmberSwitch from '@/components/ember/EmberSwitch.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
-import IconHeart from '@/components/icons/IconHeart.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
-import IconMagnifyingGlass from '@/components/icons/IconMagnifyingGlass.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhHeart, PhMagnifyingGlass, PhX } from '@phosphor-icons/vue'
 import { useToast } from '@/composables/useToast'
 
 /**
  * 组件目检页(开发期可达,**不进用户路径**)。
  *
- * W-5.6b 的职责只有「对齐」:把 `components/ember/` + `components/icons/` 已有的
- * 组件与 `ember-components.css` 的几个容器类都摆出来,配状态矩阵(默认 / 选中 /
+ * W-5.6b 的职责只有「对齐」:把 `components/ember/` 已有组件、`@phosphor-icons/vue`
+ * 的图标与 `ember-components.css` 的几个容器类都摆出来,配状态矩阵(默认 / 选中 /
  * 禁用 / 加载 / 错误),**不新增任何视觉取值** —— 这里出现的每个值都来自 token 或
  * 组件自身,页面自己只负责排布。
  *
@@ -138,13 +135,13 @@ const ART = {
       </div>
       <div class="dev__row">
         <EmberActionButton variant="primary" :size="64" label="喜欢">
-          <IconHeartFill :size="28" />
+          <PhHeart :size="28" weight="fill" aria-hidden="true" />
         </EmberActionButton>
         <EmberActionButton variant="neutral" :size="64" label="跳过">
-          <IconX :size="28" />
+          <PhX :size="28" aria-hidden="true" />
         </EmberActionButton>
         <EmberActionButton variant="neutral" :size="56" label="搜索">
-          <IconMagnifyingGlass :size="24" />
+          <PhMagnifyingGlass :size="24" aria-hidden="true" />
         </EmberActionButton>
         <EmberActionButton
           variant="primary"
@@ -152,7 +149,7 @@ const ART = {
           label="已禁用"
           disabled
         >
-          <IconHeart :size="24" />
+          <PhHeart :size="24" aria-hidden="true" />
         </EmberActionButton>
       </div>
     </section>

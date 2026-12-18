@@ -15,9 +15,7 @@
  * (传上去还得再同步回来,反而多一条会打架的回路)。
  */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import IconCaretRight from '@/components/icons/IconCaretRight.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhCaretLeft, PhCaretRight, PhX } from '@phosphor-icons/vue'
 
 const props = defineProps<{ urls: string[]; index: number }>()
 const emit = defineEmits<{ close: [] }>()
@@ -111,7 +109,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       data-testid="viewer-close"
       @click="emit('close')"
     >
-      <IconX :size="24" />
+      <PhX :size="24" aria-hidden="true" />
     </button>
 
     <button
@@ -122,7 +120,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       data-testid="viewer-prev"
       @click="go(-1)"
     >
-      <IconCaretLeft :size="24" />
+      <PhCaretLeft :size="24" aria-hidden="true" />
     </button>
 
     <img
@@ -143,7 +141,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
       data-testid="viewer-next"
       @click="go(1)"
     >
-      <IconCaretRight :size="24" />
+      <PhCaretRight :size="24" aria-hidden="true" />
     </button>
 
     <p v-if="canSwitch" class="image-viewer__page" data-testid="viewer-page">

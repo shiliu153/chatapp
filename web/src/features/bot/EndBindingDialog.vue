@@ -4,7 +4,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberCheckbox from '@/components/ember/EmberCheckbox.vue'
-import IconWarning from '@/components/icons/IconWarning.vue'
+import { PhWarning } from '@phosphor-icons/vue'
 
 /**
  * 「结束这段会话」的二次确认(设置页;page spec `2026-12-06-bot-pages-spec.md` §5)。
@@ -66,7 +66,7 @@ const pt: DialogPassThroughOptions = {
     unstyled
   >
     <div class="bot-end-dialog__card">
-      <span class="bot-end-dialog__icon" aria-hidden="true"><IconWarning :size="24" /></span>
+      <span class="bot-end-dialog__icon" aria-hidden="true"><PhWarning :size="24" aria-hidden="true" /></span>
       <h2 :id="`${dialogId}_header`" class="bot-end-dialog__title">结束这段会话?</h2>
       <p class="bot-end-dialog__body">
         结束后 {{ props.botName }} 不会再回复你。之后再点发现页的卡片,可以重新开始。

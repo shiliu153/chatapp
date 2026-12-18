@@ -21,11 +21,7 @@ import { useRoute, useRouter } from 'vue-router'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
-import IconArrowLeft from '@/components/icons/IconArrowLeft.vue'
-import IconDotsThree from '@/components/icons/IconDotsThree.vue'
-import IconImage from '@/components/icons/IconImage.vue'
-import IconMicrophone from '@/components/icons/IconMicrophone.vue'
-import IconSmiley from '@/components/icons/IconSmiley.vue'
+import { PhArrowLeft, PhDotsThree, PhImage, PhMicrophone, PhSmiley } from '@phosphor-icons/vue'
 import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
@@ -822,7 +818,7 @@ async function onPickImage(event: Event) {
       </template>
       <template v-else>
         <RouterLink class="chat__back" :to="{ name: 'chats' }" aria-label="返回">
-          <IconArrowLeft :size="22" />
+          <PhArrowLeft :size="22" aria-hidden="true" />
         </RouterLink>
         <EmberAvatar :src="peerAvatar" :name="peerName || title" :size="40" />
         <div class="chat__head-text">
@@ -835,7 +831,7 @@ async function onPickImage(event: Event) {
           aria-label="更多"
           @click="moreOpen = !moreOpen"
         >
-          <IconDotsThree :size="24" />
+          <PhDotsThree :size="24" aria-hidden="true" />
         </button>
       </template>
     </header>
@@ -947,7 +943,7 @@ async function onPickImage(event: Event) {
           :disabled="unmatched"
           @click="picker?.click()"
         >
-          <IconImage :size="20" />
+          <PhImage :size="20" aria-hidden="true" />
         </button>
         <!-- 置灰但仍可点击:点了要能告诉用户为什么不能用,disabled 会吞掉 click -->
         <button
@@ -960,7 +956,7 @@ async function onPickImage(event: Event) {
           :disabled="unmatched"
           @click="onMicClick"
         >
-          <IconMicrophone :size="20" />
+          <PhMicrophone :size="20" aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -969,7 +965,7 @@ async function onPickImage(event: Event) {
           :disabled="unmatched"
           @click="showEmoji = !showEmoji"
         >
-          <IconSmiley :size="20" />
+          <PhSmiley :size="20" aria-hidden="true" />
         </button>
         <!-- 输入框:多行自适应 1→4 行(§3.4),回车发送 / Shift+回车换行 -->
         <EmberTextarea

@@ -18,10 +18,7 @@
  * - 提交中不用 `disabled`(那会吞掉点击,用户点了没反应):用 `aria-disabled` + 事件里早退,
  *   与踩坑手册「置灰别用 disabled」同口径。
  */
-import IconThumbsDown from '@/components/icons/IconThumbsDown.vue'
-import IconThumbsDownFill from '@/components/icons/IconThumbsDownFill.vue'
-import IconThumbsUp from '@/components/icons/IconThumbsUp.vue'
-import IconThumbsUpFill from '@/components/icons/IconThumbsUpFill.vue'
+import { PhThumbsDown, PhThumbsUp } from '@phosphor-icons/vue'
 
 const props = withDefaults(
   defineProps<{
@@ -57,8 +54,13 @@ function onClick(next: 'up' | 'down'): void {
       data-test="bot-feedback-up"
       @click="onClick('up')"
     >
-      <IconThumbsUpFill v-if="props.rating === 'up'" :size="16" />
-      <IconThumbsUp v-else :size="16" />
+      <PhThumbsUp
+        v-if="props.rating === 'up'"
+        :size="16"
+        weight="fill"
+        aria-hidden="true"
+      />
+      <PhThumbsUp v-else :size="16" aria-hidden="true" />
     </button>
     <button
       type="button"
@@ -70,8 +72,13 @@ function onClick(next: 'up' | 'down'): void {
       data-test="bot-feedback-down"
       @click="onClick('down')"
     >
-      <IconThumbsDownFill v-if="props.rating === 'down'" :size="16" />
-      <IconThumbsDown v-else :size="16" />
+      <PhThumbsDown
+        v-if="props.rating === 'down'"
+        :size="16"
+        weight="fill"
+        aria-hidden="true"
+      />
+      <PhThumbsDown v-else :size="16" aria-hidden="true" />
     </button>
   </div>
 </template>

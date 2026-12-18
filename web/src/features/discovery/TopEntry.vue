@@ -6,8 +6,8 @@ import EmberBadge from '@/components/ember/EmberBadge.vue'
  * 发现页顶部的二级入口胶囊(W-5.2 page spec §3.5):Phosphor 图标 20 + 文案 `caption` 13 +
  * `EmberBadge` 数量角标。
  *
- * 图标走默认插槽而不是 `icon: string`:图标是**各自一份组件**(`components/icons/`),
- * 一个 prop 装不下 Regular / Fill 两种;文案仍是文字,所以图标自身 `aria-hidden`,
+ * 图标走默认插槽而不是 `icon: string`:图标与字重(Regular / Fill)由调用方从
+ * `@phosphor-icons/vue` 挑好再塞进插槽;文案仍是文字,所以图标自身 `aria-hidden`,
  * 可读名由文案承担(§8.4)。
  *
  * 热区:`min-height` 取 Web 触控下限 44(§8.4「图标本体可以小,热区不能缩」)。

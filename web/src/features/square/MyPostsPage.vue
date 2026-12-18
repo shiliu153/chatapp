@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import type { Post } from '@/api/types'
 import { useFeedStore } from '@/stores/feed'
@@ -55,7 +55,7 @@ async function onDelete(post: Post) {
   <section class="my-posts">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'settings' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">我的动态</h1>
       <div class="ember-page-header__right" />

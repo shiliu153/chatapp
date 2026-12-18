@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import EmberButton from '@/components/ember/EmberButton.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import MyQrCard from './MyQrCard.vue'
 
@@ -17,7 +17,7 @@ const scrolled = usePageScrolled()
   <section class="my-qr-page">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'friends-requests' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">我的二维码</h1>
       <div class="ember-page-header__right" />

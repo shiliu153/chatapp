@@ -7,7 +7,7 @@ import EmberBadge from '@/components/ember/EmberBadge.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useToast } from '@/composables/useToast'
 import { useDevicesStore, type DeviceRow } from '@/stores/devices'
@@ -114,7 +114,7 @@ async function onLogout(row: DeviceRow) {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">登录设备</h1>
       <div class="ember-page-header__right" />

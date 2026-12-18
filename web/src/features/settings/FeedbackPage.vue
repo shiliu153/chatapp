@@ -8,8 +8,7 @@ import EmberField from '@/components/ember/EmberField.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberRadioChip from '@/components/ember/EmberRadioChip.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import IconSparkle from '@/components/icons/IconSparkle.vue'
+import { PhCaretLeft, PhSparkle } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { APP_NAME } from '@/constants'
 
@@ -77,7 +76,7 @@ async function onSubmit() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">意见反馈</h1>
       <div class="ember-page-header__right" />
@@ -86,7 +85,7 @@ async function onSubmit() {
     <div class="feedback__body">
       <!-- 提交成功:一条确认 + 回设置(轻量结果反馈,不打断流程) -->
       <div v-if="submitted" class="ember-card feedback--done">
-        <span class="feedback__check" aria-hidden="true"><IconSparkle :size="28" /></span>
+        <span class="feedback__check" aria-hidden="true"><PhSparkle :size="28" aria-hidden="true" /></span>
         <h2 class="feedback__done-title">已收到你的反馈</h2>
         <p class="feedback__done-desc">我们会认真看每一条建议,感谢你帮助{{ APP_NAME }}变得更好。</p>
         <EmberButton block size="lg" @click="router.push({ name: 'settings' })">

@@ -5,7 +5,7 @@ import { parseApiError } from '@/api/error'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberToast from '@/components/ember/EmberToast.vue'
-import IconArrowsClockwise from '@/components/icons/IconArrowsClockwise.vue'
+import { PhArrowsClockwise } from '@phosphor-icons/vue'
 import { useToast } from '@/composables/useToast'
 import { useBotStore } from '@/stores/bot'
 
@@ -147,7 +147,7 @@ async function onShuffle(): Promise<void> {
         :disabled="store.skipBlocked || store.skipping"
         @click="onShuffle"
       >
-        <IconArrowsClockwise :size="20" />
+        <PhArrowsClockwise :size="20" aria-hidden="true" />
       </button>
     </div>
   </div>

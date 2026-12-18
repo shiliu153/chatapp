@@ -4,23 +4,19 @@ import { mount } from '@vue/test-utils'
 import { h, markRaw, type Component } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { describe, expect, it } from 'vitest'
+import { PhHeart, PhUser } from '@phosphor-icons/vue'
 import EmberNavItem from '@/components/ember/EmberNavItem.vue'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
-import IconHeart from '@/components/icons/IconHeart.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
-import IconUser from '@/components/icons/IconUser.vue'
 
 const blank = { template: '<div/>' }
 
 // 组件当 prop 传时先 markRaw:VTU 会把 props 包成响应式,Vue 会对组件对象告警
-const Heart = markRaw(IconHeart)
-const HeartFill = markRaw(IconHeartFill)
-const User = markRaw(IconUser)
+const Heart = markRaw(PhHeart)
+const User = markRaw(PhUser)
 
 interface NavItemProps {
   to?: string
   icon?: Component
-  iconActive?: Component
   label?: string
   active?: boolean
   badge?: number
@@ -41,7 +37,7 @@ async function mountNavItem(props: NavItemProps = {}, slotIcon?: Component) {
   await router.isReady()
 
   const w = mount(EmberNavItem, {
-    props: { to: 'discovery', icon: Heart, iconActive: HeartFill, label: '遇见', ...props },
+    props: { to: 'discovery', icon: Heart, label: '遇见', ...props },
     // 插槽以 VNode 形式给:`#icon` 用来放 `EmberAvatar`(底部「我」行)
     slots: slotIcon ? { icon: () => h(slotIcon) } : {},
     global: { plugins: [router] },
@@ -64,7 +60,7 @@ describe('EmberNavItem:default / hover(spec §3.3 / §4)', () => {
     expect(w.classes()).toContain('ember-nav-item')
     expect(w.text()).toBe('遇见')
     expect(w.findComponent(Heart).exists()).toBe(true)
-    expect(w.findComponent(HeartFill).exists()).toBe(false)
+    expect(w.findComponent(Heart).props('weight')).toBe('regular')
   })
 
   it('hover 底改 surface.sunken、选中态是 12% 朱砂药丸行(取值只在组件层出现)', () => {
@@ -84,16 +80,20 @@ describe('EmberNavItem:default / hover(spec §3.3 / §4)', () => {
 })
 
 describe('EmberNavItem:active(spec §3.3 / §4)', () => {
-  it('选中态:aria-current="page" + 药丸行类 + 换 Fill 图标', async () => {
+  it('选中态:aria-current="page" + 药丸行类 + 同一 Phosphor 图标换 Fill 字重', async () => {
     const w = await mountNavItem({ active: true })
     expect(w.attributes('aria-current')).toBe('page')
     expect(w.classes()).toContain('ember-nav-item--active')
-    expect(w.findComponent(HeartFill).exists()).toBe(true)
-    expect(w.findComponent(IconHeart).exists()).toBe(false)
+    expect(w.findComponent(Heart).props('weight')).toBe('fill')
   })
 
-  it('没给 iconActive 时 active 沿用 icon(单变体图标也能用)', async () => {
-    const w = await mountNavItem({ active: true, icon: User, iconActive: undefined })
+  it('图标是装饰:svg 带 aria-hidden,语义由标签 / aria-label 承担', async () => {
+    const w = await mountNavItem()
+    expect(w.find('svg').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('换一枚图标同样能用(icon 不只认 Heart)', async () => {
+    const w = await mountNavItem({ active: true, icon: User })
     expect(w.findComponent(User).exists()).toBe(true)
     expect(w.classes()).toContain('ember-nav-item--active')
   })
@@ -165,7 +165,7 @@ describe('EmberNavItem:图标插槽(底部「我」行的头像,spec §4)', () =
   it('给了 #icon 插槽就用它,不再渲染图标组件', async () => {
     const w = await mountNavItem({ to: 'mine', label: '我的资料', icon: Heart }, EmberAvatar)
     expect(w.findComponent(EmberAvatar).exists()).toBe(true)
-    expect(w.findComponent(IconHeart).exists()).toBe(false)
+    expect(w.findComponent(PhHeart).exists()).toBe(false)
     expect(w.text()).toContain('我的资料')
   })
 })

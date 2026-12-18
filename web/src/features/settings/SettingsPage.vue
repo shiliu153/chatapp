@@ -6,8 +6,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberSegmented from '@/components/ember/EmberSegmented.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
 import EmberSwitch from '@/components/ember/EmberSwitch.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
-import IconSignOut from '@/components/icons/IconSignOut.vue'
+import { PhCaretLeft, PhSignOut } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
@@ -43,10 +42,9 @@ import DeleteAccountDialog from './DeleteAccountDialog.vue'
  * 正文再排一个 24 Fraunces 的「设置」= 同一句话写两遍。标题类名 `settings__title`
  * 挂在顶栏 h1 上,e2e 的「深链刷新不 404」仍按它判可见。
  *
- * 列表行**不配图标**:`components/icons/` 现在只有 Phosphor 的一个子集(W-5.5a 按
- * page spec §3.2 只补了 `caret-right` / `pencil-simple` / `sign-out`),12 个入口里有 4 个
- * 找不到对得上的字形 —— 一半有图标一半没有比整齐地不配更难看,也不该临时画几个不准确的
- * SVG 凑数。`EmberSettingsTile` 的 `icon` 槽还在,后续补图标直接加。
+ * 列表行**不配图标**(W-5.5a 起如此):12 个入口里只有 4 个找得到语义贴切的 Phosphor
+ * 字形 —— 一半有图标一半没有比整齐地不配更难看。本次换 `@phosphor-icons/vue` 只换图标
+ * 的来源,不顺手改版式;`EmberSettingsTile` 的 `icon` 槽还在,后续要补直接传图标组件。
  */
 const router = useRouter()
 const session = useSessionStore()
@@ -229,7 +227,7 @@ async function onDeleteSubmitted(phone: string) {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title settings__title">设置</h1>
       <div class="ember-page-header__right" />
@@ -331,7 +329,7 @@ async function onDeleteSubmitted(phone: string) {
           block
           @click="onLogout"
         >
-          <IconSignOut :size="20" />
+          <PhSignOut :size="20" aria-hidden="true" />
           退出登录
         </EmberButton>
       </div>

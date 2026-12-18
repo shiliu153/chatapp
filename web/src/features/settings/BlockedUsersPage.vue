@@ -6,7 +6,7 @@ import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useBlocksStore } from '@/stores/blocks'
 
@@ -90,7 +90,7 @@ async function loadMore() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">黑名单</h1>
       <div class="ember-page-header__right" />

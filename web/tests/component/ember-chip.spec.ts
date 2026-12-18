@@ -1,8 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
+import { PhFunnel } from '@phosphor-icons/vue'
 import EmberChip from '@/components/ember/EmberChip.vue'
-import IconFunnel from '@/components/icons/IconFunnel.vue'
 
 /**
  * `EmberChip` 覆盖 W-5.2 page spec §3.2 与 spec §8.3「Chip」三格:
@@ -12,7 +12,7 @@ import IconFunnel from '@/components/icons/IconFunnel.vue'
 function mountChip(props: Record<string, unknown> = {}) {
   return mount(EmberChip, {
     props,
-    slots: { default: () => [h(IconFunnel, { size: 16 }), '筛选'] },
+    slots: { default: () => [h(PhFunnel, { size: 16, 'aria-hidden': 'true' }), '筛选'] },
   })
 }
 

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import IconArrowCounterClockwise from '@/components/icons/IconArrowCounterClockwise.vue'
+import { PhArrowCounterClockwise } from '@phosphor-icons/vue'
 
 /**
  * 撤销上一次滑卡的圆钮 + 30 秒倒计时环(discovery.md §3.9,W-5.2 page spec §3.5)。
@@ -70,7 +70,7 @@ function onClick(): void {
         :stroke-dashoffset="dashOffset"
       />
     </svg>
-    <IconArrowCounterClockwise :size="20" />
+    <PhArrowCounterClockwise :size="20" aria-hidden="true" />
   </button>
 </template>
 

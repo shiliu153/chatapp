@@ -4,8 +4,7 @@ import { useRouter } from 'vue-router'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconBell from '@/components/icons/IconBell.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhBell, PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useFriendsStore } from '@/stores/friends'
 import { useNotificationsStore } from '@/stores/notifications'
@@ -118,7 +117,7 @@ function formatWhen(iso: string): string {
   <section class="notifications">
     <header class="ember-page-header" :class="{ 'ember-page-header--scrolled': scrolled }">
       <RouterLink class="ember-page-header__back" :to="{ name: 'chats' }" aria-label="返回">
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </RouterLink>
       <h1 class="ember-page-header__title">通知</h1>
       <div class="ember-page-header__right">
@@ -177,7 +176,7 @@ function formatWhen(iso: string): string {
               :size="32"
             />
             <span v-else class="notifications__system-mark" aria-hidden="true">
-              <IconBell :size="20" />
+              <PhBell :size="20" aria-hidden="true" />
             </span>
             <span class="notifications__main">
               <span class="notifications__text">{{ item.text }}</span>

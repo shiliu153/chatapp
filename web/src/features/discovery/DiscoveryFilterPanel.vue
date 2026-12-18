@@ -4,7 +4,7 @@ import Dialog from 'primevue/dialog'
 import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhX } from '@phosphor-icons/vue'
 import EmberTagPicker from '@/components/ember/EmberTagPicker.vue'
 import type { DiscoveryFilters, Preference } from '@/api/types'
 
@@ -129,7 +129,7 @@ function onApply() {
         aria-label="关闭"
         @click="emit('close')"
       >
-        <IconX :size="20" />
+        <PhX :size="20" aria-hidden="true" />
       </button>
     </header>
 

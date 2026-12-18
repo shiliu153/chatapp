@@ -19,7 +19,7 @@ import { parseApiError } from '@/api/error'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhX } from '@phosphor-icons/vue'
 import * as feedApi from '@/api/feed'
 import type { Comment } from '@/api/types'
 import { useSessionStore } from '@/stores/session'
@@ -250,7 +250,7 @@ async function confirmDelete() {
           aria-label="取消回复"
           @click="cancelReply"
         >
-          <IconX :size="16" />
+          <PhX :size="16" aria-hidden="true" />
         </button>
       </div>
       <div class="comment-list__form-row">

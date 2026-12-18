@@ -13,7 +13,7 @@ import { parseApiError } from '@/api/error'
 import * as feedApi from '@/api/feed'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import ReportDialog from '@/features/moderation/ReportDialog.vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useFeedStore } from '@/stores/feed'
@@ -167,7 +167,7 @@ async function onFavorite() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">动态详情</h1>
       <div class="ember-page-header__right" />

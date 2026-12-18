@@ -5,10 +5,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import EmberPhotoGrid from '@/components/ember/EmberPhotoGrid.vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
-import IconFunnel from '@/components/icons/IconFunnel.vue'
-import IconGear from '@/components/icons/IconGear.vue'
-import IconPencilSimple from '@/components/icons/IconPencilSimple.vue'
-import IconWarning from '@/components/icons/IconWarning.vue'
+import { PhFunnel, PhGear, PhPencilSimple, PhWarning } from '@phosphor-icons/vue'
 import { useProfileStore } from '@/stores/profile'
 
 /**
@@ -84,7 +81,7 @@ onMounted(() => {
       </header>
 
       <div v-if="store.isIncomplete" class="my-profile__complete ember-card">
-        <IconWarning class="my-profile__complete-icon" :size="20" />
+        <PhWarning class="my-profile__complete-icon" :size="20" aria-hidden="true" />
         <p class="my-profile__complete-text">还差:{{ store.missingFieldsText }}</p>
         <RouterLink :to="{ name: 'onboarding' }">
           <EmberButton variant="primary" size="md">去完善</EmberButton>
@@ -98,13 +95,13 @@ onMounted(() => {
 
       <nav class="my-profile__links ember-card" aria-label="资料与设置">
         <EmberSettingsTile title="编辑资料" :to="{ name: 'profile-edit' }">
-          <template #icon><IconPencilSimple :size="20" /></template>
+          <template #icon><PhPencilSimple :size="20" aria-hidden="true" /></template>
         </EmberSettingsTile>
         <EmberSettingsTile title="想找的人" :to="{ name: 'preference' }">
-          <template #icon><IconFunnel :size="20" /></template>
+          <template #icon><PhFunnel :size="20" aria-hidden="true" /></template>
         </EmberSettingsTile>
         <EmberSettingsTile title="设置" :to="{ name: 'settings' }">
-          <template #icon><IconGear :size="20" /></template>
+          <template #icon><PhGear :size="20" aria-hidden="true" /></template>
         </EmberSettingsTile>
       </nav>
     </template>

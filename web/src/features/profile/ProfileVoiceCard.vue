@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { parseApiError } from '@/api/error'
 import EmberActionButton from '@/components/ember/EmberActionButton.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
-import IconMicrophone from '@/components/icons/IconMicrophone.vue'
+import { PhMicrophone } from '@phosphor-icons/vue'
 import MessageVoice from '@/features/chat/MessageVoice.vue'
 import { VOICE_TEXT, useVoiceRecorder } from '@/features/chat/useVoiceRecorder'
 import { canRecordVoice } from '@/im/self/voice'
@@ -182,7 +182,7 @@ onBeforeUnmount(() => {
         label="停止录音"
         @click="onStopRecording"
       >
-        <IconMicrophone :size="24" />
+        <PhMicrophone :size="24" aria-hidden="true" />
       </EmberActionButton>
       <span class="voice-card__countdown" role="status">
         还剩 {{ remainingSeconds }} 秒
@@ -272,7 +272,7 @@ onBeforeUnmount(() => {
           :aria-disabled="!canRecordVoice() || store.voiceProcessing"
           @click="onStartRecording"
         >
-          <IconMicrophone :size="24" />
+          <PhMicrophone :size="24" aria-hidden="true" />
         </EmberActionButton>
         <span class="voice-card__status">
           点麦克风开始录音,最长 {{ PROFILE_VOICE_MAX_SECONDS }} 秒

@@ -4,7 +4,7 @@ import { parseApiError } from '@/api/error'
 import type { Photo } from '@/api/types'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberDialog from '@/components/ember/EmberDialog.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhX } from '@phosphor-icons/vue'
 import { useProfileStore } from '@/stores/profile'
 
 /**
@@ -134,7 +134,7 @@ function onBackfill() {
         :aria-label="`删除第 ${index + 1} 张照片`"
         @click="onRemove(photo)"
       >
-        <span class="ember-photo-grid__remove-dot"><IconX :size="16" /></span>
+        <span class="ember-photo-grid__remove-dot"><PhX :size="16" aria-hidden="true" /></span>
       </button>
     </figure>
 

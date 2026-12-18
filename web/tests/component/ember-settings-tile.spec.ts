@@ -1,8 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
+import { PhGear } from '@phosphor-icons/vue'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
-import IconGear from '@/components/icons/IconGear.vue'
 
 /**
  * `EmberSettingsTile` 覆盖 W-5.5 page spec §4「设置行」三格
@@ -69,7 +69,7 @@ describe('EmberSettingsTile:内容与外壳', () => {
     const w = mountTile(
       { title: '隐身浏览' },
       {
-        icon: () => h(IconGear, { size: 20 }),
+        icon: () => h(PhGear, { size: 20, 'aria-hidden': 'true' }),
         default: () => h('span', { class: 'ember-settings-tile__value' }, '开'),
       },
     )

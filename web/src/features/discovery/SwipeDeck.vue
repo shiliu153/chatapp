@@ -2,8 +2,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import type { Candidate } from '@/api/types'
 import EmberActionButton from '@/components/ember/EmberActionButton.vue'
-import IconHeartFill from '@/components/icons/IconHeartFill.vue'
-import IconX from '@/components/icons/IconX.vue'
+import { PhHeart, PhX } from '@phosphor-icons/vue'
 import CandidateCard from './CandidateCard.vue'
 import { prefersReducedMotion, swipeDirection } from './swipe'
 
@@ -130,7 +129,7 @@ const likeLabel = computed(() => (props.likeDisabled ? '喜欢(今日额度已�
         :disabled="props.submitting"
         @click="decide('pass')"
       >
-        <IconX :size="24" />
+        <PhX :size="24" aria-hidden="true" />
       </EmberActionButton>
       <EmberActionButton
         class="swipe-deck__like"
@@ -140,7 +139,7 @@ const likeLabel = computed(() => (props.likeDisabled ? '喜欢(今日额度已�
         :disabled="props.submitting || props.likeDisabled"
         @click="decide('like')"
       >
-        <IconHeartFill :size="24" />
+        <PhHeart :size="24" weight="fill" aria-hidden="true" />
       </EmberActionButton>
     </div>
   </div>

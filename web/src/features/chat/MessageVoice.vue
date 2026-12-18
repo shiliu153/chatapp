@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 语音播放条:▶/❚❚ + **可拖进度条** + 秒数 + 倍速按钮(批次 T 补齐)。
+ * 语音播放条:播放/暂停图标(`@phosphor-icons/vue`)+ **可拖进度条** + 秒数 + 倍速按钮(批次 T 补齐)。
  *
  * 之前只有「播放/暂停图标 + 总秒数」,`voicePlayer` 的注释还写着「不做播放进度」。
  * 现在补三条:① `timeupdate` 推的进度;② 拖动松手 `seek`(用 `currentTime`);
@@ -11,6 +11,7 @@
  * 不依赖 `ChatMessage` 整条消息。
  */
 import { computed, onBeforeUnmount, ref } from 'vue'
+import { PhMicrophone, PhPause, PhPlay, PhWarning } from '@phosphor-icons/vue'
 import { playVoice, seekVoice, setVoiceRate, stopVoice } from '@/im/voicePlayer'
 import type { VoiceProgress } from '@/im/voicePlayer'
 
@@ -162,7 +163,30 @@ onBeforeUnmount(() => {
       :aria-disabled="!playable"
       @click="toggle"
     >
-      <span class="voice__icon">{{ !playable ? '🎙' : playing ? '❚❚' : failed ? '⚠' : '▶' }}</span>
+      <PhMicrophone
+        v-if="!playable"
+        :size="20"
+        weight="fill"
+        aria-hidden="true"
+      />
+      <PhPause
+        v-else-if="playing"
+        :size="20"
+        weight="fill"
+        aria-hidden="true"
+      />
+      <PhWarning
+        v-else-if="failed"
+        :size="20"
+        weight="fill"
+        aria-hidden="true"
+      />
+      <PhPlay
+        v-else
+        :size="20"
+        weight="fill"
+        aria-hidden="true"
+      />
     </button>
 
     <input
@@ -227,10 +251,6 @@ onBeforeUnmount(() => {
 .voice__play:focus-visible {
   outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
   outline-offset: var(--ember-focus-ring-width);
-}
-.voice__icon {
-  font-size: var(--font-size-caption);
-  line-height: 1;
 }
 /* 不可播放时保持同宽,但去掉可点击暗示 */
 .voice--empty .voice__play {

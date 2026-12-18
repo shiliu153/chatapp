@@ -6,7 +6,7 @@ import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberField from '@/components/ember/EmberField.vue'
 import EmberFormCard from '@/components/ember/EmberFormCard.vue'
 import EmberSegmented from '@/components/ember/EmberSegmented.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useProfileStore } from '@/stores/profile'
 import type { Gender } from '@/api/types'
@@ -82,7 +82,7 @@ async function onSubmit() {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">想找的人</h1>
       <div class="ember-page-header__right" />

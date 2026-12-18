@@ -2,7 +2,7 @@
 import { useRouter } from 'vue-router'
 import EmberSettingsTile from '@/components/ember/EmberSettingsTile.vue'
 import EmberSwitch from '@/components/ember/EmberSwitch.vue'
-import IconCaretLeft from '@/components/icons/IconCaretLeft.vue'
+import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 
 /**
@@ -39,7 +39,7 @@ function goBack(): void {
         aria-label="返回"
         @click="goBack"
       >
-        <IconCaretLeft :size="22" />
+        <PhCaretLeft :size="22" aria-hidden="true" />
       </button>
       <h1 class="ember-page-header__title">通知设置</h1>
       <div class="ember-page-header__right" />

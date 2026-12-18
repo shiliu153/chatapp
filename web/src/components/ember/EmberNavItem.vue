@@ -5,7 +5,7 @@ import EmberBadge from './EmberBadge.vue'
 /**
  * 侧栏导航行(W-5.0 page spec §3.2 / §3.3 / §4):图标 + 标签 + 未读角标 + 选中态。
  * 供侧栏四个一级入口、底部「设置」与「我」复用;后续二级页的返回邻居
- * (`IconCaretLeft`)走同一个组件。
+ * (`PhCaretLeft`)走同一个组件。
  *
  * 规范 §8.3 只给了「底栏胶囊」一种导航选中态,Web 侧栏按**最接近的语义复用同一组 token**
  * (page spec §3.3 的派生口径,不新增 token):
@@ -13,9 +13,9 @@ import EmberBadge from './EmberBadge.vue'
  * active `brand.default` 12% 淡底 + 字 w600 `brand.default` + **Fill 图标**。
  *
  * 两处对 spec 的补充(都在实现里注明,不新增视觉取值):
- * 1. `iconActive`:spec §3.2 只列了 `icon` 一个图标 prop,但 Regular / Fill 是**两份组件**
- *    (§3.1),一个 prop 装不下。所以这里用可选的第二个 prop 承载 Fill 变体;不给时 active
- *    沿用 `icon`(单变体图标仍可用)。
+ * 1. 图标字重:`@phosphor-icons/vue` 的同一枚组件用 `weight` prop 切 Regular / Fill,
+ *    所以 `icon` 一个 prop 就够了,选中态由 `active` 自动换 `weight="fill"`。
+ *    图标是装饰,统一 `aria-hidden="true"`(语义由行内文字 / `aria-label` 承担,§8.4)。
  * 2. 名为 `icon` 的插槽:底部「我」行要放 `EmberAvatar`(spec §4:头像 28 + 昵称),
  *    不是为了再造一个头像组件。
  */
@@ -24,10 +24,8 @@ const props = withDefaults(
   defineProps<{
     /** 路由 `name`(spec §2:路由表不动,一律传 name) */
     to: string
-    /** 未选中的图标组件(Phosphor Regular) */
+    /** 图标组件(`@phosphor-icons/vue` 的 `Ph*`;选中时自动换 `weight="fill"`) */
     icon?: Component
-    /** 选中时换用的图标组件(Phosphor Fill);不给则沿用 `icon` */
-    iconActive?: Component
     /** 文案;图标-only 模式下不渲染,改由 `aria-label` / `title` 承担 */
     label: string
     active?: boolean
@@ -36,13 +34,12 @@ const props = withDefaults(
     /** 与侧栏 `iconOnly` 同义:只渲染图标 + 角标圆点 */
     iconOnly?: boolean
   }>(),
-  { icon: undefined, iconActive: undefined, active: false, badge: 0, iconOnly: false },
+  { icon: undefined, active: false, badge: 0, iconOnly: false },
 )
 
 // `markRaw`:组件对象不许被 Vue 包成响应式(否则 dev 会警告,且渲染开销变大)
 const iconComponent = computed<Component | undefined>(() => {
-  const icon = props.active ? (props.iconActive ?? props.icon) : props.icon
-  return icon ? markRaw(icon) : undefined
+  return props.icon ? markRaw(props.icon) : undefined
 })
 
 /**
@@ -73,6 +70,8 @@ const screenLabel = computed(() =>
         v-if="iconComponent"
         class="ember-nav-item__icon"
         :size="24"
+        :weight="props.active ? 'fill' : 'regular'"
+        aria-hidden="true"
       />
     </slot>
     <span v-if="!props.iconOnly" class="ember-nav-item__label">{{ props.label }}</span>
