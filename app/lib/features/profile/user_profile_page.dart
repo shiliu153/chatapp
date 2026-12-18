@@ -33,8 +33,9 @@ import 'widgets/voice_intro_bar.dart';
 /// 他人资料页(E-5.4 page spec §2:二级页,全屏 push,顶栏走 §9.4 shell)。
 ///
 /// 视觉迁移口径:
-/// - 顶栏 52(返回 22 Phosphor `caret-left` + 标题 17/w600 居中),**头图滚动时
-///   从全透明渐变到 `surface.page` + `border.divider` 底边**(§9.4 唯一例外);
+/// - 顶栏 52(返回 22 Phosphor `caret-left` + 标题 17/w600 居中),**始终透明**
+///   (2026-12-18 主人走查:滚动后也不铺 `surface.page` 实底/底边,只把前景色从白切到
+///   `text.primary`;§9.4 图片头图场景);
 /// - 照片头图 `overlay.scrim` 叠字 `title` 24;头像 `EmberAvatar` 96;信息行
 ///   [ProfileInfoRow];标签 `EmberChip`(只读);语音介绍卡保留形态换皮;
 /// - 操作区保留(关注 / 解除配对 / 举报 / 拉黑),只换成 `EmberButton` 与
@@ -185,8 +186,8 @@ class UserProfilePage extends ConsumerWidget {
   }
 }
 
-/// 二级页外壳:内容 + 浮在内容上的顶栏(§9.4)。loading / error 态没有照片,
-/// 顶栏直接给实底([progress] = 1)。
+/// 二级页外壳:内容 + 浮在内容上的透明顶栏(§9.4)。loading / error 态没有照片,
+/// 前景色直接取 `text.primary`([progress] = 1)。
 class _ProfileScaffold extends StatelessWidget {
   const _ProfileScaffold({
     required this.progress,
@@ -221,8 +222,11 @@ class _ProfileScaffold extends StatelessWidget {
       );
 }
 
-/// §9.4 二级页顶栏:高 52;返回 22 + 标题 17/w600 居中;[progress] 由滚动位置驱动,
-/// 0 = 全透明压在照片上(白字),1 = `surface.page` 实底 + `border.divider` 底边。
+/// §9.4 二级页顶栏:高 52;返回 22 + 标题 17/w600 居中。
+///
+/// **始终透明**(2026-12-18 主人走查:下滑后不要白条):不画底色、不画底边;
+/// [progress] 由滚动位置驱动,只负责前景色 —— 0 = 压在照片上(白字),
+/// 1 = 已滚过照片(改用 `text.primary`,否则白图标在白底页面上看不见)。
 class _ProfileTopBar extends StatelessWidget {
   const _ProfileTopBar({
     required this.progress,
@@ -258,16 +262,9 @@ class _ProfileTopBar extends StatelessWidget {
     final more = onMore;
     return SafeArea(
       bottom: false,
-      child: Container(
+      child: SizedBox(
+        key: const Key('user.topBar'),
         height: tokens.sizeControlHeight,
-        decoration: BoxDecoration(
-          color: colors.surfacePage.withValues(alpha: faded),
-          border: Border(
-            bottom: BorderSide(
-              color: colors.borderDivider.withValues(alpha: faded),
-            ),
-          ),
-        ),
         child: Row(
           children: [
             _TopBarButton(

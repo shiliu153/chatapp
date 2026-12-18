@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/ember_colors.dart';
 import '../theme/ember_theme_context.dart';
 import '../theme/tokens.g.dart' as tokens;
+import 'ember_component_sizes.dart';
 import 'ember_glow.dart';
 import 'ember_pressable.dart';
 
@@ -21,7 +22,12 @@ enum EmberButtonVariant {
   danger,
 }
 
-/// 「余烬 Ember」按钮:高 52、`radius.pill`、按压 `scale .97`(spec §8.2)。
+/// 「余烬 Ember」按钮:可视高 44、`radius.md`(16)、按压 `scale .97`。
+///
+/// 2026-12-18 主人走查把胶囊收紧:原 52 高 + `radius.pill` 过于圆润、太高,和 15 号字
+/// 搭配不上 → 可视 44 + `radius.md`(见 [EmberComponentSizes.buttonHeight]);
+/// 可点热区仍补到 `size.touch.app`(48,§8.4)。其余取值(字 15/w700、水平内边距 24、
+/// 各变体底色/描边/光晕/按压/loading)不变。
 ///
 /// 逐格对齐 §8.3 的**按钮**状态表:
 ///
@@ -81,11 +87,11 @@ class EmberButton extends StatelessWidget {
     // loading 与 disabled 是两回事(§8.3):loading 保持底与字,只是禁点击。
     final disabled = onPressed == null;
     final interactive = !disabled && !loading;
-    final radius = BorderRadius.circular(tokens.radiusPill);
+    final radius = BorderRadius.circular(tokens.radiusMd);
     final labelStyle = TextStyle(
       fontSize: tokens.fontSizeBody,
       fontWeight: FontWeight.w700,
-      // 行高取正文档(1.55 的松行距在按钮里会撑高按钮,这里按 §8.2 的「高 52」收住)。
+      // 行高取正文档(1.55 的松行距在按钮里会撑高按钮,这里按可视高 44 收住)。
       height: 1.2,
     );
 
@@ -127,8 +133,8 @@ class EmberButton extends StatelessWidget {
           ],
         );
 
-        final body = Container(
-          height: tokens.sizeControlHeight,
+        final capsule = Container(
+          height: EmberComponentSizes.buttonHeight,
           padding: EdgeInsets.symmetric(horizontal: tokens.space24),
           decoration: BoxDecoration(
             color: visuals.background,
@@ -144,12 +150,18 @@ class EmberButton extends StatelessWidget {
             disabled ? null : (state.pressed ? 0.06 : 0.12),
           _ => null,
         };
-        if (glow == null) return body;
-        return EmberGlow(
-          opacity: glow,
-          spread: tokens.space4,
-          borderRadius: radius,
-          child: body,
+        final visual = glow == null
+            ? capsule
+            : EmberGlow(
+                opacity: glow,
+                spread: tokens.space4,
+                borderRadius: radius,
+                child: capsule,
+              );
+        // 可视胶囊 44,可点热区补到 48(§8.4:视觉可以小,热区不能缩)。
+        return SizedBox(
+          height: tokens.sizeTouchApp,
+          child: Center(widthFactor: expand ? null : 1, child: visual),
         );
       },
     );

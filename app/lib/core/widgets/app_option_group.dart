@@ -17,10 +17,12 @@ class AppOption<T> {
   final String label;
 }
 
-/// 「心跳」§7 单选分段:白底 R16 描边容器内嵌等宽胶囊;
+/// 「心跳」§7 单选分段:白底 R16 描边容器内嵌等宽段;
 /// 选中 = `gradientHeart` 填充 + 白字 15/w600,未选中 = 透明底 + `text2`。
 ///
-/// 整体高 [height](4 内边距 + 44 段)= 52,与 `AppTextField` 对齐。
+/// 整体高 [height](4 内边距 + 36 段)= 44;段圆角取 `AppRadius.input`(16)。
+/// 2026-12-18 主人走查:原 52 高 + 全圆角胶囊过于圆润、和字不搭,与 `EmberButton`
+/// 同口径收紧(可视 44)。
 /// 语义同旧 `SegmentedButton`:点已选中项不取消(现状如此,行为零变化)。
 class AppOptionGroup<T> extends StatelessWidget {
   const AppOptionGroup({
@@ -34,8 +36,8 @@ class AppOptionGroup<T> extends StatelessWidget {
   final T? value;
   final ValueChanged<T> onChanged;
 
-  static const height = 52.0;
-  static const _segmentHeight = 44.0;
+  static const height = 44.0;
+  static const _segmentHeight = 36.0;
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +64,7 @@ class AppOptionGroup<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       gradient:
                           option.value == value ? AppGradients.heartOf(colors) : null,
-                      borderRadius: BorderRadius.circular(AppRadius.full),
+                      borderRadius: BorderRadius.circular(AppRadius.input),
                     ),
                     child: Text(
                       option.label,

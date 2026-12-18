@@ -323,7 +323,10 @@ class _RecordButton extends StatelessWidget {
   }
 }
 
-/// 卡内小按钮(次要/主要/危险三种),高度 40、胶囊圆角,走「心跳」token。
+/// 卡内小按钮(次要/主要/危险三种),高度 36、圆角 12,走「心跳」token。
+///
+/// 2026-12-18 主人走查:原 40 高 + 全圆角胶囊过于圆润、和 13 号 caption 字不搭,
+/// 与 `EmberChip`(32 高 + `radius.sm`)同口径收紧。
 class _TextButton extends StatelessWidget {
   const _TextButton({
     required this.buttonKey,
@@ -351,11 +354,11 @@ class _TextButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onPressed,
       child: Container(
-        height: 40,
+        height: 36,
         alignment: Alignment.center,
         decoration: BoxDecoration(
           color: primary && !disabled ? colors.brand.withValues(alpha: .12) : colors.bgCard,
-          borderRadius: BorderRadius.circular(AppRadius.full),
+          borderRadius: BorderRadius.circular(AppRadius.input),
           border: Border.all(color: disabled ? colors.divider : foreground.withValues(alpha: .5)),
         ),
         child: Text(label, style: AppText.caption.copyWith(color: foreground)),

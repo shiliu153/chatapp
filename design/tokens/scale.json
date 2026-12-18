@@ -5,7 +5,7 @@
     "md": { "$value": "16px", "$type": "dimension", "$description": "输入框、次级容器" },
     "lg": { "$value": "20px", "$type": "dimension", "$description": "卡片、大图" },
     "xl": { "$value": "24px", "$type": "dimension", "$description": "底部弹层上圆角、全屏大卡" },
-    "pill": { "$value": "999px", "$type": "dimension", "$description": "按钮、头像、角标、导航胶囊" }
+    "pill": { "$value": "999px", "$type": "dimension", "$description": "头像、角标、导航胶囊" }
   },
   "space": {
     "4": { "$value": "4px", "$type": "dimension" },
@@ -72,7 +72,7 @@
   },
   "size": {
     "control": {
-      "height": { "$value": "52px", "$type": "dimension", "$description": "按钮与输入框统一高度" }
+      "height": { "$value": "52px", "$type": "dimension", "$description": "输入框与页面顶栏统一高度（按钮用 EmberComponentSizes.buttonHeight 44）" }
     },
     "touch": {
       "app": { "$value": "48px", "$type": "dimension", "$description": "可点区域下限（App）" },

@@ -61,13 +61,18 @@ void main() {
       expect(icon.size, tokens.sizeIcon16);
     });
 
-    testWidgets('胶囊高 36,热区补到 48×48(§8.4)', (tester) async {
+    testWidgets('胶囊高 32 + radius.sm(12),热区补到 48×48(§8.4)', (tester) async {
       await pumpEmber(tester, chip());
       final capsule = tester.getSize(find.descendant(
         of: find.byType(EmberChip),
         matching: find.byType(Container),
       ).first);
       expect(capsule.height, EmberComponentSizes.chipHeight);
+      expect(capsule.height, 32);
+      expect(
+        capsuleDecoration(tester).borderRadius,
+        BorderRadius.circular(tokens.radiusSm),
+      );
       expect(tester.getSize(find.byType(EmberChip)).height, tokens.sizeTouchApp);
       expect(
         tester.getSize(find.byType(EmberChip)).height,

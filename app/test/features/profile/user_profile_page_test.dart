@@ -7,6 +7,7 @@ import 'package:phosphor_glyphs/phosphor_glyphs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/providers.dart';
+import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/widgets/avatar_hero.dart';
 import 'package:chatapp_app/features/auth/session.dart';
 import 'package:chatapp_app/features/presence/presence_controller.dart';
@@ -438,5 +439,45 @@ void main() {
     expect(find.text('网络不给力,请检查网络后重试'), findsOneWidget);
     // SnackBar 自带 4s 自动消失 Timer,收尾推过去,否则报 pending timer
     await tester.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('顶栏始终透明:滚动后不铺实底/底边,前景色切到 text.primary', (tester) async {
+    adapter.routes['GET /users/9'] = (options) => ok(publicProfileJson());
+    await pumpProfile(tester);
+
+    // 顶栏子树里不得出现任何带底色/底边的装饰容器(否则滚动后就是一截白条)。
+    bool hasPaintedBackground() => tester
+        .widgetList<DecoratedBox>(
+          find.descendant(
+            of: find.byKey(const Key('user.topBar')),
+            matching: find.byType(DecoratedBox),
+          ),
+        )
+        .any((box) => (box.decoration as BoxDecoration?)?.color != null);
+
+    // 初始:压在照片上的透明顶栏。
+    expect(hasPaintedBackground(), isFalse);
+
+    await tester.drag(
+      find
+          .descendant(
+            of: find.byType(UserProfilePage),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+      const Offset(0, -260),
+    );
+    await tester.pumpAndSettle();
+
+    // 滚过 topBarFadeDistance(120) 后仍不铺底色/底边(2026-12-18 走查:不要白条)。
+    expect(hasPaintedBackground(), isFalse);
+    // 前景色已切到 text.primary —— 否则白图标压在白底页面上看不见。
+    final backIcon = tester.widget<Icon>(
+      find.descendant(
+        of: find.byKey(const Key('user.back')),
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(backIcon.color, EmberColors.light.textPrimary);
   });
 }

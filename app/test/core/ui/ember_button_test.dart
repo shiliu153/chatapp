@@ -4,20 +4,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
 import 'package:chatapp_app/core/ui/ember_button.dart';
+import 'package:chatapp_app/core/ui/ember_component_sizes.dart';
 import 'package:chatapp_app/core/ui/ember_glow.dart';
 import 'package:chatapp_app/core/ui/ember_pressable.dart';
 
 import 'ember_test_kit.dart';
 
 /// 取按钮的底色(主按钮外面套了 `EmberGlow`,所以按「最内层的 Container」找)。
-Color _backgroundOf(WidgetTester tester) {
+BoxDecoration _backgroundDecoration(WidgetTester tester) {
   final containers = tester
       .widgetList<Container>(find.byType(Container))
       .where((c) => c.decoration is BoxDecoration)
       .toList();
-  final decoration = containers.last.decoration! as BoxDecoration;
-  return decoration.color!;
+  return containers.last.decoration! as BoxDecoration;
 }
+
+Color _backgroundOf(WidgetTester tester) => _backgroundDecoration(tester).color!;
 
 Color _labelColor(WidgetTester tester, String label) =>
     tester.widget<Text>(find.text(label)).style!.color!;
@@ -30,13 +32,30 @@ BoxBorder? _borderOf(WidgetTester tester) {
   return (containers.last.decoration! as BoxDecoration).border;
 }
 
+/// 可视胶囊(带装饰的那个 `Container`)的尺寸:2026-12-18 起是 44 高,外层热区 48。
+Size _capsuleSize(WidgetTester tester) => tester.getSize(
+      find
+          .byWidgetPredicate(
+            (w) => w is Container && w.decoration is BoxDecoration,
+          )
+          .last,
+    );
+
 void main() {
   group('EmberButton · default(§8.3 按钮表第一行)', () {
-    testWidgets('主按钮:brand.default 实底 + brand.on 文字 + 高 52 + emberGlow', (tester) async {
+    testWidgets('主按钮:brand.default 实底 + brand.on 文字 + 可视高 44 + emberGlow', (tester) async {
       await pumpEmber(tester, EmberButton(label: '保存', onPressed: () {}));
       expect(_backgroundOf(tester), EmberColors.light.brandDefault);
       expect(_labelColor(tester, '保存'), EmberColors.light.brandOn);
-      expect(tester.getSize(find.byType(EmberButton)).height, tokens.sizeControlHeight);
+      // 2026-12-18 胶囊收紧:可视高 44、圆角 radius.md(16);热区仍 ≥48(§8.4)。
+      expect(_capsuleSize(tester).height, EmberComponentSizes.buttonHeight);
+      expect(_capsuleSize(tester).height, 44);
+      expect(
+        tester.getSize(find.byType(EmberButton)).height,
+        tokens.sizeTouchApp,
+      );
+      expect((_backgroundDecoration(tester)).borderRadius,
+          BorderRadius.circular(tokens.radiusMd));
       // 主按钮才有光晕(§2 品牌签名元素)
       expect(find.byType(EmberGlow), findsOneWidget);
     });
@@ -54,6 +73,23 @@ void main() {
       expect(_labelColor(tester, '取消'), EmberColors.light.textPrimary);
       expect((_borderOf(tester)! as Border).top.color, EmberColors.light.borderDivider);
       expect(find.byType(EmberGlow), findsNothing);
+    });
+
+    testWidgets('expand:true 仍撑满父宽(可视 44 / 热区 48 不变)', (tester) async {
+      await pumpEmber(
+        tester,
+        SizedBox(
+          width: 300,
+          child: EmberButton(
+            label: '登录 / 注册',
+            expand: true,
+            onPressed: () {},
+          ),
+        ),
+      );
+      expect(tester.getSize(find.byType(EmberButton)).width, 300);
+      expect(_capsuleSize(tester).width, 300);
+      expect(_capsuleSize(tester).height, EmberComponentSizes.buttonHeight);
     });
 
     testWidgets('文字按钮:brand.default 字,无底', (tester) async {

@@ -39,7 +39,7 @@ class TagSelector extends ConsumerWidget {
             const EmberSkeleton(
               width: 64,
               height: EmberComponentSizes.chipHeight,
-              radius: tokens.radiusPill,
+              radius: tokens.radiusSm,
             ),
         ],
       ),

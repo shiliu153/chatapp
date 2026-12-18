@@ -58,11 +58,26 @@ abstract final class EmberComponentSizes {
   /// 可点卡片按压缩放(spec §8.3「pressed: scale .98」)。
   static const cardPressedScale = 0.98;
 
-  /// Chip 胶囊的可视高度(spec §8.3 只给了三种状态的取值,没给高度;由内边距 8 +
-  /// `caption` 13×1.45 ≈ 35 收整到 36,与 `radius.pill` 配合)。
+  /// 胶囊按钮的可视高度(2026-12-18 主人走查:原 52 高 + `radius.pill` 过于圆润、
+  /// 太高,和 15 号字搭配不上)。44 + `radius.md`(16) 与正文 15 号字成比例。
+  ///
+  /// 可点热区仍补到 token `size.touch.app`(48):可视胶囊 44、可点区域不小于 48(§8.4)。
+  /// 不出新 token —— 与 [chipHeight] 同属「规范没给的组件级尺寸」。
+  static const buttonHeight = 44.0;
+
+  /// Chip 胶囊的可视高度(2026-12-18 主人走查随按钮一起收紧:原 36 高 + `radius.pill`
+  /// 同样过于圆润、偏高)。32 + `radius.sm`(12) 配 `caption` 13×1.45 ≈ 18.85 的正文字。
   ///
   /// 热区仍是 token `size.touch.app`(48):胶囊视觉小、可点区域不小(§8.4)。
-  static const chipHeight = 36.0;
+  static const chipHeight = 32.0;
+
+  /// 聊天单行文本气泡的最小高度(2026-12-18 主人走查:头像直径 == 单行气泡高、
+  /// 气泡顶边与头像顶边持平)。
+  ///
+  /// 取 48 = [avatarLg](spec §8.2 头像六档里的合法档,不是新视觉 token);
+  /// 正文 15×1.55 ≈ 23.25 + 上下内边距 12×2 ≈ 47.25,补到 48 正好与头像齐平。
+  /// 多行气泡高度仍由内容撑开,不受这个下限约束。
+  static const chatBubbleMinHeight = 48.0;
 
   /// 圆形操作钮的小档直径(E-5.2 page spec §3「圆形 56 / 64」)。
   static const actionButtonSmall = 56.0;
