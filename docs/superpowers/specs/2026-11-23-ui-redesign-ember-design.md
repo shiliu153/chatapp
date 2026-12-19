@@ -80,7 +80,7 @@
 | 拉丁字体 Space Grotesk | 标题 Fraunces（衬线），正文走系统中文字体 |
 | 圆角 20/16/8，内边距 16 | 圆角 20/16/12，**内边距 20**，间距更松 |
 | duration + curve | **spring（damping / stiffness）** |
-| Material `*_rounded` 图标 | Phosphor Regular |
+| Material `*_rounded` 图标 | App：MingCute Line / Fill；Web：Phosphor Regular / Fill |
 | 只有浅色 | 浅色 + 深色双模，跟随系统 |
 
 ---
@@ -255,14 +255,16 @@
 
 | 项 | 规范 |
 |---|---|
-| 字族 | **Phosphor Regular**（Flutter：`phosphor_glyphs`；Web：`@phosphor-icons/vue`） |
+| 字族 | App：**MingCute Line / Fill**（本地子包 `mingcute_icons`，只含在用字形的 Apache-2.0 子集）；Web：**Phosphor Regular / Fill**（`@phosphor-icons/vue`） |
 | 尺寸档 | 16（行内）/ 20（按钮内）/ 24（导航、工具栏）；不小于 16 |
-| 状态 | 未选中 = Regular + `text.tertiary`；选中 = **Fill 字重** + `brand.default` |
+| 状态 | 未选中 = Line（Web：Regular）+ `text.tertiary`；选中 = **Fill 字重** + `brand.default` |
 | 语义色 | 在线 = `status.success`；未读 = `brand.default` 角标；系统/官方 = `status.info`；会员/精选 = `status.warning`；错误 = `status.danger` |
 | 空态 | **禁止灰色图标占位**；用大号插画（unDraw，主色改为 `brand.default`）或暖色几何体 |
 | 触控 | 图标可点区域 ≥48×48（App）/ 44×44（Web），图标本体可小 |
 
 废弃 Material `*_rounded`——它的圆角是「系统圆角」，与衬线标题的手作感不搭。替换清单在实施计划里逐页列。
+
+2026-12-19 起 App 端图标由 Phosphor 统一替换为 MingCute（[`mingcute_icons`](../../../app/packages/mingcute_icons/lib/mingcute_icons.dart)）；Web 端仍使用 Phosphor。App 新增图标时按子包内注释从对应字族补充字形与常量，不直接引入整个图标库。
 
 ---
 
