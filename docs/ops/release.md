@@ -186,6 +186,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.19 | 2026-12-17 | `v1.0.19` | [v1.0.19 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.19)(附件 `chatapp-1.0.19.apk`,79,283,672 字节,SHA-1 `1317007b51a035dac0635c53e2275e778e6bd3cb`) | `1e6e7bb7` | `chatapp-1.0.19.apk` |
 | 1.0.20 | 2026-12-18 | `v1.0.20` | [v1.0.20 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.20)(附件 `chatapp-1.0.20.apk`,79,283,672 字节,SHA-1 `be995b76219cb4a37f2f590a5ae84560c0f8268e`) | `a166310b` | `chatapp-1.0.20.apk` |
 | 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`) | `e11cb571` | `chatapp-1.0.21.apk` |
+| 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`) | — | `chatapp-1.0.22.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
