@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -45,7 +45,7 @@ class MoreSheet extends StatelessWidget {
                   borderRadius: BorderRadius.circular(tokens.radiusMd),
                 ),
                 child: Icon(
-                  PhosphorIconsRegular.image,
+                  MingCuteIcons.picLine,
                   size: tokens.sizeIcon24,
                   color: colors.brandDefault,
                 ),

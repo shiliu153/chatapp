@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/api_exception.dart';
 import '../../../core/image_pick.dart';
@@ -72,7 +72,7 @@ class _PhotoGridState extends ConsumerState<PhotoGrid> {
         context: context,
         barrierColor: context.ember.overlayScrim,
         builder: (dialogContext) => EmberDialog(
-          icon: PhosphorIconsRegular.warningCircle,
+          icon: MingCuteIcons.warningLine,
           title: '删除最后一张通过审核的照片?',
           message: '删除后你会暂时退出推荐，直到有新照片通过审核。',
           confirmLabel: '删除',
@@ -101,7 +101,7 @@ class _PhotoGridState extends ConsumerState<PhotoGrid> {
     } else {
       final confirmed = await showEmberDialog(
         context,
-        icon: PhosphorIconsRegular.trash,
+        icon: MingCuteIcons.delete2Line,
         title: '删除这张照片?',
         message: '删除后不再出现在你的资料里。',
         confirmLabel: '删除',
@@ -181,7 +181,7 @@ class _PhotoTile extends StatelessWidget {
                 color: colors.surfaceSunken,
                 child: Center(
                   child: Icon(
-                    PhosphorIconsRegular.imageBroken,
+                    MingCuteIcons.imageOffLine,
                     size: tokens.sizeIcon24,
                     color: colors.textTertiary,
                   ),
@@ -273,7 +273,7 @@ class _RemoveBadge extends StatelessWidget {
         color: colors.overlayScrim.withValues(alpha: pressed ? 0.75 : 0.55),
       ),
       child: Icon(
-        PhosphorIconsRegular.x,
+        MingCuteIcons.closeLine,
         size: tokens.sizeIcon16,
         // `overlay.scrim` 在明暗两套里都是深底,前景必须固定取白(`overlay.on`);
         // `EmberColors` 目前没有暴露这一档,沿用 `EmberToast` 在 scrim 上用白字的
@@ -319,7 +319,7 @@ class _AddTile extends StatelessWidget {
                   ),
                 )
               : Icon(
-                  PhosphorIconsRegular.plus,
+                  MingCuteIcons.addLine,
                   size: tokens.sizeIcon24,
                   color: colors.textTertiary,
                 ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
@@ -19,6 +20,20 @@ import 'package:chatapp_app/features/shell/ember_nav_bar.dart';
 /// 重新生成:`cd app && flutter test --update-goldens test/features/shell/ember_nav_bar_golden_test.dart`
 /// (只在**确认视觉改动就是想要的**之后跑,并人工看一眼 diff 图。)
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(() async {
+    // 两种样式的同名图标共用码位。加载真实字体，避免测试字体把它们都画成方框。
+    const package = 'packages/mingcute_icons';
+    for (final (family, file) in const [
+      ('MingCuteLine', 'mingcute_line.ttf'),
+      ('MingCuteFill', 'mingcute.ttf'),
+    ]) {
+      final loader = FontLoader('$package/$family')
+        ..addFont(rootBundle.load('$package/assets/$file'));
+      await loader.load();
+    }
+  });
+
   /// 固定视口(390 宽 = 常见手机逻辑宽度),渲染底栏并截它自己。
   ///
   /// 减弱动态效果固定开着:胶囊与图标都直接取终态,截图不会撞上弹簧动画的中间帧。

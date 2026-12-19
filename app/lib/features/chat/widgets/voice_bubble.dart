@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -194,9 +194,9 @@ class _VoiceBubbleState extends ConsumerState<VoiceBubble> {
               width: 28,
               height: 28,
               child: Icon(
-                // §6:图标一律 Phosphor;paused=Regular `pause`,未播=Fill `play`
+                // §6:播放中用 MingCute Line `pause`,未播=Fill `play`
                 // (Fill 在实底气泡上更实,与「选中用 Fill」同一套口径)。
-                _playing ? PhosphorIconsRegular.pause : PhosphorIconsFill.play,
+                _playing ? MingCuteIcons.pauseLine : MingCuteIcons.playFill,
                 key: const Key('voice.play'),
                 size: tokens.sizeIcon20,
                 color: foreground,

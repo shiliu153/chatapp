@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/ui/ember_ui.dart';
@@ -14,7 +14,7 @@ import 'widgets/post_confirm_dialog.dart';
 /// 所以这里是「垃圾桶图标 + 删除」,不是「确定 / 取消」那对无信息量的词。
 Future<bool> confirmDeletePost(BuildContext context) => showPostConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '删除这条动态?',
       message: '删除后不可恢复',
       confirmLabel: '删除',

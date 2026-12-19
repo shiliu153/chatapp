@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/ember_colors.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -112,12 +112,12 @@ class NicknameHint extends StatelessWidget {
       case NicknameCheckKind.available:
         // 降级期不做乐观暗示(契约 §2.14 第 2 条)。
         if (!state.showsAvailableHint) return (null, colors.textTertiary, null);
-        return ('这个昵称还能用', colors.statusSuccess, PhosphorIconsRegular.checkCircle);
+        return ('这个昵称还能用', colors.statusSuccess, MingCuteIcons.checkCircleLine);
       case NicknameCheckKind.unavailable:
         return (
           nicknameReasonText(state.reason),
           colors.statusDanger,
-          PhosphorIconsRegular.warningCircle,
+          MingCuteIcons.warningLine,
         );
       case NicknameCheckKind.offline:
         return ('网络不给力,稍后会自动重试', colors.textTertiary, null);

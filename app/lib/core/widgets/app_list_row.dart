@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/heart_theme_context.dart';
 import '../theme/app_motion.dart';
@@ -6,7 +7,7 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 
 /// 「心跳」§5.2 列表行:高 64;左槽图标(20)或头像;标题 + 可选副标题;
-/// 右槽 [trailing] 或默认 `chevron_right_rounded`;按压 scale .98。
+/// 右槽 [trailing] 或默认 `rightLine`;按压 scale .98。
 ///
 /// [centerTitle] 是「退出登录」这类单行危险动作的变体:居中、无左右槽。
 class AppListRow extends StatefulWidget {
@@ -92,7 +93,7 @@ class _AppListRowState extends State<AppListRow> {
               if (widget.trailing != null)
                 widget.trailing!
               else if (widget.showChevron)
-                Icon(Icons.chevron_right_rounded,
+                Icon(MingCuteIcons.rightLine,
                     size: 20, color: colors.text3),
             ],
           );

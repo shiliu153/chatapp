@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
 import 'package:chatapp_app/core/ui/ember_ui.dart';
@@ -26,7 +26,7 @@ import '../../support/sample_data.dart';
 /// **模拟器手测**的范围(PR 正文「等待模拟器验收」那一段)。
 ///
 /// 照片层在 widget 测试里拿不到真图(所有 HTTP 都返回 400),所以卡面走的是
-/// 「无照片 / 图挂了」的内容占位(`surface.sunken` + Phosphor `user`),这本身也是
+/// 「无照片 / 图挂了」的内容占位(`surface.sunken` + MingCute `user2Line`),这本身也是
 /// §4 卡面表里的一格;照片全出血与指示点由手测覆盖。
 ///
 /// 重新生成:`cd app && flutter test --update-goldens test/features/discovery/discovery_golden_test.dart`
@@ -84,13 +84,13 @@ void main() {
           mainAxisSize: MainAxisSize.min,
           children: [
             EmberActionButton(
-              icon: PhosphorIconsRegular.x,
+              icon: MingCuteIcons.closeLine,
               semanticLabel: '跳过',
               onPressed: () {},
             ),
             const SizedBox(width: 24),
             EmberActionButton(
-              icon: PhosphorIconsFill.heart,
+              icon: MingCuteIcons.heartFill,
               semanticLabel: '喜欢',
               variant: EmberActionButtonVariant.primary,
               size: EmberActionButtonSize.large,
@@ -176,7 +176,7 @@ void main() {
       tester,
       EmberChip(
         label: '筛选',
-        icon: PhosphorIconsRegular.slidersHorizontal,
+        icon: MingCuteIcons.settingsHorizontalLine,
         onTap: () {},
       ),
       brightness: Brightness.light,
@@ -193,7 +193,7 @@ void main() {
       tester,
       EmberChip(
         label: '筛选',
-        icon: PhosphorIconsRegular.slidersHorizontal,
+        icon: MingCuteIcons.settingsHorizontalLine,
         selected: true,
         onTap: () {},
       ),

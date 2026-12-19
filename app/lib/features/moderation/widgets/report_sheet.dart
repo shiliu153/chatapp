@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/tokens.g.dart' as tokens;
 
@@ -48,7 +49,7 @@ class _ReportSheetState extends State<ReportSheet> {
               key: Key('report.type.$value'),
               contentPadding: EdgeInsets.zero,
               title: Text(label),
-              trailing: _type == value ? const Icon(Icons.check, color: Colors.pink) : null,
+              trailing: _type == value ? const Icon(MingCuteIcons.checkLine, color: Colors.pink) : null,
               onTap: () => setState(() => _type = value),
             ),
           TextField(

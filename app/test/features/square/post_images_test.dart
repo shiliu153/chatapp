@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/features/square/widgets/post_images.dart';
 import '../../support/heart_theme.dart';
@@ -46,8 +46,8 @@ void main() {
     expect(find.byKey(const Key('post.image.4')), findsOneWidget);
   });
 
-  testWidgets('图挂了:surface.sunken 底 + Phosphor image 占位', (tester) async {
+  testWidgets('图挂了:surface.sunken 底 + MingCute picLine 占位', (tester) async {
     await _pump(tester, 1);
-    expect(find.byIcon(PhosphorIconsRegular.image), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.picLine), findsOneWidget);
   });
 }

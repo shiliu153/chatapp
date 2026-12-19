@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/ember_motion.dart';
 import '../../../core/theme/tokens.g.dart' as tokens;
@@ -258,7 +258,7 @@ class _SwipeDeckState extends State<SwipeDeck> with TickerProviderStateMixin {
               ],
               EmberActionButton(
                 key: const Key('discovery.pass'),
-                icon: PhosphorIconsRegular.x,
+                icon: MingCuteIcons.closeLine,
                 semanticLabel: '跳过',
                 size: EmberActionButtonSize.small,
                 onPressed: _flying ? null : () => _flyOut(like: false),
@@ -266,7 +266,7 @@ class _SwipeDeckState extends State<SwipeDeck> with TickerProviderStateMixin {
               const SizedBox(width: SwipeDeck.actionGap),
               EmberActionButton(
                 key: const Key('discovery.like'),
-                icon: PhosphorIconsFill.heart,
+                icon: MingCuteIcons.heartFill,
                 semanticLabel: '喜欢',
                 variant: EmberActionButtonVariant.primary,
                 size: EmberActionButtonSize.large,

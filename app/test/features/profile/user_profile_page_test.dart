@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/providers.dart';
@@ -279,7 +279,7 @@ void main() {
     adapter.routes['GET /users/9'] = (options) => ok(publicProfileJson(photos: const []));
     await pumpProfile(tester);
 
-    expect(find.byIcon(PhosphorIconsRegular.user), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.user2Line), findsOneWidget);
     expect(find.text('相册'), findsNothing);
     expect(find.byKey(const Key('user.album.photo:0')), findsNothing);
   });

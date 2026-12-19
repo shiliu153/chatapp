@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/app_info.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
@@ -16,7 +16,7 @@ import '../../core/ui/ember_ui.dart';
 /// 左对齐排在说明下面。
 Future<bool?> showAgreementDialog(BuildContext context) => showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.scroll,
+      icon: MingCuteIcons.paperLine,
       title: '用户协议与隐私政策',
       message: '欢迎使用「$appDisplayName」。请阅读并同意以下文件后再开始使用:',
       // 不同意 / 同意都必须是明确动词(§9.3);「不同意」本身是信息量充足的表达。

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/theme/ember_theme_context.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
@@ -35,7 +35,7 @@ class EmberBrandMark extends StatelessWidget {
         // 装饰图形:品牌名由下方标题念出,图标本身不再占读屏(§8.4)。
         child: ExcludeSemantics(
           child: Icon(
-            PhosphorIconsFill.heart,
+            MingCuteIcons.heartFill,
             // 心形占 mark 的 4/9 —— 沿用旧 mark 的比例,视觉重量不变。
             size: size * 4 / 9,
             color: colors.brandOn,

@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/format.dart';
 import '../../../core/theme/app_typography.dart';
@@ -254,7 +254,7 @@ class MessageBubble extends StatelessWidget {
                     width: tokens.sizeTouchWeb,
                     height: tokens.sizeTouchWeb,
                     child: Icon(
-                      PhosphorIconsFill.warningCircle,
+                      MingCuteIcons.warningFill,
                       size: tokens.sizeIcon20,
                       color: colors.statusDanger,
                     ),
@@ -351,7 +351,7 @@ class MessageBubble extends StatelessWidget {
   /// Args:
   ///   colors: 「余烬 Ember」色板(浅 / 深两套)。
   Widget _selectMark(EmberColors colors) => Icon(
-        selected ? PhosphorIconsFill.checkCircle : PhosphorIconsRegular.circle,
+        selected ? MingCuteIcons.checkCircleFill : MingCuteIcons.roundLine,
         key: Key('chat.select:${message.msgId}'),
         size: tokens.sizeIcon24,
         color: selected ? colors.brandDefault : colors.textTertiary,
@@ -669,7 +669,7 @@ class MessageBubble extends StatelessWidget {
         color: colors.surfaceSunken,
         child: Center(
           child: Icon(
-            PhosphorIconsRegular.imageBroken,
+            MingCuteIcons.imageOffLine,
             size: tokens.sizeIcon24,
             color: colors.textTertiary,
           ),

@@ -17,7 +17,7 @@ import '../../../core/ui/ember_ui.dart';
 /// ```dart
 /// final ok = await showChatConfirmDialog(
 ///   context,
-///   icon: PhosphorIconsRegular.trash,
+///   icon: MingCuteIcons.delete2Line,
 ///   title: '删除这 3 条?',
 ///   message: '只在你这边删除,对方仍可见。',
 ///   confirmLabel: '删除 3 条',

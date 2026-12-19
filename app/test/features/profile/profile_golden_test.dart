@@ -32,7 +32,7 @@ import '../../support/scripted_adapter.dart';
 /// 为什么是**组件/整页 golden**(而不是模拟器截图):这里比的是取值 —— 头图
 /// `overlay.scrim` 叠字 `title` 24 Fraunces 白字、信息行「标签 17/w600 + 值
 /// 15/`text.secondary`」、`EmberCard` 的 `radius.lg` + 明暗两套层级、头图占位的
-/// `surface.sunken` + Phosphor `user` 64。设备字体、真实照片、滚动轨迹属于
+/// `surface.sunken` + MingCute `user2Line` 64。设备字体、真实照片、滚动轨迹属于
 /// **模拟器手测**的范围(PR 正文「等待模拟器验收」那一段)。
 ///
 /// 照片层在 widget 测试里拿不到真图(所有 HTTP 都返回 400),所以整页 golden 里

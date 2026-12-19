@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/ember_theme_context.dart';
@@ -152,7 +152,7 @@ class _ScannerError extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                denied ? PhosphorIconsRegular.lockKey : PhosphorIconsRegular.cameraSlash,
+                denied ? MingCuteIcons.lockLine : MingCuteIcons.camera2OffLine,
                 size: tokens.sizeIcon24,
                 color: colors.brandDefault,
               ),

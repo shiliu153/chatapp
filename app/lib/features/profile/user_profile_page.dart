@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -33,7 +33,7 @@ import 'widgets/voice_intro_bar.dart';
 /// 他人资料页(E-5.4 page spec §2:二级页,全屏 push,顶栏走 §9.4 shell)。
 ///
 /// 视觉迁移口径:
-/// - 顶栏 52(返回 22 Phosphor `caret-left` + 标题 17/w600 居中),**始终透明**
+/// - 顶栏 52(返回 22 MingCute `leftLine` + 标题 17/w600 居中),**始终透明**
 ///   (2026-12-18 主人走查:滚动后也不铺 `surface.page` 实底/底边,只把前景色从白切到
 ///   `text.primary`;§9.4 图片头图场景);
 /// - 照片头图 `overlay.scrim` 叠字 `title` 24;头像 `EmberAvatar` 96;信息行
@@ -78,7 +78,7 @@ class UserProfilePage extends ConsumerWidget {
     // 破坏性确认:图标 + 明确动词(§9.3),不用「确定 / 取消」那对无信息量按钮。
     final confirmed = await showProfileConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.prohibit,
+      icon: MingCuteIcons.forbidCircleLine,
       title: '拉黑这位用户?',
       message: '拉黑后你们将互相不可见,本机聊天记录会被清除',
       confirmLabel: '拉黑',
@@ -108,7 +108,7 @@ class UserProfilePage extends ConsumerWidget {
   Future<void> _unmatch(BuildContext context, WidgetRef ref) async {
     final confirmed = await showProfileConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.linkBreak,
+      icon: MingCuteIcons.unlinkLine,
       title: '解除配对?',
       message: '解除后双方将无法再聊天,且无法恢复。',
       confirmLabel: '解除配对',
@@ -269,7 +269,7 @@ class _ProfileTopBar extends StatelessWidget {
           children: [
             _TopBarButton(
               entryKey: const Key('user.back'),
-              icon: PhosphorIconsRegular.caretLeft,
+              icon: MingCuteIcons.leftLine,
               label: '返回',
               color: foreground,
               onTap: onBack,
@@ -297,7 +297,7 @@ class _ProfileTopBar extends StatelessWidget {
                   tooltip: '更多',
                   padding: EdgeInsets.zero,
                   icon: Icon(
-                    PhosphorIconsRegular.dotsThree,
+                    MingCuteIcons.more1Line,
                     size: tokens.sizeIcon24,
                     color: foreground,
                   ),
@@ -598,7 +598,7 @@ class _AlbumThumb extends StatelessWidget {
             errorBuilder: (c, e, s) => ColoredBox(
               color: colors.surfaceSunken,
               child: Icon(
-                PhosphorIconsRegular.image,
+                MingCuteIcons.picLine,
                 size: tokens.sizeIcon24,
                 color: colors.textTertiary,
               ),

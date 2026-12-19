@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/ember_colors.dart';
 import '../theme/ember_theme_context.dart';
@@ -60,7 +60,7 @@ class EmberSettingsTile extends StatelessWidget {
   /// 右侧文字值(如「深色」「中文」);有 [trailing] 或 [switchValue] 时不渲染。
   final String? value;
 
-  /// 左侧图标(Phosphor,24 档,`text.secondary`)。
+  /// 左侧图标(MingCute,24 档,`text.secondary`)。
   final IconData? icon;
 
   /// 右侧自定义控件(优先于 [value] 与 [showChevron])。
@@ -265,7 +265,7 @@ class EmberSettingsTile extends StatelessWidget {
     }
     if (showChevron) {
       return Icon(
-        PhosphorIconsRegular.caretRight,
+        MingCuteIcons.rightLine,
         size: tokens.sizeIcon20,
         color: colors.textTertiary,
       );

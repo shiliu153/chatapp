@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/format.dart';
@@ -414,7 +414,7 @@ class _WarmGeometryIllustration extends StatelessWidget {
             ),
           ),
           Icon(
-            PhosphorIconsRegular.cloudSlash,
+            MingCuteIcons.cloudOffLine,
             size: tokens.sizeIcon24,
             color: colors.brandDefault,
           ),

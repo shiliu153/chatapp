@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/client_header.dart';
@@ -39,7 +39,7 @@ class DevicesPage extends ConsumerWidget {
       BuildContext context, WidgetRef ref, Device device) async {
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.signOut,
+      icon: MingCuteIcons.exitLine,
       title: '下线「${device.clientLabel}」?',
       message: '该设备需要重新登录才能继续使用,本机不受影响。',
       confirmLabel: '下线',
@@ -231,7 +231,7 @@ class _LogoutAllSectionState extends ConsumerState<_LogoutAllSection> {
     if (_busy) return;
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.signOut,
+      icon: MingCuteIcons.exitLine,
       title: '一键全端下线?',
       message: '所有设备(App 与网页端)会立即退出登录,包括你现在这一端,'
           '之后需要用手机号重新登录。',
@@ -288,9 +288,9 @@ class _LogoutAllSectionState extends ConsumerState<_LogoutAllSection> {
 
 /// 端类型 → 图标;只认 `app` / `web`,将来多端时兜底成通用设备图标。
 IconData _iconOf(String clientType) => switch (clientType) {
-      'app' => PhosphorIconsRegular.deviceMobile,
-      'web' => PhosphorIconsRegular.desktop,
-      _ => PhosphorIconsRegular.devices,
+      'app' => MingCuteIcons.cellphoneLine,
+      'web' => MingCuteIcons.computerLine,
+      _ => MingCuteIcons.deviceLine,
     };
 
 /// 副标题:`最近活跃 ${相对时间} · 首次登录 ${日期}`。

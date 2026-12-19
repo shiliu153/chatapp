@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
@@ -12,7 +12,7 @@ import 'ember_test_kit.dart';
 /// `EmberChip` 单测:逐格对照「余烬 Ember」§8.3 的 **Chip** 行 + §8.4 触控口径。
 Widget chip({bool selected = false, VoidCallback? onTap}) => EmberChip(
       label: '筛选',
-      icon: PhosphorIconsRegular.slidersHorizontal,
+      icon: MingCuteIcons.settingsHorizontalLine,
       selected: selected,
       onTap: onTap ?? () {},
     );

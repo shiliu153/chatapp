@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
@@ -38,7 +38,7 @@ Future<bool?> _show(
               onPressed: () async {
                 result = await showEmberDialog(
                   context,
-                  icon: PhosphorIconsRegular.signOut,
+                  icon: MingCuteIcons.exitLine,
                   title: '注销账号?',
                   message: '注销后不可恢复。',
                   confirmLabel: confirmLabel,
@@ -71,7 +71,7 @@ void main() {
       await _pumpDialog(
         tester,
         EmberDialog(
-          icon: PhosphorIconsRegular.bell,
+          icon: MingCuteIcons.notificationLine,
           title: '开启通知?',
           message: '开启后会收到新消息提醒。',
           confirmLabel: '去开启',
@@ -80,7 +80,7 @@ void main() {
         ),
       );
 
-      final icon = tester.widget<Icon>(find.byIcon(PhosphorIconsRegular.bell));
+      final icon = tester.widget<Icon>(find.byIcon(MingCuteIcons.notificationLine));
       expect(icon.color, EmberColors.light.brandDefault);
       expect(icon.size, tokens.sizeIcon24);
 
@@ -98,7 +98,7 @@ void main() {
       await _pumpDialog(
         tester,
         EmberDialog(
-          icon: PhosphorIconsRegular.trash,
+          icon: MingCuteIcons.delete2Line,
           title: '注销账号?',
           confirmLabel: '注销账号',
           danger: true,
@@ -108,7 +108,7 @@ void main() {
       );
 
       expect(
-        tester.widget<Icon>(find.byIcon(PhosphorIconsRegular.trash)).color,
+        tester.widget<Icon>(find.byIcon(MingCuteIcons.delete2Line)).color,
         EmberColors.light.statusDanger,
       );
       expect(
@@ -124,7 +124,7 @@ void main() {
     testWidgets('确认键不许是「确定 / 确认」(构造断言拦下)', (tester) async {
       expect(
         () => EmberDialog(
-          icon: PhosphorIconsRegular.trash,
+          icon: MingCuteIcons.delete2Line,
           title: '注销账号?',
           confirmLabel: '确定',
         ),
@@ -132,7 +132,7 @@ void main() {
       );
       expect(
         () => EmberDialog(
-          icon: PhosphorIconsRegular.trash,
+          icon: MingCuteIcons.delete2Line,
           title: '注销账号?',
           confirmLabel: '确认',
         ),
@@ -144,7 +144,7 @@ void main() {
       await _pumpDialog(
         tester,
         EmberDialog(
-          icon: PhosphorIconsRegular.bell,
+          icon: MingCuteIcons.notificationLine,
           title: '开启通知?',
           confirmLabel: '去开启',
         ),
@@ -162,7 +162,7 @@ void main() {
       await _pumpDialog(
         tester,
         EmberDialog(
-          icon: PhosphorIconsRegular.signOut,
+          icon: MingCuteIcons.exitLine,
           title: '注销账号?',
           confirmLabel: '注销账号',
           cancelLabel: '再想想',

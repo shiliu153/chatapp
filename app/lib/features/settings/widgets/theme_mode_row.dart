@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -42,7 +42,7 @@ class ThemeModeRow extends ConsumerWidget {
           Row(
             children: [
               Icon(
-                PhosphorIconsRegular.circleHalf,
+                MingCuteIcons.contrastLine,
                 size: tokens.sizeIcon20,
                 color: colors.textSecondary,
               ),

@@ -16,7 +16,7 @@ import '../../../core/ui/ember_ui.dart';
 /// ```dart
 /// final ok = await showPostConfirmDialog(
 ///   context,
-///   icon: PhosphorIconsRegular.trash,
+///   icon: MingCuteIcons.delete2Line,
 ///   title: '删除这条动态?',
 ///   message: '删除后不可恢复',
 ///   confirmLabel: '删除',

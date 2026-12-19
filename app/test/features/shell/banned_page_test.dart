@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../support/harness.dart';
 import '../../support/sample_data.dart';
@@ -20,7 +21,7 @@ void main() {
     expect(find.text('账号已被封禁'), findsOneWidget);
     expect(find.text('原因:骚扰他人'), findsOneWidget);
     expect(find.text('封禁期间所有功能暂停使用'), findsOneWidget);
-    expect(find.byIcon(Icons.block_rounded), findsOneWidget); // 大号彩色元素,非灰图标
+    expect(find.byIcon(MingCuteIcons.forbidCircleLine), findsOneWidget); // 大号彩色元素,非灰图标
     expect(find.text('发现'), findsNothing);   // 底部 Tab 被整屏替换
 
     await tester.tap(find.byKey(const Key('banned.logout')));

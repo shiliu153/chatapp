@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/features/square/models.dart';
 import 'package:chatapp_app/features/square/widgets/post_card.dart';
@@ -40,7 +40,7 @@ void main() {
     // 只找点赞位的 ScaleTransition(评论位没有动画);
     // 注意 find.ancestor 有两层命中:内层是脉冲(先),外层是 EmberCard 按压的 Transform.scale(后)→ 取 first
     final pulse = find.ancestor(
-        of: find.byIcon(PhosphorIconsFill.heart),
+        of: find.byIcon(MingCuteIcons.heartFill),
         matching: find.byType(ScaleTransition));
     expect(pulse, findsWidgets);
     final scale = tester.widget<ScaleTransition>(pulse.first).scale.value;
@@ -68,7 +68,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
 
     final pulse = find.ancestor(
-        of: find.byIcon(PhosphorIconsRegular.heart),
+        of: find.byIcon(MingCuteIcons.heartLine),
         matching: find.byType(ScaleTransition));
     expect(pulse, findsWidgets); // 两层:内层脉冲 + 外层 EmberCard 按压层
     final scale = tester.widget<ScaleTransition>(pulse.first).scale.value;

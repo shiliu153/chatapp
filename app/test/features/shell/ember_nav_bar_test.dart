@@ -3,7 +3,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
@@ -201,11 +201,11 @@ void main() {
       expect(icon.bottom, lessThanOrEqualTo(capsule.bottom));
     });
 
-    testWidgets('选中项 = Fill 白图标 20 + 白字 11/w700;未选中 = Regular 24 + text.tertiary', (tester) async {
+    testWidgets('选中项 = Fill 白图标 20 + 白字 11/w700;未选中 = Line 24 + text.tertiary', (tester) async {
       await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 2, onTap: (_) {})));
 
       final selectedIcon = tabIcon(tester, 2);
-      expect(selectedIcon.icon, PhosphorIconsFill.chatCircle);
+      expect(selectedIcon.icon, MingCuteIcons.chat2Fill);
       expect(selectedIcon.size, tokens.sizeIcon20);
       expect(selectedIcon.color, EmberColors.light.brandOn);
 
@@ -217,29 +217,29 @@ void main() {
       expect(selectedLabel.textScaler, TextScaler.noScaling);
 
       final otherIcon = tabIcon(tester, 0);
-      expect(otherIcon.icon, PhosphorIconsRegular.cards);
+      expect(otherIcon.icon, MingCuteIcons.layersLine);
       expect(otherIcon.size, tokens.sizeIcon24);
       expect(otherIcon.color, EmberColors.light.textTertiary);
       expect(tabLabel(tester, 0).style!.color, EmberColors.light.textTertiary);
     });
 
-    testWidgets('四个 tab 的图标都来自 phosphor_glyphs(Regular → Fill 成对)', (tester) async {
-      await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 0, onTap: (_) {})));
+    testWidgets('四个 tab 只有选中项使用 MingCute 实心图标', (tester) async {
       const expected = [
-        (PhosphorIconsRegular.cards, PhosphorIconsFill.cards),
-        (PhosphorIconsRegular.broadcast, PhosphorIconsFill.broadcast),
-        (PhosphorIconsRegular.chatCircle, PhosphorIconsFill.chatCircle),
-        (PhosphorIconsRegular.user, PhosphorIconsFill.user),
+        (MingCuteIcons.layersLine, MingCuteIcons.layersFill),
+        (MingCuteIcons.radarLine, MingCuteIcons.radarFill),
+        (MingCuteIcons.chat2Line, MingCuteIcons.chat2Fill),
+        (MingCuteIcons.user2Line, MingCuteIcons.user2Fill),
       ];
-      for (var i = 0; i < expected.length; i++) {
-        final (regular, fill) = expected[i];
-        expect(tabIcon(tester, i).icon, i == 0 ? fill : regular);
-        // 图标字体族必须是 Phosphor,而不是 Material 的 MaterialIcons
-        expect(tabIcon(tester, i).icon!.fontFamily, startsWith('Phosphor'));
-      }
-      // 该文件里不再有 Material `Icons.*`(page spec §6 第 5 条)
-      for (var i = 0; i < 4; i++) {
-        expect(tabIcon(tester, i).icon!.fontFamily, isNot('MaterialIcons'));
+      for (var selected = 0; selected < expected.length; selected++) {
+        await tester.pumpWidget(wrap(EmberNavBar(currentIndex: selected, onTap: (_) {})));
+        await settleSpring(tester);
+        for (var i = 0; i < expected.length; i++) {
+          final (line, fill) = expected[i];
+          final icon = tabIcon(tester, i).icon!;
+          expect(icon, i == selected ? fill : line);
+          expect(icon.fontFamily, i == selected ? 'MingCuteFill' : 'MingCuteLine');
+          expect(icon.fontPackage, 'mingcute_icons');
+        }
       }
     });
 

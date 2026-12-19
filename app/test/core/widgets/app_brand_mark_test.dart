@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_gradients.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
@@ -19,7 +20,7 @@ void main() {
     final decoration = box.decoration! as BoxDecoration;
     expect(decoration.gradient, AppGradients.heartOf(EmberColors.light));
     expect(tester.getSize(find.byKey(const Key('brand'))), const Size(72, 72));
-    expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.heartFill), findsOneWidget);
   });
 
   testWidgets('品牌 mark 静态:连推数帧后仍无待处理帧', (tester) async {

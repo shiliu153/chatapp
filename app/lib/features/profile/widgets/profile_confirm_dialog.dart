@@ -17,7 +17,7 @@ import '../../../core/ui/ember_ui.dart';
 /// ```dart
 /// final ok = await showProfileConfirmDialog(
 ///   context,
-///   icon: PhosphorIconsRegular.linkBreak,
+///   icon: MingCuteIcons.unlinkLine,
 ///   title: '解除配对?',
 ///   message: '解除后双方将无法再聊天,且无法恢复。',
 ///   confirmLabel: '解除配对',

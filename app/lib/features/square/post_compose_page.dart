@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/image_pick.dart';
@@ -226,7 +226,7 @@ class _PostComposePageState extends ConsumerState<PostComposePage> {
     if (_saveFailed && text.isNotEmpty) {
       return showEmberDialog(
         context,
-        icon: PhosphorIconsRegular.warningCircle,
+        icon: MingCuteIcons.warningLine,
         title: '离开发布页?',
         message: '文字未能保存，离开后会丢失。',
         confirmLabel: '离开',
@@ -240,7 +240,7 @@ class _PostComposePageState extends ConsumerState<PostComposePage> {
       // 纯图片:草稿只存文字,离开就等于把图丢了 —— 单独确认。
       return showEmberDialog(
         context,
-        icon: PhosphorIconsRegular.image,
+        icon: MingCuteIcons.picLine,
         title: '丢弃已选图片?',
         message: '图片不会保存到草稿，离开后需要重新选择。',
         confirmLabel: '丢弃图片',
@@ -253,7 +253,7 @@ class _PostComposePageState extends ConsumerState<PostComposePage> {
     if (hasImages) {
       return showEmberDialog(
         context,
-        icon: PhosphorIconsRegular.image,
+        icon: MingCuteIcons.picLine,
         title: '离开发布页?',
         message: '仅保存文字，回来后需要重新选图。',
         confirmLabel: '离开',
@@ -524,7 +524,7 @@ class _ComposeErrorBanner extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              PhosphorIconsRegular.warningCircle,
+              MingCuteIcons.warningLine,
               size: tokens.sizeIcon16,
               color: colors.statusDanger,
             ),

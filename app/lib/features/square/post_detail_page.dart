@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -107,7 +107,7 @@ class _PostDetailPageState extends ConsumerState<PostDetailPage> {
     final extra = comment.replyCount > 0 ? '连同 ${comment.replyCount} 条回复一起删除,' : '';
     final confirmed = await showPostConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '删除这条评论?',
       message: '$extra删除后不可恢复',
       confirmLabel: '删除',
@@ -311,7 +311,7 @@ class _DetailHeader extends StatelessWidget {
               width: tokens.sizeTouchApp,
               height: tokens.sizeTouchApp,
               child: Icon(
-                PhosphorIconsRegular.caretLeft,
+                MingCuteIcons.leftLine,
                 size: _backIconSize,
                 color: colors.textPrimary,
               ),
@@ -475,7 +475,7 @@ class _CommentBar extends StatelessWidget {
                           width: tokens.sizeIcon24 + tokens.space24,
                           height: tokens.sizeIcon24 + tokens.space24,
                           child: Icon(
-                            PhosphorIconsRegular.x,
+                            MingCuteIcons.closeLine,
                             size: tokens.sizeIcon16,
                             color: colors.textTertiary,
                           ),

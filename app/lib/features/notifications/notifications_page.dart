@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/format.dart';
@@ -24,7 +24,7 @@ import 'notifications_controller.dart';
 ///
 /// 本单只换视觉与动效,`notifications_controller` / `notifications_repository` 一行没动。
 /// 用户看得见的变化(page spec §1 的表):
-/// 1. 顶栏换 [`EmberPageScaffold`](§9.4:高 52、返回 22 Phosphor `caret-left`、标题
+/// 1. 顶栏换 [`EmberPageScaffold`](§9.4:高 52、返回 22 MingCute `leftLine`、标题
 ///    17/w600 居中),「全部已读」从文字动作换 [`EmberButton`] 的文字变体;
 /// 2. 列表行换 [`EmberPressable`] + [`EmberAvatar`]:头像 40、正文 17/w600、
 ///    时间 13 `text.secondary`,行高 68、分隔线 1px `border.divider`(§5.2);
@@ -318,7 +318,7 @@ class _KindLabel extends StatelessWidget {
   }
 }
 
-/// 系统通知(没有触发者)的头像位:40 圆 + Phosphor `bell`。
+/// 系统通知(没有触发者)的头像位:40 圆 + MingCute `notificationLine`。
 ///
 /// 这不是「灰色图标占位」:§6 / §8.3 禁止的是**空态**用灰图标糊弄,而这里是一个
 /// 有内容的列表行缺头像,给的是 `surface.sunken` 圆 + `text.secondary` 图标 ——
@@ -338,7 +338,7 @@ class _SystemNoticeAvatar extends StatelessWidget {
         shape: BoxShape.circle,
       ),
       child: Icon(
-        PhosphorIconsRegular.bell,
+        MingCuteIcons.notificationLine,
         size: tokens.sizeIcon20,
         color: colors.textSecondary,
       ),
@@ -516,7 +516,7 @@ class _NotificationsBellState extends ConsumerState<NotificationsBell> {
             height: tokens.sizeTouchApp,
             child: Center(
               child: Icon(
-                PhosphorIconsRegular.bell,
+                MingCuteIcons.notificationLine,
                 size: tokens.sizeIcon24,
                 color: colors.textPrimary,
               ),

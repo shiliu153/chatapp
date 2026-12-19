@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -71,7 +71,7 @@ class _MatchesPageState extends ConsumerState<MatchesPage> {
               controller: _search,
               placeholder: '搜索昵称',
               label: '搜索配对昵称',
-              prefixIcon: PhosphorIconsRegular.magnifyingGlass,
+              prefixIcon: MingCuteIcons.searchLine,
               onChanged: _onSearchChanged,
             ),
           ),

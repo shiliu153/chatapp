@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -132,7 +132,7 @@ class ConversationTile extends StatelessWidget {
                         if (muted) ...[
                           SizedBox(width: tokens.space4),
                           Icon(
-                            PhosphorIconsRegular.bellSlash,
+                            MingCuteIcons.notificationOffLine,
                             key: Key('chats.muted:$peerId'),
                             size: tokens.sizeIcon16,
                             color: colors.textTertiary,

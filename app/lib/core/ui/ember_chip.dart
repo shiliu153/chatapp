@@ -30,7 +30,7 @@ import 'ember_pressable.dart';
 /// ```dart
 /// EmberChip(
 ///   label: '筛选',
-///   icon: PhosphorIconsRegular.slidersHorizontal,
+///   icon: MingCuteIcons.settingsHorizontalLine,
 ///   selected: filterActive,
 ///   onTap: openFilterSheet,
 /// )

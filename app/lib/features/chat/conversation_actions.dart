@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -115,19 +115,19 @@ class _ConversationActionSheet extends StatelessWidget {
         _row(
           context,
           id: 'pin',
-          icon: pinned ? PhosphorIconsFill.pushPin : PhosphorIconsRegular.pushPin,
+          icon: pinned ? MingCuteIcons.pinFill : MingCuteIcons.pinLine,
           label: pinned ? '取消置顶' : '置顶',
         ),
         _row(
           context,
           id: 'mute',
-          icon: muted ? PhosphorIconsRegular.bellSlash : PhosphorIconsRegular.bell,
+          icon: muted ? MingCuteIcons.notificationOffLine : MingCuteIcons.notificationLine,
           label: muted ? '取消免打扰' : '免打扰',
         ),
         _row(
           context,
           id: 'delete',
-          icon: PhosphorIconsRegular.trash,
+          icon: MingCuteIcons.delete2Line,
           label: '删除会话',
           danger: true,
         ),
@@ -225,7 +225,7 @@ Future<void> _setFlags(
 Future<void> _delete(BuildContext context, WidgetRef ref, String peerId) async {
   final confirmed = await showChatConfirmDialog(
     context,
-    icon: PhosphorIconsRegular.trash,
+    icon: MingCuteIcons.delete2Line,
     title: '删除该会话?',
     message: '聊天记录会从你的列表里移除,对方不受影响;仍可在我的配对中找到对方。',
     confirmLabel: '删除会话',

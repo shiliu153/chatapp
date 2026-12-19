@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
@@ -21,7 +21,7 @@ Widget actionButton({
   bool loading = false,
 }) =>
     EmberActionButton(
-      icon: PhosphorIconsFill.heart,
+      icon: MingCuteIcons.heartFill,
       semanticLabel: '喜欢',
       variant: variant,
       size: size,

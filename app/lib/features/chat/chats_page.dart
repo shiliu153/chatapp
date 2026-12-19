@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/format.dart';
@@ -76,7 +76,7 @@ class ChatsPage extends ConsumerWidget {
                   if (ref.read(imClientProvider).capabilities.search)
                     _HeaderIcon(
                       entryKey: const Key('chats.search'),
-                      icon: PhosphorIconsRegular.magnifyingGlass,
+                      icon: MingCuteIcons.searchLine,
                       label: '搜索聊天记录',
                       onTap: () => context.push('/search'),
                     ),
@@ -419,7 +419,7 @@ class _SystemNoticeTile extends StatelessWidget {
                 shape: BoxShape.circle,
               ),
               child: Icon(
-                PhosphorIconsFill.bell,
+                MingCuteIcons.notificationFill,
                 color: colors.statusInfo,
                 size: tokens.sizeIcon24,
               ),
