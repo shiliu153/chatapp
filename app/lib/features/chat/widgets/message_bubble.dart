@@ -22,7 +22,8 @@ import 'voice_bubble.dart';
 /// - 圆角 18 → **16**(`radius.md`),靠头像侧上角 6;最大宽 72%;内边距 12/16;
 /// - 自己 `brand.default` 实底 + `brand.on` 字;对方 `surface.card` + `text.primary`
 ///   (深色下再补 1px `border.divider` 分层 —— §5.3「深色不用阴影」);
-/// - 头像 [EmberAvatar] 40;发送中在气泡右下角出 12 转圈;**失败不静默丢弃**:
+/// - 头像 [EmberAvatar] 48,顶边与气泡顶边持平,直径 == 单行文本气泡高(2026-12-18 走查);
+///   发送中在气泡右下角出 12 转圈;**失败不静默丢弃**:
 ///   左侧 `status.danger` 感叹号,点它重发;
 /// - 读屏一句话(§8.4):「我 / 对方，内容，时间，发送状态」。
 class MessageBubble extends StatelessWidget {
@@ -228,8 +229,9 @@ class MessageBubble extends StatelessWidget {
         ),
         child: Row(
           mainAxisAlignment: isSelf ? MainAxisAlignment.end : MainAxisAlignment.start,
-          // 行内各类文字(失败 / 转码 / 已读)、气泡与头像一律按垂直中心对齐(issue #908)。
-          crossAxisAlignment: CrossAxisAlignment.center,
+          // 气泡顶边与头像顶边持平(2026-12-18 主人走查):单行气泡高 == 头像直径,
+          // 多行气泡时头像贴顶;不再按垂直中心对齐。
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // 勾选圈与左右无关,一律在最左边(微信口径):多选时视线从左边扫下来
             // 对齐的是勾,不是头像。
@@ -309,7 +311,8 @@ class MessageBubble extends StatelessWidget {
   Widget _avatar(bool isSelf) {
     final avatar = EmberAvatar(
       image: _avatarProvider(isSelf ? selfAvatarUrl : peerAvatarUrl),
-      size: EmberComponentSizes.avatarMd,
+      // 2026-12-18 主人走查:头像直径 == 单行文本气泡高(48 = chatBubbleMinHeight)。
+      size: EmberComponentSizes.avatarLg,
       name: isSelf ? '我' : (peerName ?? ''),
     );
     final onTap = onTapAvatar;
@@ -498,6 +501,12 @@ class MessageBubble extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isSelf = message.isSelf;
     return Container(
+      // 单行文本气泡的最小高度 = 头像直径(2026-12-18 主人走查):
+      // 15×1.55 + 上下 12×2 ≈ 47.25,补到 48 后与头像(avatarLg)齐平;
+      // 多行气泡仍由内容撑开,不受这个下限约束。
+      constraints: const BoxConstraints(
+        minHeight: EmberComponentSizes.chatBubbleMinHeight,
+      ),
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space16,
         vertical: tokens.space12,

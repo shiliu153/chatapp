@@ -21,7 +21,8 @@ import 'ember_pressable.dart';
 /// **不画描边**:§8.3 的 Chip 行只给底色与字色两种变化 —— 选中态靠实底表达,
 /// 再加一圈描边就成了规范里没有的第三种视觉。
 ///
-/// 尺寸:胶囊可视高 [EmberComponentSizes.chipHeight](36),可点区域补到 token
+/// 尺寸:可视高 [EmberComponentSizes.chipHeight](32)、`radius.sm`(12)—— 2026-12-18
+/// 主人走查把胶囊收紧(原 36 高 + `radius.pill` 过于圆润、偏高);可点区域补到 token
 /// `size.touch.app`(48)—— §8.4「图标本体可以小,热区不能缩」。
 ///
 /// 用法(发现页的筛选入口):
@@ -96,7 +97,7 @@ class EmberChip extends StatelessWidget {
       onTap: onTap,
       enabled: !disabled,
       pressedScale: 0.97,
-      borderRadius: BorderRadius.circular(tokens.radiusPill),
+      borderRadius: BorderRadius.circular(tokens.radiusSm),
       autofocus: autofocus,
       semanticLabel: semanticLabel ?? (selected ? '$label，已选中' : label),
       builder: (context, state) => _capsule(
@@ -116,7 +117,7 @@ class EmberChip extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: tokens.space12),
       decoration: BoxDecoration(
         color: visuals.background,
-        borderRadius: BorderRadius.circular(tokens.radiusPill),
+        borderRadius: BorderRadius.circular(tokens.radiusSm),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

@@ -54,13 +54,13 @@ const _deckReservedHeight = SwipeDeck.actionRowHeight + tokens.space20;
 /// | 标题 → 说明 | 8 | `tokens.space8` |
 /// | 说明一行 | 13 × 1.45 | `fontSizeCaption × fontLineHeightCaption` |
 /// | 说明 → 主按钮 | 24 | `tokens.space24` |
-/// | 主按钮 | 52 | `tokens.sizeControlHeight` |
+/// | 主按钮 | 48 | `tokens.sizeTouchApp`(可视胶囊 44 + 热区补到 48;2026-12-18 收紧) |
 ///
 /// 合计约 290dp。**它是版面预算的一半**(另一半是顶部区块的 `maxHeight`),所以随视口
 /// 一起缩放:360×640、360×600、411×914 都由同一套加减算出来。
 ///
 /// 空态的两个操作(主 + 次)放在同一行 `Wrap`(与 Web #844 一致),行高仍是
-/// `sizeControlHeight`,所以本预算不变;只有系统字号过大导致换行时由
+/// `sizeTouchApp`,所以本预算不变;只有系统字号过大导致换行时由
 /// [_CenteredScrollable] 的滚动兜底。
 ///
 /// 为什么必须由父层算:三态与卡组共用同一个 `Expanded`,顶部区块的上限 = 视口 −
@@ -75,7 +75,7 @@ const _stateColumnBudget = tokens.space24 + // 上内边距
     tokens.space8 + // 标题 → 说明
     tokens.fontSizeCaption * tokens.fontLineHeightCaption + // 说明一行
     tokens.space24 + // 说明 → 主按钮
-    tokens.sizeControlHeight + // 主按钮
+    tokens.sizeTouchApp + // 主按钮(可视 44,热区 48)
     tokens.space24; // 下内边距 + 与底栏的安全间距
 
 /// `Expanded` 里当前放的是**整列三态**(空 / 错 / 资料不全),还是卡组 / 骨架?

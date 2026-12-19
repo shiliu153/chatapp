@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
+import 'package:chatapp_app/core/theme/app_radius.dart';
 import 'package:chatapp_app/core/widgets/app_button.dart';
 import '../../support/heart_theme.dart';
 
@@ -51,5 +52,20 @@ void main() {
     final text = tester.widget<Text>(find.text('删除'));
     expect(text.style!.color, Colors.white);
     expect(text.style!.fontWeight, FontWeight.w700);
+  });
+
+  testWidgets('胶囊收紧:可视高 44 + 圆角 16,热区 48', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: heartTheme,
+      home: Scaffold(body: Center(child: AppButton(label: '刷新', onPressed: () {}))),
+    ));
+    final capsuleFinder = find.descendant(
+      of: find.byType(AppButton),
+      matching: find.byType(Container),
+    );
+    final container = tester.widget<Container>(capsuleFinder);
+    final decoration = container.decoration! as BoxDecoration;
+    expect(decoration.borderRadius, BorderRadius.circular(AppRadius.input));
+    expect(tester.getSize(capsuleFinder).height, 44);
+    expect(tester.getSize(find.byType(AppButton)).height, 48);
   });
 }

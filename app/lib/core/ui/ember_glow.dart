@@ -48,7 +48,7 @@ class EmberGlow extends StatelessWidget {
       children: [
         child,
         // 光晕画在内容外侧的**负偏移**位置:不参与布局,否则按钮会被撑大
-        // (高 52 会变成 52 + 2×spread)。
+        // (否则 44 的按钮会被撑成 44 + 2×spread)。
         Positioned(
           left: -spread,
           top: -spread,

@@ -404,7 +404,7 @@ class _MemoriesSkeleton extends StatelessWidget {
                   EmberSkeleton(
                     width: tokens.space40 * 2,
                     height: EmberComponentSizes.chipHeight,
-                    radius: tokens.radiusPill,
+                    radius: tokens.radiusSm,
                   ),
                   SizedBox(height: tokens.space12),
                   const EmberSkeleton(height: tokens.fontSizeBody),

@@ -15,7 +15,7 @@ import 'settings_repository.dart';
 /// - 类型选择用 [`EmberChip`](§8.3「Chip selected = `brand.default` + `brand.on`」),
 ///   选中态除了颜色还加粗一档(§8.4「颜色不是唯一线索」);
 /// - 两个输入框换 [`EmberField`](`surface.card` + 1px `border.divider` + 高 52);
-/// - 提交键换 [`EmberButton`](52 高、`radius.pill`、`emberGlow`),请求在飞时走
+/// - 提交键换 [`EmberButton`](可视高 44、`radius.md`、`emberGlow`),请求在飞时走
 ///   `loading`(保持底与字 + 尾随转圈,禁点击)。
 class FeedbackPage extends ConsumerStatefulWidget {
   /// 构造意见反馈页。

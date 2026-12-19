@@ -223,11 +223,11 @@
 | token | 值 | 用途 |
 |---|---|---|
 | `radius.xs` | 8 | 小标签、chip 内元素 |
-| `radius.sm` | 12 | 图片内容格、缩略图 |
-| `radius.md` | 16 | 输入框、次级容器 |
+| `radius.sm` | 12 | 图片内容格、缩略图、Chip |
+| `radius.md` | 16 | 输入框、按钮、次级容器 |
 | `radius.lg` | 20 | 卡片、大图 |
 | `radius.xl` | 24 | 底部弹层上圆角、全屏大卡 |
-| `radius.pill` | 999 | 按钮、头像、角标、导航胶囊 |
+| `radius.pill` | 999 | 头像、角标、导航胶囊 |
 
 ### 5.2 间距
 
@@ -339,8 +339,8 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 
 | 组件 | 规范 |
 |---|---|
-| 主按钮 | `brand.default` 实底 + `brand.on` 文字 16/w700；高 52；`radius.pill`；`emberGlow` 光晕；按压 `scale .97` |
-| 次按钮 | `surface.card` 底 + 1px `border.divider`；文字 16/w600 `text.primary`；高 52 |
+| 主按钮 | `brand.default` 实底 + `brand.on` 文字 16/w700；可视高 44（热区 48）；`radius.md`；`emberGlow` 光晕；按压 `scale .97` |
+| 次按钮 | `surface.card` 底 + 1px `border.divider`；文字 16/w600 `text.primary`；可视高 44（热区 48）；`radius.md` |
 | 文字按钮 | `brand.default`，15/w600，无底；最小触控 48 |
 | 危险按钮 | `status.danger` 描边；确认后实底 + `status.onDanger` |
 | 禁用态 | 底 `surface.sunken`、字 `text.tertiary`、无光晕、无按压反馈 |
@@ -348,7 +348,7 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 卡片 | `surface.card` + `radius.lg` + `elev.1`；内边距 20；可点卡片按压 `scale .98` |
 | 头像 | 一律圆形；尺寸 28/32/40/48/56/96；在线点直径 11（小场景 8）+ `status.success` + 呼吸；「新配对」用 `emberGlow` 环 2.5px（**不画渐变，画光晕**） |
 | 底栏 | 悬浮胶囊：`surface.card` + `radius.xl`，高 64，左右外距 12、底距 10；四 tab；选中 = 朱砂胶囊（`brand.default`，高 40）+ 白图标 20 + 白字 10/w700 |
-| 消息气泡 | 自己：`brand.default` 实底 + `brand.on` 字，`radius.md` + 靠头像侧上角 6，最大宽 72%，内边距 12/16；对方：`surface.card` + `text.primary`，圆角镜像 |
+| 消息气泡 | 自己：`brand.default` 实底 + `brand.on` 字，`radius.md` + 靠头像侧上角 6，最大宽 72%，内边距 12/16；对方：`surface.card` + `text.primary`，圆角镜像；头像 48，气泡顶边与头像顶边持平，单行气泡高 48（== 头像直径） |
 | 时间条 | 12 / `text.tertiary` 居中，上下边距 12；间隔 >5 分钟插入 |
 | Toast | `overlay.scrim` 底 + `overlay.on` 字 13 + `radius.md`；底栏上方 12；淡入 + 上移 8；2s 自动消失 |
 | 底部弹层 | `surface.card`；上圆角 24；顶部拖把 36×4 `border.divider` |
@@ -393,11 +393,11 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 组件 | 状态 | 取值 |
 |---|---|---|
 | 角标 | default | `brand.default` 底 + `brand.on` 字 11/w700 + `radius.pill` + min 18×18；数字 ≥100 显示「99+」 |
-| Chip | default / selected | 未选中 `surface.sunken` + `text.secondary`；选中 `brand.default` + `brand.on` |
+| Chip | default / selected | 高 32 + `radius.sm`；未选中 `surface.sunken` + `text.secondary`；选中 `brand.default` + `brand.on` |
 | Chip | disabled | `surface.sunken` + `text.tertiary` |
 | 底栏 | default | `surface.card` 胶囊（高 64，左右外距 12、底距 10）；未选中图标 24 `text.tertiary` + 标签 10 |
 | 底栏 | selected | `brand.default` 胶囊高 40 + 白图标 20 + 白字 10/w700；切换用 `spring.fast` 弹跳 + 胶囊位移 |
-| 气泡 | 自己 / 对方 | 自己 `brand.default` + `brand.on`；对方 `surface.card` + `text.primary`；`radius.md`，靠头像侧上角 6，最大宽 72%，内边距 12/16 |
+| 气泡 | 自己 / 对方 | 自己 `brand.default` + `brand.on`；对方 `surface.card` + `text.primary`；`radius.md`，靠头像侧上角 6，最大宽 72%，内边距 12/16；头像 48，气泡顶边与头像顶边持平，单行气泡高 48 |
 | 气泡 | loading(发送中) | 气泡保持，右下角 12 转圈；不显示时间 |
 | 气泡 | error(发送失败) | 气泡左侧 `status.danger` 感叹号 + 点按重发（**不静默丢弃**） |
 | Sheet | default | `surface.card` + 上圆角 24 + 拖把 36×4 `border.divider`；进入 `spring.gentle`；scrim `overlay.scrim` |
@@ -461,7 +461,7 @@ Web 二级页(通知 / 收藏 / 我的动态 / 点赞 / 喜欢我的人 / 谁看
 
 ### 9.4 二级页统一 shell
 
-顶栏高 52（返回 22 + 标题 17/w600 居中）；内容按卡片组织，水平内边距 20；滚动时顶栏可透明化（仅图片头图场景）。
+顶栏高 52（返回 22 + 标题 17/w600 居中）；内容按卡片组织，水平内边距 20；图片头图二级页的顶栏**始终透明**（不随滚动铺实底或底边），滚动只把前景色从白切到 `text.primary`（仅图片头图场景）。
 
 ---
 

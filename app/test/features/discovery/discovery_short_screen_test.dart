@@ -193,9 +193,9 @@ void main() {
         prefs: _loggedIn);
     await tester.pumpAndSettle();
 
-    // 下面四个数是**本单落地前**在同一份代码上实测的(未加预算时):顶部区块
-    // 468 高、空态整列居中在 468–840、主按钮 723–775。预算只在「矮到放不下」时
-    // 生效,所以正常屏必须一模一样。
+    // 下面四个数是在同一份代码上实测的:顶部区块 468 高、空态整列居中在 468–840、
+    // 主按钮 725–773(2026-12-18 按钮收紧:可视 44 / 热区 48,原 52 → 723–775)。
+    // 预算只在「矮到放不下」时生效,所以正常屏必须与当前几何一致。
     //
     // `IndexedStack` 会把四个 tab 都建出来,所以按 `DiscoveryPage` 收窄,别取到别人的滚动视图。
     final topBlock = _topBlockViewport(tester);
@@ -203,11 +203,11 @@ void main() {
     final secondary = tester.getRect(find.byKey(const Key('discovery.goSquare')));
     expect(topBlock.top, moreOrLessEquals(0, epsilon: 0.5));
     expect(topBlock.bottom, moreOrLessEquals(468, epsilon: 0.5));
-    expect(button.top, moreOrLessEquals(723, epsilon: 0.5));
-    expect(button.bottom, moreOrLessEquals(775, epsilon: 0.5));
+    expect(button.top, moreOrLessEquals(725, epsilon: 0.5));
+    expect(button.bottom, moreOrLessEquals(773, epsilon: 0.5));
     // 两个操作同一行:第二按钮的上下沿与主按钮一致,不额外占高
-    expect(secondary.top, moreOrLessEquals(723, epsilon: 0.5));
-    expect(secondary.bottom, moreOrLessEquals(775, epsilon: 0.5));
+    expect(secondary.top, moreOrLessEquals(725, epsilon: 0.5));
+    expect(secondary.bottom, moreOrLessEquals(773, epsilon: 0.5));
     // 正文高度 = 视口 - 底栏:840,空态区域从顶部区块下沿一直到底栏上沿
     expect(_navTop(tester), moreOrLessEquals(840, epsilon: 0.5));
   });

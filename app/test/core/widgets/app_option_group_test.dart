@@ -39,7 +39,7 @@ void main() {
     expect(picked, 'female');
   });
 
-  testWidgets('整体高 52', (tester) async {
+  testWidgets('整体高 44(2026-12-18 胶囊收紧;原 52)', (tester) async {
     await tester.pumpWidget(MaterialApp(theme: heartTheme, 
       home: Scaffold(
         body: AppOptionGroup<String>(
@@ -52,6 +52,6 @@ void main() {
         ),
       ),
     ));
-    expect(tester.getSize(find.byType(AppOptionGroup<String>)).height, 52);
+    expect(tester.getSize(find.byType(AppOptionGroup<String>)).height, 44);
   });
 }

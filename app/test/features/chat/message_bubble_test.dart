@@ -134,30 +134,38 @@ void main() {
     expect(find.text('[贴纸]'), findsOneWidget);
   });
 
-  // 头像与气泡垂直居中对齐(issue #908):消息行 Row 是 crossAxisAlignment.center。
-  // 用 dy 比中心(容差 0.5)—— 改回 start 时单行会差约 3–4,多行差得更多。
-  void expectAvatarCentered(WidgetTester tester) {
-    final avatarCenter = tester.getCenter(find.byType(EmberAvatar));
-    final bubbleCenter =
-        tester.getCenter(find.byKey(const Key('chat.bubble:m1')));
+  // 气泡顶边与头像顶边持平、头像直径 == 单行气泡高(2026-12-18 主人走查)。
+  // 用 top dy 比(容差 0.5)—— 若改回垂直居中,单行会差约 3–4、多行差得更多。
+  void expectAvatarTopAligned(WidgetTester tester) {
+    final avatarTop = tester.getTopLeft(find.byType(EmberAvatar)).dy;
+    final bubbleTop =
+        tester.getTopLeft(find.byKey(const Key('chat.bubble:m1'))).dy;
     expect(
-      avatarCenter.dy,
-      moreOrLessEquals(bubbleCenter.dy, epsilon: 0.5),
-      reason: '头像垂直中心 ${avatarCenter.dy} 应与气泡垂直中心 ${bubbleCenter.dy} 重合',
+      avatarTop,
+      moreOrLessEquals(bubbleTop, epsilon: 0.5),
+      reason: '头像顶边 $avatarTop 应与气泡顶边 $bubbleTop 持平',
     );
   }
 
-  testWidgets('对齐:单行对方文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+  testWidgets('对齐:单行对方文本消息,头像顶边 == 气泡顶边且头像直径 == 气泡高', (tester) async {
     await _pump(tester, MessageBubble(message: _m(), peerName: '小红'));
-    expectAvatarCentered(tester);
+    expectAvatarTopAligned(tester);
+    final avatarSize = tester.getSize(find.byType(EmberAvatar));
+    final bubbleSize = tester.getSize(find.byKey(const Key('chat.bubble:m1')));
+    expect(avatarSize.height, EmberComponentSizes.avatarLg); // 48
+    expect(bubbleSize.height, avatarSize.height);
   });
 
-  testWidgets('对齐:单行自己文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+  testWidgets('对齐:单行自己文本消息,头像顶边 == 气泡顶边且头像直径 == 气泡高', (tester) async {
     await _pump(tester, MessageBubble(message: _m(isSelf: true), peerName: '小红'));
-    expectAvatarCentered(tester);
+    expectAvatarTopAligned(tester);
+    final avatarSize = tester.getSize(find.byType(EmberAvatar));
+    final bubbleSize = tester.getSize(find.byKey(const Key('chat.bubble:m1')));
+    expect(avatarSize.height, EmberComponentSizes.avatarLg); // 48
+    expect(bubbleSize.height, avatarSize.height);
   });
 
-  testWidgets('对齐:多行对方文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+  testWidgets('对齐:多行对方文本消息,头像顶边 == 气泡顶边(头像贴顶不居中)', (tester) async {
     await _pump(
         tester,
         MessageBubble(
@@ -168,10 +176,10 @@ void main() {
       tester.getSize(find.byKey(const Key('chat.bubble:m1'))).height,
       greaterThan(tester.getSize(find.byType(EmberAvatar)).height),
     );
-    expectAvatarCentered(tester);
+    expectAvatarTopAligned(tester);
   });
 
-  testWidgets('对齐:多行自己文本消息,头像垂直中心 == 气泡垂直中心', (tester) async {
+  testWidgets('对齐:多行自己文本消息,头像顶边 == 气泡顶边(头像贴顶不居中)', (tester) async {
     await _pump(
         tester,
         MessageBubble(
@@ -183,6 +191,6 @@ void main() {
       tester.getSize(find.byKey(const Key('chat.bubble:m1'))).height,
       greaterThan(tester.getSize(find.byType(EmberAvatar)).height),
     );
-    expectAvatarCentered(tester);
+    expectAvatarTopAligned(tester);
   });
 }
