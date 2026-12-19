@@ -24,12 +24,12 @@ import '../../support/sample_data.dart';
 /// 为什么是**组件级 golden**(而不是模拟器整页截图):这里比的是取值 —— 卡片
 /// `surface.card` + `radius.lg` + 内边距 20(深色换 `border.divider` 描边)、昵称
 /// 17/w600、时间与计数 13 `text.tertiary`、图片格 `radius.sm` 12 + 间距 4、
-/// 未赞 Regular `text.tertiary` / 已赞 Fill `brand.default`、评论块
+/// 未赞 Line `text.tertiary` / 已赞 Fill `brand.default`、评论块
 /// `surface.sunken` + `radius.md`。设备字体、真实照片、手势轨迹属于**模拟器手测**
 /// (PR 正文「等待模拟器验收」那一段)。
 ///
 /// 图是 `Image.network` 且测试里一律失败(假网络),所以卡片里的图片位显示的是
-/// **失败占位**(`surface.sunken` + Phosphor `image`)—— 这正是 §4 的「图片失败」
+/// **失败占位**(`surface.sunken` + MingCute `picLine`)—— 这正是 §4 的「图片失败」
 /// 状态取值,不是缺图。
 ///
 /// 重新生成:`cd app && flutter test --update-goldens test/features/square/square_golden_test.dart`

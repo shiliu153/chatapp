@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/image_pick.dart';
@@ -53,7 +53,7 @@ import 'widgets/voice_record_overlay.dart';
 /// 3. 表情 / 更多面板从「输入栏下方的常驻条」改 [EmberSheet](轻量选择,§9.3);
 /// 4. 多选顶栏与底部操作条高度对齐 52,进出多选不跳版;
 /// 5. 空 / 错两态换 [EmberEmpty] + unDraw 插画(灰色图标占位是 §6 明令禁止的);
-/// 6. 图标一律 Phosphor,动效一律 spring(`_focusOn` 的滚动也改用弹簧曲线)。
+/// 6. 图标一律 MingCute,动效一律 spring(`_focusOn` 的滚动也改用弹簧曲线)。
 class ChatPage extends ConsumerStatefulWidget {
   /// 构造聊天页。
   const ChatPage({
@@ -318,7 +318,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     if (ids.isEmpty) return;
     final confirmed = await showChatConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '删除这 ${ids.length} 条?',
       message: '只在你这边删除,对方仍可见。',
       confirmLabel: '删除 ${ids.length} 条',
@@ -618,7 +618,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     if (userId == null) return;
     final confirmed = await showChatConfirmDialog(
       context,
-      icon: PhosphorIconsRegular.linkBreak,
+      icon: MingCuteIcons.unlinkLine,
       title: '解除配对?',
       message: '解除后双方将无法再聊天,且无法恢复。',
       confirmLabel: '解除配对',
@@ -997,7 +997,7 @@ class _SelectHeader extends StatelessWidget {
         children: [
           _HeaderIcon(
             entryKey: const Key('chat.select.cancel'),
-            icon: PhosphorIconsRegular.x,
+            icon: MingCuteIcons.closeLine,
             label: '退出多选',
             onTap: onCancel,
           ),
@@ -1155,7 +1155,7 @@ class _ChatHeader extends StatelessWidget {
         children: [
           _HeaderIcon(
             entryKey: const Key('chat.back'),
-            icon: PhosphorIconsRegular.caretLeft,
+            icon: MingCuteIcons.leftLine,
             label: '返回',
             onTap: () => Navigator.of(context).maybePop(),
           ),
@@ -1237,7 +1237,7 @@ class _ChatHeader extends StatelessWidget {
               tooltip: '更多',
               padding: EdgeInsets.zero,
               icon: Icon(
-                PhosphorIconsRegular.dotsThree,
+                MingCuteIcons.more1Line,
                 size: tokens.sizeIcon24,
                 color: colors.textPrimary,
               ),
@@ -1355,7 +1355,7 @@ class _QuoteBar extends StatelessWidget {
               width: tokens.sizeTouchWeb,
               height: tokens.sizeTouchWeb,
               child: Icon(
-                PhosphorIconsRegular.x,
+                MingCuteIcons.closeLine,
                 size: tokens.sizeIcon20,
                 color: colors.textSecondary,
               ),
@@ -1572,7 +1572,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                           width: tokens.sizeTouchWeb,
                           height: tokens.sizeTouchWeb,
                           child: Icon(
-                            PhosphorIconsRegular.microphone,
+                            MingCuteIcons.micLine,
                             size: tokens.sizeIcon24,
                             color: widget.enabled
                                 ? colors.textSecondary
@@ -1584,7 +1584,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                   // 表情在输入框左边
                   _iconButton(
                     key: const Key('chat.emoji.button'),
-                    icon: PhosphorIconsRegular.smiley,
+                    icon: MingCuteIcons.emojiLine,
                     label: '表情',
                     color: widget.enabled ? colors.textSecondary : colors.textTertiary,
                     onPressed: widget.enabled ? widget.onToggleEmoji : null,
@@ -1608,7 +1608,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                   if (widget.showMore)
                     _iconButton(
                       key: const Key('chat.more.button'),
-                      icon: PhosphorIconsRegular.plus,
+                      icon: MingCuteIcons.addLine,
                       label: '更多',
                       color: widget.enabled ? colors.textSecondary : colors.textTertiary,
                       onPressed: widget.enabled ? widget.onToggleMore : null,
@@ -1633,7 +1633,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                           )
                         : _iconButton(
                             key: const Key('chat.send'),
-                            icon: PhosphorIconsFill.paperPlaneRight,
+                            icon: MingCuteIcons.sendPlaneFill,
                             label: '发送',
                             color: widget.controller.text.trim().isEmpty || !widget.enabled
                                 ? colors.textTertiary

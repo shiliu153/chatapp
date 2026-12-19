@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_motion.dart';
@@ -11,8 +11,8 @@ import '../../../core/ui/ember_ui.dart';
 /// 点赞 / 评论钮(E-5.5 page spec §3「点赞 / 评论钮」+ §4 状态清单)。
 ///
 /// 三条硬口径:
-/// 1. **已赞 = Phosphor `heart` 的 Fill 字重 + `brand.default`;未赞 = Regular +
-///    `text.tertiary`**(§6「未选中 Regular + `text.tertiary`,选中 Fill + `brand.default`」)。
+/// 1. **已赞 = MingCute `heart` 的 Fill 字重 + `brand.default`;未赞 = Line +
+///    `text.tertiary`**(§6「未选中 Line + `text.tertiary`,选中 Fill + `brand.default`」)。
 ///    颜色不是唯一线索 —— 字重同时变,读屏标签同时变(§8.4)。
 /// 2. **心形弹跳保留**(§7 拍板 #2):`spring.fast` 弹簧驱动的 1 → 1.25 → 1,
 ///    只在「未赞 → 已赞」翻带时触发;减弱动态效果下**只换色不缩放**(§8.4)。
@@ -91,8 +91,8 @@ class _PostLikeButtonState extends State<PostLikeButton>
             scale: _scale,
             child: Icon(
               widget.liked
-                  ? PhosphorIconsFill.heart
-                  : PhosphorIconsRegular.heart,
+                  ? MingCuteIcons.heartFill
+                  : MingCuteIcons.heartLine,
               size: tokens.sizeIcon20,
               color: widget.liked ? colors.brandDefault : colors.textTertiary,
             ),
@@ -159,7 +159,7 @@ class PostLikeCount extends StatelessWidget {
   }
 }
 
-/// 评论钮:Phosphor `chat-circle` Regular + `text.tertiary` + 计数;点进详情并聚焦输入
+/// 评论钮:MingCute `chat2` Line + `text.tertiary` + 计数;点进详情并聚焦输入
 /// (spec §4「评论钮 default:…点进详情并聚焦输入」)。
 class PostCommentButton extends StatelessWidget {
   /// 构造评论钮。
@@ -189,7 +189,7 @@ class PostCommentButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              PhosphorIconsRegular.chatCircle,
+              MingCuteIcons.chat2Line,
               size: tokens.sizeIcon20,
               color: colors.textTertiary,
             ),

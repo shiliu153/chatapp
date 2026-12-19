@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -28,7 +28,7 @@ enum SquareTab { recommend, following }
 ///
 /// 本单只换视觉与动效:`square_controller` / `post_detail_controller` /
 /// `feed_repository` 一行没动。用户看得见的变化(page spec §1 的表):
-/// 1. 顶栏:标题「回声」`display` 32(Fraunces)+ 右侧发帖 `plus`(Phosphor,
+/// 1. 顶栏:标题「回声」`display` 32(Fraunces)+ 右侧发帖 `addLine`(MingCute,
 ///    `brand.default`,热区 48)—— 原来的渐变 FAB 退役(§7 拍板 #5:顶栏 plus);
 /// 2. 水平内边距 16 → **20**(§5.2);
 /// 3. 动态卡换 [`PostCard`] / [`EmberCard`](见 `widgets/post_card.dart`);
@@ -279,7 +279,7 @@ class _SquarePageState extends ConsumerState<SquarePage> {
                 width: tokens.sizeTouchApp,
                 height: tokens.sizeTouchApp,
                 child: Icon(
-                  PhosphorIconsRegular.plus,
+                  MingCuteIcons.addLine,
                   size: tokens.sizeIcon24,
                   color: colors.brandDefault,
                 ),

@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -69,7 +69,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
   Widget build(BuildContext context) {
     final colors = context.ember;
     return EmberDialog(
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '注销账号',
       message: '以下内容将被永久删除,且无法恢复:',
       content: Column(

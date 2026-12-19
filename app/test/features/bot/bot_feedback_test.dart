@@ -7,7 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/providers.dart';
@@ -278,11 +278,11 @@ void main() {
     );
     // 选中态不只靠颜色:已评那档换成 Fill 图标(形状也不同)
     expect(
-      find.descendant(of: downButton(), matching: find.byIcon(PhosphorIconsFill.thumbsDown)),
+      find.descendant(of: downButton(), matching: find.byIcon(MingCuteIcons.thumbDownFill)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: upButton(), matching: find.byIcon(PhosphorIconsRegular.thumbsUp)),
+      find.descendant(of: upButton(), matching: find.byIcon(MingCuteIcons.thumbUpLine)),
       findsOneWidget,
     );
     handle.dispose();

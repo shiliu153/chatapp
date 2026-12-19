@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
 import 'package:chatapp_app/core/theme/ember_theme_context.dart';
@@ -182,7 +182,7 @@ void main() {
                   ),
                   EmberSettingsTile(
                     title: '隐身浏览',
-                    icon: PhosphorIconsRegular.eyeSlash,
+                    icon: MingCuteIcons.eyeOffLine,
                     switchValue: false,
                     onChanged: (_) {},
                     showDivider: true,
@@ -209,7 +209,7 @@ void main() {
         Center(
           child: EmberDialog(
             key: const Key('golden.dialog'),
-            icon: PhosphorIconsRegular.bell,
+            icon: MingCuteIcons.notificationLine,
             title: '开启通知?',
             message: '开启后会收到新消息提醒,可随时在设置里关闭。',
             confirmLabel: '去开启',
@@ -231,7 +231,7 @@ void main() {
         Center(
           child: EmberDialog(
             key: const Key('golden.dialog'),
-            icon: PhosphorIconsRegular.trash,
+            icon: MingCuteIcons.delete2Line,
             title: '注销账号?',
             message: '注销后资料与对话都会删除,且不可恢复。',
             confirmLabel: '注销账号',

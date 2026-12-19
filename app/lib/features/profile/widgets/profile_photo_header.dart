@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -12,7 +12,7 @@ import '../profile_component_sizes.dart';
 ///
 /// 结构:全出血照片 + 底部 `overlay.scrim` 渐变叠字(`title` 24 Fraunces 白字)+
 /// 顶部 scrim(透明顶栏的可读性兜底);无照片时走**内容占位**(`surface.sunken` +
-/// Phosphor `user` 64 `text.tertiary`)—— 这是 §4 头图表里的一格,不是空态。
+/// MingCute `user2Line` 64 `text.tertiary`)—— 这是 §4 头图表里的一格,不是空态。
 ///
 /// Hero:整块照片参与转场(发现页卡照片 / 对话页头像 → 本页),飞行中只带照片、
 /// 不带叠字 —— 叠字跟着飞会让字在半路变形,而 Hero 的 shuttle 只该是「同一张图」。
@@ -176,7 +176,7 @@ class ProfilePhotoHeader extends StatelessWidget {
 }
 
 /// 无照片 / 图挂了时的**内容占位**(page spec §4 头图表):`surface.sunken` 底 +
-/// Phosphor `user` 64 `text.tertiary`。
+/// MingCute `user2Line` 64 `text.tertiary`。
 ///
 /// 它与 §6「空态禁止灰色图标占位」不冲突:那是**空态**(整页无内容)的规矩,
 /// 这里是「有内容、只是没有照片」的占位,与发现卡卡面同款。
@@ -192,7 +192,7 @@ class ProfilePhotoPlaceholder extends StatelessWidget {
       color: colors.surfaceSunken,
       child: Center(
         child: Icon(
-          PhosphorIconsRegular.user,
+          MingCuteIcons.user2Line,
           size: 64,
           color: colors.textTertiary,
         ),

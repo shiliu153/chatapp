@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/tokens.g.dart' as tokens;
 
@@ -60,7 +60,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                       widget.urls[index],
                       fit: BoxFit.contain,
                       errorBuilder: (c, e, s) => const Icon(
-                        PhosphorIconsRegular.imageBroken,
+                        MingCuteIcons.imageOffLine,
                         color: Colors.white38,
                         size: 64,
                       ),
@@ -80,7 +80,7 @@ class _PhotoViewerPageState extends State<PhotoViewerPage> {
                   onPressed: () => Navigator.of(context).pop(),
                   // 热区 48(§8.4),图标本体 24(§6 工具栏档)。
                   iconSize: tokens.sizeIcon24,
-                  icon: const Icon(PhosphorIconsRegular.x, color: Colors.white),
+                  icon: const Icon(MingCuteIcons.closeLine, color: Colors.white),
                 ),
               ),
             ),

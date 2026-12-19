@@ -2,7 +2,7 @@ import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
@@ -57,7 +57,7 @@ void main() {
       );
 
       await _pumpTile(tester, const EmberSettingsTile(title: '关于', showChevron: true));
-      final chevron = tester.widget<Icon>(find.byIcon(PhosphorIconsRegular.caretRight));
+      final chevron = tester.widget<Icon>(find.byIcon(MingCuteIcons.rightLine));
       expect(chevron.size, tokens.sizeIcon20);
       expect(chevron.color, EmberColors.light.textTertiary);
     });

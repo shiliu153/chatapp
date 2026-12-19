@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/theme/app_shadows.dart';
 import '../../core/theme/ember_motion.dart';
@@ -42,28 +42,27 @@ class EmberNavBar extends StatelessWidget {
 
   /// 四个 tab 的名称与图标(§9.1 主轴 + page spec §3 的图标映射)。
   ///
-  /// 图标一律来自 `phosphor_glyphs`(§6 指定的 Flutter 包):未选中 Regular、
-  /// 选中 Fill —— 这正是 §6「状态」那一行的口径,所以同一语义要两张 `IconData`。
+  /// 底栏使用 MingCute 图标，未选中时显示线框，选中时显示实心。
   static const List<_NavTabSpec> _tabs = [
     _NavTabSpec(
       label: '遇见',
-      icon: PhosphorIconsRegular.cards,
-      selectedIcon: PhosphorIconsFill.cards,
+      icon: MingCuteIcons.layersLine,
+      selectedIcon: MingCuteIcons.layersFill,
     ),
     _NavTabSpec(
       label: '回声',
-      icon: PhosphorIconsRegular.broadcast,
-      selectedIcon: PhosphorIconsFill.broadcast,
+      icon: MingCuteIcons.radarLine,
+      selectedIcon: MingCuteIcons.radarFill,
     ),
     _NavTabSpec(
       label: '对话',
-      icon: PhosphorIconsRegular.chatCircle,
-      selectedIcon: PhosphorIconsFill.chatCircle,
+      icon: MingCuteIcons.chat2Line,
+      selectedIcon: MingCuteIcons.chat2Fill,
     ),
     _NavTabSpec(
       label: '我',
-      icon: PhosphorIconsRegular.user,
-      selectedIcon: PhosphorIconsFill.user,
+      icon: MingCuteIcons.user2Line,
+      selectedIcon: MingCuteIcons.user2Fill,
     ),
   ];
 
@@ -150,10 +149,10 @@ class _NavTabSpec {
   /// 显示文案(§9.1)。
   final String label;
 
-  /// 未选中图标(Phosphor Regular 24)。
+  /// 未选中图标(MingCute Line 24)。
   final IconData icon;
 
-  /// 选中图标(Phosphor Fill 20,白/`brand.on` 颜色)。
+  /// 选中图标(MingCute Fill 20,白/`brand.on` 颜色)。
   final IconData selectedIcon;
 }
 

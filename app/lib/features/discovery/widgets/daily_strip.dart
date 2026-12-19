@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_shadows.dart';
 import '../../../core/theme/app_typography.dart';
@@ -61,9 +61,9 @@ class DailyStrip extends ConsumerWidget {
           ),
           child: Row(
             children: [
-              // 精选标识走 `status.warning`(§6「会员 / 精选」),图标取 Phosphor `sparkle`。
+              // 精选标识走 `status.warning`(§6「会员 / 精选」),图标取 MingCute `sparklesLine`。
               Icon(
-                PhosphorIconsRegular.sparkle,
+                MingCuteIcons.sparklesLine,
                 size: tokens.sizeIcon16,
                 color: colors.statusWarning,
               ),
@@ -135,7 +135,7 @@ class _DailyCard extends StatelessWidget {
                   if (photo == null)
                     Center(
                       child: Icon(
-                        PhosphorIconsRegular.user,
+                        MingCuteIcons.user2Line,
                         size: tokens.sizeIcon24,
                         color: colors.textTertiary,
                       ),
@@ -147,7 +147,7 @@ class _DailyCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stack) => Center(
                         child: Icon(
-                          PhosphorIconsRegular.user,
+                          MingCuteIcons.user2Line,
                           size: tokens.sizeIcon24,
                           color: colors.textTertiary,
                         ),

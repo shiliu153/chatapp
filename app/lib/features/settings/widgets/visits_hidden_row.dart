@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/api_exception.dart';
 import '../../../core/ui/ember_ui.dart';
@@ -54,7 +54,7 @@ class _VisitsHiddenRowState extends ConsumerState<VisitsHiddenRow> {
     final value = _optimistic ?? ref.watch(profileProvider).value?.visitsHidden ?? false;
     return EmberSettingsTile(
       key: const Key('settings.row.visitsHidden'),
-      icon: PhosphorIconsRegular.eyeSlash,
+      icon: MingCuteIcons.eyeOffLine,
       title: '隐身浏览',
       subtitle: '开启后,你看过的人不会看到你的访问记录',
       switchValue: value,

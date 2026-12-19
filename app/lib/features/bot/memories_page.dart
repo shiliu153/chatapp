@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/format.dart';
@@ -66,7 +66,7 @@ class _MemoriesBody extends ConsumerWidget {
   Future<void> _clear(BuildContext context, WidgetRef ref) async {
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '清空全部记忆?',
       message: '清空后 Ta 就不再记得这些事,也无法恢复。',
       confirmLabel: '清空',
@@ -110,7 +110,7 @@ class _MemoriesBody extends ConsumerWidget {
           padding: EdgeInsets.symmetric(horizontal: tokens.space20),
           child: EmberSettingsTile(
             key: const Key('botMemories.memorySwitch'),
-            icon: PhosphorIconsRegular.brain,
+            icon: MingCuteIcons.brainLine,
             title: '让 Ta 记住我',
             subtitle: '关掉后 Ta 不再记新的事,已有记忆仍可查看与删除',
             switchValue: state.memoryEnabled,

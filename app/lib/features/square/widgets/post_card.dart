@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/format.dart';
 import '../../../core/theme/app_typography.dart';
@@ -21,7 +21,7 @@ import 'post_reaction_buttons.dart';
 /// | 作者行 | [`EmberAvatar`] 40 + 昵称 `subtitle` 17/w600 + 时间 `caption` 13 `text.tertiary` |
 /// | 正文 | `body` 15 / 行高 1.55 |
 /// | 图片 | [`PostImages`]:`radius.sm` 12、间距 4、最多 9 宫格 |
-/// | 点赞 / 评论 | Phosphor `heart` / `chat-circle` 20 + `caption` 13 计数 |
+/// | 点赞 / 评论 | MingCute `heart` / `chat2` 20 + `caption` 13 计数 |
 ///
 /// 操作行的三个手势互相独立、命中区不重叠:头像/昵称 → [onTapAuthor];点赞**图标**
 /// → [onToggleLike];点赞**数字** → [onTapLikes](0 赞时不响应);··· 菜单 →
@@ -246,7 +246,7 @@ class _MoreMenu extends StatelessWidget {
         padding: EdgeInsets.zero,
         tooltip: '更多',
         icon: Icon(
-          PhosphorIconsRegular.dotsThree,
+          MingCuteIcons.more1Line,
           size: tokens.sizeIcon20,
           color: colors.textTertiary,
         ),
@@ -259,8 +259,8 @@ class _MoreMenu extends StatelessWidget {
               children: [
                 Icon(
                   post.isFavorited
-                      ? PhosphorIconsFill.bookmarkSimple
-                      : PhosphorIconsRegular.bookmarkSimple,
+                      ? MingCuteIcons.bookmarkFill
+                      : MingCuteIcons.bookmarkLine,
                   size: tokens.sizeIcon20,
                   color: post.isFavorited ? colors.brandDefault : colors.textTertiary,
                 ),

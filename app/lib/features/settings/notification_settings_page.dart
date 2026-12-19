@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/ember_theme_context.dart';
@@ -36,7 +36,7 @@ class NotificationSettingsPage extends StatelessWidget {
             children: [
               EmberSettingsTile(
                 key: const Key('notifications.match'),
-                icon: PhosphorIconsRegular.heart,
+                icon: MingCuteIcons.heartLine,
                 title: '新配对提醒',
                 subtitle: '即将上线 · 有人和你互相喜欢时提醒你',
                 switchValue: false,
@@ -46,7 +46,7 @@ class NotificationSettingsPage extends StatelessWidget {
               ),
               EmberSettingsTile(
                 key: const Key('notifications.message'),
-                icon: PhosphorIconsRegular.chatCircleDots,
+                icon: MingCuteIcons.message3Line,
                 title: '新消息提醒',
                 subtitle: '即将上线 · 收到新消息时提醒你',
                 switchValue: false,

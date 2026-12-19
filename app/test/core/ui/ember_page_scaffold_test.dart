@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/app_theme.dart';
 import 'package:chatapp_app/core/theme/ember_colors.dart';
@@ -119,7 +119,7 @@ void main() {
           showBack: false,
         ),
       ));
-      expect(find.byIcon(PhosphorIconsRegular.caretLeft), findsNothing);
+      expect(find.byIcon(MingCuteIcons.leftLine), findsNothing);
     });
   });
 

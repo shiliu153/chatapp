@@ -26,7 +26,7 @@ import 'ember_component_sizes.dart';
 /// ```dart
 /// final ok = await showEmberDialog(
 ///   context,
-///   icon: PhosphorIconsRegular.signOut,
+///   icon: MingCuteIcons.exitLine,
 ///   title: '注销账号?',
 ///   message: '账号注销后不可恢复。',
 ///   confirmLabel: '注销账号',
@@ -54,7 +54,7 @@ class EmberDialog extends StatelessWidget {
           '§9.3 要求 Dialog 的确认键是明确动词(「注销账号」而不是「确定」)',
         );
 
-  /// 图标(Phosphor):§9.3 要求破坏性确认必须带图标,不给纯文字弹窗。
+  /// 图标(MingCute):§9.3 要求破坏性确认必须带图标,不给纯文字弹窗。
   final IconData icon;
 
   /// 标题(17/w600)。

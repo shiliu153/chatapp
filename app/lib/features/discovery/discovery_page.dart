@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -156,7 +156,7 @@ double _topBlockLimit(
 ///
 /// 与心跳期的三处明显差别(page spec §1 的「用户可见的变化」表):
 /// 1. 页面标题「发现」→ **「遇见」**(与底栏 tab 对齐,§9.1);
-/// 2. 页内边距 16 → **20**(§5.2),顶部入口换 Phosphor 图标;
+/// 2. 页内边距 16 → **20**(§5.2),顶部入口换 MingCute 图标;
 /// 3. 筛选入口自绘胶囊 → **[EmberChip]**(§8.3 Chip 行,本单在 `core/ui` 新增)。
 class DiscoveryPage extends ConsumerWidget {
   /// 构造页面。
@@ -239,8 +239,8 @@ class DiscoveryPage extends ConsumerWidget {
                               children: [
                                 _TopEntry(
                                   entryKey: const Key('discovery.likes'),
-                                  icon: PhosphorIconsRegular.heart,
-                                  selectedIcon: PhosphorIconsFill.heart,
+                                  icon: MingCuteIcons.heartLine,
+                                  selectedIcon: MingCuteIcons.heartFill,
                                   label: '喜欢我的人',
                                   count: ref.watch(likesReceivedCountProvider).value ?? 0,
                                   onTap: () => context.push('/likes'),
@@ -248,8 +248,8 @@ class DiscoveryPage extends ConsumerWidget {
                                 SizedBox(width: tokens.space8),
                                 _TopEntry(
                                   entryKey: const Key('discovery.visits'),
-                                  icon: PhosphorIconsRegular.eye,
-                                  selectedIcon: PhosphorIconsFill.eye,
+                                  icon: MingCuteIcons.eyeLine,
+                                  selectedIcon: MingCuteIcons.eyeFill,
                                   label: '谁看过我',
                                   count: ref.watch(visitsCountProvider).value ?? 0,
                                   onTap: () => context.push('/visits'),
@@ -680,7 +680,7 @@ class _FilterEntry extends ConsumerWidget {
     return EmberChip(
       key: const Key('discovery.filter'),
       label: '筛选',
-      icon: PhosphorIconsRegular.slidersHorizontal,
+      icon: MingCuteIcons.settingsHorizontalLine,
       selected: active,
       // 选中态自己会读「筛选,已选中」;这里只补「有筛选在生效」这层语义。
       semanticLabel: active ? '筛选，已生效' : '筛选',
@@ -691,7 +691,7 @@ class _FilterEntry extends ConsumerWidget {
 
 /// 发现页右上角入口:图标 + 文案 + 角标;窄屏(<360dp)只留图标,靠 Semantics 读屏。
 ///
-/// 图标口径(§6):未选中 = Regular + `text.tertiary`;有计数时切 **Fill + `brand.default`**
+/// 图标口径(§6):未选中 = Line + `text.tertiary`;有计数时切 **Fill + `brand.default`**
 /// —— 那正是「选中 / 未读」那一行,计数本身就说明有内容等着看。
 class _TopEntry extends StatelessWidget {
   const _TopEntry({

@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/ember_colors.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -125,7 +125,7 @@ class _UndoButtonState extends State<UndoButton> with SingleTickerProviderStateM
                 border: Border.all(color: colors.borderDivider),
               ),
               child: Icon(
-                PhosphorIconsRegular.arrowCounterClockwise,
+                MingCuteIcons.refreshAnticlockwise1Line,
                 size: UndoButton._iconSize,
                 color: enabled ? colors.textPrimary : colors.textTertiary,
               ),

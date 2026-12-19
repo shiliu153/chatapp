@@ -20,7 +20,7 @@ import '../support/scripted_adapter.dart';
 /// | 聊天记录搜索 `SearchPage` | 2 | 明 / 暗 × 有命中 |
 ///
 /// 为什么是**整页 golden**(而不是组件级):D 组的验收对象正是「§9.4 顶栏 + 列表行 +
-/// 空态」三者的组合 —— 顶栏 52 / 返回 22 Phosphor `caret-left` / 标题 17-w600 居中、
+/// 空态」三者的组合 —— 顶栏 52 / 返回 22 MingCute `leftLine` / 标题 17-w600 居中、
 /// 行高 68、正文 17-w600 + 时间 13 `text.secondary`、分隔线 1px `border.divider`、
 /// 空态插画 + 标题 + 说明。设备字体、真实照片、手势轨迹属于**模拟器手测**
 /// (PR 正文「等待模拟器验收」那一段)。

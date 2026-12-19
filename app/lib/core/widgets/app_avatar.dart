@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/app_gradients.dart';
 import '../theme/app_typography.dart';
@@ -93,7 +94,7 @@ class AppAvatar extends StatelessWidget {
       return Container(
         color: colors.divider,
         child: Center(
-          child: Icon(Icons.person_rounded, color: colors.text3, size: size * 0.6),
+          child: Icon(MingCuteIcons.user2Fill, color: colors.text3, size: size * 0.6),
         ),
       );
     }

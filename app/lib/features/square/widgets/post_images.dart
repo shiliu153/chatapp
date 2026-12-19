@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/ember_theme_context.dart';
 import '../../../core/theme/tokens.g.dart' as tokens;
@@ -7,7 +7,7 @@ import 'post_image_hero.dart';
 
 /// 动态配图(E-5.5 page spec §1 第 4 条 / §3「图片网格」):
 /// `radius.sm`(12)、间距 4、最多 9 宫格(沿用既有网格规则:1 张通栏、其余 3 列);
-/// 图挂了 → `surface.sunken` 底 + Phosphor `image` 图标(**不是**灰色 Material 图标)。
+/// 图挂了 → `surface.sunken` 底 + MingCute `picLine` 图标(**不是**灰色 Material 图标)。
 ///
 /// 单图高度取附录 D 的 240:规范只写「单图按比例」,而客户端在解码前拿不到原图比例
 /// (契约里 `images` 只有 URL),按 240 通栏是当前唯一稳定的口径 —— 差异记在 PR 遗留,
@@ -77,7 +77,7 @@ class PostImages extends StatelessWidget {
         ],
       );
 
-  /// 一张图:加载失败落在 `surface.sunken` + Phosphor `image`(§4 图片「失败」态)。
+  /// 一张图:加载失败落在 `surface.sunken` + MingCute `picLine`(§4 图片「失败」态)。
   Widget _image(BuildContext context, int index, List<String> visible) {
     final colors = context.ember;
     return Image.network(
@@ -87,7 +87,7 @@ class PostImages extends StatelessWidget {
         color: colors.surfaceSunken,
         child: Center(
           child: Icon(
-            PhosphorIconsRegular.image,
+            MingCuteIcons.picLine,
             size: tokens.sizeIcon20,
             color: colors.textTertiary,
           ),

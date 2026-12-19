@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/tokens.g.dart' as tokens;
@@ -24,7 +24,7 @@ import 'widgets/visits_hidden_row.dart';
 /// - 分组容器走 `EmberCard`(`radius.lg`,深色换 `border.divider` 描边);
 /// - 危险动作(注销账号 / 退出登录)走 [`EmberButton`] 危险变体:默认只有
 ///   `status.danger` 描边,**实底只在二次确认之后**(§8.3 危险按钮 pressed 行);
-/// - 图标换 Phosphor,动效走 `EmberPressable` 的 spring。
+/// - 图标换 MingCute,动效走 `EmberPressable` 的 spring。
 ///
 /// 顺序仍是「日常设置 → 查看类 → 危险动作 → 外观」:注销 / 退出留在上方一屏内,
 /// 外观卡放最后(迁移前的口径,§7 操作层级)。
@@ -36,7 +36,7 @@ class SettingsPage extends ConsumerWidget {
     // 破坏性确认 = Dialog + 图标 + 明确动词(§9.3),不再用自绘 AppDialog
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.signOut,
+      icon: MingCuteIcons.exitLine,
       title: '退出登录?',
       message: '退出后需要重新用手机号登录',
       confirmLabel: '退出',
@@ -51,7 +51,7 @@ class SettingsPage extends ConsumerWidget {
   Future<void> _deleteAccount(BuildContext context, WidgetRef ref) async {
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.trash,
+      icon: MingCuteIcons.delete2Line,
       title: '注销账号?',
       message: '注销后,你的资料、照片、配对关系、聊天关系与广场动态将被永久删除,且无法恢复。',
       // §9.3「明确动词」:念出来就知道这一步会做什么
@@ -87,7 +87,7 @@ class SettingsPage extends ConsumerWidget {
     var purge = false;
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.userMinus,
+      icon: MingCuteIcons.userRemoveLine,
       title: '结束这段会话?',
       message: '结束后 Ta 不会再回复你,聊天记录会留下。之后可以重新开始一段。',
       confirmLabel: '结束会话',
@@ -135,19 +135,19 @@ class SettingsPage extends ConsumerWidget {
               const VisitsHiddenRow(),
               _entryRow(
                 key: const Key('settings.row.blocks'),
-                icon: PhosphorIconsRegular.prohibit,
+                icon: MingCuteIcons.forbidCircleLine,
                 title: '黑名单',
                 onTap: () => context.push('/settings/blocks'),
               ),
               _entryRow(
                 key: const Key('settings.row.notifications'),
-                icon: PhosphorIconsRegular.bellSimple,
+                icon: MingCuteIcons.notificationLine,
                 title: '通知设置',
                 onTap: () => context.push('/settings/notifications'),
               ),
               _entryRow(
                 key: const Key('settings.row.devices'),
-                icon: PhosphorIconsRegular.devices,
+                icon: MingCuteIcons.deviceLine,
                 title: '登录设备',
                 showDivider: false,
                 onTap: () => context.push('/settings/devices'),
@@ -162,13 +162,13 @@ class SettingsPage extends ConsumerWidget {
               children: [
                 _entryRow(
                   key: const Key('settings.row.bot'),
-                  icon: PhosphorIconsRegular.sparkle,
+                  icon: MingCuteIcons.sparklesLine,
                   title: '感情 bot',
                   onTap: () => context.push('/bot/memories'),
                 ),
                 _entryRow(
                   key: const Key('settings.row.botEnd'),
-                  icon: PhosphorIconsRegular.userMinus,
+                  icon: MingCuteIcons.userRemoveLine,
                   title: '结束这段会话',
                   showDivider: false,
                   onTap: () => _endBotSession(context, ref),
@@ -182,31 +182,31 @@ class SettingsPage extends ConsumerWidget {
               // 我的数据(批次 P):纯只读报告页,放「查看类」这一组的第一行
               _entryRow(
                 key: const Key('settings.row.stats'),
-                icon: PhosphorIconsRegular.chartBar,
+                icon: MingCuteIcons.chartBarLine,
                 title: '我的数据',
                 onTap: () => context.push('/settings/stats'),
               ),
               _entryRow(
                 key: const Key('settings.row.feedback'),
-                icon: PhosphorIconsRegular.chatCircleDots,
+                icon: MingCuteIcons.message3Line,
                 title: '意见反馈',
                 onTap: () => context.push('/settings/feedback'),
               ),
               _entryRow(
                 key: const Key('settings.row.about'),
-                icon: PhosphorIconsRegular.info,
+                icon: MingCuteIcons.informationLine,
                 title: '关于',
                 onTap: () => context.push('/settings/about'),
               ),
               _entryRow(
                 key: const Key('settings.row.agreement'),
-                icon: PhosphorIconsRegular.fileText,
+                icon: MingCuteIcons.documentLine,
                 title: '用户协议',
                 onTap: () => context.push('/legal/agreement'),
               ),
               _entryRow(
                 key: const Key('settings.row.privacy'),
-                icon: PhosphorIconsRegular.shieldCheck,
+                icon: MingCuteIcons.safeShieldLine,
                 title: '隐私政策',
                 showDivider: false,
                 onTap: () => context.push('/legal/privacy'),

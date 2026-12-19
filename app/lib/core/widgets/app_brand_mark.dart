@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/app_gradients.dart';
 import '../theme/app_radius.dart';
@@ -24,7 +25,7 @@ class AppBrandMark extends StatelessWidget {
           gradient: AppGradients.heartOf(colors),
           borderRadius: BorderRadius.circular(AppRadius.sheet),
         ),
-        child: Icon(Icons.favorite_rounded, size: size * 4 / 9, color: Colors.white),
+        child: Icon(MingCuteIcons.heartFill, size: size * 4 / 9, color: Colors.white),
       );
   }
 }

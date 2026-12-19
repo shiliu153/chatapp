@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_colors.dart';
@@ -157,7 +157,7 @@ class _EmojiSheetState extends State<EmojiSheet> {
                   fit: BoxFit.contain,
                   // 资源缺失不该炸整个面板(打包漏了 assets/stickers/ 时看得出来)
                   errorBuilder: (context, error, stack) => Icon(
-                    PhosphorIconsRegular.imageBroken,
+                    MingCuteIcons.imageOffLine,
                     size: tokens.sizeIcon24,
                     color: colors.textTertiary,
                   ),

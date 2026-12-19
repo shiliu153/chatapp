@@ -16,7 +16,7 @@ import '../../support/scripted_adapter.dart';
 /// 标签胶囊、底部主操作「保存」(52 高 + `radius.pill` + `emberGlow`)。
 ///
 /// 照片格在 widget 测试里拿不到真图(所有 HTTP 都返回 400),golden 里是
-/// `surface.sunken` + Phosphor `image-broken` 的失败占位 —— 那也是 §8.3 照片格
+/// `surface.sunken` + MingCute `imageOffLine` 的失败占位 —— 那也是 §8.3 照片格
 /// 「失败」这一格;真实照片与长按/删除手感属于**模拟器手测**。
 ///
 /// 重新生成:`cd app && flutter test --update-goldens test/features/profile/profile_edit_golden_test.dart`

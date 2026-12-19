@@ -18,7 +18,7 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/format.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -258,7 +258,7 @@ class BirthdayField extends StatelessWidget {
                     ),
                   ),
                   Icon(
-                    PhosphorIconsRegular.caretDown,
+                    MingCuteIcons.downLine,
                     size: tokens.sizeIcon16,
                     color: colors.textTertiary,
                   ),
@@ -385,7 +385,7 @@ class FormErrorBanner extends StatelessWidget {
         child: Row(
           children: [
             Icon(
-              PhosphorIconsRegular.warningCircle,
+              MingCuteIcons.warningLine,
               size: tokens.sizeIcon16,
               color: colors.statusDanger,
             ),

@@ -46,7 +46,8 @@ dependencies:
   audioplayers: ^6.8.1
   path_provider: ^2.1.6
   flutter_secure_storage: 9.2.4
-  phosphor_glyphs: ^2.1.2
+  mingcute_icons:
+    path: packages/mingcute_icons
   # 二维码互加好友(计划 Task 11):服务端只给 `chatapp://add/...` 字符串,图片由 App
   # 本地渲染。qr_flutter 出图(`QrImageView`),mobile_scanner 扫码(`MobileScanner`);
   # Web 端只出图不扫码(设计决策 4),所以那侧只引 `qrcode`。

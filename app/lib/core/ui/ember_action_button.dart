@@ -55,7 +55,7 @@ class EmberActionButton extends StatelessWidget {
     this.autofocus = false,
   });
 
-  /// 图标(按 §6 取 Phosphor;常规 24 档)。
+  /// 图标(MingCute;常规 24 档)。
   final IconData icon;
 
   /// 读屏标签(§8.4:图标按钮必须有),同时也是按下时可读的「按钮」语义。

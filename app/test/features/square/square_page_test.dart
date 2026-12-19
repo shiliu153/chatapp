@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/ui/ember_ui.dart';
@@ -89,10 +89,10 @@ void main() {
 
     await tester.tap(find.byKey(const Key('post.like.1')));
     await tester.pump(); // 乐观:马上变实心 heart + brand.default
-    expect(tester.widget<Icon>(find.byIcon(PhosphorIconsFill.heart)).color,
+    expect(tester.widget<Icon>(find.byIcon(MingCuteIcons.heartFill)).color,
         EmberColors.light.brandDefault);
     await tester.pumpAndSettle(); // 请求失败 → 回滚
-    expect(find.byIcon(PhosphorIconsRegular.heart), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.heartLine), findsOneWidget);
     await tester.pump(const Duration(seconds: 3)); // AppToast 2s Timer 收尾
   });
 

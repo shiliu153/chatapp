@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_colors.dart';
@@ -88,7 +88,7 @@ class ProfileInfoRow extends StatelessWidget {
           if (onTap != null)
             // `caret-right` 22:§6 工具栏档以下,和 17 号标签同高,不抢视线。
             Icon(
-              PhosphorIconsRegular.caretRight,
+              MingCuteIcons.rightLine,
               size: tokens.sizeIcon20,
               color: colors.textTertiary,
             ),

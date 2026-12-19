@@ -1,0 +1,19 @@
+name: mingcute_icons
+description: 好巧 App 使用的 MingCute 线框和实心图标子集。
+publish_to: none
+
+environment:
+  sdk: ^3.13.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  fonts:
+    - family: MingCuteLine
+      fonts:
+        - asset: assets/mingcute_line.ttf
+    - family: MingCuteFill
+      fonts:
+        - asset: assets/mingcute.ttf

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -30,7 +30,7 @@ class BlockedUsersPage extends ConsumerWidget {
       BuildContext context, WidgetRef ref, BlockedUser user) async {
     final confirmed = await showEmberDialog(
       context,
-      icon: PhosphorIconsRegular.userMinus,
+      icon: MingCuteIcons.userRemoveLine,
       title: '解除对 ${user.nickname} 的拉黑?',
       message: '解除后你们将重新互相可见',
       confirmLabel: '解除',

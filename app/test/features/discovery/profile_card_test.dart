@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/features/discovery/models.dart';
 import 'package:chatapp_app/features/discovery/widgets/profile_card.dart';
@@ -96,7 +96,7 @@ void main() {
     await tester.pumpWidget(_wrap(candidate));
     await tester.pump();
 
-    expect(find.byIcon(PhosphorIconsRegular.user), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.user2Line), findsOneWidget);
   });
 
   testWidgets('在线 → 昵称旁「● 在线」', (tester) async {

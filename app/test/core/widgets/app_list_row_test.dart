@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/widgets/app_list_row.dart';
@@ -12,7 +13,7 @@ void main() {
       home: Scaffold(
         body: AppListRow(
           key: const Key('row'),
-          icon: Icons.block_rounded,
+          icon: MingCuteIcons.forbidCircleLine,
           title: '黑名单',
           subtitle: '3 人',
           onTap: () => taps++,
@@ -21,8 +22,8 @@ void main() {
     ));
 
     expect(tester.getSize(find.byKey(const Key('row'))).height, 64);
-    expect(find.byIcon(Icons.block_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.forbidCircleLine), findsOneWidget);
+    expect(find.byIcon(MingCuteIcons.rightLine), findsOneWidget);
     expect(find.text('3 人'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('row')));
@@ -39,7 +40,7 @@ void main() {
       ),
     ));
     expect(find.byKey(const Key('row.trailing')), findsOneWidget);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+    expect(find.byIcon(MingCuteIcons.rightLine), findsNothing);
   });
 
   testWidgets('danger + centerTitle:居中 danger 字,无图标无 chevron', (tester) async {
@@ -58,7 +59,7 @@ void main() {
     final text = tester.widget<Text>(find.text('退出登录'));
     expect(text.style!.color, EmberColors.light.statusDanger);
     expect(text.style!.fontWeight, FontWeight.w600);
-    expect(find.byIcon(Icons.chevron_right_rounded), findsNothing);
+    expect(find.byIcon(MingCuteIcons.rightLine), findsNothing);
 
     final rowCenter = tester.getCenter(find.byKey(const Key('row'))).dx;
     final textCenter = tester.getCenter(find.text('退出登录')).dx;

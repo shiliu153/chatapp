@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/api_exception.dart';
 import '../../../core/theme/app_radius.dart';
@@ -314,7 +314,7 @@ class _RecordButton extends StatelessWidget {
           shape: BoxShape.circle,
         ),
         child: Icon(
-          recording ? PhosphorIconsFill.microphone : PhosphorIconsRegular.microphone,
+          recording ? MingCuteIcons.micFill : MingCuteIcons.micLine,
           size: 24,
           color: color,
         ),

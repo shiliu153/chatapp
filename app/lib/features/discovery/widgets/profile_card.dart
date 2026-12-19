@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_shadows.dart';
 import '../../../core/theme/app_typography.dart';
@@ -320,7 +320,7 @@ class _TagChip extends StatelessWidget {
 }
 
 /// 无照片 / 图挂了时的**内容占位**(不是空态插画,§4 卡面表):`surface.sunken` 底 +
-/// Phosphor `user` 64 `text.tertiary`。
+/// MingCute `user2Line` 64 `text.tertiary`。
 class _PhotoPlaceholder extends StatelessWidget {
   const _PhotoPlaceholder();
 
@@ -331,7 +331,7 @@ class _PhotoPlaceholder extends StatelessWidget {
       color: colors.surfaceSunken,
       child: Center(
         child: Icon(
-          PhosphorIconsRegular.user,
+          MingCuteIcons.user2Line,
           size: 64,
           color: colors.textTertiary,
         ),

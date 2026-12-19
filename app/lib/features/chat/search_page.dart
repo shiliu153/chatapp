@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/format.dart';
@@ -118,7 +118,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               controller: _input,
               placeholder: '搜索聊天记录',
               label: '搜索聊天记录',
-              prefixIcon: PhosphorIconsRegular.magnifyingGlass,
+              prefixIcon: MingCuteIcons.searchLine,
               autofocus: true,
               onChanged: _onChanged,
               onSubmitted: (value) => _run(value.trim()),

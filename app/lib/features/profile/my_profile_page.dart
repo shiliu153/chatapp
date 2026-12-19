@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/theme/app_typography.dart';
@@ -22,7 +22,7 @@ const _profileFieldCount = 6;
 ///
 /// 迁移口径:
 /// - 身份卡 `EmberCard` + `EmberAvatar` 96;信息分组 `EmberCard` + [ProfileInfoRow]
-///   (行高 68–76);标签 `EmberChip`;页面内边距 20;图标 Phosphor;动效 spring。
+///   (行高 68–76);标签 `EmberChip`;页面内边距 20;图标 MingCute;动效 spring。
 /// - 业务一行没动:身份卡 / 信息行 / 入口行仍是「点进编辑资料 / 各二级页」,
 ///   完成度环与「去完善」只在资料不完整时出现(key 与跳转目标全部沿用旧值)。
 class MyProfilePage extends ConsumerWidget {
@@ -153,14 +153,14 @@ class _ProfileBody extends StatelessWidget {
               ProfileInfoRow(
                 key: const Key('my.row.posts'),
                 label: '我的动态',
-                icon: PhosphorIconsRegular.gridFour,
+                icon: MingCuteIcons.gridLine,
                 onTap: () => context.push('/my-posts'),
               ),
               // 收藏与动态并列:都是「我的内容」,只是收藏是私密书签
               ProfileInfoRow(
                 key: const Key('my.row.favorites'),
                 label: '我的收藏',
-                icon: PhosphorIconsRegular.bookmark,
+                icon: MingCuteIcons.bookmarkLine,
                 onTap: () => context.push('/favorites'),
               ),
               // 二维码互加好友(计划 Task 13 / 14):把码给对方扫,是本期唯一的加好友入口;
@@ -168,32 +168,32 @@ class _ProfileBody extends StatelessWidget {
               ProfileInfoRow(
                 key: const Key('my.row.qr'),
                 label: '我的二维码',
-                icon: PhosphorIconsRegular.qrCode,
+                icon: MingCuteIcons.qrcodeLine,
                 onTap: () => context.push('/friends/qr'),
               ),
               ProfileInfoRow(
                 key: const Key('my.row.scan'),
                 label: '扫一扫',
-                icon: PhosphorIconsRegular.scan,
+                icon: MingCuteIcons.scanLine,
                 onTap: () => context.push('/friends/scan'),
               ),
               // 好友申请收件箱(计划 Task 15):别人扫我的码之后的落点。
               ProfileInfoRow(
                 key: const Key('my.row.requests'),
                 label: '好友申请',
-                icon: PhosphorIconsRegular.userPlus,
+                icon: MingCuteIcons.userAddLine,
                 onTap: () => context.push('/friends/requests'),
               ),
               ProfileInfoRow(
                 key: const Key('my.row.preference'),
                 label: '想找的人',
-                icon: PhosphorIconsRegular.heart,
+                icon: MingCuteIcons.heartLine,
                 onTap: () => context.push('/preference'),
               ),
               ProfileInfoRow(
                 key: const Key('my.row.settings'),
                 label: '设置',
-                icon: PhosphorIconsRegular.gearSix,
+                icon: MingCuteIcons.settings3Line,
                 onTap: () => context.push('/settings'),
                 showDivider: false,
               ),

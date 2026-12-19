@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/ember_colors.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -15,8 +15,8 @@ import '../../bot/models.dart';
 /// 不渲染,绝不猜。
 ///
 /// 视觉按「余烬 Ember」:
-/// - 图标 Phosphor 16(§6 的 16 / 20 / 24 三档里最小的一档:它挂在气泡下面,
-///   不该抢正文视线),**未评 Regular / 已评 Fill**(§6 的图标状态行);
+/// - 图标 MingCute 16(§6 的 16 / 20 / 24 三档里最小的一档:它挂在气泡下面,
+///   不该抢正文视线),**未评 Line / 已评 Fill**(§6 的图标状态行);
 /// - 选中取 `brand.default`,未评取 `text.tertiary`;
 /// - 热区 `sizeTouchApp`(48,§8.4「图标本体可以小,热区不能缩」;§9 表格同理),
 ///   与输入栏图标入口同口径。
@@ -74,8 +74,8 @@ class BotFeedbackBar extends StatelessWidget {
             key: upKey,
             rating: BotTurnRating.up,
             icon: rating == BotTurnRating.up
-                ? PhosphorIconsFill.thumbsUp
-                : PhosphorIconsRegular.thumbsUp,
+                ? MingCuteIcons.thumbUpFill
+                : MingCuteIcons.thumbUpLine,
             label: '这条回复有帮助',
           ),
           _button(
@@ -83,8 +83,8 @@ class BotFeedbackBar extends StatelessWidget {
             key: downKey,
             rating: BotTurnRating.down,
             icon: rating == BotTurnRating.down
-                ? PhosphorIconsFill.thumbsDown
-                : PhosphorIconsRegular.thumbsDown,
+                ? MingCuteIcons.thumbDownFill
+                : MingCuteIcons.thumbDownLine,
             label: '这条回复没帮助',
           ),
         ],

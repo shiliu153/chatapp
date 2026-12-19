@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_motion.dart';
@@ -200,7 +200,7 @@ class _MatchOverlayState extends State<MatchOverlay> with SingleTickerProviderSt
                       Transform.scale(
                         scale: (0.6 + 0.4 * _heart.value).clamp(0, 2),
                         child: Icon(
-                          PhosphorIconsFill.heart,
+                          MingCuteIcons.heartFill,
                           size: 30,
                           color: colors.brandDefault,
                         ),

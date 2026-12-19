@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/theme/app_spacing.dart';
 import '../../core/theme/app_typography.dart';
@@ -9,7 +10,7 @@ import '../profile/models.dart';
 import '../../core/theme/heart_theme_context.dart';
 
 /// 重封禁用户看到的整屏提示(替代主框架):原因 + 退出登录。
-/// 大号元素用 `danger@12%` 圆底 + `block_rounded`(§7 禁止灰色图标占位)。
+/// 大号元素用 `danger@12%` 圆底 + `forbidCircleLine`(§7 禁止灰色图标占位)。
 class BannedPage extends ConsumerWidget {
   const BannedPage({super.key, required this.profile});
 
@@ -33,7 +34,7 @@ class BannedPage extends ConsumerWidget {
                     shape: BoxShape.circle,
                     color: colors.danger.withValues(alpha: .12),
                   ),
-                  child: Icon(Icons.block_rounded,
+                  child: Icon(MingCuteIcons.forbidCircleLine,
                       size: 40, color: colors.danger),
                 ),
                 const SizedBox(height: AppSpacing.lg),

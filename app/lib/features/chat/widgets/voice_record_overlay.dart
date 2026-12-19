@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_theme_context.dart';
@@ -40,7 +40,7 @@ class VoiceRecordOverlay extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(
-            cancelArmed ? PhosphorIconsRegular.trash : PhosphorIconsRegular.microphone,
+            cancelArmed ? MingCuteIcons.delete2Line : MingCuteIcons.micLine,
             color: cancelArmed ? colors.statusDanger : Colors.white,
             size: tokens.sizeIcon24,
           ),

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../core/api_exception.dart';
 import '../../core/app_config.dart';
@@ -163,7 +163,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
             children: [
               EmberSettingsTile(
                 key: const Key('about.agreement'),
-                icon: PhosphorIconsRegular.fileText,
+                icon: MingCuteIcons.documentLine,
                 title: '用户协议',
                 showChevron: true,
                 showDivider: true,
@@ -172,7 +172,7 @@ class _AboutPageState extends ConsumerState<AboutPage> {
               ),
               EmberSettingsTile(
                 key: const Key('about.privacy'),
-                icon: PhosphorIconsRegular.shieldCheck,
+                icon: MingCuteIcons.safeShieldLine,
                 title: '隐私政策',
                 showChevron: true,
                 padding: settingsRowPadding,

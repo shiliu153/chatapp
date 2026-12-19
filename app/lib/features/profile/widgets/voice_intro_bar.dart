@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
 import '../../../core/theme/ember_colors.dart';
@@ -17,7 +17,7 @@ import '../profile_component_sizes.dart';
 ///
 /// **形态保留、只换皮**(§7 拍板结果 4):结构仍是「圆钮 + 波形条 + 时长文案」,
 /// 换掉的是取色(心跳 `colors.brand` → 语义 `brand.default`)、图标(Material
-/// `play_arrow_rounded` → Phosphor `play` / `pause`)与动效(按压走 `spring.fast`,
+/// `play_arrow_rounded` → MingCute `play` / `pause`)与动效(按压走 `spring.fast`,
 /// 由 [EmberPressable] 提供)。
 ///
 /// 读屏口径(page spec §6 第 3 条):整条读「语音介绍,N 秒」—— 播放键另有自己的
@@ -204,8 +204,8 @@ class _VoiceIntroBarState extends ConsumerState<VoiceIntroBar> {
   /// 圆形播放键:触控 48([EmberPressable] 外层撑到 48),可视圆 40。
   Widget _playButton(EmberColors colors) {
     final icon = _failed
-        ? PhosphorIconsRegular.arrowClockwise
-        : (_playing ? PhosphorIconsFill.pause : PhosphorIconsFill.play);
+        ? MingCuteIcons.refresh1Line
+        : (_playing ? MingCuteIcons.pauseFill : MingCuteIcons.playFill);
     final foreground = _failed ? colors.textSecondary : colors.brandDefault;
     return SizedBox(
       width: tokens.sizeTouchApp,

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:phosphor_glyphs/phosphor_glyphs.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/ember_theme_context.dart';
 import '../theme/tokens.g.dart' as tokens;
 import 'ember_pressable.dart';
 
-/// 二级页统一 shell(spec §9.4):顶栏 52(返回 22 Phosphor `caret-left` + 标题
+/// 二级页统一 shell(spec §9.4):顶栏 52(返回 22 MingCute `leftLine` + 标题
 /// 17/w600 **居中**)+ 内容区(水平内边距 20)+ 可选底部主操作区。
 ///
 /// 为什么要抽成组件:二级页有二十来个(E-5.6 四组),每页各写一遍 52 顶栏必然走味
@@ -219,7 +219,7 @@ class _TopBar extends StatelessWidget {
                     height: tokens.sizeTouchApp,
                     child: Center(
                       child: Icon(
-                        PhosphorIconsRegular.caretLeft,
+                        MingCuteIcons.leftLine,
                         size: _backIconSize,
                         color: colors.textPrimary,
                       ),

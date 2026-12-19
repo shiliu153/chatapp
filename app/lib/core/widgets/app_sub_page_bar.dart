@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../theme/app_typography.dart';
 import '../theme/heart_theme_context.dart';
@@ -53,7 +54,7 @@ class AppSubPageBar extends StatelessWidget {
                 child: IconButton(
                   key: backKey,
                   onPressed: onBack ?? () => Navigator.of(context).maybePop(),
-                  icon: Icon(Icons.arrow_back_ios_new_rounded,
+                  icon: Icon(MingCuteIcons.leftLine,
                       size: 22, color: colors.text1),
                 ),
               ),
