@@ -332,3 +332,8 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 (4.98M 条 IM 消息 + 2.26M 条滑卡)。
 完整方法与读法见 [4c8g-soak-2026-12-19.md](../reports/4c8g-soak-2026-12-19.md)。
 **决策不变**:4C8G 仍只是压测机,不迁生产(§9.1)。
+
+> 同机 2026-12-19 另做了一轮**全接口(`/api/v1`)单接口基线**(94/94 操作,配额内,不是容量):
+> 见 [4c8g-full-api-2026-12-19.md](../reports/4c8g-full-api-2026-12-19.md)。其中
+> `candidates` / `daily` 在 60 并发下 p99 ~9.3s 是 [read-baseline-2026-11-04.md](../reports/read-baseline-2026-11-04.md) §4
+> 已归因的老瓶颈;`auth/token/refresh` 并发复用同一 refresh 时 2/4438 次 500(黑名单竞态)是新发现(报告 §3.1)。
