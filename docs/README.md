@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **95** 份 / **14** 个目录(不含本文件)。
+共 **111** 份 / **15** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -64,13 +64,14 @@ owner: scripts/docs_index.py
 |---|---|
 | [2026-11-03-todo.md](backlog/2026-11-03-todo.md) | 待办事项总表(2026-11-03) |
 
-### `docs/learning/`(3 份)
+### `docs/learning/`(4 份)
 
 | 文档 | 标题 |
 |---|---|
-| [README.md](learning/README.md) | docs/learning/ — 后端通读教学材料 |
+| [README.md](learning/README.md) | docs/learning/ — 后端 / imserver 通读教学材料 |
 | [backend-reading-path.md](learning/backend-reading-path.md) | 后端通读学习路线（新手向） |
 | [full-stack-guide.md](learning/full-stack-guide.md) | 从点「喜欢」到消息已读，读懂 chat_app 全栈 |
+| [imserver-reading-path.md](learning/imserver-reading-path.md) | imserver 通读学习路线（新手向） |
 
 ### `docs/learning/backend-guide/`(16 份)
 
@@ -92,6 +93,26 @@ owner: scripts/docs_index.py
 | [P13-运维台ops.md](learning/backend-guide/P13-运维台ops.md) | P13 · 运维台 ops（约 2300 行） |
 | [P14-收尾横扫.md](learning/backend-guide/P14-收尾横扫.md) | P14 · 收尾横扫与文档门禁（约 1400 行 + 全局对账） |
 | [README.md](learning/backend-guide/README.md) | 后端通读 · 自学指导书（索引） |
+
+### `docs/learning/imserver-guide/`(15 份)
+
+| 文档 | 标题 |
+|---|---|
+| [I00-环境与反馈回路.md](learning/imserver-guide/I00-环境与反馈回路.md) | I00 · 环境与反馈回路（不读代码，纯实操） |
+| [I01-启动与配置.md](learning/imserver-guide/I01-启动与配置.md) | I01 · 启动与配置 |
+| [I02-存储底座.md](learning/imserver-guide/I02-存储底座.md) | I02 · 存储底座：连接池、预编译语句、Redis |
+| [I03-HTTP入口与守卫.md](learning/imserver-guide/I03-HTTP入口与守卫.md) | I03 · HTTP 入口与守卫：路由、鉴权、HMAC |
+| [I04-令牌与多端会话.md](learning/imserver-guide/I04-令牌与多端会话.md) | I04 · 令牌与多端会话 |
+| [I05-协议帧与三端契约.md](learning/imserver-guide/I05-协议帧与三端契约.md) | I05 · 协议帧与三端契约 |
+| [I06-WebSocket连接的一生.md](learning/imserver-guide/I06-WebSocket连接的一生.md) | I06 · WebSocket 连接的一生 |
+| [I07-发消息主链路.md](learning/imserver-guide/I07-发消息主链路.md) | I07 · 发消息主链路 |
+| [I08-历史会话列表与搜索.md](learning/imserver-guide/I08-历史会话列表与搜索.md) | I08 · 历史、会话列表与搜索 |
+| [I09-已读未读与多端同步.md](learning/imserver-guide/I09-已读未读与多端同步.md) | I09 · 已读、未读与多端同步 |
+| [I10-撤回删除置顶与输入中.md](learning/imserver-guide/I10-撤回删除置顶与输入中.md) | I10 · 撤回、删除、置顶与输入中 |
+| [I11-关系合规与内部接口.md](learning/imserver-guide/I11-关系合规与内部接口.md) | I11 · 关系、合规与内部接口 |
+| [I12-推送与横切工具.md](learning/imserver-guide/I12-推送与横切工具.md) | I12 · 离线推送与横切工具 |
+| [I13-测试门禁与收尾横扫.md](learning/imserver-guide/I13-测试门禁与收尾横扫.md) | I13 · 测试、门禁与收尾横扫 |
+| [README.md](learning/imserver-guide/README.md) | imserver 通读 · 自学指导书（索引） |
 
 ### `docs/ops/`(14 份)
 
