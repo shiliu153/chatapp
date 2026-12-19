@@ -271,6 +271,6 @@
   release: "https://github.com/shiliu153/chatapp/releases/tag/v1.0.22"
   note: ""
   asset: "chatapp-1.0.22.apk"
-  asset_bytes: 0
-  asset_sha1: ""
-  deploy_sha: ""
+  asset_bytes: 79215288
+  asset_sha1: "3572d58dc961eb3ff4a68bd15aa409349d4a8150"
+  deploy_sha: "34c84c2a"

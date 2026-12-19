@@ -186,7 +186,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.19 | 2026-12-17 | `v1.0.19` | [v1.0.19 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.19)(附件 `chatapp-1.0.19.apk`,79,283,672 字节,SHA-1 `1317007b51a035dac0635c53e2275e778e6bd3cb`) | `1e6e7bb7` | `chatapp-1.0.19.apk` |
 | 1.0.20 | 2026-12-18 | `v1.0.20` | [v1.0.20 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.20)(附件 `chatapp-1.0.20.apk`,79,283,672 字节,SHA-1 `be995b76219cb4a37f2f590a5ae84560c0f8268e`) | `a166310b` | `chatapp-1.0.20.apk` |
 | 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`) | `e11cb571` | `chatapp-1.0.21.apk` |
-| 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`) | — | `chatapp-1.0.22.apk` |
+| 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`) | `34c84c2a` | `chatapp-1.0.22.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1222,6 +1222,43 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 | 日志 | 重启后 nginx 访问日志最近 300 行 0 个 5xx |
 
 - **留给人**:把 `deploy/ops/pull-backup-pi.sh` 同步到树莓派 `~/bin/chatapp-pull-backup.sh`(#928,树莓派侧脚本不在本次部署内)。
+
+## 6.16 v1.0.22 上线实况(2026-12-19,App 界面图标统一替换为 MingCute)
+
+**目标**:`origin/main` `34c84c2a`(版本号 PR #933 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑 contract、backend、web;必跑轨全绿 ✓」)。包含 App 图标替换 #932
+与主人走查修复 #931(气泡与头像顶边持平、他人资料页顶栏始终透明、胶囊收紧)。
+
+- **回滚点(先记录后动手)**:后端 `e11cb571`(后端代码零变化);imserver 镜像未动;
+  `.env` `/www/backup/chatapp-env-pre-1.0.22-20261219-150256.bak`;
+  旧 Web `/www/backup/chatapp-web-dist-pre-1.0.22-20261219-150256.tar.gz` +
+  `index.html.bak.20261219-150256` / `assets.old.20261219-150256` / `fonts.old.20261219-150256`;
+  旧 APK `chatapp-1.0.21.apk` 仍在站点根。
+- **后端**:`git reset --hard 34c84c2a` → `manage.py check` 0 issues → `migrate --check` 无待执行
+  → `collectstatic` 0 copied / 156 unmodified → 重启 `chatapp-web:*` 让新 `.env` 生效(celery 未动)。
+- **imserver**:无运行时改动,镜像保持原样,不重建。
+- **Web**:Node 22 `npm ci` → `npm run build` → dist 打包上传(sha256 两侧一致)→ 旧 `assets` / `fonts`
+  改名 `*.old.20261219-150256`、`index.html` 另存 → 解压覆盖站点根(`index-CmVBzcS2.js` / `index-DeF8gGg3.css`)。
+- **APK**:`chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`
+  (本机构建自 `34c84c2a`,`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` →「权限 / URL / 版本号 全部通过」;服务器 `sha1sum` 一致),versionName `1.0.22`,
+  versionCode `23`。
+- **`.env`**:`LATEST_APP_VERSION=1.0.22`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.22.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`(老客户端不被挡)。
+- **tag / Release**:`v1.0.22` → `34c84c2a`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.22.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **模拟器验收**:Pixel_7(`emulator-5554`)安装 1.0.22 后走查「遇见 / 我的 / 设置 / 消息 / 聊天」页:
+  底栏选中态为 MingCute Fill、未选中为 Line,设置页与聊天输入区图标均正常显示、无缺字方框。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.22","download_url":"https://chat.shiliu153.cn/chatapp-1.0.22.apk"}` |
+| `/health` `/readyz` `/api/v1/health` `/api/v1/readyz` | 200 / 200 / 200 / 200(`{"status":"ok","checks":{"db":"ok","redis":"ok"}}`) |
+| 站点根 / 新 chunk / CSS | 200(`index.html` 指向 `index-CmVBzcS2.js`)/ 200 / 200(`index-DeF8gGg3.css`) |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Length: 79215288`,`Accept-Ranges: bytes` |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery` 未重启 |
+| 日志 | nginx 最近 300 行状态码:293×200、4×401、2×101、1×206,**0 个 5xx** |
 
 ## 7. 为什么这条约束值得存在
 
