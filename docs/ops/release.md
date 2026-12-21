@@ -1303,6 +1303,47 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 **留给人验**:手动打开 `/login` 仍是登录页(可用自己账号的号 + PIN);两个浏览器同时开 → 后开者把先开者顶下线
 (同类端互顶,已知、接受);手机端是 PC 壳层版式(不做响应式)。
 
+## 6.18 2026-12-21 生产部署 `origin/main`(`cfe88d6d`,后端:ops 运营台去冗余 + 看板图表化,不升版本)
+
+**不升版本**(纯服务端 + 文档,不需要重新分发 App/Web)。本次上线内容:PR #943(`502bbab8`,issue #942)
+ops 运营台去冗余 + `/ops/metrics/` 与 `/ops/bots/usage/` 内联 SVG 曲线/饼图;顺带带上 #941(`d4bfe7a0`,docs)
+与 #945(`cfe88d6d`,docs,issue #944)两笔纯文档提交。
+
+- **目标**:`origin/main` `cfe88d6d`(#945 squash)。`python scripts/deploy_gate.py --sha cfe88d6d…` →
+  「目标提交属于 origin/main ✓ / 改动面 2 个文件;必跑:contract / 必跑轨全绿 ✓ 可以部署」。
+  实际部署自 18:44 的 `b4ee29d5` 起累积的 3 个提交(25 个文件,`git diff --name-only b4ee29d5 cfe88d6d`),
+  其中代码改动只有 #943 的 18 个 `chatapp/**` 文件(#943 自己的 CI:backend / contract / smoke / pr-body 全 success)。
+- **改了什么**(#943,backend 单栈):新增 `chatapp/ops/charts.py`(纯函数内联 SVG `line_chart` / `pie_chart`,
+  无第三方 JS);`/ops/metrics/` 改为 6 张数字卡 + 近 30 天 3 张折线(日活/消息量/配对率)+ 2 张饼图
+  (滑卡选择/活跃时段四段)+ `24 小时活跃明细` 与 `近 30 天明细` 两个 `<details>`;`/ops/bots/usage/` 加
+  每日轮次折线与 token 构成饼图;其余 ops/bot 模板删开发笔记;`ops.css` 加图表样式;`ops/tests.py` /
+  `bot/tests.py` 同步更新。`verify.sh backend` 1720 用例全过、门禁 4/4;`verify.sh contract` 21/21。
+- **回滚点(先记录后动手)**:后端 `b4ee29d5`;旧 ops 静态样式
+  `/www/backup/chatapp-ops-css-pre-ops-charts-20261221-210808.bak`;无 `.env` 改动;无 Web dist / APK 改动;
+  imserver 镜像未动。
+- **后端**:`git fetch origin main` → `git reset --hard cfe88d6d` → `manage.py check` 0 issues(system check
+  的 W036 警告为既有)→ `migrate --check` 无待执行 → `collectstatic --noinput` **1 static file copied /
+  155 unmodified**(`ops.css`)→ `/www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*"`
+  (web RUNNING);**未重启 `chatapp-celery:*`**(`b4ee29d5..cfe88d6d` 无 `tasks.py` / `@shared_task` / settings 改动)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/readyz` / `/api/v1/health` / 站点根 | `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` / 200 / 200(`index-D_CVESrJ.js`) |
+| `/static/ops/ops.css` | 200(10,149 字节),含 `.ops-chart-svg` 等新图表样式 |
+| `/ops/metrics/`(未登录) | 302 → `/ops/login/?next=/ops/metrics/`(TOTP 门禁仍在) |
+| 服务端 Django test client(运营账号 + `otp_verified_at`) | `/ops/metrics/` 200:3 个 `<svg class="ops-chart-svg">`、2 个 `<details>`、「关键数字 / 近 30 天趋势 / 分布 / 24 小时活跃明细 / 近 30 天明细」均在;`/ops/bots/usage/` 200:2 个 SVG +「区间趋势 / 每日轮次」;`/ops/logs/` 200 且标题已是「拉黑记录」 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后 pid 785873);`chatapp-celery_00` RUNNING(未重启) |
+| 日志 | 重启后 nginx 最近 300 行 **0 个 5xx** |
+
+- **数据观察**:生产 `stats_dailymetric` 近 30 天 `sum(swipes_like)=0`、`sum(swipes_pass)=0`,所以
+  「滑卡选择」饼图按设计(合计 ≤0 不画)当前不显示;活跃时段饼图正常(12 天有 `active_hours`)。
+  等滑卡数据进入快照后该饼图会自己出现。
+
+**留给人验**:登录运营台用浏览器看 `/ops/metrics/` 与 `/ops/bots/usage/` 的图表 / 折叠区排版(桌面与窄窗口);
+`/ops/metrics/` 目前只有 3 张图(滑卡选择饼图因生产数据全 0 按设计不画);抽查 `/ops/allowlist/`、
+`/ops/bots/models/` 等去冗余页的关键操作仍在。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
