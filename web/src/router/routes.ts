@@ -30,12 +30,6 @@ export const routes: RouteRecordRaw[] = [
     meta: { public: true },
   },
   {
-    path: '/mobile-guard',
-    name: 'mobile-guard',
-    component: () => import('@/layouts/MobileGuard.vue'),
-    meta: { public: true },
-  },
-  {
     path: '/banned',
     name: 'banned',
     component: () => import('@/features/shell/BannedPage.vue'),

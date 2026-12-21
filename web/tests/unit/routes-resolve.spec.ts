@@ -42,7 +42,6 @@ const REQUIRED_ROUTES = [
   'friends-qr',
   'legal-agreement',
   'legal-privacy',
-  'mobile-guard',
   'banned',
 ]
 
@@ -78,7 +77,6 @@ describe('路由表', () => {
     expect(publicNames).toContain('login')
     expect(publicNames).toContain('legal-agreement')
     expect(publicNames).toContain('legal-privacy')
-    expect(publicNames).toContain('mobile-guard')
   })
 
   it('代码里跳转用到的路由名都必须能解析(登录后跳 home 曾因漏起名而失败)', () => {
@@ -109,7 +107,6 @@ describe('路由表', () => {
       'friends-requests',
       'friends-qr',
       'banned',
-      'mobile-guard',
     ]
     const router = createRouter({ history: createMemoryHistory(), routes })
     // 带路径参数的路由各补一个占位参数,只验「名字能解析到」

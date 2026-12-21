@@ -5,6 +5,7 @@ import type { DialogPassThroughOptions } from 'primevue/dialog'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberCheckbox from '@/components/ember/EmberCheckbox.vue'
 import { APP_NAME } from '@/constants'
+import { DEMO_ACCOUNT } from '@/features/auth/demoAccount'
 import { isAgreed, markAgreed } from './agreed'
 
 /**
@@ -19,7 +20,9 @@ import { isAgreed, markAgreed } from './agreed'
  */
 const GATE_ID = 'legal-gate'
 
-const visible = ref(!isAgreed())
+// 演示模式(issue #939)直接跳过协议闸门:首访者一点站点就要进,不弹窗。
+// 演示模式未启用时(DEMO_ACCOUNT === null)行为不变:首次进入仍要勾选同意。
+const visible = ref(!isAgreed() && !DEMO_ACCOUNT)
 const checked = ref(false)
 const hint = ref('')
 const checkbox = ref<InstanceType<typeof EmberCheckbox> | null>(null)

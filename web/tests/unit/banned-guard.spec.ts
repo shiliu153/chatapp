@@ -1,11 +1,9 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createAppRouter } from '@/router'
 import { tokenStore } from '@/api/token-store'
 import { server } from '../support/server'
-
-vi.mock('@/composables/useDevice', () => ({ isMobileDevice: () => false }))
 
 const bannedHeavy = {
   id: 11,
