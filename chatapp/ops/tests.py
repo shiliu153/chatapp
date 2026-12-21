@@ -20,8 +20,11 @@
     - 准入名单(B-1c):列表带注册状态、加号/停用立刻生效、格式错误不落库、停用后可重新启用;
     - 准入名单操作流水(R4-B2):加号写 ``add``、停用/启用写 ``disable``/``enable``、
       只改备注不写,页面底部「最近操作」表号码脱敏;
-    - 运营看板(V-2):鉴权、四个数字卡与近 30 天趋势表、可空字段渲染 ``—`` 而不是 ``0``
-      (采到了 0 还是要显示 0)、只统计近 7 日窗口、「30 行一条 SQL」与「页面只读」两条门禁。
+    - 运营看板(V-2):鉴权、六张数字卡、三张折线图与两张饼图(内联 SVG)、明细折进
+      ``<details>``、可空字段渲染 ``—`` 而不是 ``0``(采到了 0 还是要显示 0)、
+      只统计近 7 日窗口、「30 行一条 SQL」与「页面只读」两条门禁;
+    - 图表工具(``ops/charts.py``):``None`` 断线、全 ``None`` 空串、最大值 0 防除零、
+      单点画圆、饼图跳过非正值、单切片整圆、合计 0 空串与 HTML 转义。
 """
 
 import json
@@ -50,6 +53,7 @@ from feedback.models import Feedback, FeedbackStatus, FeedbackType
 from im.models import ChatImage, ChatImageStatus, ChatVoice, ChatVoiceStatus
 from moderation.models import (BanAction, BanLog, Report, ReportStatus,
                                ReportType)
+from ops.charts import line_chart, pie_chart
 from ops.models import MediaAccessLog
 from ops.otp import _safe_redirect
 from stats.models import DailyMetric
@@ -105,8 +109,101 @@ def make_metric(day, **fields):
     return DailyMetric.objects.create(date=day, **defaults)
 
 
+class OpsChartsTests(SimpleTestCase):
+    """``ops.charts`` 的纯函数单测:断线、空值、防除零、单点、单切片与转义。"""
+
+    def test_line_chart_breaks_on_none(self):
+        """``None`` 把折线拆成两段,不把空值当 0 连过去。"""
+        html = line_chart(
+            ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05"],
+            [{"name": "DAU", "values": [1, 2, None, 3, 4], "color": "#2c7be5"}],
+            "日活趋势",
+        )
+        self.assertIn('<svg class="ops-chart-svg" role="img" aria-label="日活趋势"', html)
+        self.assertIn("<title>日活趋势</title>", html)
+        self.assertEqual(html.count("<polyline"), 2)
+
+    def test_line_chart_all_none_returns_empty(self):
+        """所有值都是 ``None``:返回空串,页面据此不画空图。"""
+        self.assertEqual(line_chart(
+            ["2026-12-01", "2026-12-02"],
+            [{"name": "DAU", "values": [None, None]}],
+            "日活趋势",
+        ), "")
+
+    def test_line_chart_zero_max_does_not_divide_by_zero(self):
+        """最大值是 0 时按 1 缩放,不抛除零异常,仍然画出折线。"""
+        html = line_chart(
+            ["2026-12-01", "2026-12-02"],
+            [{"name": "DAU", "values": [0, 0]}],
+            "日活趋势",
+        )
+        self.assertIn("<svg", html)
+        self.assertIn("<polyline", html)
+
+    def test_line_chart_single_point_draws_circle(self):
+        """只有一个数据点时画圆点,不画空折线。"""
+        html = line_chart(
+            ["2026-12-01"],
+            [{"name": "DAU", "values": [5]}],
+            "日活趋势",
+        )
+        self.assertIn("<circle", html)
+        self.assertNotIn("<polyline", html)
+
+    def test_line_chart_escapes_label_and_series_name(self):
+        """标签、系列名与 aria 文案都要 HTML 转义。"""
+        html = line_chart(
+            ["<b>x</b>"],
+            [{"name": "<script>alert(1)</script>", "values": [1]}],
+            "<img src=x>",
+        )
+        self.assertNotIn("<script>", html)
+        self.assertNotIn("<b>x</b>", html)
+        self.assertNotIn("<img", html)
+        self.assertIn("&lt;script&gt;", html)
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)
+
+    def test_pie_chart_skips_non_positive_and_formats_share(self):
+        """跳过 ≤ 0 的切片,图例带算好的数量与占比。"""
+        html = pie_chart([
+            {"label": "喜欢", "value": 12, "color": "#2c7be5"},
+            {"label": "跳过", "value": 8, "color": "#6b7280"},
+            {"label": "负值", "value": -1, "color": "#d93025"},
+            {"label": "零", "value": 0, "color": "#e8890c"},
+        ], "滑卡选择")
+        self.assertIn("喜欢 12（60.0%）", html)
+        self.assertIn("跳过 8（40.0%）", html)
+        self.assertNotIn("负值", html)
+        self.assertNotIn("零", html)
+        self.assertEqual(html.count("<path"), 2)
+
+    def test_pie_chart_total_zero_returns_empty(self):
+        """合计 ≤ 0 时返回空串(不画 0 度空圆)。"""
+        self.assertEqual(pie_chart([
+            {"label": "喜欢", "value": 0},
+            {"label": "跳过", "value": -2},
+        ], "滑卡选择"), "")
+
+    def test_pie_chart_single_slice_draws_full_circle(self):
+        """只剩一个切片时画整圆,不退化成空 path。"""
+        html = pie_chart([
+            {"label": "喜欢", "value": 5, "color": "#2c7be5"},
+            {"label": "跳过", "value": 0},
+        ], "滑卡选择")
+        self.assertIn("<circle", html)
+        self.assertNotIn("<path", html)
+        self.assertIn("喜欢 5（100.0%）", html)
+
+    def test_pie_chart_escapes_label(self):
+        """饼图图例文案同样走 HTML 转义。"""
+        html = pie_chart([{"label": "<b>x</b>", "value": 1}], "滑卡选择")
+        self.assertNotIn("<b>x</b>", html)
+        self.assertIn("&lt;b&gt;x&lt;/b&gt;", html)
+
+
 class OpsMetricsTests(TestCase):
-    """运营看板:鉴权、数字卡与趋势表、空值渲染 ``—``、空表提示、只读与查询门禁。"""
+    """运营看板:鉴权、数字卡、图表、趋势表、空值渲染 ``—``、空表提示、只读与查询门禁。"""
 
     def setUp(self):
         self.client.force_login(make_staff())
@@ -149,6 +246,8 @@ class OpsMetricsTests(TestCase):
         self.assertContains(resp, '<div class="ops-stat-value" id="stat-new-users">4</div>')
         self.assertContains(resp, '<div class="ops-stat-value" id="stat-match-rate">40.0%</div>')
         self.assertContains(resp, '<div class="ops-stat-value" id="stat-messages">137</div>')
+        self.assertContains(resp, '<div class="ops-stat-value" id="stat-week-new-users">4</div>')
+        self.assertContains(resp, '<div class="ops-stat-value" id="stat-avg-dau">12.0</div>')
         self.assertContains(resp, f"<td>{self.yesterday}</td>")
         self.assertContains(resp, "<td>137</td>")
 
@@ -164,6 +263,8 @@ class OpsMetricsTests(TestCase):
         # 一行都没有时,数字卡也不能凭空变出 0
         self.assertIn('<div class="ops-stat-value" id="stat-dau">—</div>', body)
         self.assertIn('<div class="ops-stat-value" id="stat-match-rate">—</div>', body)
+        self.assertIn('<div class="ops-stat-value" id="stat-week-new-users">—</div>', body)
+        self.assertIn('<div class="ops-stat-value" id="stat-avg-dau">—</div>', body)
         self.assertIn("暂无活跃时段数据", body)
 
     def test_null_values_render_as_dash_not_zero(self):
@@ -202,16 +303,18 @@ class OpsMetricsTests(TestCase):
         body = self._body()
         self.assertIn('<div class="ops-stat-value" id="stat-match-rate">50.0%</div>', body)
         self.assertIn('<div class="ops-stat-value" id="stat-messages">70</div>', body)
-        self.assertIn("近 7 日汇总(7 天)", body)
+        self.assertIn('<div class="ops-stat-value" id="stat-week-new-users">7</div>', body)
 
     def test_average_dau_skips_days_without_collection(self):
         make_metric(self.yesterday, dau=20)
         make_metric(self.today - timedelta(days=2), dau=None)
-        self.assertIn("日均 DAU 20.0", self._body())
+        self.assertIn(
+            '<div class="ops-stat-value" id="stat-avg-dau">20.0</div>', self._body())
 
     def test_average_dau_is_dash_when_never_collected(self):
         make_metric(self.yesterday, dau=None)
-        self.assertIn("日均 DAU —", self._body())
+        self.assertIn(
+            '<div class="ops-stat-value" id="stat-avg-dau">—</div>', self._body())
 
     def test_trend_shows_at_most_thirty_rows(self):
         for offset in range(1, 36):
@@ -245,6 +348,46 @@ class OpsMetricsTests(TestCase):
         make_metric(self.yesterday, active_hours={"00": 1})
         body = self._body()
         self.assertIn("暂无活跃时段数据", body)
+
+    def test_charts_render_with_svg_legends_and_details(self):
+        """有数据时:三张折线 + 两张饼图都是内联 SVG,图例带数值,明细折进 details。"""
+        hours = [0] * 24
+        hours[1] = 3    # 凌晨
+        hours[7] = 1    # 上午
+        hours[13] = 2   # 下午
+        hours[20] = 4   # 晚间
+        make_metric(self.yesterday, dau=12, messages=137, swipes_like=8,
+                    swipes_pass=2, matches=4, active_hours=hours)
+        body = self._body()
+        self.assertEqual(body.count('class="ops-chart-svg"'), 5)
+        self.assertIn("喜欢 8（80.0%）", body)
+        self.assertIn("跳过 2（20.0%）", body)
+        self.assertIn("凌晨 3（30.0%）", body)
+        self.assertIn("上午 1（10.0%）", body)
+        self.assertIn("下午 2（20.0%）", body)
+        self.assertIn("晚间 4（40.0%）", body)
+        self.assertEqual(body.count('<details class="ops-details">'), 2)
+
+    def test_charts_hidden_when_no_data(self):
+        """没有任何快照时不画空图:图表 SVG 一个都不出现。"""
+        body = self._body()
+        self.assertNotIn('class="ops-chart-svg"', body)
+        self.assertNotIn("ops-pie-legend", body)
+
+    def test_charts_hidden_when_values_are_all_missing(self):
+        """采到了行但关键值全空/全 0:折线断线和饼图合计 0 都不渲染。"""
+        make_metric(self.yesterday, dau=None, messages=None, swipes_like=0,
+                    swipes_pass=0, matches=0, active_hours=None)
+        body = self._body()
+        self.assertNotIn('class="ops-chart-svg"', body)
+
+    def test_trend_charts_are_ascending(self):
+        """折线按日期升序画:最旧的日期在 x 轴首位,最新的在末位。"""
+        older = self.today - timedelta(days=2)
+        make_metric(older, dau=1)
+        make_metric(self.yesterday, dau=2)
+        chart = self.client.get("/ops/metrics/").context["chart_dau"]
+        self.assertLess(chart.index(older.isoformat()), chart.index(self.yesterday.isoformat()))
 
     def test_thirty_rows_come_from_a_single_query(self):
         for offset in range(1, 31):

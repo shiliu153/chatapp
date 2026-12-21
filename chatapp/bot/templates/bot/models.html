@@ -11,15 +11,9 @@
 {% endif %}
 
 <p class="ops-hint">
-  bot 总开关:<strong>{% if bot_enabled %}开{% else %}关{% endif %}</strong>
-  (由 <code>BOT_ENABLED</code> 与 Redis <code>bot:enabled</code> 取与决定)；
-  加密密钥:<strong>{% if has_secret_key %}已配置{% else %}未配置(无法写入新 key){% endif %}</strong>。
-  用户侧没有任何模型入口 —— 这里改完即生效，不用发版。
-</p>
-
-<p class="ops-hint">
+  bot 总开关:<strong>{% if bot_enabled %}开{% else %}关{% endif %}</strong>；
+  密钥:<strong>{% if has_secret_key %}已配置{% else %}未配置{% endif %}</strong>。
   出站白名单 <code>BOT_LLM_ALLOWED_HOSTS</code>:<strong>{{ allowed_hosts }}</strong>
-  （base_url 的主机必须在这份名单里,且域名要解析到公网地址；未配置时生产会全拒）。
   {% if not can_manage %}
   <br>当前账号没有 <code>bot.manage_model</code> 权限:只能查看,操作按钮已隐藏。
   {% endif %}
@@ -92,9 +86,5 @@
   </label>
   <button type="submit">保存</button>
 </form>
-<p class="ops-hint">
-  密钥只以 Fernet 密文入库，页面只显示指纹；换了 <code>BOT_SECRET_KEY</code> 之后旧密文解不开，
-  需要重新填一次 key。
-</p>
 {% endif %}
 {% endblock %}

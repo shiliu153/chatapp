@@ -2332,6 +2332,63 @@ class BotOpsUsageViewTests(TestCase):
         self.assertEqual(resp.context["start"], self.today - timedelta(days=5))
         self.assertEqual(resp.context["end"], self.today)
 
+    def test_charts_render_with_svg_and_share_legends(self):
+        """有数据时:每日轮次折线与 token 饼图都渲染,图例带算好的占比。"""
+        self._usage(0, turns=3, prompt_tokens=300, completion_tokens=150)
+        self._usage(6, turns=2, prompt_tokens=200, completion_tokens=100)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'class="ops-chart-svg"', count=2)
+        body = resp.content.decode()
+        self.assertIn("输入 tokens 500（66.7%）", body)
+        self.assertIn("输出 tokens 250（33.3%）", body)
+        self.assertIn("轮次", resp.context["chart_turns"])
+
+    def test_charts_honor_instance_filter(self):
+        """图表同样遵守 instance 过滤:只画所选实例的轮次与 token。"""
+        other = _make_binding(User.objects.create_user(phone="13900000407"),
+                              _make_persona("ali"))
+        self._usage(0, turns=4, prompt_tokens=400, completion_tokens=100)
+        self._usage(1, instance=other.instance, turns=7,
+                    prompt_tokens=700, completion_tokens=300)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/", {"instance": other.instance.pk})
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content.decode()
+        self.assertIn("输入 tokens 700（70.0%）", body)
+        self.assertIn("输出 tokens 300（30.0%）", body)
+        self.assertIn(">7</text>", resp.context["chart_turns"])
+
+    def test_charts_use_the_whole_range_not_the_current_page(self):
+        """每日轮次按整个所选区间聚合,不被 50 行分页截断。"""
+        for days_ago in range(60):
+            self._usage(days_ago, turns=2)
+        self.client.force_login(self.staff)
+        start = self.today - timedelta(days=59)
+        resp = self.client.get("/ops/bots/usage/", {
+            "start": start.isoformat(), "end": self.today.isoformat()})
+        self.assertEqual(len(resp.context["rows"]), 50)
+        chart = resp.context["chart_turns"]
+        self.assertIn(f">{start.isoformat()}</text>", chart)
+        self.assertIn(f">{self.today.isoformat()}</text>", chart)
+
+    def test_no_charts_when_range_has_no_usage(self):
+        """区间没有数据时不画空图(不出现图表 SVG),表格仍给空态。"""
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, 'class="ops-chart-svg"')
+        self.assertContains(resp, "还没有用量记录")
+
+    def test_no_charts_when_usage_is_all_zero(self):
+        """区间有行但轮次 / token 全 0 时同样不画图。"""
+        self._usage(0, turns=0, prompt_tokens=0, completion_tokens=0)
+        self.client.force_login(self.staff)
+        resp = self.client.get("/ops/bots/usage/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, 'class="ops-chart-svg"')
+
     @override_settings(BOT_PRICE_INPUT_PER_1K=0, BOT_PRICE_OUTPUT_PER_1K=0)
     def test_unpriced_cost_is_not_shown_as_zero(self):
         """单价没配时成本列写「未配置单价」,不写 0.00(否则会被读成免费)。"""

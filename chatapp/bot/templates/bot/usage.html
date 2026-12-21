@@ -26,17 +26,6 @@
     <div class="ops-stat-value" id="stat-cost">{{ summary.cost_text }}</div>
   </div>
 </div>
-<p class="ops-hint">
-  汇总条固定看<strong>近 {{ summary.days }} 天</strong>（{{ summary.start|date:"Y-m-d" }} ~
-  {{ summary.end|date:"Y-m-d" }}，含今天），不跟下面主表的日期区间联动：主表可以翻历史，
-  这一条回答的是「最近一周花了多少」。
-  {% if cost_unpriced %}
-    两个单价（<code>BOT_PRICE_INPUT_PER_1K</code> / <code>BOT_PRICE_OUTPUT_PER_1K</code>）现在都是 0，
-    所以成本列显示「未配置单价」而不是 0.00 —— 那是「没算」，不是「免费」。
-  {% else %}
-    成本按 <code>BOT_PRICE_INPUT_PER_1K</code> / <code>BOT_PRICE_OUTPUT_PER_1K</code> 折算成元。
-  {% endif %}
-</p>
 </article>
 
 <article>
@@ -55,6 +44,26 @@
   <button type="submit">筛选</button>
 </form>
 </article>
+
+{% if chart_turns or pie_tokens %}
+<article>
+<h3>区间趋势 <small>{{ start|date:"Y-m-d" }} ~ {{ end|date:"Y-m-d" }}</small></h3>
+<div class="ops-chart-grid{% if chart_turns and pie_tokens %} ops-chart-grid-2{% endif %}">
+  {% if chart_turns %}
+  <div class="ops-chart">
+    <h4 class="ops-chart-title">每日轮次</h4>
+    {{ chart_turns|safe }}
+  </div>
+  {% endif %}
+  {% if pie_tokens %}
+  <div class="ops-chart">
+    <h4 class="ops-chart-title">token 构成</h4>
+    {{ pie_tokens|safe }}
+  </div>
+  {% endif %}
+</div>
+</article>
+{% endif %}
 
 <article>
 <h3>按天明细 <small>{{ start|date:"Y-m-d" }} ~ {{ end|date:"Y-m-d" }}</small></h3>
@@ -81,18 +90,11 @@
   </tbody>
 </table>
 {% if page_obj.paginator.count %}
-<p class="ops-hint">
-  共 {{ page_obj.paginator.count }} 行，每页 {{ page_size }} 行，第 {{ page_obj.number }} /
-  {{ page_obj.paginator.num_pages }} 页
+<p class="ops-pager">
+  共 {{ page_obj.paginator.count }} 行，每页 {{ page_size }} 行，第 {{ page_obj.number }} / {{ page_obj.paginator.num_pages }} 页
   {% if page_obj.has_previous %}· <a href="{% querystring page=page_obj.previous_page_number %}">上一页</a>{% endif %}
   {% if page_obj.has_next %}· <a href="{% querystring page=page_obj.next_page_number %}">下一页</a>{% endif %}
 </p>
 {% endif %}
-<p class="ops-hint">
-  本页只读 <code>bot_usagedaily</code>：一行 = 一个 bot 实例一天。数字由回复链路每轮累加，
-  所以当天那行要等第一轮对话跑完才出现；成本是<strong>记账那一刻</strong>的单价算出来的，
-  之后才填单价不会回头改旧行。同口径的表格与 CSV 导出走
-  <code>python manage.py bot_usage_report</code>。
-</p>
 </article>
 {% endblock %}
