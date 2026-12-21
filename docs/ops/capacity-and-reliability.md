@@ -207,7 +207,8 @@ runbook 写清了「哪条告警 → 看哪块板 → 做什么」。**2026-11-0
 ## 7. 感情 bot 的成本:看板与告警建议(2026-12-06)
 
 bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个 bot 实例一天)。看板在
-`/ops/bots/usage/`(顶部近 7 天汇总 + 按天明细,可按 bot 与日期区间筛,每页 50 行),
+`/ops/bots/usage/`(顶部近 7 天汇总 + 区间趋势的每日轮次折线与 token 构成饼图 + 按天明细,
+可按 bot 与日期区间筛,每页 50 行;曲线与饼图跟随筛选),
 同口径的表格与 CSV 导出走 `python manage.py bot_usage_report`。两条读法必须先说清:
 
 - **成本只在配了单价时才有数**:`BOT_PRICE_INPUT_PER_1K` / `BOT_PRICE_OUTPUT_PER_1K`(单位:分)
