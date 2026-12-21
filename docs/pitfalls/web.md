@@ -115,7 +115,7 @@
   (`web/public/fonts/*` 与 `app/assets/fonts/*` 保持一致);
   `web/tests/unit/tokens.spec.ts` 与 `fonts.spec.ts` 会双向比对,漏改即红。
 - 改接口必须同步 `docs/api/`(双向门禁,`ApiDocsCoverageTests` 会红)。
-- 网页端**只服务 PC 浏览器**,移动端按 UA 进引导页,不提供手机网页版。
+- 网页端版面是 **PC 壳层**(手机浏览器也能打开,但不做响应式);原「移动端 UA → 引导页」守卫与 `MobileGuard.vue` 已于 2026-12-21(#939)删除。`.env.production` 配了 `VITE_DEMO_PHONE`/`VITE_DEMO_PIN` 时是**演示模式**(未登录自动以演示账号进入、跳过协议弹窗);`.env.development`/`.env.test` 不配 → 行为与改前一致。
 
 ## 令牌硬化(2026-10-28)
 

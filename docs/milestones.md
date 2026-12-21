@@ -156,6 +156,8 @@ M0–M3 与后续七次追加均已交付(各有 spec+plan);当前处于 M4(运�
 
 | 2026-12-19 | **v1.0.22 发版并上线：App 界面图标统一替换为 MingCute**（#932 将 Phosphor / Material 图标全部换为 MingCute Line/Fill，新增仅含 59 Line + 17 Fill 字形的本地子包 `app/packages/mingcute_icons` 并移除 `phosphor_glyphs`；含 #931 气泡/资料页顶栏/胶囊收紧；版本号 #933 → 合并 SHA `34c84c2a`）：三处版本号 `1.0.21+22 → 1.0.22+23`、`openapi.yml` 与 `schema.d.ts` 重生成、APK `chatapp-1.0.22.apk`（79,215,288 字节，SHA-1 `3572d58d…`，`check_release_apk.py` 通过）、tag `v1.0.22`、Release 已挂包；Pixel_7 模拟器安装 1.0.22 走查发现/我的/设置/消息/聊天页通过；生产：`git reset --hard 34c84c2a` → 无迁移 / 无后端改动 → 重启 `chatapp-web:*` → Web dist 覆盖（`index-CmVBzcS2.js`）→ `.env` `LATEST_APP_VERSION=1.0.22`（`MIN_APP_VERSION` 保持 1.0.1）；冒烟全绿（`/api/v1/app/config` → 1.0.22，APK Range 206）。回滚点：后端 `e11cb571`、`.env` `/www/backup/chatapp-env-pre-1.0.22-20261219-150256.bak`、旧 Web `*.old.20261219-150256` | PR #931 #932 #933 |
 
+| 2026-12-21 | **网页端演示模式上线：未登录打开站点自动以演示账号进入**（PR #940，合并 SHA `b4ee29d5`；issue #939）：`web/.env.production` 写公开演示账号 `VITE_DEMO_PHONE=13800000000` / `VITE_DEMO_PIN=258369`（`demoAccount.ts` 读，缺省即关闭）；`router/index.ts` 未登录且演示模式启用 → `session.verify()` 自动登录落 `/home/discovery`（失败静默回 `/login`，`/login` 不触发自动登录），删除移动端 UA → `/mobile-guard` 重定向（`MobileGuard.vue` / `useDevice.ts` 及测试一并删），演示模式跳过 `LegalGate` 协议弹窗；生产先备演示号（`PhoneAllowlist` 13800000000 + 指定 PIN 258369，昵称「好巧体验官」、资料完善 / 头像过审 / 偏好 female 18–99，`/discovery/candidates` 10 张卡）；`verify.sh web` 6/6（145 文件 / 1188 用例）、`deploy_gate.py` 通过后只换 Web dist（`index-D_CVESrJ.js`；无后端改动 / 未重启），冒烟全绿（无会话 Chrome 直落 `/home/discovery`、无协议窗、手机 UA 不再跳引导页）。回滚点：后端 `34c84c2a`、旧 Web `/www/backup/chatapp-web-dist-pre-demo-20261221-184435.tar.gz` + `*.old.20261221-184435` | PR #940 |
+
 ## 怎么维护
 
 - 新增一行:在该行对应日期位置插入,格式 `| YYYY-MM-DD | **主题**交付(关键文件 / 开关 / 测试数 / PR 号):一句话结论 |`;
