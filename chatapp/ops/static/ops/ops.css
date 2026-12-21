@@ -117,6 +117,8 @@ tbody tr:last-child td { border-bottom: none; }
 
 /* ===== 运营看板(只读快照,V-2) ===== */
 .ops-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+/* 昨日概览只有两张卡(DAU / 新注册),单独一组两列。 */
+.ops-stats-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 /* bot 成本看板是 5 张卡(轮次 / 输入 / 输出 / 失败 / 成本),只把列数调到 5,其余沿用 .ops-stats。 */
 .ops-stats-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .ops-stat { padding: 12px 14px; border: 1px solid #e8eaed; border-radius: 6px; background: #fafbfc; }
@@ -129,3 +131,37 @@ tbody tr:last-child td { border-bottom: none; }
 .ops-hour-track { flex: 1 1 auto; height: 12px; background: #f0f2f5; border-radius: 3px; overflow: hidden; }
 .ops-hour-fill { display: block; height: 100%; background: #2c7be5; border-radius: 3px; }
 .ops-hour-count { flex: 0 0 28px; text-align: right; color: #2b2f36; }
+
+/* ===== 图表(服务端内联 SVG,不引第三方 JS) ===== */
+.ops-chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.ops-chart-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ops-chart { min-width: 0; padding: 12px; border: 1px solid #e8eaed; border-radius: 6px;
+  background: #fafbfc; }
+.ops-chart-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: #2b2f36; }
+.ops-chart-title small { font-weight: normal; }
+.ops-chart-svg { display: block; width: 100%; height: auto; }
+.ops-chart-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px;
+  font-size: 12px; color: #6b7280; }
+.ops-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.ops-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+  flex: 0 0 auto; }
+.ops-pie-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.ops-pie-wrap .ops-chart-svg { width: 160px; height: 160px; flex: 0 0 auto; }
+.ops-pie-legend { list-style: none; margin: 0; padding: 0; display: flex;
+  flex-direction: column; gap: 6px; font-size: 13px; }
+.ops-pie-legend li { display: inline-flex; align-items: center; gap: 6px; }
+details.ops-details { margin: 0; }
+details.ops-details > summary { cursor: pointer; font-size: 14px; font-weight: 600; }
+details.ops-details[open] > summary { margin-bottom: 12px; }
+.ops-empty { margin: 0 0 12px; color: #6b7280; font-size: 13px; }
+.ops-pager { margin: 0 0 12px; color: #6b7280; font-size: 13px; }
+
+@media (max-width: 1100px) {
+  .ops-chart-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ops-stats-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .ops-chart-grid, .ops-chart-grid-2 { grid-template-columns: 1fr; }
+  .ops-stats, .ops-stats-2, .ops-stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

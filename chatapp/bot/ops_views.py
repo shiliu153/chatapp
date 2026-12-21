@@ -49,6 +49,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render, reverse
 from django.views.decorators.http import require_POST
 
+from ops import charts
 from ops.decorators import staff_permission, staff_required
 
 from . import crypto, outbound, services
@@ -779,6 +780,47 @@ def usage_row(item) -> dict:
     }
 
 
+def usage_daily_series(instance_id, start, end) -> list:
+    """按日期汇总所选区间的轮次与 token(给成本看板的折线图与饼图用)。
+
+    参数说明:
+        instance_id: bot 实例主键;``None`` 表示全部 bot。
+        start: 区间起始自然日(含)。
+        end: 区间结束自然日(含)。
+
+    返回参数:
+        按日期升序的字典列表:``{"date", "turns", "prompt_tokens", "completion_tokens"}``;
+        区间内没有用量时返回空列表。
+
+    使用示例:
+        ``daily = usage_daily_series(instance_id, start, end)``(见本文件 ``bot_usage``)
+
+    备注信息:
+        一条 ``values("date").annotate(Sum(...))`` 聚合完整个所选区间(不是当前页):
+        分页只影响下面的明细表,曲线与饼图回答的是「这个区间整体」。``order_by()`` 清掉
+        ``usage_queryset`` 的默认排序,避免它混进 GROUP BY。
+    """
+    from django.db.models import Sum
+
+    rows = (
+        usage_queryset(instance_id, start, end)
+        .order_by()
+        .values("date")
+        .annotate(
+            turns=Sum("turns"),
+            prompt_tokens=Sum("prompt_tokens"),
+            completion_tokens=Sum("completion_tokens"),
+        )
+        .order_by("date")
+    )
+    return [{
+        "date": row["date"],
+        "turns": int(row["turns"] or 0),
+        "prompt_tokens": int(row["prompt_tokens"] or 0),
+        "completion_tokens": int(row["completion_tokens"] or 0),
+    } for row in rows]
+
+
 def usage_instances(limit: int = USAGE_INSTANCE_LIMIT) -> list:
     """列出有过记账记录的 bot 实例,给筛选下拉框用。
 
@@ -866,12 +908,29 @@ def bot_usage(request):
     instance_id = optional_id(request.GET.get("instance"))
     queryset = usage_queryset(instance_id, start, end)
     page_obj = Paginator(queryset, USAGE_PAGE_SIZE).get_page(request.GET.get("page"))
+    daily = usage_daily_series(instance_id, start, end)
+    turns_values = [item["turns"] for item in daily]
+    chart_turns = ""
+    if any(turns_values):
+        chart_turns = charts.line_chart(
+            [item["date"].isoformat() for item in daily],
+            [{"name": "轮次", "values": turns_values, "color": "#2c7be5"}],
+            "所选区间每日轮次",
+        )
+    pie_tokens = charts.pie_chart([
+        {"label": "输入 tokens", "value": sum(item["prompt_tokens"] for item in daily),
+         "color": "#2c7be5"},
+        {"label": "输出 tokens", "value": sum(item["completion_tokens"] for item in daily),
+         "color": "#1e9e57"},
+    ], "所选区间 token 构成")
     return render(request, "bot/usage.html", {
         "rows": [usage_row(item) for item in page_obj.object_list],
         "page_obj": page_obj,
         "page_size": USAGE_PAGE_SIZE,
         "summary": usage_summary(instance_id, today),
         "cost_unpriced": not usage_price_configured(),
+        "chart_turns": chart_turns,
+        "pie_tokens": pie_tokens,
         "start": start,
         "end": end,
         "today": today,

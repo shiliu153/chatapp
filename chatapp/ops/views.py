@@ -56,6 +56,7 @@ from stats import metrics as stats_metrics
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 from users.services import review_photos
 
+from . import charts
 from .decorators import staff_required
 from .forms import PhoneAllowlistForm
 from .models import MediaAccessLog
@@ -75,6 +76,14 @@ ALLOWLIST_EVENT_LIMIT = 20
 # 「近 30 天」「近 7 日」是口径不是可调参数,别让视图与模板各说一套。
 METRICS_TREND_DAYS = 30
 METRICS_SUMMARY_DAYS = 7
+
+# 活跃时段饼图的四段口径:凌晨 00–05 / 上午 06–11 / 下午 12–17 / 晚间 18–23。
+ACTIVITY_BUCKETS = (
+    ("凌晨", 0, 6, "#2c7be5"),
+    ("上午", 6, 12, "#1e9e57"),
+    ("下午", 12, 18, "#e8890c"),
+    ("晚间", 18, 24, "#d93025"),
+)
 
 
 def _reported_user_ids(days: int = MEDIA_REPORT_WINDOW_DAYS) -> set[int]:
@@ -702,14 +711,100 @@ def _hour_bars(row) -> list:
     } for hour, count in enumerate(counts)]
 
 
+def _activity_slices(row) -> list:
+    """把一行的 24 小时活跃分布按四段(凌晨/上午/下午/晚间)聚合成饼图切片。
+
+    参数说明:
+        row: 带 ``active_hours`` 的快照行;``None`` 或分布不是列表时返回空列表。
+
+    返回参数:
+        四个 ``{"label", "value", "color"}`` 切片;某段没人活跃时 ``value`` 为 0,
+        全 0 时 ``charts.pie_chart`` 返回空串(模板不画图)。
+
+    使用示例:
+        ``"pie_hours": charts.pie_chart(_activity_slices(activity_row))``
+        (见本文件 ``_metrics_charts``)
+
+    备注信息:
+        与 ``_hour_bars`` 同一口径:只认列表形态的 ``active_hours``,脏数据按空处理,
+        不因为一行的 JSON 不对就让整页 500。
+    """
+    if row is None or not isinstance(row.active_hours, list) or not row.active_hours:
+        return []
+    hours = row.active_hours[:24]
+    slices = []
+    for label, start, end, color in ACTIVITY_BUCKETS:
+        value = sum(
+            count for count in hours[start:end]
+            if isinstance(count, (int, float)) and not isinstance(count, bool)
+        )
+        slices.append({"label": label, "value": value, "color": color})
+    return slices
+
+
+def _metrics_charts(rows: list, activity_row) -> dict:
+    """把看板的三张折线图与两张饼图算成内联 SVG 片段(全部在内存里算,不查库)。
+
+    参数说明:
+        rows: ``stats.metrics.recent_rows`` 返回的快照行(日期倒序)。
+        activity_row: 最近一行真的采到小时分布的快照;``None`` 表示暂无活跃时段数据。
+
+    返回参数:
+        五个键的字典:``chart_dau`` / ``chart_messages`` / ``chart_match_rate`` /
+        ``pie_swipes`` / ``pie_hours``;对应数据缺失时值为空串(模板不画图)。
+
+    使用示例:
+        ``**_metrics_charts(rows, activity_row)``(见本文件 ``metrics``)
+
+    备注信息:
+        折线按日期**升序**画(``rows`` 是倒序的,这里 ``reversed`` 一次);配对率用
+        ``stats_metrics.match_rate(row) × 100`` 转成百分数,``None`` 保留断线。
+    """
+    ascending = list(reversed(rows))
+    labels = [row.date.isoformat() for row in ascending]
+    match_rates = []
+    for row in ascending:
+        rate = stats_metrics.match_rate(row)
+        match_rates.append(rate * 100 if rate is not None else None)
+    return {
+        "chart_dau": charts.line_chart(
+            labels,
+            [{"name": "DAU", "values": [row.dau for row in ascending], "color": "#2c7be5"}],
+            "近 30 天日活(DAU)趋势",
+        ),
+        "chart_messages": charts.line_chart(
+            labels,
+            [{"name": "消息量", "values": [row.messages for row in ascending],
+              "color": "#1e9e57"}],
+            "近 30 天消息量趋势",
+        ),
+        "chart_match_rate": charts.line_chart(
+            labels,
+            [{"name": "配对率(%)", "values": match_rates, "color": "#e8890c"}],
+            "近 30 天配对率趋势",
+        ),
+        "pie_swipes": charts.pie_chart([
+            {"label": "喜欢", "value": sum(row.swipes_like for row in rows),
+             "color": "#2c7be5"},
+            {"label": "跳过", "value": sum(row.swipes_pass for row in rows),
+             "color": "#6b7280"},
+        ], "近 30 天滑卡选择"),
+        "pie_hours": charts.pie_chart(
+            _activity_slices(activity_row),
+            "活跃时段分布(凌晨/上午/下午/晚间)",
+        ),
+    }
+
+
 @staff_required
 def metrics(request):
-    """运营看板:昨日数字卡、近 30 天趋势表与活跃时段(GET /ops/metrics/)。
+    """运营看板:数字卡、近 30 天趋势折线、分布饼图与折叠明细(GET /ops/metrics/)。
 
     数据全部来自 V-1 写好并由 ``manage.py metrics_daily`` 每天写入的
     ``stats.DailyMetric`` 快照表 —— 本页**只读**:一条 SQL 取 30 行
-    (``stats.metrics.recent_rows``),汇总、配对率、时段横条宽度全在这份内存列表上算,
-    模板里不做除法。缺失值(``None``)由模板渲染成 ``—``,与「采到了 0」严格区分。
+    (``stats.metrics.recent_rows``),汇总、配对率、图表坐标与时段横条宽度全在这份
+    内存列表上算,模板里不做除法。缺失值(``None``)由模板渲染成 ``—``,与「采到了 0」
+    严格区分;折线遇 ``None`` 断线。
 
     参数说明:
         request: Django 请求对象。
@@ -723,7 +818,8 @@ def metrics(request):
     备注信息:
         活跃时段取「最近一行**真的采到**小时分布的快照」:最新那行 ``active_hours`` 可能是
         空的(当天 Redis 没记录),退到前一天比显示「暂无数据」更有用。页面不写任何表、
-        不查 IM 库、不算实时指标 —— 实时归 Prometheus。
+        不查 IM 库、不算实时指标 —— 实时归 Prometheus。图表只用 ``rows`` 内存列表算,
+        不新增 SQL(``test_query_budget_is_fixed`` 钉死 7 条查询)。
     """
     today = timezone.localdate()
     yesterday = today - timedelta(days=1)
@@ -735,9 +831,11 @@ def metrics(request):
     # 活跃时段用「最近一行**真的采到**小时分布的快照」:最新那行的 active_hours 可能是
     # 空的(当天 Redis 没记录),退到前一天比显示「暂无数据」更有用。
     activity_row = next((row for row in rows if row.active_hours), None)
+    summary = _metrics_summary(window)
     return render(request, "ops/metrics.html", {
         "rows": _metrics_trend(rows),
-        "summary": _metrics_summary(window),
+        "summary": summary,
+        "week_new_users": summary["new_users"] if summary["days"] else None,
         "latest": rows[0] if rows else None,
         "hour_bars": _hour_bars(activity_row),
         "activity_date": activity_row.date if activity_row else None,
@@ -745,6 +843,7 @@ def metrics(request):
         "yesterday": yesterday,
         "yesterday_dau": yesterday_row.dau if yesterday_row else None,
         "yesterday_new_users": yesterday_row.new_users if yesterday_row else None,
+        **_metrics_charts(rows, activity_row),
     })
 
 

@@ -8,9 +8,7 @@
 {% endif %}
 
 <p class="ops-hint">
-  记忆存在 Qdrant 文档库里，<strong>MySQL 里没有记忆内容</strong>（设计稿 §0.2）。
-  这里默认什么都不显示：记忆属于隐私，必须显式指定一个绑定才能看。
-  填 <code>绑定 id</code> 直接看那一段记忆；填 <code>账号 id</code> 或手机号会列出该用户的绑定。
+  记忆默认不显示：填 <code>绑定 id</code> 直接看；填 <code>账号 id</code> 或手机号会列出该用户的绑定。
 </p>
 
 <form method="get" action="{% url 'ops:bot_memories' %}" class="ops-filters">
@@ -119,11 +117,7 @@
       </label>
       <button type="submit" class="danger">清空这段记忆</button>
     </form>
-    <p class="ops-hint">
-      清空删的是这个绑定的<strong>两层记忆</strong>：Qdrant 里的记忆点（含画像）与该绑定留下的
-      <strong>跨会话摘要</strong>；<strong>不删对话记录</strong>（<code>BotTurn</code> /
-      <code>BotSession</code> 行另有一条保留策略）。删除不可恢复。
-    </p>
+    <p class="ops-warn">清空不可恢复。</p>
   {% endif %}
 {% elif not bindings %}
   <p class="ops-hint">还没有指定绑定。</p>
