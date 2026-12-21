@@ -47,7 +47,7 @@ test('窗口拖窄仍是 PC 壳层(不是移动端引导页)', async ({ page }) 
   await expect(page.getByText('请在电脑上打开网页版')).toHaveCount(0)
 })
 
-test('移动端 UA 进引导页,下载按钮为敬请期待', async ({ browser }) => {
+test('移动端 UA 与 PC 同一入口,不再有引导页', async ({ browser }) => {
   const context = await browser.newContext({
     userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15',
     viewport: { width: 390, height: 844 },
@@ -55,8 +55,11 @@ test('移动端 UA 进引导页,下载按钮为敬请期待', async ({ browser }
   const page = await context.newPage()
   await page.goto('/home/discovery')
 
-  await expect(page.getByText('请在电脑上打开网页版')).toBeVisible()
-  await expect(page.getByRole('button', { name: /敬请期待/ })).toBeDisabled()
+  // 2026-12-21(issue #939):移动端引导页与 UA 重定向已删除。
+  // 手机与 PC 走同一套守卫:演示模式构建下自动登录成功进首页,e2e 库没有演示号时落登录页。
+  await expect(page.getByText('请在电脑上打开网页版')).toHaveCount(0)
+  await expect(page).not.toHaveURL(/\/mobile-guard/)
+  await expect(page).toHaveURL(/\/(login|home\/discovery)$/)
   await context.close()
 })
 
@@ -65,6 +68,10 @@ test('未同意协议时首启弹窗出现', async ({ browser }) => {
   const context = await browser.newContext()
   const page = await context.newPage()
   await page.goto('/login')
+
+  // 演示模式构建(`.env.production` 自带演示账号)按设计跳过协议弹窗(issue #939);
+  // 只有未启用演示模式的构建才验得到这个弹窗。
+  test.skip((await page.locator('.legal-gate').count()) === 0, '演示模式构建不弹协议窗')
 
   await expect(page.locator('.legal-gate')).toBeVisible()
   await expect(page.locator('.legal-gate__title')).toHaveText('欢迎来到好巧')

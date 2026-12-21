@@ -1,5 +1,5 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
-import { isMobileDevice } from '@/composables/useDevice'
+import { DEMO_ACCOUNT } from '@/features/auth/demoAccount'
 import { useProfileStore } from '@/stores/profile'
 import { useSessionStore } from '@/stores/session'
 import { routes } from './routes'
@@ -18,29 +18,34 @@ export function createAppRouter() {
   })
 
   router.beforeEach(async (to) => {
-    // 1) 移动端浏览器:一律引导页(spec §6.1,按设备判定,不看窗口宽度)
-    if (isMobileDevice() && to.name !== 'mobile-guard') {
-      return { name: 'mobile-guard' }
-    }
-
-    // 2) 会话态:首次进入先恢复
+    // 1) 会话态:首次进入先恢复
     const session = useSessionStore()
     if (session.status === 'loading') await session.restore()
 
-    // 3) 公开路由直接放行(协议全文未登录也要能看)
+    // 2) 公开路由直接放行(协议全文未登录也要能看;`/login` 也不触发演示自动登录)
     if (to.meta.public) {
-      // 已登录还停在登录页 → 回家。
-      // ⚠️ 这里**不能**把 mobile-guard 也重定向:否则会死循环
-      //    (移动端 → 引导页 → 已登录 → 首页 → 移动端 → 引导页 → …)
+      // 已登录还停在登录页 → 回家
       if (session.status === 'loggedIn' && to.name === 'login') {
         return { name: 'discovery' }
       }
       return true
     }
 
-    if (session.status !== 'loggedIn') return { name: 'login' }
+    if (session.status !== 'loggedIn') {
+      // 演示模式(issue #939):未登录也没有 `DEMO_ACCOUNT` → 照旧回登录页
+      if (!DEMO_ACCOUNT) return { name: 'login' }
+      try {
+        const { isNewUser } = await session.verify(DEMO_ACCOUNT.phone, DEMO_ACCOUNT.pin)
+        // 预热过的演示号不会走这里;纯兜底,新号仍先去完善资料
+        if (isNewUser) return { name: 'onboarding' }
+        // 成功 → 继续原导航(正常落 /home/discovery)
+      } catch {
+        // 静默回落登录页:不弹 toast,让手动登录入口照常工作
+        return { name: 'login' }
+      }
+    }
 
-    // 4) 封禁:重封禁全域拦截(spec §5.1)。
+    // 3) 封禁:重封禁全域拦截(spec §5.1)。
     //    资料只在首次进入时拉一次,避免每次路由跳转都打接口。
     const profile = useProfileStore()
     if (!profile.profile) {
