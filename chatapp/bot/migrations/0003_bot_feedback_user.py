@@ -10,7 +10,7 @@
        理论上表是空的;回填是为了「万一有人手工塞过行」时迁移也不炸。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§7.1)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§7.1)
     - 接口契约:docs/api/bot.md(§5)
 """
 

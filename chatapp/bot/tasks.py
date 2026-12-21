@@ -8,7 +8,7 @@
        新增任务不必回去改路由表。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.3)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.3)
 
 文件信息:
     文件名称          bot/tasks.py

@@ -20,7 +20,7 @@
     悄悄截断用户可见的第一句话比报错更难查。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§4.4 人设数据形状)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4 人设数据形状)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(§7 P3 人设导入器)
 
 文件信息:

@@ -14,7 +14,7 @@
        主键(不分状态 —— ``closed`` 的绑定仍然合法拥有自己的记忆点)。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.3)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.3)
     - 排障手册:docs/pitfalls/backend.md「账号注销」
 
 文件信息:

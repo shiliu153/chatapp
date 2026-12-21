@@ -10,7 +10,7 @@
 占位串,``status`` / token / ``latency_ms`` / ``*_msg_id`` / ``created_at`` 原样保留。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§6.5、§8.5)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§6.5、§8.5)
 
 文件信息:
     文件名称          bot/management/commands/bot_prune_turns.py

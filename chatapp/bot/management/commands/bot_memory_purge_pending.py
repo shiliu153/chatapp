@@ -12,7 +12,7 @@
        有失败就非零退出 —— 定时任务静默失败等于从来没跑过。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.4)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-11-s4-ai-memory-deletion-design.md(§2.4)
     - 运维手册:docs/ops/runbook.md(恢复演练后重放)
 
 文件信息:

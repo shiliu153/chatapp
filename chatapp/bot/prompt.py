@@ -18,7 +18,7 @@
     这里只需要一个能横向比较的量级。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§5.6、§6.4、§9.1)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§5.6、§6.4、§9.1)
     - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T6)
 
 文件信息:

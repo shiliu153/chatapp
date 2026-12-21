@@ -19,7 +19,7 @@
     - ``dry_run`` 只统计不写 IM,差异明细仍打进日志。
 
 关联文档:
-    - 接口契约:docs/superpowers/specs/2026-12-11-s3-relation-sync-reconcile-design.md(§3.2)
+    - 接口契约:docs/superpowers/archive/specs/2026-12-11-s3-relation-sync-reconcile-design.md(§3.2)
     - 命令手册:docs/standards/dev-commands.md
 
 文件信息:

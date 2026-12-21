@@ -7,7 +7,7 @@
     3. ``Secure`` 跟 ``HTTPS_ENABLED`` 联动 —— 本地 http 调试时加 Secure 会被浏览器丢弃。
 
 关联文档:
-    - 设计:docs/superpowers/specs/2026-10-28-token-hardening-design.md
+    - 设计:docs/superpowers/archive/specs/2026-10-28-token-hardening-design.md
     - 接口契约:docs/api/auth.md
 
 文件信息:

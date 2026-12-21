@@ -6,7 +6,7 @@
 所以这个命令只负责「把状态推回 pending 再交给它」。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§8.4)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§8.4)
 
 文件信息:
     文件名称          bot/management/commands/bot_retry_turn.py

@@ -433,7 +433,7 @@ def kick_user(identifier: str, block: bool = False,
         ``client_type``,另一端的在线会话必须留着。
         只有下线撤销(``im/tasks.py`` 的 ``kick_device`` / ``kick_all_devices``)带
         ``version``,用来关掉「连接被踢、旧令牌还能重连」的窗口,见
-        ``docs/superpowers/specs/2026-12-11-im-session-revocation-design.md`` §1。
+        ``docs/superpowers/archive/specs/2026-12-11-im-session-revocation-design.md`` §1。
         ``reason`` 只在「用户自己退出所有设备」时传 ``revoked``(#789):那条路径以前复用
         ``banned``,客户端会把它报成「账号已被封禁」。封禁 / 注销**不要**传它,让 imserver
         按老规则产出 ``banned`` / ``deleted``,旧的运营语义才不会变。

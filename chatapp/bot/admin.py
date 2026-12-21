@@ -9,7 +9,7 @@
        不复用 Django admin 的权限模型。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md
 
 文件信息:
     文件名称          bot/admin.py

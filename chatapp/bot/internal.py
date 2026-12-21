@@ -17,7 +17,7 @@ imserver 的「对端不在线」分支,用现成的 HMAC 内部事件回调 Dja
 
 关联文档:
     - 事件契约:docs/ops/push.md
-    - 设计与决策:docs/superpowers/specs/2026-12-03-emotion-bot-design.md(§3.2、§5.1)
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§3.2、§5.1)
 
 文件信息:
     文件名称          bot/internal.py
