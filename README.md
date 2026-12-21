@@ -7,7 +7,7 @@
 > **会话与消息状态**(消息体、序号、已读位点、配对镜像)由 imserver/MySQL 持有。
 > 两侧只通过签名内部 API 与异步任务交互，响应路径不出现任何第三方调用。
 
-**在线实例**:<https://chat.shiliu153.cn> —— PC 浏览器进网页端,移动端浏览器进引导页。
+**在线实例**:<https://chat.shiliu153.cn> —— 网页端(演示模式:未登录自动以演示账号进入,不用登录页;手机浏览器也可打开)。
 
 [![Backend CI](https://github.com/shiliu153/chatapp/actions/workflows/backend.yml/badge.svg?branch=main)](https://github.com/shiliu153/chatapp/actions/workflows/backend.yml)
 [![App CI](https://github.com/shiliu153/chatapp/actions/workflows/app.yml/badge.svg?branch=main)](https://github.com/shiliu153/chatapp/actions/workflows/app.yml)
@@ -116,7 +116,7 @@
 | 广场 | 动态发布 / 点赞 / 评论(两级楼中楼 + 回复提醒) |
 | 治理 | 举报、拉黑、两级封禁、举报处理通知;运营审核台(`/ops/`:举报队列 / 照片审核 / 意见反馈 / 准入名单 / 封禁操作),TOTP + IP 白名单 + 登录锁定保护 |
 | 通知 | 站内系统消息(配对成功、举报处理结果、封禁提示)与四类通知偏好开关。**不做离线推送**(2026-11-05 决定):服务端保留设备/偏好接口与 `off / log / jpush` 通道抽象,通道固定 `off`,客户端不集成推送 SDK |
-| 客户端 | Flutter App(Android 已发签名包;iOS 工程就绪未签名)与 Vue 3 网页端(仅 PC 浏览器,移动端进引导页),共用同一套接口 |
+| 客户端 | Flutter App(Android 已发签名包;iOS 工程就绪未签名)与 Vue 3 网页端(演示模式下未登录自动以演示账号进入;手机浏览器也可打开,版面仍是 PC 壳层),共用同一套接口 |
 
 ---
 

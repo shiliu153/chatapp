@@ -1260,6 +1260,49 @@ git diff --name-only 0eb02a1..8245e19 -- imserver                 # 空(生产�
 | supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery` 未重启 |
 | 日志 | nginx 最近 300 行状态码:293×200、4×401、2×101、1×206,**0 个 5xx** |
 
+## 6.17 2026-12-21 生产部署 `origin/main`(`b4ee29d5`,纯 Web:演示模式,不升版本)
+
+**不升版本**(纯网页端改动;顺带带上 12-19 之后已合并的 4 个 docs 提交 #934–#937,也是本次才上)。
+主人诉求(2026-12-21):项目用于展示,「别人一点网站就直接进入」→ 公开演示账号 + 前端自动登录(issue #939 / PR #940)。
+
+- **目标**:`origin/main` `b4ee29d5`(#940 squash,`Closes #939`)。`python scripts/deploy_gate.py` →
+  「改动面 16 个文件;必跑:contract、web;必跑轨全绿 ✓」。
+- **改了什么**(web 单栈,16 文件 +262/−218):`web/.env.production` 写 `VITE_DEMO_PHONE=13800000000` /
+  `VITE_DEMO_PIN=258369`(公开的演示账号);新增 `web/src/features/auth/demoAccount.ts`;`web/src/router/index.ts`
+  未登录且演示模式启用 → `session.verify(演示号)` 成功继续原导航(落 `/home/discovery`)、失败**静默**回 `/login`
+  (不弹 toast),`/login` 仍 public、不触发自动登录;删掉「移动端 UA → `/mobile-guard`」重定向
+  (`MobileGuard.vue`、`useDevice.ts` 及其测试);`LegalGate.vue` 演示模式跳过协议弹窗。演示模式未启用
+  (`.env.development` / `.env.test` 不写这两个变量)→ 行为与改前一致。
+- **先备演示账号(生产,18:42–18:45)**:`accounts.PhoneAllowlist` 加 `13800000000`(备注「演示账号」,留
+  `add` + `pin_issue` 两条流水)—— 运营台「生成 PIN」只能随机,指定 PIN 用 `accounts.pins.hash_pin('258369')`
+  直接写 `pin_hash` 并 `allowlist.invalidate()`;用该号走 `POST /api/v1/auth/sms/verify` 登录成功
+  (`is_new_user=true`, user_id `63190`)→ 完善资料(昵称「好巧体验官」/ male / 1998-06-15 / 上海 / 简介 /
+  标签 运动·音乐·电影)→ 上传头像(900×1200,`web/src/assets/brand-mark.png` 合成)→ `users.services.review_photos`
+  过审(等价 `/ops/photos/` 通过)并 `invalidate_pool_globally()` → 偏好 `target_gender=female, 18–99, 城市不限`。
+  核:`/users/me` `status=complete` / `missing_fields=[]` / 1 张 approved 照片;`/discovery/candidates` 返回 10 张卡。
+- **回滚点(先记录后动手)**:后端 `34c84c2a`;Web dist
+  `/www/backup/chatapp-web-dist-pre-demo-20261221-184435.tar.gz`(603,559 字节)+ `index.html.bak.20261221-184435` /
+  `assets.old.20261221-184435` / `fonts.old.20261221-184435`;`.env` 未动。停用演示号:运营台 `/ops/allowlist/` 停用
+  `13800000000`(立刻生效)。
+- **后端**:`git fetch origin main` → `git reset --hard b4ee29d5`(自 `34c84c2a` 起 41 个文件,全部在 `web/` 与
+  `docs/` → 无 Python 改动、无迁移)→ `manage.py check` 0 issues → `migrate --check` 无待执行 →
+  **未重启** `chatapp-web:*` / `chatapp-celery:*`(无后端代码变化、`.env` 未动)。
+- **Web**:WSL 母体 `node22` `npm run build`(b4ee29d5)→ dist 打包(868,229 字节,sha256 `b11cc61a…`)→ scp
+  (两侧 sha256 一致)→ 旧 `assets` / `fonts` 改名 `.old.20261221-184435`、`index.html` 另存 → 解压覆盖站点根
+  (`index-D_CVESrJ.js` / `index-DeF8gGg3.css`,assets 143 个)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| 站点根 / 新 chunk / 字体 | 200;`index.html` 指向 `index-D_CVESrJ.js`;bundle 含 `13800000000` 与 `258369`;`fonts/Fraunces-Variable.ttf` 200 |
+| 旧逻辑已移除 | bundle 里搜不到「请在电脑上打开网页版」「mobile-guard」「欢迎来到好巧」 |
+| `/api/v1/readyz` | `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| 新访客(无会话 Chrome)开 `https://chat.shiliu153.cn` | 落 `/home/discovery`(无登录页、无协议弹窗,侧栏「好巧体验官」,候选卡可见);控制台无 error / warn |
+| 移动端 UA(iPhone 390×844)刷新 | 仍在 `/home/discovery`,不再跳 `/mobile-guard` |
+
+**留给人验**:手动打开 `/login` 仍是登录页(可用自己账号的号 + PIN);两个浏览器同时开 → 后开者把先开者顶下线
+(同类端互顶,已知、接受);手机端是 PC 壳层版式(不做响应式)。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
