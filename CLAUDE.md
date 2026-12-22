@@ -57,7 +57,7 @@ M0–M3 与后续七次追加均已交付;当前处于 **M4(运营)**。完整�
 | 路径 | 内容 | 说明 |
 |---|---|---|
 | `app/` | Flutter 应用 | `lib/core/`(网络/错误/凭证)、`lib/im/`(IM 抽象层)、`lib/router.dart`(go_router 路由表)、`lib/features/{auth,onboarding,discovery,chat,profile,settings,shell,square,presence,legal}`;测试是"真实 provider + 假网络 + 假 IM":`test/support/scripted_adapter.dart` + `test/support/harness.dart` 的 `pumpApp` + `test/support/fake_im_client.dart` |
-| `chatapp/` | Django 项目(`manage.py` 所在层) | `config/` 项目包 + 业务 app:`accounts users discovery im moderation ops feed notifications feedback telemetry`;敏感配置读 `chatapp/.env`(gitignored,模板见 `.env.example`) |
+| `chatapp/` | Django 项目(`manage.py` 所在层) | `config/` 项目包 + 业务 app:`accounts users discovery im moderation ops feed notifications feedback bot stats telemetry`;敏感配置读 `chatapp/.env`(gitignored,模板见 `.env.example`) |
 | `flutter/` | **Flutter SDK 源码**(自带独立 .git) | 这是 SDK,不是应用代码,**切勿修改、勿提交**;命令用 `flutter/bin/flutter.bat` |
 | `web/` | 网页端(Vue 3 SPA) | `src/{api,stores,im,components,layouts,features}`;开发 `npm run dev`(代理到 :8000),构建 `npm run build`;**演示模式**(`.env.production` 配 `VITE_DEMO_PHONE`/`VITE_DEMO_PIN`)未登录自动以演示账号进入,跳过登录页与协议弹窗,手机浏览器也可打开(版面仍是 PC 壳层) |
 | `imserver/` | 自建 IM(C++20) | WS :9100 + HTTP :9101;MySQL `chatapp_im` + Redis DB2;测试 `docker compose -f imserver/docker-compose.test.yml run --rm test bash /src/scripts/test_http.sh` |
@@ -88,6 +88,7 @@ M0–M3 与后续七次追加均已交付;当前处于 **M4(运营)**。完整�
 - **多端在线**:一个账号同时在线 1 App + 1 网页,同类端互顶(401 + `40101`)。**判端只在签发时看 `X-Client`(缺省 `app`),鉴权一律看令牌里的 `ct`**;`kick_user(..., client_type=None)` 才是踢全部。踩坑见 [pitfalls/backend.md](docs/pitfalls/backend.md)「多端会话」。
 - **封禁两级**:`banned_light` 只禁滑卡;`banned_heavy` 全域 403(全局权限类自动覆盖新接口,白名单仅 `GET /users/me`、`GET /users/tags`)。
 - **在线状态是公开信息**(不依赖配对);「在线」= 120 秒内有认证请求(45s 心跳)。
+- **AI 搭子(bot)**:聊天走 IM WS(没有 `POST /bots/{id}/messages`);记忆三层 —— A 近轮上下文(不受 `memory_enabled` 控制)/ B 跨会话摘要 / C Qdrant 长期记忆(后两层受开关控制);模型出站必须过 `BOT_LLM_ALLOWED_HOSTS` 白名单(fail-closed)。搭子扩展(可引用的帮助、`date_diff` 工具)默认关,要 `BOT_AGENT_ENABLED` ∧ `BotBinding.agent_enabled` 才开。运维见 [bot-model.md](docs/ops/bot-model.md) / [bot-knowledge.md](docs/ops/bot-knowledge.md) / [bot-tools.md](docs/ops/bot-tools.md),设计见 [bot-agent-design](docs/superpowers/specs/2026-12-22-bot-agent-design.md)。
 - **跨栈约定**:IM 账号 = `u{user_id}`(`accounts/models.py::im_user_id`);`system_notice` 相关常量两边别单改。
 - **前端**:401 只走 `AuthInterceptor` 刷新通道;错误统一 `ApiException`;写操作后检查相关 provider 失效。
 - **网页端**:401 只走 `api/http.ts` 的刷新通道(并发去重);错误统一 `ApiError`;页面只碰 store、不直接调 `http`。
