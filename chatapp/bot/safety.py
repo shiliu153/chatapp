@@ -83,10 +83,26 @@ CRISIS_REPLIES = {
 }
 
 # 输出过滤:模型自曝身份 / 泄漏内部结构的词。命中就重生成,再命中换安全句。
+# 匹配前先把空白压掉(见 ``meta_terms_in``):模型常写「作为 AI」「我是一个 AI 助手」,
+# 带空格就漏了。词表是数据,运营可以直接改这里。
 META_TERMS = (
+    # 泛称与内部结构
     "作为ai", "作为一个ai", "作为一个人工智能", "人工智能", "语言模型", "大模型",
     "系统提示", "提示词", "prompt", "我是程序", "我是机器人", "我是ai", "我没有感情",
     "算法模型", "我的设定", "我的指令",
+    # 自称的常见变体(空白归一化后匹配)
+    "我是一个ai", "我是个ai", "我其实是ai", "ai助手", "聊天机器人", "智能助手",
+    "我的模型", "我的底层",
+    # 模型与厂商名:被问「你是谁」时最常见的一种自曝
+    "混元", "hunyuan", "hy4", "deepseek", "深度求索", "通义", "qwen", "千问",
+    "chatgpt", "gpt", "openai", "claude", "anthropic", "gemini", "kimi", "moonshot",
+    "月之暗面", "智谱", "glm", "文心", "ernie", "llama", "mistral", "minimax",
+    "百川", "baichuan", "阶跃", "stepfun", "硅基流动", "siliconflow",
+)
+# 有歧义的模型名(可能是吃的 / 成语):只在带「自称」上下文时才算自曝,避免误杀正常聊天
+META_PATTERNS = (
+    re.compile(r"(?:我是|我叫|我由|我是由|我来自|我其实是)(?:腾讯|百度|阿里|字节|月之暗面|智谱)?"
+               r"(?:豆包|星火|海螺)"),
 )
 # 模型自曝时替换的安全句:口语、短、不解释(解释等于承认)
 SAFE_FALLBACK = "刚走神了,你刚说到哪儿了?"
@@ -169,9 +185,16 @@ def meta_terms_in(text: str) -> list[str]:
 
     备注信息:
         只返回命中的词本身,便于打日志与统计;这些词**永远不会**回给用户。
+        匹配前先把空白压掉:「作为 AI」「我是一个 AI 助手」带空格也要命中,口径与
+        ``classify_probe`` 一致;有歧义的模型名走 ``META_PATTERNS``(要求自称上下文)。
     """
-    lowered = str(text or "").lower()
-    return sorted({term for term in META_TERMS if term in lowered})
+    lowered = re.sub(r"\s+", "", str(text or "").lower())
+    hits = {term for term in META_TERMS if term in lowered}
+    for pattern in META_PATTERNS:
+        match = pattern.search(lowered)
+        if match:
+            hits.add(match.group(0))
+    return sorted(hits)
 
 
 def scrub_pii(text: str) -> tuple[str, list[str]]:
