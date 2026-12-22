@@ -274,3 +274,14 @@
   asset_bytes: 79215288
   asset_sha1: "3572d58dc961eb3ff4a68bd15aa409349d4a8150"
   deploy_sha: "34c84c2a"
+
+- version: "1.0.23"
+  date: "2026-12-22"
+  tag: "v1.0.23"
+  title: "v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中"
+  release: "https://github.com/shiliu153/chatapp/releases/tag/v1.0.23"
+  note: ""
+  asset: "chatapp-1.0.23.apk"
+  asset_bytes: 0
+  asset_sha1: ""
+  deploy_sha: ""
