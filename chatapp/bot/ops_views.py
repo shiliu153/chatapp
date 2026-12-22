@@ -44,6 +44,7 @@
 
 import logging
 
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render, reverse
@@ -53,8 +54,8 @@ from ops import charts
 from ops.decorators import staff_permission, staff_required
 
 from . import crypto, outbound, services
-from .models import BotModelConfig
-from .tasks import probe_llm
+from .models import BotEmbeddingConfig, BotModelConfig
+from .tasks import probe_embedding, probe_llm
 
 logger = logging.getLogger(__name__)
 
@@ -322,6 +323,180 @@ def bot_model_test(request, config_id: int):
     _audit(request, "probe", config, perm=PERM_MANAGE_MODEL)
     messages.success(request, f"已排入探针任务(配置 #{config.pk}),几秒后看「健康」列")
     return redirect("ops:bot_models")
+
+
+# --- embedding 配置(向量检索的 4C8G 入口;权限与模型配置同一套 ``bot.manage_model``)---
+
+def _embedding_context(request, error: str = "") -> dict:
+    """拼 embedding 配置页的上下文(配置行、密钥掩码、白名单、权限)。
+
+    参数说明:
+        request: Django 请求对象。
+        error: 非空时在页面上展示的错误提示。
+
+    返回参数:
+        渲染 ``bot/embedding.html`` 的上下文字典。
+    """
+    rows = []
+    for config in BotEmbeddingConfig.objects.all().order_by("-is_default", "-updated_at"):
+        rows.append({"config": config,
+                     "key_mask": crypto.mask_secret(config.api_key_cipher)})
+    return {
+        "rows": rows,
+        "has_secret_key": crypto.has_secret_key(),
+        "can_manage": request.user.has_perm(PERM_MANAGE_MODEL),
+        "allowed_hosts": outbound.allowlist_text(
+            outbound.parse_hosts(getattr(settings, "BOT_EMBEDDING_ALLOWED_HOSTS", ""))),
+        "error": error,
+    }
+
+
+@staff_required
+def bot_embedding(request):
+    """Embedding 配置列表与编辑页(GET /ops/bots/embedding/)。
+
+    参数说明:
+        request: Django 请求对象。
+
+    返回参数:
+        渲染后的整页。
+    """
+    return render(request, "bot/embedding.html", _embedding_context(request))
+
+
+@require_POST
+@staff_permission(PERM_MANAGE_MODEL)
+def bot_embedding_save(request):
+    """新增或更新一条 embedding 配置(POST /ops/bots/embedding/save)。
+
+    参数说明:
+        request: Django 请求对象;POST 字段 ``base_url`` / ``model`` 必填,
+            ``api_key`` 留空表示不改,``dimensions`` / ``timeout_seconds`` 可选。
+
+    返回参数:
+        重定向回列表页;``base_url`` 被出站守卫拒绝时用 400 渲染同一页。
+
+    备注信息:
+        ``base_url`` 必须过 ``bot/outbound.py`` 的 ``BOT_EMBEDDING_ALLOWED_HOSTS`` 白名单
+        + 公网地址校验(白名单为空时生产 fail-closed);密钥密文入库,永不回显明文。
+    """
+    base_url = str(request.POST.get("base_url", "")).strip().rstrip("/")
+    model = str(request.POST.get("model", "")).strip()
+    if not base_url or not model:
+        messages.error(request, "base_url 与模型 id 都不能为空")
+        return redirect("ops:bot_embedding")
+    try:
+        outbound.validate_base_url(
+            base_url,
+            allowed_hosts=outbound.parse_hosts(
+                getattr(settings, "BOT_EMBEDDING_ALLOWED_HOSTS", "")),
+            env_name="BOT_EMBEDDING_ALLOWED_HOSTS",
+        )
+    except outbound.OutboundRejected as exc:
+        _audit(request, "embedding-save-rejected", None, f"base_url={base_url}",
+               reason=exc.reason, perm=PERM_MANAGE_MODEL)
+        return render(request, "bot/embedding.html",
+                      _embedding_context(request, error=exc.message), status=400)
+    api_key = str(request.POST.get("api_key", "")).strip()
+    if api_key and not crypto.has_secret_key():
+        messages.error(request, "BOT_SECRET_KEY 未配置,无法加密密钥;请先在 .env 里配好")
+        return redirect("ops:bot_embedding")
+
+    with transaction.atomic():
+        config = (BotEmbeddingConfig.objects
+                  .filter(base_url=base_url, model=model)
+                  .order_by("-updated_at").first())
+        created = config is None
+        if config is None:
+            config = BotEmbeddingConfig(base_url=base_url, model=model)
+        if api_key:
+            config.api_key_cipher = crypto.encrypt_secret(api_key)
+        raw_dim = str(request.POST.get("dimensions", "")).strip()
+        if raw_dim:
+            try:
+                config.dimensions = int(raw_dim)
+            except ValueError:
+                messages.error(request, f"dimensions 不是合法整数:{raw_dim}")
+                return redirect("ops:bot_embedding")
+        raw_timeout = str(request.POST.get("timeout_seconds", "")).strip()
+        if raw_timeout:
+            try:
+                config.timeout_seconds = float(raw_timeout)
+            except ValueError:
+                messages.error(request, f"timeout_seconds 不是合法数字:{raw_timeout}")
+                return redirect("ops:bot_embedding")
+        config.updated_by = request.user
+        if created and not BotEmbeddingConfig.objects.filter(is_default=True).exists():
+            config.is_default = True
+        config.save()
+        if str(request.POST.get("is_default", "")).strip() in ("1", "on", "true"):
+            BotEmbeddingConfig.objects.exclude(pk=config.pk).update(is_default=False)
+            config.is_default = True
+            config.save(update_fields=["is_default", "updated_at"])
+
+    changed = "created" if created else "updated"
+    if api_key:
+        changed += ",key"
+    _audit(request, "embedding-save", config, changed, perm=PERM_MANAGE_MODEL)
+    messages.success(request, f"已保存 embedding 配置 #{config.pk}({config.model})")
+    return redirect("ops:bot_embedding")
+
+
+@require_POST
+@staff_permission(PERM_MANAGE_MODEL)
+def bot_embedding_default(request, config_id: int):
+    """把一条 embedding 配置设为默认(POST /ops/bots/embedding/<id>/default)。
+
+    参数说明:
+        request: Django 请求对象。
+        config_id: 配置主键。
+
+    返回参数:
+        重定向回列表页。
+    """
+    config = get_object_or_404(BotEmbeddingConfig, pk=config_id)
+    with transaction.atomic():
+        BotEmbeddingConfig.objects.exclude(pk=config.pk).update(is_default=False)
+        config.is_default = True
+        config.updated_by = request.user
+        config.save(update_fields=["is_default", "updated_by", "updated_at"])
+    _audit(request, "embedding-default", config, perm=PERM_MANAGE_MODEL)
+    messages.success(request, f"embedding 配置 #{config.pk} 已设为默认")
+    return redirect("ops:bot_embedding")
+
+
+@require_POST
+@staff_permission(PERM_MANAGE_MODEL)
+def bot_embedding_test(request, config_id: int):
+    """排一次 embedding 探针(POST /ops/bots/embedding/<id>/test)。
+
+    参数说明:
+        request: Django 请求对象。
+        config_id: 配置主键。
+
+    返回参数:
+        重定向回列表页(结果异步写日志);出站目的地被守卫拒绝时用 400 渲染同一页。
+
+    备注信息:
+        响应路径不调 embedding 服务,只入队 ``probe_embedding``(第三方调用只能在 Celery 里)。
+    """
+    config = get_object_or_404(BotEmbeddingConfig, pk=config_id)
+    try:
+        outbound.validate_base_url(
+            config.base_url,
+            allowed_hosts=outbound.parse_hosts(
+                getattr(settings, "BOT_EMBEDDING_ALLOWED_HOSTS", "")),
+            env_name="BOT_EMBEDDING_ALLOWED_HOSTS",
+        )
+    except outbound.OutboundRejected as exc:
+        _audit(request, "embedding-probe-rejected", config, reason=exc.reason,
+               perm=PERM_MANAGE_MODEL)
+        return render(request, "bot/embedding.html",
+                      _embedding_context(request, error=exc.message), status=400)
+    probe_embedding.delay(config.pk)
+    _audit(request, "embedding-probe", config, perm=PERM_MANAGE_MODEL)
+    messages.success(request, f"已排入 embedding 探针任务(配置 #{config.pk})")
+    return redirect("ops:bot_embedding")
 
 
 # --- 记忆、危机与破甲三个页面(设计稿 §10.3:运营必看,但都不进 prompt)---

@@ -1,0 +1,86 @@
+{% extends "ops/base.html" %}
+{% block page_title %}Embedding 配置{% endblock %}
+{% block content %}
+{% if messages %}
+  {% for message in messages %}
+    <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
+  {% endfor %}
+{% endif %}
+{% if error %}
+  <p class="ops-notice error">{{ error }}</p>
+{% endif %}
+
+<p class="ops-hint">
+  向量检索的 embedding 服务(4C8G 的 TEI bge-m3,OpenAI 兼容 <code>/v1/embeddings</code>)。
+  出站白名单 <code>BOT_EMBEDDING_ALLOWED_HOSTS</code>:<strong>{{ allowed_hosts }}</strong>;
+  密钥:<strong>{% if has_secret_key %}已配置{% else %}未配置{% endif %}</strong>。
+  {% if not can_manage %}
+  <br>当前账号没有 <code>bot.manage_model</code> 权限:只能查看,操作按钮已隐藏。
+  {% endif %}
+</p>
+
+<table class="ops-table">
+  <thead>
+    <tr>
+      <th>#</th><th>模型</th><th>base_url</th><th>维度</th><th>超时</th>
+      <th>密钥</th><th>默认</th><th>状态</th><th>更新</th><th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.config.pk }}</td>
+      <td>{{ row.config.model }}</td>
+      <td><code>{{ row.config.base_url }}</code></td>
+      <td>{{ row.config.dimensions }}</td>
+      <td>{{ row.config.timeout_seconds }}s</td>
+      <td>{{ row.key_mask }}</td>
+      <td>{% if row.config.is_default %}是{% else %}—{% endif %}</td>
+      <td>{% if row.config.enabled %}启用{% else %}停用{% endif %}</td>
+      <td>{{ row.config.updated_at|date:"m-d H:i" }}</td>
+      <td class="ops-actions">
+        {% if can_manage %}
+        <form method="post" action="{% url 'ops:bot_embedding_test' row.config.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">测试连接</button>
+        </form>
+        {% if not row.config.is_default %}
+        <form method="post" action="{% url 'ops:bot_embedding_default' row.config.pk %}">
+          {% csrf_token %}<button type="submit" class="secondary">设为默认</button>
+        </form>
+        {% endif %}
+        {% else %}—{% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10">还没有 embedding 配置。用下面的表单加一条:
+      <code>https://embed.shiliu153.cn/v1</code> / <code>bge-m3</code> / <code>1024</code>。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% if can_manage %}
+<h3>新增 / 更新配置</h3>
+<form method="post" action="{% url 'ops:bot_embedding_save' %}" class="ops-filters">
+  {% csrf_token %}
+  <label style="flex:1 1 260px">base_url
+    <input type="text" name="base_url" placeholder="https://embed.shiliu153.cn/v1" required>
+  </label>
+  <label style="flex:0 0 180px">模型 id
+    <input type="text" name="model" placeholder="bge-m3" required>
+  </label>
+  <label style="flex:0 0 100px">维度
+    <input type="text" name="dimensions" placeholder="1024">
+  </label>
+  <label style="flex:0 0 100px">超时(秒)
+    <input type="text" name="timeout_seconds" placeholder="10">
+  </label>
+  <label style="flex:0 0 220px">API key（留空表示不改）
+    <input type="password" name="api_key" autocomplete="new-password" placeholder="可留空">
+  </label>
+  <label style="flex:0 0 80px">设为默认
+    <input type="checkbox" name="is_default" value="1">
+  </label>
+  <button type="submit">保存</button>
+</form>
+{% endif %}
+{% endblock %}

@@ -922,6 +922,15 @@ BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 # 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。
 BOT_QDRANT_URL = os.getenv("BOT_QDRANT_URL", "http://127.0.0.1:6333")
 BOT_QDRANT_API_KEY = os.getenv("BOT_QDRANT_API_KEY", "")
+# 向量平面(4C8G)的出站白名单:embedding 服务与 Qdrant 各一份,判定口径与
+# ``BOT_LLM_ALLOWED_HOSTS`` 相同(只允许 https、解析必须公网、白名单为空时生产 fail-closed)。
+# 生产值:``BOT_EMBEDDING_ALLOWED_HOSTS=embed.shiliu153.cn``、
+# ``BOT_QDRANT_ALLOWED_HOSTS=vector.shiliu153.cn``。
+BOT_EMBEDDING_ALLOWED_HOSTS = frozenset(
+    h.strip().lower() for h in os.getenv("BOT_EMBEDDING_ALLOWED_HOSTS", "").split(",") if h.strip())
+BOT_QDRANT_ALLOWED_HOSTS = frozenset(
+    h.strip().lower() for h in os.getenv("BOT_QDRANT_ALLOWED_HOSTS", "").split(",") if h.strip())
+BOT_QDRANT_TIMEOUT = float(os.getenv("BOT_QDRANT_TIMEOUT", "10"))
 BOT_MEMORY_ENABLED = os.getenv("BOT_MEMORY_ENABLED", "1") == "1"
 BOT_MEMORY_TOP_K = int(os.getenv("BOT_MEMORY_TOP_K", "8"))
 BOT_MEMORY_MAX_PER_USER = int(os.getenv("BOT_MEMORY_MAX_PER_USER", "2000"))

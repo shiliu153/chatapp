@@ -101,6 +101,28 @@ class OutboundRejected(Exception):
         self.message = message
 
 
+def parse_hosts(raw) -> frozenset:
+    """把白名单配置(集合或逗号分隔字符串)归一成主机集合。
+
+    参数说明:
+        raw: ``frozenset`` / 字符串 / 容器;元素或逗号项是主机名。
+
+    返回参数:
+        小写、去掉尾部点的 ``frozenset``。
+
+    使用示例:
+        ``parse_hosts("a.example.com, b.example.com")``
+
+    备注信息:
+        同时接受字符串与容器:``override_settings(BOT_LLM_ALLOWED_HOSTS="a,b")`` 这种写法
+        不能被静默当成「未配置」。
+    """
+    items = raw.split(",") if isinstance(raw, str) else list(raw or ())
+    return frozenset(
+        str(item).strip().lower().rstrip(".") for item in items if str(item).strip()
+    )
+
+
 def allowed_hosts() -> frozenset:
     """取 ``BOT_LLM_ALLOWED_HOSTS`` 解析出的主机集合。
 
@@ -115,15 +137,14 @@ def allowed_hosts() -> frozenset:
         也顺手接受字符串形式(逗号分隔),免得 ``override_settings(BOT_LLM_ALLOWED_HOSTS="a,b")``
         这种写法被静默当成「未配置」。
     """
-    raw = getattr(settings, "BOT_LLM_ALLOWED_HOSTS", "")
-    items = raw.split(",") if isinstance(raw, str) else list(raw or ())
-    return frozenset(
-        str(item).strip().lower().rstrip(".") for item in items if str(item).strip()
-    )
+    return parse_hosts(getattr(settings, "BOT_LLM_ALLOWED_HOSTS", ""))
 
 
-def allowlist_text() -> str:
+def allowlist_text(hosts: frozenset | None = None) -> str:
     """把白名单渲染成一句可贴进提示/日志的文本。
+
+    参数说明:
+        hosts: 要渲染的主机集合;为空时取 ``BOT_LLM_ALLOWED_HOSTS``。
 
     返回参数:
         ``"a.example.com, b.example.com"``;未配置时是 ``"(未配置)"``。
@@ -134,8 +155,8 @@ def allowlist_text() -> str:
     备注信息:
         排序后再拼:同一份名单在日志里顺序固定,便于比对。
     """
-    hosts = sorted(allowed_hosts())
-    return ", ".join(hosts) if hosts else "(未配置)"
+    resolved = sorted(allowed_hosts() if hosts is None else hosts)
+    return ", ".join(resolved) if resolved else "(未配置)"
 
 
 def strict_mode() -> bool:
@@ -213,11 +234,14 @@ def is_public(address) -> bool:
     return address.is_global
 
 
-def check_host(host: str) -> None:
+def check_host(host: str, *, hosts: frozenset | None = None,
+               env_name: str = "BOT_LLM_ALLOWED_HOSTS") -> None:
     """校验主机名在 ``BOT_LLM_ALLOWED_HOSTS`` 内(含「名单为空」的 fail-closed)。
 
     参数说明:
         host: 已小写的主机名。
+        hosts: 白名单集合;为空时取 ``BOT_LLM_ALLOWED_HOSTS``(embedding / Qdrant 各传自己的)。
+        env_name: 报错里显示的环境变量名(让运营知道该去 .env 加哪个变量)。
 
     返回参数:
         无返回值;命中名单(或名单为空且非严格模式)时正常返回。
@@ -229,20 +253,20 @@ def check_host(host: str) -> None:
         拒绝时抛 ``OutboundRejected``,消息里带上允许的名单 —— 运营看到 400 就知道该往
         ``.env`` 里加哪个主机,而不是去猜。
     """
-    hosts = allowed_hosts()
-    if not hosts:
+    resolved = allowed_hosts() if hosts is None else hosts
+    if not resolved:
         if strict_mode():
             raise OutboundRejected(
                 REASON_ALLOWLIST_EMPTY,
-                "BOT_LLM_ALLOWED_HOSTS 未配置:出站目的地一律拒绝(fail-closed);"
+                f"{env_name} 未配置:出站目的地一律拒绝(fail-closed);"
                 "请先在 .env 里配成当前在用的模型主机",
             )
-        logger.warning("BOT_LLM_ALLOWED_HOSTS 未配置,按开发/测试口径放行 host=%s", host)
+        logger.warning("%s 未配置,按开发/测试口径放行 host=%s", env_name, host)
         return
-    if host not in hosts:
+    if host not in resolved:
         raise OutboundRejected(
             REASON_NOT_ALLOWED,
-            f"主机 {host} 不在 BOT_LLM_ALLOWED_HOSTS 白名单内;允许的主机:{allowlist_text()}",
+            f"主机 {host} 不在 {env_name} 白名单内;允许的主机:{allowlist_text(resolved)}",
         )
 
 
@@ -280,11 +304,15 @@ def check_addresses(host: str) -> list:
     return addresses
 
 
-def validate_base_url(base_url: str) -> str:
+def validate_base_url(base_url: str, *, allowed_hosts: frozenset | None = None,
+                      env_name: str = "BOT_LLM_ALLOWED_HOSTS") -> str:
     """校验一个模型 base_url 是否可以出站;返回它的主机名。
 
     参数说明:
         base_url: ``BotModelConfig.chat_base_url`` 的原文(允许带末尾斜杠)。
+        allowed_hosts: 该用途自己的主机白名单(embedding / Qdrant);为空按
+            ``BOT_LLM_ALLOWED_HOSTS``(旧调用保持原行为)。
+        env_name: 白名单对应的环境变量名(只用于报错文本)。
 
     返回参数:
         通过校验的主机名(小写、无端口)。
@@ -319,6 +347,6 @@ def validate_base_url(base_url: str) -> str:
         raise OutboundRejected(
             REASON_NOT_PUBLIC, f"拒绝访问本机 / 元数据别名 {host}",
         )
-    check_host(host)
+    check_host(host, hosts=allowed_hosts, env_name=env_name)
     check_addresses(host)
     return host

@@ -44,8 +44,8 @@ from config import metrics
 from im import tasks as im_tasks
 
 from . import knowledge, llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services, tools
-from .models import (BotBinding, BotCrisisEvent, BotMemoryPurge, BotModelConfig, BotSession,
-                     BotTurn)
+from .models import (BotBinding, BotCrisisEvent, BotEmbeddingConfig, BotMemoryPurge,
+                     BotModelConfig, BotSession, BotTurn)
 from .orchestrator import parse_bubbles as _parse_bubbles
 
 logger = logging.getLogger(__name__)
@@ -91,6 +91,43 @@ def probe_llm(config_id: int | None = None) -> str:
     if not ok:
         logger.warning("模型探针失败 config=%s model=%s", config.pk, config.chat_model)
     return "ok" if available else "down"
+
+
+@shared_task
+def probe_embedding(config_id: int | None = None) -> str:
+    """探一次 embedding 服务是否可用(运营页「测试连接」的实现)。
+
+    参数说明:
+        config_id: ``BotEmbeddingConfig`` 主键;为空时取默认且启用的那条。
+
+    返回参数:
+        ``ok`` / ``down`` / ``no-config`` / ``dim-mismatch``。
+
+    使用示例:
+        ``probe_embedding.delay(config.pk)``(见 ``bot/ops_views.py`` 的
+        ``bot_embedding_test``)
+
+    备注信息:
+        embedding 调用只发生在 Celery 任务里(响应路径不碰第三方);返回向量长度与
+        ``dimensions`` 不符判 ``dim-mismatch`` —— 维度配错会让后续集合与检索全部失败。
+    """
+    config = (BotEmbeddingConfig.objects.filter(pk=config_id).first() if config_id
+              else BotEmbeddingConfig.objects.filter(is_default=True, enabled=True).first())
+    if config is None:
+        return "no-config"
+    try:
+        from .agent.models import build_embeddings
+
+        vector = build_embeddings(config).embed_query("ping")
+    except Exception as exc:  # noqa: BLE001  探针失败只记类型,不把密钥/地址打进日志
+        logger.warning("embedding 探针失败 config=%s err=%s", config.pk, type(exc).__name__)
+        return "down"
+    got = len(vector or [])
+    want = int(config.dimensions or 0)
+    if got != want:
+        logger.warning("embedding 探针维度不符 config=%s got=%s want=%s", config.pk, got, want)
+        return "dim-mismatch"
+    return "ok"
 
 
 @shared_task(**RETRY_POLICY)

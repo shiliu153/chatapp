@@ -599,6 +599,72 @@ class BotModelConfig(models.Model):
         return f"{self.chat_model}({self.chat_base_url},{'启用' if self.enabled else '停用'})"
 
 
+class BotEmbeddingConfig(models.Model):
+    """向量检索的 embedding 配置(单例语义):地址、模型、维度与加密密钥。
+
+    Attributes:
+        base_url: OpenAI 兼容的 embedding 入口(如 ``https://embed.shiliu153.cn/v1``);
+            入库前与发请求前都过 ``bot/outbound.py`` 的白名单(``BOT_EMBEDDING_ALLOWED_HOSTS``)。
+        api_key_cipher: 密文(Fernet,密钥来自 ``BOT_SECRET_KEY``);**永不回显明文**。
+        dimensions: 向量维度(``bge-m3`` 为 1024);集合名按它与模型名派生。
+        is_default: 只允许一条默认(与 ``BotModelConfig`` 同口径,由服务层保证,DB 另有条件约束)。
+    """
+
+    base_url = models.CharField("embedding base_url", max_length=200)
+    api_key_cipher = models.TextField("API key(密文)", blank=True)
+    model = models.CharField("模型", max_length=64)
+    dimensions = models.PositiveSmallIntegerField("向量维度", default=1024)
+    timeout_seconds = models.FloatField("超时(秒)", default=10.0)
+    enabled = models.BooleanField("启用", default=True)
+    is_default = models.BooleanField("默认配置", default=False)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL,
+                                   related_name="bot_embedding_configs_updated")
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-is_default", "-updated_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["is_default"], condition=Q(is_default=True),
+                                    name="uniq_default_bot_embedding"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``模型 id(base_url,维度,启用状态)``。
+
+        备注信息:
+            密钥是密文,绝不进可读表示;排障时只需要看模型、地址与维度。
+        """
+        return (f"{self.model}({self.base_url},{self.dimensions}维,"
+                f"{'启用' if self.enabled else '停用'})")
+
+    def decrypt_key(self) -> str:
+        """解密 ``api_key_cipher`` 并返回明文密钥。
+
+        返回参数:
+            明文密钥;未配置或解不开时返回空串(调用方按「该服务不需要 key」处理)。
+
+        使用示例:
+            ``token = config.decrypt_key()``
+
+        备注信息:
+            解不开的密文不在这里炸:是否把「配置坏了」当失败由调用方决定
+            (embedding 工厂会把它映射成未配置)。
+        """
+        if not self.api_key_cipher:
+            return ""
+        from . import crypto
+
+        try:
+            return crypto.decrypt_secret(self.api_key_cipher) or ""
+        except Exception:  # noqa: BLE001  密文损坏按未配置处理,不把启动/保存路径打挂
+            return ""
+
+
 class BotMemoryPurge(models.Model):
     """要清空的 Qdrant 记忆点待办表(绑定行删掉之后,这里是唯一还记得的人)。
 
