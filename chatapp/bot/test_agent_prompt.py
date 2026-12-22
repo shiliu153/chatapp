@@ -337,3 +337,69 @@ class PersonaProfilePromptTests(TestCase):
             self.assertIn(value, system)
         self.assertNotIn("阿梨", system)
         self.assertIn("对方:今天有点累", system)
+
+
+class IdentityAnchorTests(TestCase):
+    """身份重申:放在 system 最后、用实例名演示身份问答、资料与用户可见一致。"""
+
+    def setUp(self):
+        """建一个绑定,并给 bot 账号建一份与原型刻意不同的 Profile。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900004005")
+        self.binding = _binding(self.user, tag="anchor")
+        self.instance = self.binding.instance
+        today = timezone.localdate()
+        self.profile = Profile.objects.create(
+            user=self.instance.user, nickname=self.instance.display_name,
+            gender="male", birthday=date(today.year - 27, 1, 1),
+            city="宁波", bio="爱画画,也爱听你说",
+        )
+
+    def test_identity_anchor_is_last_block_with_real_profile(self):
+        """带知识 / 工具时身份重申仍在 system 最后,且用 Profile 的真实资料。"""
+        knowledge = [{"short_id": "1", "title": "记忆设置", "section_path": "关闭与清空",
+                      "content": "关闭后不再记新的事"}]
+        messages, _ = prompts.build_messages(
+            self.binding, "你是谁", knowledge=knowledge, tools=True)
+        system = messages[0].content
+        anchor = prompts.identity_anchor(self.binding)
+        self.assertTrue(system.rstrip().endswith(anchor))
+        self.assertGreater(system.index("【你是谁"), system.index("【工具】"))
+        self.assertGreater(system.index("【你是谁"), system.index("【引用纪律】"))
+        for value in (f"你叫{self.instance.display_name}", "27岁", "男",
+                      "住在绍兴", "做插画师", "简介:爱画画,也爱听你说"):
+            self.assertIn(value, anchor)
+        self.assertNotIn("25岁", anchor)
+        self.assertNotIn("小满", anchor)
+
+    def test_identity_qa_examples_use_instance_name_and_are_not_meta(self):
+        """身份问答示例用实例名,示例回答本身不会被自曝过滤器命中。"""
+        anchor = prompts.identity_anchor(self.binding)
+        name = self.instance.display_name
+        for question, answer in prompts.IDENTITY_QA:
+            rendered = answer.format(name=name)
+            self.assertIn(question, anchor)
+            self.assertIn(rendered, anchor)
+            raw = '{"bubbles": ["' + rendered.replace('"', '\\"') + '"], "mood": 4}'
+            _bubbles, _mood, meta_hit = prompts.parse_bubbles(raw)
+            self.assertFalse(meta_hit, rendered)
+        self.assertIn(f"我是{name}啊", anchor)
+
+    def test_proactive_system_also_ends_with_identity_anchor(self):
+        """主动消息与正常对话共用身份重申,同样放在最后。"""
+        messages, _ = prompts.build_proactive_messages(self.binding)
+        self.assertTrue(messages[0].content.rstrip().endswith(
+            prompts.identity_anchor(self.binding)))
+
+    def test_history_limit_zero_skips_old_turns(self):
+        """人设评测传 history_limit=0 时不带旧对话,默认仍带。"""
+        session = BotSession.objects.create(binding=self.binding, seq=1)
+        BotTurn.objects.create(binding=self.binding, session=session,
+                               user_msg_id=91003, user_text="旧问题",
+                               bot_text="旧回答", status=BotTurn.Status.SENT)
+        with_history, _ = prompts.build_messages(self.binding, "你是谁")
+        without_history, _ = prompts.build_messages(
+            self.binding, "你是谁", history_limit=0)
+        self.assertIn("旧回答", _text(with_history))
+        self.assertNotIn("旧回答", _text(without_history))
+        self.assertEqual(without_history[0].content, with_history[0].content)
