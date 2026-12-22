@@ -38,6 +38,7 @@
     修改记录
     2026-12-11        shiliu153          记忆清空待办表:登记 / 执行 / 重试
     2026-12-12        shiliu153          清空时连跨会话摘要一起清(S9 接到 S4 的待办路径)
+    2026-12-22        shiliu153          搭子扩展 P0:清空/解绑递增记忆版本,回提串行化
 """
 
 import logging
@@ -45,7 +46,7 @@ import logging
 from django.db.models import F
 from django.utils import timezone
 
-from . import memory
+from . import memory, revisions
 from .models import BotBinding, BotMemoryPurge, BotSession
 
 logger = logging.getLogger(__name__)
@@ -177,13 +178,21 @@ def execute(row: BotMemoryPurge) -> int:
         「同一个 binding 再来一次清空」(用户先清空过、聊出新的记忆、又点解绑并清空)
         复用同一行 —— 按 ``done`` 跳过就会把新记忆漏掉。重复删的代价只是 ``delete`` 返回 0。
     """
-    try:
-        removed = memory.clear_binding(row.binding_id)
-    except memory.MemoryUnavailable as exc:
-        _mark_failure(row, exc)
-        raise
-    cleared = _clear_summaries(row.binding_id)
-    _mark_done(row)
+    error: memory.MemoryUnavailable | None = None
+    removed = 0
+    cleared = 0
+    with revisions.lock_binding(row.binding_id):
+        try:
+            removed = memory.clear_binding(row.binding_id)
+        except memory.MemoryUnavailable as exc:
+            error = exc
+        else:
+            cleared = _clear_summaries(row.binding_id)
+            _mark_done(row)
+    if error is not None:
+        # 失败记账放在锁外:锁在事务里,里面 raise 会把 attempts / last_error 一起回滚
+        _mark_failure(row, error)
+        raise error
     logger.info("已清空记忆 purge=%s binding=%s 删掉 %s 条点、%s 段摘要",
                 row.pk, row.binding_id, removed, cleared)
     return removed
@@ -236,6 +245,8 @@ def clear_now(binding, reason: str, user_id: int | None = None) -> tuple[int, Bo
     """
     purge_ids = register([binding.pk], reason, user_id=user_id)
     row = BotMemoryPurge.objects.get(pk=purge_ids[0])
+    # 版本先 +1:即使下面删除失败(待办留着重试),在途的生成与抽取也得立刻作废旧上下文
+    revisions.bump(binding.pk)
     try:
         removed = execute(row)
     except memory.MemoryUnavailable:

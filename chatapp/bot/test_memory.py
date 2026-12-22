@@ -456,16 +456,19 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         self.assertTrue(sent.called)
 
     def test_memories_reach_the_prompt(self):
-        """检索到的记忆真的进了 system 段。"""
-        self.seeded(self.binding, "她叫林夏,在杭州做设计", salience=5, tags=["名字"])
+        """检索到的记忆进了数据消息,但绝不进 system(spec §6.3)。"""
+        self.seeded(self.binding, "她喜欢喝乌龙茶,在杭州做设计", salience=5, tags=["喜好"])
         self._push("你还记得我叫什么吗", 5004)
         with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
             tasks.handle_turn(self.binding.pk)
-        system = model.call_args.args[1][0]["content"]
-        self.assertIn("林夏", system)
+        messages = model.call_args.args[1]
+        self.assertNotIn("乌龙茶", messages[0]["content"])
+        data = [item for item in messages[1:-1]
+                if item["role"] == "user" and "乌龙茶" in item["content"]]
+        self.assertTrue(data, messages)
 
 
 @override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
@@ -644,12 +647,14 @@ class SessionSummaryTests(MemoryStoreTestCase):
         self.assertEqual(self.session.summary, "")
 
     def test_summaries_are_injected_into_prompt(self):
-        """当前与上一条会话的摘要进 system 段。"""
+        """当前与上一条会话的摘要进数据消息,不进 system。"""
         self.session.summary = "上一段聊了工作压力"
         self.session.save(update_fields=["summary"])
         messages, _ = tasks.prompt.build_messages(
             self.binding, "在吗", summaries=tasks._recent_summaries(self.binding))
-        self.assertIn("工作压力", messages[0]["content"])
+        self.assertNotIn("工作压力", messages[0]["content"])
+        joined = "\n".join(item["content"] for item in messages[1:])
+        self.assertIn("工作压力", joined)
 
     def test_close_idle_sessions_only_closes_idle_or_full(self):
         """刚聊过不动;超过间隔或轮次超限才关,并排摘要。"""
@@ -742,6 +747,9 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
         self.assertNotIn("【你记得的事】", system)
         self.assertNotIn("豆豆", system)
 
+        joined = "\n".join(item["content"] for item in messages[1:-1])
+        self.assertNotIn("工作压力", joined)
+        self.assertNotIn("豆豆", joined)
         history = messages[1:-1]
         self.assertTrue(any(item["role"] == "user" and "想换工作" in item["content"]
                             for item in history), history)
@@ -750,14 +758,19 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
         self.assertIn("在吗", messages[-1]["content"])
 
     def test_switch_on_sends_all_three_layers(self):
-        """开记忆:摘要段、长期记忆段、历史轮次三段都在。"""
+        """开记忆:摘要段、长期记忆段、历史轮次三段都在 —— 摘要与记忆在数据消息里,不在 system。"""
         messages = self._messages_sent_to_model()
 
         system = messages[0]["content"]
-        self.assertIn("【之前聊过什么】", system)
-        self.assertIn("工作压力", system)
-        self.assertIn("【你记得的事】", system)
-        self.assertIn("豆豆", system)
+        self.assertNotIn("【之前聊过什么】", system)
+        self.assertNotIn("工作压力", system)
+        self.assertNotIn("【你记得的事】", system)
+        self.assertNotIn("豆豆", system)
+        joined = "\n".join(item["content"] for item in messages[1:-1])
+        self.assertIn("【之前聊过什么】", joined)
+        self.assertIn("工作压力", joined)
+        self.assertIn("【你记得的事】", joined)
+        self.assertIn("豆豆", joined)
 
         history = messages[1:-1]
         self.assertTrue(any("想换工作" in item["content"] for item in history), history)
@@ -799,6 +812,8 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
         messages, _stats = tasks.prompt.build_proactive_messages(
             self.binding, summaries=tasks._recent_summaries(self.binding))
         self.assertNotIn("之前聊过什么", messages[0]["content"])
+        self.assertNotIn("之前聊过什么",
+                         "\n".join(item["content"] for item in messages))
 
 
 class MemoryApiTests(APITestCase):

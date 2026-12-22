@@ -31,6 +31,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型健康与在线集合
     2026-12-06        shiliu153          感情 bot P3:主动消息的当天计数与静默时段
+    2026-12-22        shiliu153          搭子扩展 P0:增强总开关(全局 ∧ 按绑定灰度)
 """
 
 import json
@@ -136,6 +137,28 @@ def globally_enabled() -> bool:
         logger.warning("读取 bot:enabled 失败,按配置值继续", exc_info=True)
         return True
     return str(value) != "0"
+
+
+def agent_enabled(binding) -> bool:
+    """判断这个绑定的「搭子增强」是否启用(全局总开关 ∧ 按绑定灰度)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例(用到 ``agent_enabled`` 字段)。
+
+    返回参数:
+        True 表示增强路径启用;默认(全局或绑定任一关)为 False。
+
+    使用示例:
+        ``budget = TurnBudget.for_binding(binding)``(见 ``bot/orchestrator.py``)
+
+    备注信息:
+        两处都必须开才是灰度语义:``BOT_AGENT_ENABLED`` 是发版级总闸(默认关),
+        ``BotBinding.agent_enabled`` 是单绑定的灰度旗(默认关)。P0 关着时行为与今天等价,
+        以后的检索 / 工具也只在这两处都开时才进入。
+    """
+    if not bool(getattr(settings, "BOT_AGENT_ENABLED", False)):
+        return False
+    return bool(getattr(binding, "agent_enabled", False))
 
 
 def default_config():

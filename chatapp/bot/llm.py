@@ -37,6 +37,7 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:模型客户端与探针
     2026-12-12        shiliu153          S8:发包前过出站守卫、不跟随重定向
+    2026-12-22        shiliu153          搭子扩展 P0:可注入的模拟模型(测试用)
 """
 
 import logging
@@ -106,6 +107,90 @@ class ChatResult(NamedTuple):
     completion_tokens: int
     model: str
     latency_ms: int
+
+
+class SimulatedModel:
+    """测试用的模拟模型:固定回复、可抛错、可在每次调用前挂钩子。
+
+    设计要点:
+        1. **不依赖真实网关**:单元 / 竞态用例直接把它传给 ``orchestrator.generate(..., model=...)``,
+           或 ``patch("bot.llm.chat_complete", side_effect=sim)``;
+        2. **可抛错**:``error`` 给一个异常实例,每次调用都抛它(模拟超时 / 5xx / 密钥错误);
+        3. **可观察到输入**:``calls`` 是调用次数,``messages`` 保留每次收到的消息数组,
+           ``kwargs`` 保留每次的 ``timeout`` / ``attempts``,用于断言预算与提示隔离。
+
+    Attributes:
+        replies: 依次返回的文本(``str``)或 ``ChatResult``;用完后重复最后一个。
+        error: 调用时抛出的异常;不为 ``None`` 时忽略 ``replies``。
+        on_call: 每次调用前的回调 ``on_call(index, config, messages, kwargs)``。
+        model: 写进 ``ChatResult.model`` 的模型名。
+        calls / messages / kwargs: 调用记录。
+    """
+
+    DEFAULT_REPLY = '{"bubbles": ["嗯,我在"], "mood": 4}'
+
+    def __init__(self, *replies, error=None, on_call=None, model: str = "simulated",
+                 prompt_tokens: int = 10, completion_tokens: int = 5):
+        """构造一个模拟模型。
+
+        参数说明:
+            replies: 依次返回的文本或 ``ChatResult``;一个都不给时返回 ``DEFAULT_REPLY``。
+            error: 每次调用都抛出的异常实例;给了就不看 ``replies``。
+            on_call: 每次调用前的回调 ``(index, config, messages, kwargs)``。
+            model: 写进 ``ChatResult.model`` 的模型名。
+            prompt_tokens: 每次返回的输入 token 数。
+            completion_tokens: 每次返回的输出 token 数。
+
+        返回参数:
+            无返回值(构造函数)。
+
+        使用示例:
+            ``fake = SimulatedModel("旧回答", "新回答", on_call=bump)``
+
+        备注信息:
+            ``on_call`` 在抛出 ``error`` 之前调用:竞态用例可以「先改库再让模型失败」。
+        """
+        self.replies = list(replies) or [self.DEFAULT_REPLY]
+        self.error = error
+        self.on_call = on_call
+        self.model = model
+        self.prompt_tokens = int(prompt_tokens)
+        self.completion_tokens = int(completion_tokens)
+        self.calls = 0
+        self.messages: list[list[dict]] = []
+        self.kwargs: list[dict] = []
+
+    def __call__(self, config, messages, **kwargs) -> ChatResult:
+        """按调用次序返回一条模拟回复,或抛出配置好的异常。
+
+        参数说明:
+            config: ``BotModelConfig``(未使用,保留与 ``chat_complete`` 同形)。
+            messages: 本轮发往模型的消息数组(会记进 ``self.messages``)。
+            **kwargs: 传给 ``chat_complete`` 的其余参数(会记进 ``self.kwargs``)。
+
+        返回参数:
+            ``ChatResult``。
+
+        使用示例:
+            ``result = fake(config, messages, timeout=30, attempts=1)``
+
+        备注信息:
+            调用序号从 0 开始传给 ``on_call``;回复用完后重复最后一条,便于「每次都返回同一句」。
+        """
+        index = self.calls
+        self.calls += 1
+        self.messages.append(list(messages))
+        self.kwargs.append(dict(kwargs))
+        if self.on_call is not None:
+            self.on_call(index, config, messages, kwargs)
+        if self.error is not None:
+            raise self.error
+        item = self.replies[min(index, len(self.replies) - 1)]
+        if isinstance(item, ChatResult):
+            return item
+        return ChatResult(text=str(item), prompt_tokens=self.prompt_tokens,
+                          completion_tokens=self.completion_tokens,
+                          model=self.model, latency_ms=1)
 
 
 def _base_url(config) -> str:
