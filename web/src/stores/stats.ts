@@ -95,5 +95,14 @@ export const useStatsStore = defineStore('stats', () => {
     await load()
   }
 
-  return { period, report, loading, error, rangeText, cards, load, setPeriod }
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965):周期回到默认周,报告作废。 */
+  function reset(): void {
+    seq++
+    period.value = 'week'
+    report.value = null
+    loading.value = false
+    error.value = ''
+  }
+
+  return { period, report, loading, error, rangeText, cards, load, setPeriod, reset }
 })

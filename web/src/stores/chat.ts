@@ -938,6 +938,13 @@ export const useChatStore = defineStore('chat', () => {
     return result
   }
 
+  /**
+   * 断开 IM 并清空账号态:退出登录 / 注销 / 被顶号 / 会话过期统一经
+   * `session.resetSession()` 走到这里(issue 965),别只在设置页退出时调。
+   *
+   * 本地状态**先同步清干净**再去关连接:resetSession 不等这个 Promise,
+   * 换号后必须立刻是空态(否则新账号先看到上一个账号的会话 / 消息 / 已读)。
+   */
   async function close(): Promise<void> {
     cancelReconnect()
     reconnectAttempt = 0
@@ -947,10 +954,15 @@ export const useChatStore = defineStore('chat', () => {
     typingCooldownTimers.clear()
     activePeerId.value = null
     quoteTarget.value = null
-    await client.logout().catch(() => {})
     conversations.value = []
     messages.value = {}
     peerReadSeq.value = {}
+    peerTyping.value = {}
+    pendingFiles.value = {}
+    pendingVoices.clear()
+    selfImId.value = ''
+    banned.value = false
+    error.value = ''
     capabilities.value = {
       image: false,
       search: false,
@@ -958,6 +970,7 @@ export const useChatStore = defineStore('chat', () => {
       readReceipt: false,
     }
     status.value = 'idle'
+    await client.logout().catch(() => {})
   }
 
   return {

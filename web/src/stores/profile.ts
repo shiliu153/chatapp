@@ -131,6 +131,20 @@ export const useProfileStore = defineStore('profile', () => {
     if (profile.value) profile.value.voice = null
   }
 
+  /**
+   * 换号 / 退出登录 / 被顶号时清空账号态(issue 965)。
+   *
+   * `profile` 残留会让路由守卫与各页的 `if (!profile.profile)` 跳过 `load()`,
+   * 新账号就会直接看到上一个账号的昵称 / 头像 / 封禁判定。
+   * `tags` 是公开的标签池、与账号无关,保留以免换号后多打一次 `GET /users/tags`。
+   */
+  function reset(): void {
+    profile.value = null
+    loading.value = false
+    error.value = ''
+    voiceProcessing.value = false
+  }
+
   return {
     profile,
     tags,
@@ -149,5 +163,6 @@ export const useProfileStore = defineStore('profile', () => {
     savePreference,
     uploadVoice,
     removeVoice,
+    reset,
   }
 })

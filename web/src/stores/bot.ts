@@ -507,6 +507,37 @@ export const useBotStore = defineStore('bot', () => {
     }
   }
 
+  /**
+   * 换号 / 退出登录 / 被顶号时清空账号态(issue 965)。
+   *
+   * `cardLoaded` 必须一并归零:残留为 true 会让 `loadCard()` / `ensureCard()` 直接
+   * return,新账号看到的仍是上一个账号的卡片、绑定态、记忆与轮次映射。
+   */
+  function reset(): void {
+    card.value = null
+    cardLoading.value = false
+    cardError.value = ''
+    cardHidden.value = false
+    cardLoaded.value = false
+    skip.value = []
+    skipping.value = false
+    binding.value = false
+    memoryEnabled.value = UNKNOWN_SWITCH
+    memorySaving.value = false
+    memories.value = []
+    nextCursor.value = null
+    memoriesLoading.value = false
+    memoriesLoadingMore.value = false
+    memoriesError.value = ''
+    notBound.value = false
+    busyMemoryId.value = null
+    clearing.value = false
+    turns.value = {}
+    turnsLoading.value = false
+    turnsLoaded.value = false
+    ratingMsgId.value = null
+  }
+
   return {
     // 卡片
     card,
@@ -554,5 +585,6 @@ export const useBotStore = defineStore('bot', () => {
     turnFor,
     loadTurns,
     rateTurn,
+    reset,
   }
 })

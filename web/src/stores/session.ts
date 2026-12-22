@@ -9,8 +9,53 @@ import { bindDraftAccount, resetDrafts } from '@/features/chat/draft'
 import { savePostDraft } from '@/features/square/postDraft'
 import { kickNotice } from '@/im/kick-reason'
 import type { KickNotice, KickReason } from '@/im/types'
+import { useBlocksStore } from './blocks'
+import { useBotStore } from './bot'
+import { useChatStore } from './chat'
+import { useDevicesStore } from './devices'
+import { useDiscoveryStore } from './discovery'
+import {
+  useFavoritesStore,
+  useFeedStore,
+  useFollowingFeedStore,
+  usePostLikesStore,
+} from './feed'
+import { useFriendsStore } from './friends'
+import { useLikesStore } from './likes'
+import { useNotificationsStore } from './notifications'
+import { useProfileStore } from './profile'
+import { useStatsStore } from './stats'
+import { useVisitsStore } from './visits'
 
 export type SessionStatus = 'loading' | 'loggedOut' | 'loggedIn'
+
+/**
+ * 清掉所有**按账号隔离**的 Pinia store(issue 965)。
+ *
+ * Pinia 实例是模块级的,路由切到 `/login` 不会重建 —— 不清就会把上一个账号的
+ * 资料 / 卡片 / 候选 / 筛选 / 撤销窗口 / 未读角标带进下一个账号。
+ * 新增按账号隔离的 store 时,必须同时加到这里;`theme`(设备偏好)与
+ * `presence`(公开信息)不在此列。
+ *
+ * `chat` 走它自己的 `close()`:除了清状态还要断开 IM 长连接、收掉重连与输入中定时器。
+ */
+function resetAccountStores(): void {
+  void useChatStore().close().catch(() => {})
+  useProfileStore().reset()
+  useBotStore().reset()
+  useDiscoveryStore().reset()
+  useNotificationsStore().reset()
+  useLikesStore().reset()
+  useVisitsStore().reset()
+  useFeedStore().reset()
+  useFollowingFeedStore().reset()
+  useFavoritesStore().reset()
+  usePostLikesStore().reset()
+  useFriendsStore().reset()
+  useStatsStore().reset()
+  useDevicesStore().reset()
+  useBlocksStore().reset()
+}
 
 export const useSessionStore = defineStore('session', () => {
   const status = ref<SessionStatus>('loading')
@@ -25,8 +70,14 @@ export const useSessionStore = defineStore('session', () => {
    * 顺带清掉草稿的**内存镜像**(报告 §S11):不清的话,下一个在这个浏览器登录的
    * 账号会在会话列表里看到上一个号的「[草稿] 」。磁盘上属于原账号的草稿保留,
    * 他重新登录还能接着写。
+   *
+   * 这是**唯一**的会话重置通道:按账号隔离的 Pinia store 也统一在这里清
+   * (issue 965),换号 / 被顶号 / 会话过期都不会把旧账号数据带过去。
    */
   function resetSession(isKicked: boolean, reason?: KickReason): void {
+    // 先清按账号隔离的 store(含 IM 的 close),再清凭证 —— 顺序与设置页原先
+    // 「先登出 IM 再清本地会话」一致(issue 965)。
+    resetAccountStores()
     tokenStore.clear()
     resetDrafts()
     userId.value = null
