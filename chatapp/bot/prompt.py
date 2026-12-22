@@ -35,11 +35,13 @@
     2026-12-06        shiliu153          感情 bot P3:主动开口的指令与拼装(复用同一段 system)
     2026-12-22        shiliu153          搭子扩展 P0:提示数据隔离(画像/记忆/摘要移出 system)
     2026-12-22        shiliu153          搭子扩展 P1:帮助资料数据消息、引用纪律与 source_ids 解析
+    2026-12-22        shiliu153          搭子扩展 P2:工具调用策略与工具结果消息拼装
 """
 
 import json
 import logging
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.utils import timezone
@@ -82,6 +84,15 @@ KNOWLEDGE_POLICY = ("【引用纪律】<帮助资料> 里是产品帮助片段,�
                     "不要推断用户当前的开关或账号状态(例如「我关了记忆吗」);"
                     "这类问题只说明去哪里查看。"
                     '输出仍是 {"bubbles": [...], "mood": 4, "source_ids": ["1"]}。')
+# 工具调用纪律(搭子扩展 P2,spec §5):只在本轮真的向模型提供了工具时才进 system。
+# 它是受控策略,不是用户内容;工具名称 / 说明 / 参数定义由适配器的 tools 字段给,不写在这里。
+TOOL_POLICY_TEMPLATE = ("【工具】这一轮你可以使用服务端提供的工具来算东西。每轮最多调用一个工具,"
+                        "只在确实需要计算时调用;不要在正文里写工具调用,也不要自己编结果。"
+                        "工具参数只能来自对方明确说出的内容:日期要写全 YYYY-MM-DD;说到今天就在参数里"
+                        "写 today,由服务端按 {today}({zone})解析。日期缺年份、有多种理解或不是合法日期时"
+                        "不要猜,先用一句话问清楚。拿到工具结果后用一句话把结果说清楚(涉及今天时说清采用的"
+                        "年份与时区),仍按 {{\"bubbles\": [...], \"mood\": 4}} 输出。工具没算出来就直说"
+                        "没算出来,不要编造,也不要把工具名、参数或错误信息说出来。")
 # 单条气泡的软上限(字);超了就按句号切开
 BUBBLE_MAX_CHARS = 60
 # 主动消息的「这一轮做什么」指令(设计稿 §5.9):接在既有上下文之后,只许一条气泡
@@ -512,14 +523,75 @@ def history_messages(binding, limit: int) -> list[dict]:
     return messages
 
 
+def tool_policy(now: datetime | None = None) -> str:
+    """拼「工具」受控策略(只在真的向模型提供工具时进 system)。
+
+    参数说明:
+        now: 当前时间(用于把「今天」按明确时区写进策略);为空取当前时刻。
+
+    返回参数:
+        一段中文策略文本。
+
+    使用示例:
+        ``block = tool_policy()``(见 ``_system_prompt``)
+
+    备注信息:
+        只写通用纪律(每轮最多一个、参数来自对方原话、缺年份先问);具体工具的名称、
+        说明与参数定义由请求的 ``tools`` 字段给,不写进 system。
+        这里的「今天」取 ``BOT_TOOL_TODAY_TIMEZONE``,与 ``tools.today()`` 同一口径。
+    """
+    zone_name = str(getattr(settings, "BOT_TOOL_TODAY_TIMEZONE", "")
+                    or getattr(settings, "TIME_ZONE", "Asia/Shanghai"))
+    zone = ZoneInfo(zone_name)
+    current = now if now is not None else datetime.now(zone)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=zone)
+    today_text = current.astimezone(zone).date().isoformat()
+    return TOOL_POLICY_TEMPLATE.format(today=today_text, zone=zone_name)
+
+
+def tool_result_messages(call_id: str, name: str, arguments: dict, result: dict) -> list[dict]:
+    """拼工具结果回填的两条消息:助手原调用 + 工具结果(按原调用 ID 关联)。
+
+    参数说明:
+        call_id: 原调用的 id(供应商给的;结果消息的 ``tool_call_id`` 用它)。
+        name: 工具名。
+        arguments: 模型给出的参数(原样放回助手消息的 ``tool_calls``,协议要求)。
+        result: 执行器的输出字典。
+
+    返回参数:
+        两条 OpenAI 兼容消息(``assistant`` + ``tool``)。
+
+    使用示例:
+        ``exchange = tool_result_messages(call.call_id, call.name, call.arguments,
+        outcome.value)``
+
+    备注信息:
+        结果回填后由编排器**关闭工具**(下一次请求不再带 ``tools``),模型只组织最终答复;
+        这里的内容只在当次任务内传递,不落库、不打日志。
+    """
+    return [
+        {"role": "assistant", "content": "", "tool_calls": [{
+            "id": call_id,
+            "type": "function",
+            "function": {"name": name,
+                         "arguments": json.dumps(arguments, ensure_ascii=False,
+                                                 sort_keys=True)},
+        }]},
+        {"role": "tool", "tool_call_id": call_id,
+         "content": json.dumps(result, ensure_ascii=False, sort_keys=True)},
+    ]
+
+
 def _system_prompt(binding, *, now: datetime | None = None,
-                   knowledge: bool = False) -> str:
+                   knowledge: bool = False, tools: bool = False) -> str:
     """拼 system 那一整段:只有受控策略、审核过的人设与护栏。
 
     参数说明:
         binding: ``BotBinding``(人设、情绪、最近消息时间都从它取)。
         now: 当前时间,用于人设段的时间感知。
         knowledge: 本轮是否带帮助资料;带时才追加引用纪律(受控策略,不是用户内容)。
+        tools: 本轮是否向模型提供工具;带时才追加工具纪律(受控策略,不是用户内容)。
 
     返回参数:
         拼好的 system 文本。
@@ -536,6 +608,8 @@ def _system_prompt(binding, *, now: datetime | None = None,
     blocks = [persona_block(binding, now=now), DATA_POLICY]
     if knowledge:
         blocks.append(KNOWLEDGE_POLICY)
+    if tools:
+        blocks.append(tool_policy(now=now))
     return "\n\n".join(block for block in blocks if block)
 
 
@@ -543,7 +617,8 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
                    memories: list[str] | None = None,
                    summaries: list[str] | None = None,
                    knowledge: list[dict] | None = None,
-                   now: datetime | None = None) -> tuple[list[dict], dict]:
+                   now: datetime | None = None,
+                   tools: bool = False) -> tuple[list[dict], dict]:
     """把一层层上下文拼成一次补全要用的消息数组。
 
     参数说明:
@@ -554,6 +629,7 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
         summaries: 会话摘要列表(当前 + 上一条,可空)。
         knowledge: 本轮有效的帮助片段(带短编号;空表示没有证据,不注入也不加引用纪律)。
         now: 当前时间,用于时间感知与预算判断。
+        tools: 本轮是否向模型提供工具(只在增强开关 ∧ 模型已验证原生工具能力时为真)。
 
     返回参数:
         ``(messages, stats)``:``messages`` 是 OpenAI 兼容数组;``stats`` 里是各段的估算 token
@@ -567,9 +643,11 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
         system 段不参与裁剪(人设与护栏永远完整);用户输入超预算时**截断并标注**,
         而不是丢掉 —— 丢掉会让模型答非所问,截断至少能答前半句。
         没有证据时 ``knowledge`` 传空:消息数组与 P0 完全一致(开关关时行为等价)。
+        工具纪律 ``tools=True`` 时追加在 system 末尾:不带工具时消息数组与 P1 完全一致。
     """
     knowledge_text = knowledge_block(knowledge) if knowledge else ""
-    system = _system_prompt(binding, now=now, knowledge=bool(knowledge_text))
+    system = _system_prompt(binding, now=now, knowledge=bool(knowledge_text),
+                            tools=bool(tools))
     context = context_messages(card=card, memories=memories, summaries=summaries,
                                knowledge=knowledge)
     history = history_messages(binding, int(getattr(settings, "BOT_CONTEXT_TURNS", 30)))
