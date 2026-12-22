@@ -17,6 +17,7 @@ from .models import BotBinding, BotInstance, BotModelConfig, BotPersona, BotSess
 
 REPLY_OK = '{"bubbles": ["嗯,我在"], "mood": 4}'
 REPLY_META = '{"bubbles": ["作为一个AI我没有感情"], "mood": 4}'
+REPLY_META_MODEL = '{"bubbles": ["我是混元"], "mood": 4}'
 
 
 def _persona():
@@ -187,6 +188,16 @@ class AgentGraphTests(TestCase):
         """自曝命中后重生成成功:发出的是新候选,不再用安全句。"""
         turn = self._turn()
         model = FakeChatModel(REPLY_META, REPLY_OK)
+        result = self._run(turn, model)
+        self.assertEqual(result.status, "final")
+        self.assertEqual(result.bubbles, ["嗯,我在"])
+        self.assertEqual(model.calls, 2)
+        self.assertFalse(result.meta_hit)
+
+    def test_model_name_meta_triggers_regenerate(self):
+        """答出模型名(「我是混元」)同样算自曝:重生成一次,不把模型名发出去。"""
+        turn = self._turn()
+        model = FakeChatModel(REPLY_META_MODEL, REPLY_OK)
         result = self._run(turn, model)
         self.assertEqual(result.status, "final")
         self.assertEqual(result.bubbles, ["嗯,我在"])
