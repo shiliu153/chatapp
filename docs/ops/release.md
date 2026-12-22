@@ -188,7 +188,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`) | `e11cb571` | `chatapp-1.0.21.apk` |
 | 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`) | `34c84c2a` | `chatapp-1.0.22.apk` |
 | 1.0.23 | 2026-12-22 | `v1.0.23` | [v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中](https://github.com/shiliu153/chatapp/releases/tag/v1.0.23)(附件 `chatapp-1.0.23.apk`,79,215,288 字节,SHA-1 `43d2d6cc7878d821e1e239dad4ebb96d8aa610ce`) | `7ff2dac2` | `chatapp-1.0.23.apk` |
-| 1.0.24 | 2026-12-23 | `v1.0.24` | [v1.0.24 — 遇见页筛选入口与右侧入口同一行齐平](https://github.com/shiliu153/chatapp/releases/tag/v1.0.24)(附件 `chatapp-1.0.24.apk`) | — | `chatapp-1.0.24.apk` |
+| 1.0.24 | 2026-12-23 | `v1.0.24` | [v1.0.24 — 遇见页筛选入口与右侧入口同一行齐平](https://github.com/shiliu153/chatapp/releases/tag/v1.0.24)(附件 `chatapp-1.0.24.apk`,79,215,288 字节,SHA-1 `3e80f1aa241d42fe89361230390c08c5634aa979`) | `1c427a29` | `chatapp-1.0.24.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1563,6 +1563,38 @@ App / Web 上线实况见 §6.22;本次后端 `git reset --hard` 落在 `79b53d5
 
 **留给人验**:00:00–08:00 观察 `bot` 日志不再出现「主动消息整轮跳过:静默时段」,夜间主动消息能发出;
 若嫌夜间打扰,`.env` 配回 `BOT_QUIET_HOURS=00:00-08:00` 并重启 celery。
+
+## 6.25 v1.0.24 上线实况(2026-12-23,遇见页筛选入口并进顶部入口行)
+
+**目标**:`origin/main` `1c427a29`(版本号 PR #977 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑:contract、backend、web;必跑轨全绿 ✓ 可以部署」)。包含 #974(App:遇见页
+筛选入口从单独一行并进「喜欢我的人 / 谁看过我」那一行,水平位置不变、与右侧入口垂直居中齐平;
+「今日还可喜欢 N 次」改到下一行右对齐;同步首屏块高度预算与首页 golden)。
+
+- **回滚点(先记录后动手)**:后端 `ca22ee7d`;imserver 镜像未动;`.env` 备份
+  `/www/backup/chatapp-env-pre-1.0.24-20261223.bak`;旧 APK `chatapp-1.0.23.apk` 仍在站点根;无 Web dist 变更。
+- **后端**:`git fetch origin main` → `git reset --hard 1c427a29` → `manage.py check` 0 issues →
+  `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启
+  `chatapp-web:*`(pid 978010);`chatapp-celery` 未动。相对已上线 `ca22ee7d` 后端无运行时改动。
+- **imserver / Web**:无运行时改动,未重建。
+- **APK**:`chatapp-1.0.24.apk`,79,215,288 字节,SHA-1 `3e80f1aa241d42fe89361230390c08c5634aa979`;
+  `--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` → 权限 / URL / 版本号全部通过;签名与线上 1.0.23 一致(Android Debug 证书,
+  无 `key.properties` 构建);服务器 `sha1sum` 一致,versionName `1.0.24`,versionCode `25`。
+- **`.env`**:`LATEST_APP_VERSION=1.0.24`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.24.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.24` → `1c427a29`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.24.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.24","download_url":"https://chat.shiliu153.cn/chatapp-1.0.24.apk"}` |
+| `/health` `/readyz` `/api/v1/health` `/api/v1/readyz` | 200 / 200 / 200 / 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,1024 字节 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery` 未重启 |
+
+**留给人验**:模拟器重装 1.0.24 后看遇见页(筛选与右侧两个入口同一行齐平;有额度时额度文案在下一行右对齐)。
 
 ## 7. 为什么这条约束值得存在
 
