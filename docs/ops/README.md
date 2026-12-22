@@ -30,6 +30,7 @@
 | [capacity-and-reliability.md](capacity-and-reliability.md) | **引用任何容量数字之前** | 数字唯一 owner |
 | [bot-model.md](bot-model.md) | 改模型配置 / 给运营授权 / 配 `BOT_LLM_ALLOWED_HOSTS` / 模型「不可用」排障 | 操作前读 |
 | [bot-knowledge.md](bot-knowledge.md) | 改帮助知识库 / 调检索阈值 / 跑固定评测集(`bot_knowledge` 命令) | 操作前读 |
+| [bot-tools.md](bot-tools.md) | 改工具登记表 / 工具网关 / `date_diff` / 验证原生工具能力(`bot_tools`、`bot_prune_tool_runs`) | 操作前读 |
 | [nginx-security.md](nginx-security.md) | 配反代、安全头、后台 IP 白名单、媒体验签 | 操作前读 |
 | [push.md](push.md) | 推送链路契约(通道固定 `off`,只留接口与代码) | 改推送相关时读 |
 | [dual-server-vs-upgrade-2026-11-04.md](dual-server-vs-upgrade-2026-11-04.md) | 问「要不要上双机 / 要不要升配」时 | 决策记录,结论已定 |

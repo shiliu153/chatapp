@@ -10,7 +10,11 @@
        4xx 里除了 429 也归为 ``LlmUnavailable`` —— 对聊天来说「现在不可用」比「谁配错了」
        更有用,配置错误由运维页的「测试连接」暴露;
     3. **重试只做 1 次**:免费代理偶发抖动值得再试一次,再失败就应该让 bot 显示离线
-       (静默 deferred),而不是让用户在界面上等。
+       (静默 deferred),而不是让用户在界面上等;
+    4. **原生工具调用**(搭子扩展 P2,spec §5):带 ``tools`` 发请求时,把响应分成
+       「最终文本」「一个结构化工具请求 ``tool_calls``」「协议错误 ``protocol_error``」三类 ——
+       只有供应商原生的 ``tool_calls`` 字段才算工具请求;**绝不**从正文、Markdown 代码块或
+       宽松 JSON 里抠命令(那是注入面,不是能力)。并行 / 多个 / 嵌套调用一律判协议错误。
 
 注意事项:
     日志里**永远不打 Authorization 头**,也不打完整 URL 的查询串。
@@ -24,7 +28,9 @@
 
 关联文档:
     - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§0.1、§5.5、§8.7)
+    - 搭子扩展工具调用:docs/superpowers/specs/2026-12-22-bot-agent-design.md(§5、§7.1)
     - 出站白名单与上线动作:docs/ops/bot-model.md
+    - 工具登记 / 网关 / date_diff:docs/ops/bot-tools.md
 
 文件信息:
     文件名称          bot/llm.py
@@ -38,8 +44,10 @@
     2026-12-03        shiliu153          感情 bot P0:模型客户端与探针
     2026-12-12        shiliu153          S8:发包前过出站守卫、不跟随重定向
     2026-12-22        shiliu153          搭子扩展 P0:可注入的模拟模型(测试用)
+    2026-12-22        shiliu153          搭子扩展 P2:原生工具请求 / 协议错误分类
 """
 
+import json
 import logging
 import time
 from typing import NamedTuple
@@ -91,6 +99,20 @@ class LlmBlocked(LlmUnavailable):
         self.reason = reason
 
 
+class ToolCall(NamedTuple):
+    """模型通过原生 ``tool_calls`` 提出的一个结构化工具请求(spec §5)。
+
+    Attributes:
+        call_id: 供应商给的调用 id(结果回填时按它关联)。
+        name: 工具名(网关还要判断它是否已登记)。
+        arguments: **已经严格解析**成字典的参数;解析失败时不会构造出本对象。
+    """
+
+    call_id: str
+    name: str
+    arguments: dict
+
+
 class ChatResult(NamedTuple):
     """一次补全的结果。
 
@@ -100,6 +122,9 @@ class ChatResult(NamedTuple):
         completion_tokens: 输出 token 数(供应商没给时为 0)。
         model: 实际使用的模型 id。
         latency_ms: 本次调用耗时(毫秒)。
+        tool_calls: 原生工具请求(首期最多一个);没有时为空元组。
+        protocol_error: 协议错误的短码(并行 / 嵌套 / 参数不是合法 JSON 等);
+            空串表示协议正常。**报告协议错误时不带可执行的 ``tool_calls``**。
     """
 
     text: str
@@ -107,6 +132,8 @@ class ChatResult(NamedTuple):
     completion_tokens: int
     model: str
     latency_ms: int
+    tool_calls: tuple = ()
+    protocol_error: str = ""
 
 
 class SimulatedModel:
@@ -310,8 +337,8 @@ def probe(config, timeout: float = 10.0) -> bool:
 
 def chat_complete(config, messages: list[dict], temperature: float | None = None,
                   max_tokens: int | None = None, timeout: float | None = None,
-                  attempts: int = 2) -> ChatResult:
-    """调一次对话补全。
+                  attempts: int = 2, tools: list[dict] | None = None) -> ChatResult:
+    """调一次对话补全(可选带原生工具定义)。
 
     参数说明:
         config: ``BotModelConfig`` 实例(提供 base_url / model / 密钥 / 默认参数)。
@@ -320,6 +347,8 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
         max_tokens: 输出上限;缺省用配置里的值。
         timeout: 单次请求超时(秒);缺省用 ``BOT_LLM_TIMEOUT``。
         attempts: 最多尝试次数(含首次),默认 2。
+        tools: OpenAI 形状的工具定义列表(``[{"type": "function", "function": {...}}]``);
+            为 ``None`` 时不带 ``tools`` 字段(与 P0/P1 的请求完全一致)。
 
     返回参数:
         ``ChatResult``;失败抛 ``LlmUnavailable``(超时/网络/5xx/限流)或
@@ -327,12 +356,15 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
 
     使用示例:
         ``result = chat_complete(config, messages, temperature=0.2)``
+        ``result = chat_complete(config, messages, tools=defs)``
 
     备注信息:
         重试只针对「可能自己好起来」的失败(超时、连接错误、5xx、429);
         其余 4xx 与 3xx(重定向)直接抛,避免把配置错误重试两次。
         每次调用都记 ``bot_llm_seconds`` 与 ``bot_tokens_total``。
         出站守卫拒绝时抛 ``LlmBlocked``,请求根本不会发出。
+        带 ``tools`` 时响应若结构不合约(并行 / 嵌套 / 参数不是合法 JSON),
+        不抛异常而是返回 ``protocol_error`` 短码,由编排器拒绝执行并给出安全提示。
     """
     base = _guarded_base(config)
     payload = {
@@ -342,6 +374,8 @@ def chat_complete(config, messages: list[dict], temperature: float | None = None
         "max_tokens": config.max_output_tokens if max_tokens is None else max_tokens,
         "stream": False,
     }
+    if tools:
+        payload["tools"] = tools
     headers = _headers(config)
     url = f"{base}/chat/completions"
     last_error = "未知错误"
@@ -382,14 +416,14 @@ def _parse_response(resp, config, latency_ms: int) -> ChatResult:
         latency_ms: 本次调用耗时(毫秒)。
 
     返回参数:
-        ``ChatResult``。
+        ``ChatResult``;带原生 ``tool_calls`` 时填 ``tool_calls`` 与 ``protocol_error``。
 
     使用示例:
         ``return _parse_response(resp, config, 320)``(见 ``chat_complete``)
 
     备注信息:
-        只取第一条 ``choices[0].message.content``;供应商返回 ``reasoning_content``
-        之类字段时忽略 —— 我们要的是给用户看的那句话。
+        ``choices[0].message.content`` 是最终文本;只有 ``message.tool_calls`` 才算结构化
+        工具请求。供应商返回 ``reasoning_content`` 之类字段时忽略 —— 我们要的是给用户看的那句话。
     """
     try:
         data = resp.json()
@@ -397,6 +431,7 @@ def _parse_response(resp, config, latency_ms: int) -> ChatResult:
         text = str(message.get("content") or "")
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LlmUnavailable(f"响应结构异常:{type(exc).__name__}") from exc
+    tool_calls, protocol_error = _parse_tool_calls(message.get("tool_calls"))
     usage = data.get("usage") or {}
     prompt_tokens = int(usage.get("prompt_tokens") or 0)
     completion_tokens = int(usage.get("completion_tokens") or 0)
@@ -404,4 +439,102 @@ def _parse_response(resp, config, latency_ms: int) -> ChatResult:
     metrics.BOT_TOKENS.labels(kind="completion").inc(completion_tokens)
     return ChatResult(text=text, prompt_tokens=prompt_tokens,
                       completion_tokens=completion_tokens,
-                      model=str(data.get("model") or config.chat_model), latency_ms=latency_ms)
+                      model=str(data.get("model") or config.chat_model), latency_ms=latency_ms,
+                      tool_calls=tool_calls, protocol_error=protocol_error)
+
+
+#: 协议错误短码:并行 / 多个调用、嵌套调用、参数不是合法 JSON 对象、结构不合法 / 缺 id / 缺 name
+PROTOCOL_PARALLEL = "parallel_tool_calls"
+PROTOCOL_NESTED = "nested_tool_call"
+PROTOCOL_ARGUMENTS = "invalid_arguments"
+PROTOCOL_INVALID = "invalid_tool_calls"
+PROTOCOL_MISSING_ID = "missing_call_id"
+PROTOCOL_MISSING_NAME = "missing_tool_name"
+
+
+def _looks_nested(value) -> bool:
+    """判断参数里有没有夹带「调用里再套一个调用」的结构(拒绝嵌套调用)。
+
+    参数说明:
+        value: 已经解析成 Python 对象的工具参数。
+
+    返回参数:
+        True 表示看着像嵌套调用。
+
+    使用示例:
+        ``if _looks_nested(args): return (), PROTOCOL_NESTED``
+
+    备注信息:
+        只看形状不执行任何东西:出现 ``tool_calls`` 这类键,或某个子对象同时带 ``name``
+        与 ``arguments`` 就当嵌套处理 —— 首期一个纯函数工具没有这种合法入参。
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            lowered = str(key).lower()
+            if lowered in ("tool_calls", "tool_call", "function_call"):
+                return True
+            if (isinstance(item, dict) and "name" in item
+                    and ("arguments" in item or "args" in item)):
+                return True
+            if _looks_nested(item):
+                return True
+    elif isinstance(value, list):
+        return any(_looks_nested(item) for item in value)
+    return False
+
+
+def _parse_tool_calls(raw_calls) -> tuple[tuple, str]:
+    """把响应里的 ``message.tool_calls`` 分成「一个合法调用」或「协议错误」。
+
+    参数说明:
+        raw_calls: 响应 JSON 里的 ``tool_calls`` 字段(可能为 ``None``)。
+
+    返回参数:
+        ``(tool_calls 元组, protocol_error 短码)``;有协议错误时元组为空。
+
+    使用示例:
+        ``tool_calls, error = _parse_tool_calls(message.get("tool_calls"))``
+
+    备注信息:
+        首期每轮只接受一个调用:并行 / 多个一律 ``parallel_tool_calls``;类型不是
+        ``function``、缺 id、缺 name、arguments 不是 JSON 对象都是协议错误。
+        ``arguments`` 必须是**严格** JSON(``json.loads``),不用任何宽松解析 ——
+        那是供应商的原生字段,宽容会把注入文本变成可执行参数。
+    """
+    if raw_calls in (None, []):
+        return (), ""
+    if not isinstance(raw_calls, list):
+        return (), PROTOCOL_INVALID
+    if len(raw_calls) > 1:
+        return (), PROTOCOL_PARALLEL
+    call = raw_calls[0]
+    if not isinstance(call, dict):
+        return (), PROTOCOL_INVALID
+    if str(call.get("type") or "function") != "function":
+        return (), PROTOCOL_INVALID
+    function = call.get("function")
+    if not isinstance(function, dict):
+        return (), PROTOCOL_INVALID
+    call_id = str(call.get("id") or "").strip()
+    if not call_id:
+        return (), PROTOCOL_MISSING_ID
+    name = str(function.get("name") or "").strip()
+    if not name:
+        return (), PROTOCOL_MISSING_NAME
+    raw_arguments = function.get("arguments")
+    if isinstance(raw_arguments, dict):
+        arguments = raw_arguments
+    elif isinstance(raw_arguments, str) and raw_arguments.strip():
+        try:
+            arguments = json.loads(raw_arguments)
+        except ValueError:
+            return (), PROTOCOL_ARGUMENTS
+    elif raw_arguments in (None, ""):
+        arguments = {}
+    else:
+        return (), PROTOCOL_ARGUMENTS
+    if not isinstance(arguments, dict):
+        return (), PROTOCOL_ARGUMENTS
+    if _looks_nested(arguments):
+        return (), PROTOCOL_NESTED
+    return (ToolCall(call_id=call_id, name=name, arguments=arguments),), ""

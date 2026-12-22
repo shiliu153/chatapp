@@ -28,6 +28,7 @@
     2026-12-12        shiliu153          记忆开关覆盖跨会话摘要:关掉就不生成、不注入(S9)
     2026-12-22        shiliu153          搭子扩展 P0:生成部分交给轮次编排器、记忆版本复查与预算
     2026-12-22        shiliu153          搭子扩展 P1:知识版本快照、发送前复查与索引清理任务
+    2026-12-22        shiliu153          搭子扩展 P2:工具运行记录保留期清理(prune_tool_runs)
 """
 
 import logging
@@ -42,7 +43,7 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import knowledge, llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services
+from . import knowledge, llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services, tools
 from .models import (BotBinding, BotCrisisEvent, BotMemoryPurge, BotModelConfig, BotSession,
                      BotTurn)
 from .orchestrator import parse_bubbles as _parse_bubbles
@@ -1880,6 +1881,36 @@ def prune_turns(dry_run: bool = False, days: int | None = None) -> dict:
                     scanned, masked, cutoff.isoformat(), dry_run)
     return {"scanned": scanned, "masked": masked, "oldest": oldest,
             "newest": newest, "cutoff": cutoff}
+
+
+@shared_task
+def prune_tool_runs(dry_run: bool = False, days: int | None = None) -> dict:
+    """删除超过保留期的 ``BotToolRun`` 记录(搭子扩展 P2,spec §7.1 建议 14 天)。
+
+    参数说明:
+        dry_run: True 时只统计不删除。
+        days: 覆盖 ``BOT_TOOL_RETENTION_DAYS`` 的保留期(天);为空时读配置。
+
+    返回参数:
+        ``{"deleted": 本次(或将)删除的行数, "cutoff": 分界时刻}``。
+
+    使用示例:
+        ``prune_tool_runs.delay()``(见 ``manage.py bot_prune_tool_runs``)
+
+    备注信息:
+        只删工具运行记录,不动 ``BotTurn``:轮次另有 180 天原文打码口径。
+        保留期必须为正整数天,给 0 直接报错(不静默清空整表)。
+        记录本身不含参数与结果,所以删除只影响审计粒度,不涉及隐私内容。
+    """
+    retention = int(days if days is not None
+                    else getattr(settings, "BOT_TOOL_RETENTION_DAYS", 14))
+    if retention <= 0:
+        raise ValueError(f"保留期必须是正整数天,拿到 {retention}")
+    cutoff = timezone.now() - timedelta(days=retention)
+    deleted = tools.prune(dry_run=dry_run, days=retention)
+    logger.info("工具运行记录清理:deleted=%s cutoff=%s dry_run=%s",
+                deleted, cutoff.isoformat(), dry_run)
+    return {"deleted": deleted, "cutoff": cutoff}
 
 
 @shared_task

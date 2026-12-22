@@ -23,12 +23,13 @@
     2026-12-03        shiliu153          感情 bot P0:十张表的后台登记
     2026-12-12        shiliu153          登记记忆开关审计表(只读,S9)
     2026-12-22        shiliu153          登记帮助知识库文章 / 片段(只读,写入走 bot_knowledge)
+    2026-12-22        shiliu153          登记工具执行记录 BotToolRun(不含参数与结果)
 """
 
 from django.contrib import admin
 
 from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotMemorySwitchEvent,
-                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn,
+                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotToolRun, BotTurn,
                      BotUsageDaily, KnowledgeArticle, KnowledgeChunk)
 
 
@@ -79,6 +80,17 @@ class BotTurnAdmin(admin.ModelAdmin):
     list_display = ("id", "binding", "status", "skip_reason", "model", "latency_ms", "created_at")
     list_filter = ("status", "skip_reason", "model")
     search_fields = ("user_text", "bot_text")
+    readonly_fields = ("created_at", "updated_at")
+
+
+@admin.register(BotToolRun)
+class BotToolRunAdmin(admin.ModelAdmin):
+    """工具步骤抽审:只看状态 / 耗时 / 用量,本表不存原始参数与结果。"""
+
+    list_display = ("id", "turn", "step", "tool_name", "status", "error_category",
+                    "latency_ms", "queue_ms", "created_at")
+    list_filter = ("status", "tool_name")
+    search_fields = ("tool_name", "error_category")
     readonly_fields = ("created_at", "updated_at")
 
 

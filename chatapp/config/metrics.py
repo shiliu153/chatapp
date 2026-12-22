@@ -336,6 +336,31 @@ BOT_KNOWLEDGE_SECONDS = Histogram(
     registry=REGISTRY,
 )
 
+# 工具调用(搭子扩展 P2,spec §7.2):拒绝 / 超时 / 成功都走粒度固定的枚举,
+# 不把错误文本、工具参数或模型自由生成的工具名当标签(基数只来自登记表)。
+BOT_TOOL = Counter(
+    "bot_tool_total",
+    "搭子工具调用结果(成功 / 拒绝 / 失败 / 超时 / 重复投递 / 协议错误)",
+    ["tool", "result"],
+    registry=REGISTRY,
+)
+
+BOT_TOOL_SECONDS = Histogram(
+    "bot_tool_seconds",
+    "搭子工具执行耗时(秒);含排队最多 5 秒",
+    ["tool", "result"],
+    buckets=(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0),
+    registry=REGISTRY,
+)
+
+BOT_TOOL_QUEUE_SECONDS = Histogram(
+    "bot_tool_queue_seconds",
+    "搭子工具从网关收到到开始执行的排队时长(秒)",
+    ["tool"],
+    buckets=(0.001, 0.005, 0.01, 0.05, 0.1, 0.5, 1.0, 2.0, 5.0),
+    registry=REGISTRY,
+)
+
 BOT_COST_MICROS = Counter(
     "bot_cost_micros_total",
     "bot 成本(微单位,按实例)",

@@ -907,6 +907,16 @@ BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
 BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "800"))
 BOT_KNOWLEDGE_INDEX_TTL = int(os.getenv("BOT_KNOWLEDGE_INDEX_TTL", "600"))
 
+# 搭子扩展 P2:内置工具(spec §5 / §7.1)。同样只在增强开关(全局 ∧ 绑定)且模型配置
+# 已验证原生工具能力(``BotModelConfig.tools_verified``,由 ``manage.py bot_tools verify``
+# 写入)时才向模型提供;默认关,关着时行为与今天等价。
+# 工具**含排队**最多 5 秒(spec §7.2);单次结果最多 600 token;运行记录保留 14 天。
+BOT_TOOL_TIMEOUT_SECONDS = float(os.getenv("BOT_TOOL_TIMEOUT_SECONDS", "5"))
+BOT_TOOL_RESULT_MAX_TOKENS = int(os.getenv("BOT_TOOL_RESULT_MAX_TOKENS", "600"))
+BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
+# 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
+BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
+
 # 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
 # 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
 # 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。

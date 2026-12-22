@@ -5,17 +5,21 @@
 
 设计要点:
     1. **显式状态 + 普通 Python 函数**:不引入新常驻服务,不把副作用藏进类里;
-       模型只提议「最终答复」,或(P2 才有的)「工具请求」——P0 只有最终答复分支,
-       但 ``ToolRequest`` 与 ``Generation.tool_request`` 的形状先留好;
+       模型只提议「最终答复」或(P2 起)「一个结构化工具请求」;
     2. **记忆版本复查**(spec §4):读上下文前、模型出站前、模型返回后各比一次
        ``BotTurn.memory_revision``;版本一变就丢弃旧上下文与候选输出,预算允许时按新权限重读重生成;
     3. **预算与时限**(spec §7.2):增强路径(全局 ``BOT_AGENT_ENABLED`` ∧ 绑定 ``agent_enabled``)
        从拿锁时刻起整轮硬限 60 秒、最后 15 秒留给过滤 / 打字 / 发送,每次 I/O 用剩余时间收紧超时,
        不叠加默认重试;单轮生成阶段最多两次模型请求。增强关时保持今天的超时 / 重试口径;
-    4. **可注入模型**:``generate(..., model=SimulatedModel(...))`` 让用例不依赖真实网关。
+    4. **可注入模型**:``generate(..., model=SimulatedModel(...))`` 让用例不依赖真实网关;
+    5. **单调用 + 结果回填**(P2,spec §5):每轮只接受一个原生工具请求(并行 / 多次 / 嵌套
+       由适配器判协议错误);网关校验不过的执行次数为 0;结果按原调用 ID 回填后**关闭工具**
+       让模型组织最终答复,最终输出仍走原有过滤;工具失败 / 协议错误只回固定兜底文案,
+       参数与内部错误永远不当气泡。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-agent-design.md(§2、§4、§6.3、§7.2、§8)
+    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-agent-design.md(§2、§4、§5、§6.3、§7.1、§7.2、§8)
+    - 运维手册:docs/ops/bot-tools.md
 
 文件信息:
     文件名称          bot/orchestrator.py
@@ -27,6 +31,7 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-22        shiliu153          搭子扩展 P0:抽出轮次编排器、预算时限与版本复查
+    2026-12-22        shiliu153          搭子扩展 P2:单调用工具、结果回填与固定兜底
 """
 
 import logging
@@ -35,8 +40,8 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 from config import metrics
-from . import knowledge, llm, memory, prompt, revisions, safety, services
-from .models import BotBinding, BotSession
+from . import knowledge, llm, memory, prompt, revisions, safety, services, tools
+from .models import BotBinding, BotSession, BotToolRun
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +92,8 @@ class Generation:
         knowledge: 本轮的检索结果(``knowledge.Retrieval``);没用知识库时为 ``None`` ——
             输出自曝重生成后还要用它再校验一次 ``source_ids``。
         sources: 已拼好的引用文本(日志 / 排障用,不进模型)。
+        tool_run: 本轮工具步骤的摘要(名称 / 状态 / 错误类别 / 耗时),不含参数与结果;
+            没走到工具步骤时为 ``None``。
     """
 
     status: str = FINAL
@@ -107,6 +114,26 @@ class Generation:
     knowledge_version: str = ""
     knowledge: object | None = None
     sources: list = field(default_factory=list)
+    tool_run: dict | None = None
+
+
+@dataclass
+class ToolStep:
+    """一次工具步骤的结果(编排器内部用;只带状态与结果值,不落库)。
+
+    Attributes:
+        ok: 是否算出结果。
+        error_category: 失败 / 拒绝时的类别短码。
+        value: 成功时的输出字典(仅在当次任务内回填给模型)。
+        result_tokens: 结果估算 token 数。
+        summary: 写进 ``Generation.tool_run`` 的摘要(不含参数与结果原文)。
+    """
+
+    ok: bool = False
+    error_category: str = ""
+    value: dict = field(default_factory=dict)
+    result_tokens: int = 0
+    summary: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -411,9 +438,191 @@ def finalize_knowledge_reply(raw: str, retrieval) -> tuple[list[str], int | None
     return knowledge.attach_citations(bubbles, valid), mood, meta_hit
 
 
+def _tool_scenario(retrieval) -> str:
+    """本轮允许的工具场景:普通聊天给 ``chat``;用了知识证据的轮次不给工具。
+
+    参数说明:
+        retrieval: 本轮的 ``knowledge.Retrieval``;``None`` 表示没走检索。
+
+    返回参数:
+        场景短码;空串表示本轮不提供工具。
+
+    使用示例:
+        ``scenario = _tool_scenario(retrieval)``
+
+    备注信息:
+        spec §5 要求每个工具登记「允许场景」:``date_diff`` 只在正常聊天里出现;
+        带引用纪律的知识问答、主动消息、记忆抽取、摘要与输出纠偏都不给工具。
+    """
+    if retrieval is not None and retrieval.kind != knowledge.KIND_CHAT:
+        return ""
+    return tools.SCENARIO_CHAT
+
+
+def _tools_allowed(budget, config, scenario: str) -> bool:
+    """工具是否可用:增强开关 ∧ 模型已验证原生工具能力 ∧ 场景允许。
+
+    参数说明:
+        budget: ``TurnBudget``(``enhanced`` 是全局开关 ∧ 绑定灰度)。
+        config: ``BotModelConfig``(``tools_verified`` 来自 ``manage.py bot_tools verify``)。
+        scenario: ``_tool_scenario`` 的结果。
+
+    返回参数:
+        True 表示本轮可以向模型提供工具定义。
+
+    使用示例:
+        ``if _tools_allowed(budget, config, scenario): ...``
+
+    备注信息:
+        验证失败 / 开关关着时保留普通对话与 RAG(spec §5):请求里连 ``tools`` 都不带,
+        消息数组与 P1 完全一致。
+    """
+    if not budget.enhanced or not scenario:
+        return False
+    if not bool(getattr(config, "tools_verified", False)):
+        return False
+    return bool(tools.visible_tools(scenario))
+
+
+def _record_rejection(turn, *, tool_name: str, error_category: str,
+                      tool_version: str = "unknown", definition_tokens: int = 0) -> ToolStep:
+    """认领步骤并记为拒绝(不执行任何工具)。
+
+    参数说明:
+        turn: ``BotTurn``。
+        tool_name: 模型提出的工具名(截断保存,不存参数)。
+        error_category: 拒绝类别短码。
+        tool_version: 已知工具版本;未登记 / 协议错误时写 ``unknown``。
+        definition_tokens: 本轮工具定义估算 token 数。
+
+    返回参数:
+        ``ToolStep``(``ok=False``),``summary`` 写进 ``Generation.tool_run``。
+
+    使用示例:
+        ``step = _record_rejection(turn, tool_name="date_diff",
+        error_category="invalid_format")``
+
+    备注信息:
+        即便拒绝也占住 ``(turn, step)``:同一轮重复投递不会换着参数再试一次。
+    """
+    claimed, _state = tools.claim_step(turn, step=1, tool_name=tool_name,
+                                       tool_version=tool_version,
+                                       definition_tokens=definition_tokens)
+    if claimed is not None:
+        tools.finish_step(claimed, status=BotToolRun.Status.REJECTED,
+                          error_category=error_category)
+    return ToolStep(error_category=error_category,
+                    summary={"name": str(tool_name or "unknown")[:64],
+                             "status": str(BotToolRun.Status.REJECTED),
+                             "error_category": error_category})
+
+
+def _tool_failure_bubble(error_category: str) -> str:
+    """把工具失败类别映射成固定兜底文案(不暴露参数与内部错误)。
+
+    参数说明:
+        error_category: 网关 / 执行器的错误类别。
+
+    返回参数:
+        一条用户可见的固定气泡。
+
+    使用示例:
+        ``bubble = _tool_failure_bubble(step.error_category)``
+
+    备注信息:
+        日期歧义先追问;其余一律「没算出来」—— 不编造成功,也不提工具名或错误细节。
+    """
+    if error_category == tools.ERR_AMBIGUOUS_DATE:
+        return tools.FALLBACK_AMBIGUOUS
+    return tools.FALLBACK_NOT_COMPUTED
+
+
+def _run_tool_step(turn, call, *, scenario: str, user_text: str,
+                   definition_tokens: int, budget) -> ToolStep:
+    """认领 → 网关校验 → 执行 → 落 ``BotToolRun``。
+
+    参数说明:
+        turn: ``BotTurn``。
+        call: ``llm.ToolCall``(原生工具请求)。
+        scenario: 当前场景。
+        user_text: 用户原话(意图校验只读它,不信模型转述)。
+        definition_tokens: 本轮工具定义估算 token 数。
+        budget: ``TurnBudget``(剩余时间收紧工具超时)。
+
+    返回参数:
+        ``ToolStep``;``ok=False`` 时调用方回固定兜底文案。
+
+    使用示例:
+        ``step = _run_tool_step(turn, call, scenario="chat", user_text=turn.user_text,
+        definition_tokens=40, budget=budget)``
+
+    备注信息:
+        重复投递(认领失败)与网关拒绝的执行次数都是 0;指标标签用登记表里的工具名
+        (未登记的写 ``unknown``),不把模型自由生成的名字当标签。
+    """
+    name = str(getattr(call, "name", "") or "")
+    spec = tools.get_tool(name)
+    label = spec.name if spec is not None else "unknown"
+    queued = time.monotonic()
+    claimed, state = tools.claim_step(
+        turn, step=1, tool_name=name,
+        tool_version=(spec.version if spec is not None else "unknown"),
+        definition_tokens=definition_tokens)
+    if claimed is None:
+        logger.warning("工具步骤已被认领,不再执行 turn=%s step=1 state=%s", turn.pk, state)
+        metrics.BOT_TOOL.labels(tool=label, result="duplicate").inc()
+        return ToolStep(error_category="duplicate",
+                        summary={"name": name[:64], "status": "duplicate",
+                                 "error_category": "duplicate"})
+    checked = tools.validate(name, getattr(call, "arguments", None),
+                             user_text=user_text, scenario=scenario)
+    if not checked.ok:
+        tools.finish_step(claimed, status=BotToolRun.Status.REJECTED,
+                          error_category=checked.error_category)
+        metrics.BOT_TOOL.labels(tool=label, result="rejected").inc()
+        return ToolStep(error_category=checked.error_category,
+                        summary={"name": name[:64], "status": str(BotToolRun.Status.REJECTED),
+                                 "error_category": checked.error_category})
+    timeout = float(getattr(settings, "BOT_TOOL_TIMEOUT_SECONDS", 5))
+    if spec.timeout_seconds:
+        timeout = min(timeout, float(spec.timeout_seconds))
+    remaining = budget.remaining() if budget is not None else None
+    if remaining is not None:
+        timeout = min(timeout, max(0.001, float(remaining)))
+    queue_seconds = max(0.0, time.monotonic() - queued)
+    queue_ms = int(queue_seconds * 1000)
+    # 工具**含排队**最多 5 秒:把排队时间从执行预算里先扣掉
+    timeout = max(0.001, timeout - queue_seconds)
+    result = tools.execute(spec, checked.arguments, timeout_seconds=timeout)
+    if not result.ok:
+        status = BotToolRun.Status.TIMEOUT if result.timeout else BotToolRun.Status.FAILED
+        label_result = "timeout" if result.timeout else "failed"
+        tools.finish_step(claimed, status=status, error_category=result.error_category,
+                          latency_ms=result.latency_ms, queue_ms=queue_ms,
+                          result_tokens=result.result_tokens)
+        metrics.BOT_TOOL.labels(tool=label, result=label_result).inc()
+        metrics.BOT_TOOL_SECONDS.labels(tool=label, result=label_result).observe(
+            result.latency_ms / 1000.0)
+        return ToolStep(error_category=result.error_category,
+                        summary={"name": spec.name, "version": spec.version,
+                                 "status": str(status),
+                                 "error_category": result.error_category,
+                                 "latency_ms": result.latency_ms})
+    tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
+                      latency_ms=result.latency_ms, queue_ms=queue_ms,
+                      result_tokens=result.result_tokens)
+    metrics.BOT_TOOL.labels(tool=label, result="ok").inc()
+    metrics.BOT_TOOL_SECONDS.labels(tool=label, result="ok").observe(result.latency_ms / 1000.0)
+    metrics.BOT_TOOL_QUEUE_SECONDS.labels(tool=label).observe(queue_ms / 1000.0)
+    return ToolStep(ok=True, value=result.value, result_tokens=result.result_tokens,
+                    summary={"name": spec.name, "version": spec.version,
+                             "status": str(BotToolRun.Status.SUCCEEDED),
+                             "error_category": "", "latency_ms": result.latency_ms})
+
+
 def generate(binding, turn, *, config, budget: TurnBudget | None = None,
              model=None) -> Generation:
-    """执行一轮生成:取上下文 → 拼消息 → 模型 → 解析 → 过滤。
+    """执行一轮生成:取上下文 → 拼消息 → 模型 → (可选)工具 → 解析 → 过滤。
 
     参数说明:
         binding: ``BotBinding`` 实例(入队时的那份;版本以库里的最新值为准)。
@@ -424,7 +633,8 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
             ``llm.chat_complete``。
 
     返回参数:
-        ``Generation``:P0 只会得到 ``final`` / ``stale`` / ``deferred`` / ``failed``。
+        ``Generation``:``final`` / ``stale`` / ``deferred`` / ``failed``;工具被拒 / 失败 /
+        协议错误都以 ``final`` + 固定兜底文案返回。
 
     使用示例:
         ``gen = generate(binding, turn, config=config)``
@@ -433,6 +643,11 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
         版本复查三处都在:取上下文前、模型出站前、模型返回后。版本一变就丢弃旧上下文与
         候选输出;``TurnBudget`` 还允许时按新权限重读重建再试一次,否则返回 ``stale``
         (由调用方落 ``skipped`` 且不发送)。模型调用不重试到超过预算。
+
+        P2:只有「增强开关 ∧ 模型已验证原生工具能力 ∧ 聊天场景」才向模型提供工具定义;
+        每轮最多一个原生调用;结果按原调用 ID 回填后**关闭工具**,第二次模型请求只组织答复;
+        总模型请求数仍受 ``TurnBudget.max_model_calls`` 约束。工具步骤在 DB 里原子认领,
+        重复投递不会再次执行。
     """
     budget = budget or TurnBudget.for_binding(binding)
     call_model = model or llm.chat_complete
@@ -442,6 +657,12 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
     model_name = ""
     stats: dict = {}
     messages: list | None = None
+    # 工具结果回填消息:只在当次任务内传递;非空即表示工具已关闭(下一次请求不再带 tools)
+    tool_exchange: list = []
+    tool_used = False
+    tool_summary: dict | None = None
+    # 工具定义 / 结果的估算 token 跨迭代累计:第二次拼装会重算 stats,这里补回去
+    carry_stats: dict = {}
     rounds = max(2, int(budget.max_model_calls) + 2)
     for _ in range(rounds):
         fresh = fresh_binding(binding.pk)
@@ -450,7 +671,8 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
                               prompt_tokens=prompt_tokens,
                               completion_tokens=completion_tokens,
                               model=model_name, error="binding closed", stats=stats,
-                              messages=messages, revision=int(getattr(turn, "memory_revision", 0) or 0))
+                              messages=messages, tool_run=tool_summary,
+                              revision=int(getattr(turn, "memory_revision", 0) or 0))
         snapshot = int(getattr(turn, "memory_revision", 0) or 0)
         if int(fresh.memory_revision or 0) != snapshot:
             snapshot = int(fresh.memory_revision or 0)
@@ -474,39 +696,65 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
                               latency_ms=int((time.monotonic() - started) * 1000),
                               stats=stats, messages=messages, revision=snapshot,
                               knowledge_version=retrieval.version_key,
-                              knowledge=retrieval)
+                              knowledge=retrieval, tool_run=tool_summary)
         knowledge_payload = (retrieval.prompt_payload()
                              if retrieval is not None
                              and retrieval.kind == knowledge.KIND_EVIDENCE else None)
+        scenario = _tool_scenario(retrieval)
+        offer_tools = (not tool_exchange and not tool_used
+                       and _tools_allowed(budget, config, scenario))
+        tool_defs = (tools.model_definitions(tools.visible_tools(scenario))
+                     if offer_tools else [])
         messages, stats = prompt.build_messages(
             fresh, turn.user_text, card=context.card, memories=context.memories,
-            summaries=recent_summaries(fresh), knowledge=knowledge_payload)
+            summaries=recent_summaries(fresh), knowledge=knowledge_payload,
+            tools=bool(tool_defs))
+        if tool_exchange:
+            messages = [*messages, *tool_exchange]
+        base_total = int(stats.get("total_tokens") or 0)
+        if tool_defs:
+            carry_stats["tool_definition_tokens"] = tools.definition_tokens(tool_defs)
+        if carry_stats:
+            stats.update(carry_stats)
+            stats["total_tokens"] = base_total + sum(int(value or 0)
+                                                     for value in carry_stats.values())
         # 模型出站前复查:拼装期间版本变了就重读,不浪费一次模型调用
         if not revision_matches(turn):
             continue
         if not budget.take_model_call():
+            if tool_summary is not None:
+                # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
+                return Generation(status=FINAL, bubbles=[tools.FALLBACK_NOT_COMPUTED],
+                                  prompt_tokens=prompt_tokens,
+                                  completion_tokens=completion_tokens,
+                                  model=model_name,
+                                  latency_ms=int((time.monotonic() - started) * 1000),
+                                  stats=stats, messages=messages, revision=snapshot,
+                                  tool_run=tool_summary)
             return Generation(status=STALE, skip_reason="memory_changed",
                               prompt_tokens=prompt_tokens,
                               completion_tokens=completion_tokens,
                               model=model_name, stats=stats, messages=messages,
-                              revision=snapshot)
+                              revision=snapshot, tool_run=tool_summary)
+        call_kwargs = {"timeout": budget.io_timeout(), "attempts": budget.attempts()}
+        if tool_defs:
+            call_kwargs["tools"] = tool_defs
         try:
-            result = call_model(config, messages, timeout=budget.io_timeout(),
-                                attempts=budget.attempts())
+            result = call_model(config, messages, **call_kwargs)
         except llm.LlmUnavailable as exc:
             logger.warning("模型不可用,binding=%s 进 deferred:%s", binding.pk, exc)
             return Generation(status=DEFERRED, error=str(exc),
                               prompt_tokens=prompt_tokens,
                               completion_tokens=completion_tokens,
                               model=model_name, stats=stats, messages=messages,
-                              revision=snapshot)
+                              revision=snapshot, tool_run=tool_summary)
         except _secret_error() as exc:
             logger.error("模型密钥不可用,binding=%s", binding.pk)
             return Generation(status=FAILED, error=str(exc),
                               prompt_tokens=prompt_tokens,
                               completion_tokens=completion_tokens,
                               model=model_name, stats=stats, messages=messages,
-                              revision=snapshot)
+                              revision=snapshot, tool_run=tool_summary)
         prompt_tokens += int(result.prompt_tokens or 0)
         completion_tokens += int(result.completion_tokens or 0)
         model_name = str(result.model or model_name)
@@ -514,6 +762,61 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
         if not revision_matches(turn):
             # 旧上下文与候选输出一律丢弃;下一轮按新权限重读重生成(预算允许才会再调模型)
             logger.info("记忆版本在生成中变化,binding=%s 丢弃候选输出", binding.pk)
+            continue
+        # 协议错误:并行 / 多次 / 嵌套 / 参数非法 —— 不执行任何工具
+        if result.protocol_error:
+            step = _record_rejection(
+                turn, tool_name=(result.tool_calls[0].name if result.tool_calls else "unknown"),
+                error_category=tools.ERR_PROTOCOL,
+                definition_tokens=int(stats.get("tool_definition_tokens") or 0))
+            tool_summary = step.summary
+            metrics.BOT_TOOL.labels(tool="unknown", result="protocol_error").inc()
+            logger.warning("工具协议错误 binding=%s turn=%s reason=%s",
+                           binding.pk, turn.pk, result.protocol_error)
+            return Generation(status=FINAL, bubbles=[tools.FALLBACK_NOT_COMPUTED],
+                              prompt_tokens=prompt_tokens,
+                              completion_tokens=completion_tokens, model=model_name,
+                              latency_ms=latency_ms, stats=stats, messages=messages,
+                              revision=snapshot, tool_run=tool_summary)
+        if result.tool_calls:
+            if not tool_defs:
+                # 本轮没向模型提供工具(开关关 / 未验证 / 非允许场景 / 工具已关闭):拒绝执行
+                first = result.tool_calls[0]
+                step = _record_rejection(
+                    turn, tool_name=str(getattr(first, "name", "") or "unknown"),
+                    error_category=tools.ERR_TOOLS_UNAVAILABLE)
+                tool_summary = step.summary
+                metrics.BOT_TOOL.labels(tool="unknown", result="rejected").inc()
+                logger.info("工具未向模型提供,忽略调用 binding=%s turn=%s", binding.pk, turn.pk)
+                return Generation(status=FINAL, bubbles=[tools.FALLBACK_NOT_COMPUTED],
+                                  prompt_tokens=prompt_tokens,
+                                  completion_tokens=completion_tokens, model=model_name,
+                                  latency_ms=latency_ms, stats=stats, messages=messages,
+                                  revision=snapshot, tool_run=tool_summary)
+            call = result.tool_calls[0]
+            tool_used = True
+            step = _run_tool_step(
+                turn, call, scenario=scenario, user_text=turn.user_text,
+                definition_tokens=int(stats.get("tool_definition_tokens") or 0),
+                budget=budget)
+            tool_summary = step.summary
+            if not step.ok:
+                return Generation(status=FINAL,
+                                  bubbles=[_tool_failure_bubble(step.error_category)],
+                                  prompt_tokens=prompt_tokens,
+                                  completion_tokens=completion_tokens, model=model_name,
+                                  latency_ms=latency_ms, stats=stats, messages=messages,
+                                  revision=snapshot, tool_run=tool_summary)
+            tool_exchange = prompt.tool_result_messages(
+                call.call_id, call.name, call.arguments, step.value)
+            carry_stats["tool_result_tokens"] = int(step.result_tokens or 0)
+            if not budget.can_call_model():
+                logger.info("工具已执行但模型额度用尽 binding=%s turn=%s", binding.pk, turn.pk)
+                return Generation(status=FINAL, bubbles=[tools.FALLBACK_NOT_COMPUTED],
+                                  prompt_tokens=prompt_tokens,
+                                  completion_tokens=completion_tokens, model=model_name,
+                                  latency_ms=latency_ms, stats=stats, messages=messages,
+                                  revision=snapshot, tool_run=tool_summary)
             continue
         knowledge_evidence = (retrieval is not None
                               and retrieval.kind == knowledge.KIND_EVIDENCE)
@@ -532,15 +835,20 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
         else:
             bubbles, mood, meta_hit = parse_bubbles(result.text)
             sources = []
+        if (tool_defs or tool_exchange) and tools.looks_like_tool_call_text(result.text):
+            # 模型把调用写进了正文(伪造调用):不执行,也不把参数当气泡发出去
+            logger.info("模型正文出现工具调用形状,按固定兜底处理 binding=%s turn=%s",
+                        binding.pk, turn.pk)
+            bubbles, mood, meta_hit, sources = [tools.FALLBACK_NOT_COMPUTED], None, False, []
         return Generation(status=FINAL, bubbles=bubbles, mood=mood, meta_hit=meta_hit,
                           prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                           model=model_name, latency_ms=latency_ms, raw=result.text,
                           stats=stats, messages=messages, revision=snapshot,
                           knowledge_version=(retrieval.version_key if retrieval else ""),
                           knowledge=retrieval if knowledge_evidence else None,
-                          sources=sources)
+                          sources=sources, tool_run=tool_summary)
     return Generation(status=STALE, skip_reason="memory_changed",
                       prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                       model=model_name, error="memory revision kept changing",
-                      stats=stats, messages=messages,
+                      stats=stats, messages=messages, tool_run=tool_summary,
                       revision=int(getattr(turn, "memory_revision", 0) or 0))

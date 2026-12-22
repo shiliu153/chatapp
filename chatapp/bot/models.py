@@ -1,4 +1,4 @@
-"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件、模型配置、清空待办与帮助知识库。
+"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、工具执行、用量、危机/破甲事件、模型配置、清空待办与帮助知识库。
 
 设计要点:
     1. **bot 就是普通 ``User``**:``BotInstance`` 与 ``User`` 一对一(``related_name="bot_profile"``)
@@ -47,6 +47,7 @@
     2026-12-12        shiliu153          新增 BotMemorySwitchEvent 记忆开关变更审计(S9)
     2026-12-22        shiliu153          搭子扩展 P0:memory_revision、轮次快照与增强灰度开关
     2026-12-22        shiliu153          搭子扩展 P1:帮助知识库文章 / 片段与轮次知识版本快照
+    2026-12-22        shiliu153          搭子扩展 P2:BotToolRun 与模型配置的原生工具能力标记
 """
 
 from django.conf import settings
@@ -339,6 +340,70 @@ class BotTurn(models.Model):
         return f"turn#{self.pk}(binding={self.binding_id},{self.status})"
 
 
+class BotToolRun(models.Model):
+    """一次工具调用的执行记录(搭子扩展 P2,spec §7.1)。
+
+    Attributes:
+        step: 轮次内的步骤号(首期每轮只接受一个调用,恒为 1);``(turn, step)`` 联合唯一
+            就是「原子认领」的落点:同一 ``(turn, step)`` 只允许有一行,重复投递创建失败。
+        queue_ms: 从网关收到调用到真正开始执行的等待时长(毫秒)。
+        definition_tokens / result_tokens: 工具定义与结果的估算 token 用量。
+
+    设计要点:
+        1. **不存原始参数和结果**(spec §7.1):排障只看状态、耗时、错误类别与用量,
+           参数与结果属于私有数据,落库就等于多一份脱敏不到位的副本;
+        2. **联合唯一即认领**:执行前先 ``create`` 一行 ``running``,撞唯一约束就是「这一步已被
+           别的投递认领」;进程丢失留下的 ``running`` 行由后续投递发现,给出明确失败提示;
+        3. **保留 14 天 + 注销级联**:``turn`` 外键 CASCADE,账号注销删绑定即连带清理;
+           过期由 ``bot.tasks.prune_tool_runs`` 定期删除。
+    """
+
+    class Status(models.TextChoices):
+        """工具步骤状态。"""
+
+        RUNNING = "running", "运行中"
+        SUCCEEDED = "succeeded", "成功"
+        FAILED = "failed", "失败"
+        REJECTED = "rejected", "网关拒绝"
+        TIMEOUT = "timeout", "超时"
+        UNKNOWN = "unknown", "结果未知"
+
+    turn = models.ForeignKey(BotTurn, on_delete=models.CASCADE, related_name="tool_runs")
+    step = models.PositiveSmallIntegerField("步骤号", default=1)
+    tool_name = models.CharField("工具名", max_length=64)
+    tool_version = models.CharField("工具版本", max_length=16)
+    policy_version = models.CharField("策略版本", max_length=32)
+    status = models.CharField("状态", max_length=16, choices=Status.choices,
+                              default=Status.RUNNING)
+    error_category = models.CharField("错误类别", max_length=32, blank=True)
+    latency_ms = models.PositiveIntegerField("执行耗时(毫秒)", default=0)
+    queue_ms = models.PositiveIntegerField("排队时长(毫秒)", default=0)
+    definition_tokens = models.PositiveIntegerField("工具定义 token", default=0)
+    result_tokens = models.PositiveIntegerField("结果 token", default=0)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["turn", "step"], name="uniq_bot_tool_run_turn_step"),
+        ]
+        indexes = [
+            models.Index(fields=["created_at"], name="bot_tool_run_created_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``run#主键(turn=轮次 id,工具名,状态)``。
+
+        备注信息:
+            原始参数与结果本表就不存,可读表示里自然也没有。
+        """
+        return f"run#{self.pk}(turn={self.turn_id},{self.tool_name},{self.status})"
+
+
 class BotFeedback(models.Model):
     """用户对某一轮的点踩/点赞,质量信号;P3 再谈按它调参。
 
@@ -493,6 +558,8 @@ class BotModelConfig(models.Model):
         chat_api_key_cipher: 密文(Fernet,密钥来自 ``BOT_SECRET_KEY``);**永不回显明文**,
             日志与后台表单都只显示掩码。
         is_default: 只允许一条默认;MySQL 不建条件索引,由 ``bot_set_model`` 与运维页保证。
+        tools_verified: 该模型配置是否**验证过**原生工具调用能力(``manage.py bot_tools
+            verify``)。默认 False = 不向它提供工具,只保留普通对话与 RAG(spec §5)。
     """
 
     provider = models.CharField("供应商", max_length=32, default="openai_compatible")
@@ -503,6 +570,7 @@ class BotModelConfig(models.Model):
     max_output_tokens = models.PositiveIntegerField("单轮输出上限", default=800)
     enabled = models.BooleanField("启用", default=True)
     is_default = models.BooleanField("默认配置", default=False)
+    tools_verified = models.BooleanField("原生工具能力已验证", default=False)
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="bot_model_configs_updated",
