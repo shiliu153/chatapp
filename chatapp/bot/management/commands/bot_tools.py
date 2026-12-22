@@ -22,7 +22,9 @@
 
 from django.core.management.base import BaseCommand, CommandError
 
-from bot import services, tools
+from bot import services
+from bot.agent import tools
+from bot.agent.models import verify_native_tools
 from bot.models import BotModelConfig
 
 
@@ -89,7 +91,7 @@ class Command(BaseCommand):
             config = services.default_config()
             if config is None:
                 raise CommandError("没有可用的模型配置;先用 bot_set_model 配一条")
-        ok = tools.verify_native(config)
+        ok = verify_native_tools(config)
         if ok:
             self.stdout.write(self.style.SUCCESS(
                 f"配置 #{config.pk}({config.chat_model})原生工具调用可用,已写 tools_verified=True"))

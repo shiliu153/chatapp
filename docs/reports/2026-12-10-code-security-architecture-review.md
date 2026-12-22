@@ -101,13 +101,13 @@ Django 成功写入拉黑后，IM 黑名单和配对权限分别入队。`robust
 
 ### S8 模型管理权限与服务端出站
 
-模型配置、测试连接和 AI 记忆查看使用通用 `staff_required`。地址入库前只有非空等常规字段检查，worker 随后把配置用于探针或外部补全。普通运营角色由此同时拥有查看敏感记忆和改变模型出站地址的能力。前提是该账号能通过运营登录和现有 IP、TOTP 等边界。私网可达性取决于 worker 所在网络。 [角色判断](../../chatapp/ops/decorators.py#L49) · [模型地址保存](../../chatapp/bot/ops_views.py#L110) · [探针与外发](../../chatapp/bot/llm.py#L125) · [记忆查看](../../chatapp/bot/ops_views.py#L302)
+模型配置、测试连接和 AI 记忆查看使用通用 `staff_required`。地址入库前只有非空等常规字段检查，worker 随后把配置用于探针或外部补全。普通运营角色由此同时拥有查看敏感记忆和改变模型出站地址的能力。前提是该账号能通过运营登录和现有 IP、TOTP 等边界。私网可达性取决于 worker 所在网络。 [角色判断](../../chatapp/ops/decorators.py#L49) · [模型地址保存](../../chatapp/bot/ops_views.py#L110) · [探针与外发](https://github.com/shiliu153/chatapp/blob/2ce12e1f1d6956c245f641e48b93a8f8269b917a/chatapp/bot/llm.py#L125) · [记忆查看](../../chatapp/bot/ops_views.py#L302)
 
 **整改与验收**。把模型管理、探测和查看记忆分别授权。将可用模型端点限制在明确批准的 HTTPS 目的地，并把重定向和网络出站限制纳入同一控制。保留模型变更与敏感访问的审计，验收低权限运营账号无法执行上述操作。
 
 ### S9 AI 记忆选择与数据外发
 
-`memory_enabled=false` 会关掉 Qdrant 长期记忆检索和抽取。正常回复仍读取历史轮次并注入 MySQL 会话摘要，摘要任务也未读取该开关。外发内容包括当前用户输入、历史上下文及摘要，而 App 和 Web 的隐私正文只直接说明自建 IM 的聊天处理和一般第三方条款。用户能否理解“关闭记忆”后还会生成并使用摘要，需要产品口径明确。 [接口记忆约定](../api/bot.md#L320) · [回复上下文](../../chatapp/bot/tasks.py#L488) · [摘要任务](../../chatapp/bot/tasks.py#L1177) · [构建历史](../../chatapp/bot/prompt.py#L419) · [App 隐私正文](../../app/lib/features/legal/legal_texts.dart#L27) · [Web 隐私正文](../../web/src/features/legal/privacy.ts#L6)
+`memory_enabled=false` 会关掉 Qdrant 长期记忆检索和抽取。正常回复仍读取历史轮次并注入 MySQL 会话摘要，摘要任务也未读取该开关。外发内容包括当前用户输入、历史上下文及摘要，而 App 和 Web 的隐私正文只直接说明自建 IM 的聊天处理和一般第三方条款。用户能否理解“关闭记忆”后还会生成并使用摘要，需要产品口径明确。 [接口记忆约定](../api/bot.md#L320) · [回复上下文](../../chatapp/bot/tasks.py#L488) · [摘要任务](../../chatapp/bot/tasks.py#L1177) · [构建历史](https://github.com/shiliu153/chatapp/blob/2ce12e1f1d6956c245f641e48b93a8f8269b917a/chatapp/bot/prompt.py#L419) · [App 隐私正文](../../app/lib/features/legal/legal_texts.dart#L27) · [Web 隐私正文](../../web/src/features/legal/privacy.ts#L6)
 
 **整改与验收**。区分当前会话所需上下文、跨会话摘要和长期记忆，明确对应开关及保留期限。绑定前说明模型供应商处理范围，使用测试替身检查关闭选项后实际发送给模型的数据。对摘要、抽取与主动消息应用一致的政策。
 

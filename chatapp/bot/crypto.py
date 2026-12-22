@@ -121,7 +121,7 @@ def decrypt_secret(cipher: str) -> str:
         明文密钥;密文为空时返回空串。
 
     使用示例:
-        ``token = decrypt_secret(config.chat_api_key_cipher)``(见 ``bot/llm.py``)
+        ``token = decrypt_secret(config.chat_api_key_cipher)``(见 ``bot/agent/models.py``)
 
     备注信息:
         缺 ``BOT_SECRET_KEY`` 抛 ``BotSecretKeyMissing``;密文损坏或换过密钥抛

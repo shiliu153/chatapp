@@ -1,13 +1,15 @@
-"""记忆层的用例:字符打分、去重合并、裁剪、删除、降级,以及抽取 / 摘要 / 记忆接口。
+"""记忆层的用例:向量检索排序、去重合并、裁剪、删除、降级,以及抽取 / 摘要 / 记忆接口。
 
 设计要点:
-    1. **一律用内存假实现**(``memory.InMemoryStore``):CI 没有 Qdrant,任何用例都不许出网;
-       「Qdrant 不可用」那条用会抛 ``MemoryUnavailable`` 的桩来钉;
-    2. **时间必须注入**:衰减与 TTL 都跟「现在几点」有关,用例传 ``now`` 而不是等系统时钟;
-    3. 验收口径逐条对应 issue:打分排序、``lexical < 0.05`` 回退、过期不参与、
+    1. **一律用内存假实现**(``memory.InMemoryStore`` + ``FakeEmbeddings``):CI 没有 Qdrant,
+       任何用例都不许出网;「Qdrant 不可用」那条用会抛 ``MemoryUnavailable`` 的桩来钉;
+    2. **假 embedding 是字符袋哈希**:相似度只取决于「两段文字共有的字有多少」,足以钉住
+       「相关的排在无关的前面」与「换个说法相似度 > 0.85」两条判据,又不依赖真实模型;
+    3. **时间必须注入**:衰减与 TTL 都跟「现在几点」有关,用例传 ``now`` 而不是等系统时钟;
+    4. 验收口径逐条对应 issue:向量排序、``similarity < 0.05`` 回退、过期不参与、
        精确 + 模糊去重、裁剪保留 pinned、删除后下一轮读不到、清空后为空、
        ``memory_enabled=false`` 零写入零检索、摘要失败不影响回复、Qdrant 挂了照发;
-    4. **抽检命令的六条红旗各一条用例**:红旗是「一眼能看出问题」的清单,判据写死在
+    5. **抽检命令的六条红旗各一条用例**:红旗是「一眼能看出问题」的清单,判据写死在
        ``bot_memory_audit`` 里,用例负责把「该报」与「不该报」两边都钉住。
 
 文件信息:
@@ -24,15 +26,18 @@
     2026-12-11        shiliu153          S4 记忆删除:注销待办、清空失败可见、孤儿对账与重试
     2026-12-12        shiliu153          S8:记忆页改要 bot.view_memory
     2026-12-13        shiliu153          S9:三层口径、开关审计、清空连摘要一起清
+    2026-12-22        shiliu153          LangGraph 迁移 Task 8:记忆层改 Qdrant 向量检索
 """
 
 import copy
 import json
 import shutil
 import tempfile
+import zlib
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -47,7 +52,9 @@ from config import metrics
 
 from users.services import delete_account
 
-from . import crypto, llm, memory, purge, services, tasks
+from . import crypto, memory, purge, services, tasks
+from .agent import prompts as agent_prompts
+from .agent.fakes import ScriptedChatModel, all_content, message_text, messages_as_dicts
 from .management.commands import bot_memory_audit
 from .models import (BotBinding, BotCrisisEvent, BotInstance, BotMemoryPurge, BotMemorySwitchEvent,
                      BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn)
@@ -83,18 +90,46 @@ class FailingStore(memory.MemoryStore):
         """
         raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
 
-    def upsert(self, point_id, payload):
+    def search(self, binding_id, query_vector, *, kind=memory.KIND_MEMORY, now=None, limit=10):
+        """直接失败。
+
+        参数说明:
+            binding_id: 绑定主键(未使用)。
+            query_vector: 查询向量(未使用)。
+            kind: 点类型(未使用)。
+            now: 当前时间(未使用)。
+            limit: 条数上限(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def upsert(self, point_id, payload, vector=None):
         """直接失败。
 
         参数说明:
             point_id: 点 id(未使用)。
             payload: 要写入的 payload(未使用)。
+            vector: 该点的向量(未使用)。
 
         返回参数:
             永不返回,一律抛 ``MemoryUnavailable``。
 
         备注信息:
             写路径的降级(DELETE / 抽取)都走它。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+    def set_payload(self, point_id, payload):
+        """直接失败。
+
+        参数说明:
+            point_id: 点 id(未使用)。
+            payload: 要合并的字段(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
         """
         raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
 
@@ -127,6 +162,213 @@ class FailingStore(memory.MemoryStore):
         """
         raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
 
+    def scroll_all(self, *, max_points=None):
+        """直接失败。
+
+        参数说明:
+            max_points: 最多扫多少个点(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``MemoryUnavailable``。
+        """
+        raise memory.MemoryUnavailable("Qdrant 不可用(桩)")
+
+
+class FakeEmbeddings:
+    """确定性的假 embedding:按字符做哈希袋(``dim`` 维),不联网。
+
+    相似度只取决于两段文字共有的字有多少 —— 足够钉住「相关的排在无关的前面」
+    与「换个说法相似度 > 0.85」两条判据,又不会让用例依赖真实模型。
+    """
+
+    def __init__(self, dim: int = 128):
+        """记下维度并准备调用计数。
+
+        参数说明:
+            dim: 向量维度。
+
+        返回参数:
+            无返回值(构造函数)。
+        """
+        self.dim = int(dim)
+        self.calls = 0
+
+    def _vector(self, text: str) -> list[float]:
+        """把一段文字算成字符袋向量(标点与空白不计)。
+
+        参数说明:
+            text: 待嵌入的文字。
+
+        返回参数:
+            长度为 ``dim`` 的浮点列表(同一段文字永远得到同一个向量)。
+        """
+        vector = [0.0] * self.dim
+        for char in str(text or ""):
+            if char in memory._PUNCT or char.isspace():
+                continue
+            vector[zlib.crc32(char.encode("utf-8")) % self.dim] += 1.0
+        return vector
+
+    def embed_query(self, text: str) -> list[float]:
+        """嵌入一条查询文本。
+
+        参数说明:
+            text: 查询文本。
+
+        返回参数:
+            长度为 ``dim`` 的浮点列表。
+        """
+        self.calls += 1
+        return self._vector(text)
+
+    def embed_documents(self, texts) -> list[list[float]]:
+        """批量嵌入文档。
+
+        参数说明:
+            texts: 文本列表。
+
+        返回参数:
+            与 ``texts`` 等长的向量列表。
+        """
+        self.calls += 1
+        return [self._vector(text) for text in texts]
+
+
+class FailingEmbeddings:
+    """每次嵌入都抛错的桩:钉「embedding 挂了只丢长期记忆」。"""
+
+    def embed_query(self, text: str) -> list[float]:
+        """直接失败。
+
+        参数说明:
+            text: 查询文本(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``RuntimeError``。
+        """
+        raise RuntimeError("embedding 挂了(桩)")
+
+    def embed_documents(self, texts) -> list[list[float]]:
+        """直接失败。
+
+        参数说明:
+            texts: 文本列表(未使用)。
+
+        返回参数:
+            永不返回,一律抛 ``RuntimeError``。
+        """
+        raise RuntimeError("embedding 挂了(桩)")
+
+
+def _install_memory(case, *, embeddings=None):
+    """给用例装上内存存储与假 embedding,并登记清理。
+
+    参数说明:
+        case: 正在跑的 ``TestCase``(用它的 ``addCleanup`` 还原注入)。
+        embeddings: 假 embedding;为空时用 ``FakeEmbeddings()``。
+
+    返回参数:
+        ``(store, embeddings)`` 二元组。
+
+    使用示例:
+        ``self.store, self.embeddings = _install_memory(self)``
+    """
+    store = memory.InMemoryStore()
+    memory.set_store(store)
+    case.addCleanup(memory.set_store, None)
+    emb = embeddings if embeddings is not None else FakeEmbeddings()
+    memory.set_embeddings(emb)
+    case.addCleanup(memory.set_embeddings, None)
+    return store, emb
+
+
+class _StubQdrantClient:
+    """记录调用参数的 Qdrant 客户端替身(不出网)。"""
+
+    def __init__(self, *, page=None, error=None):
+        """记下要返回的一页数据与要抛的错。
+
+        参数说明:
+            page: ``scroll`` / ``query_points`` 要返回的点。
+            error: 非空时每个方法都抛它。
+
+        返回参数:
+            无返回值(构造函数)。
+        """
+        self.page = list(page or [])
+        self.error = error
+        self.calls: list[tuple[str, dict]] = []
+
+    def scroll(self, **kwargs):
+        """记下参数并返回一页结果(或抛错)。
+
+        参数说明:
+            **kwargs: 原样转发给 Qdrant 的参数。
+
+        返回参数:
+            ``(点列表, 下一页游标)``。
+        """
+        self.calls.append(("scroll", kwargs))
+        if self.error:
+            raise self.error
+        return list(self.page), None
+
+    def query_points(self, **kwargs):
+        """记下参数并返回带点的结果(或抛错)。
+
+        参数说明:
+            **kwargs: 原样转发给 Qdrant 的参数。
+
+        返回参数:
+            带 ``points`` 属性的结果对象。
+        """
+        self.calls.append(("query_points", kwargs))
+        if self.error:
+            raise self.error
+        return SimpleNamespace(points=list(self.page))
+
+    def upsert(self, **kwargs):
+        """记下参数(或抛错)。
+
+        参数说明:
+            **kwargs: 原样转发给 Qdrant 的参数。
+
+        返回参数:
+            无返回值。
+        """
+        self.calls.append(("upsert", kwargs))
+        if self.error:
+            raise self.error
+        return None
+
+    def set_payload(self, **kwargs):
+        """记下参数(或抛错)。
+
+        参数说明:
+            **kwargs: 原样转发给 Qdrant 的参数。
+
+        返回参数:
+            无返回值。
+        """
+        self.calls.append(("set_payload", kwargs))
+        if self.error:
+            raise self.error
+        return None
+
+    def delete(self, **kwargs):
+        """记下参数(或抛错)。
+
+        参数说明:
+            **kwargs: 原样转发给 Qdrant 的参数。
+
+        返回参数:
+            无返回值。
+        """
+        self.calls.append(("delete", kwargs))
+        if self.error:
+            raise self.error
+        return None
+
 
 def _persona():
     """取或造一个最小可用的原型(同一用例里多条绑定共用一个原型)。"""
@@ -150,14 +392,12 @@ def _binding(user, tag="a"):
 
 
 class MemoryStoreTestCase(TestCase):
-    """所有记忆用例的基类:注入内存存储,并保证用完还原。"""
+    """所有记忆用例的基类:注入内存存储与假 embedding,并保证用完还原。"""
 
     def setUp(self):
-        """换上内存存储(用例之间不共享)。"""
+        """换上内存存储与假 embedding(用例之间不共享)。"""
         cache.clear()
-        self.store = memory.InMemoryStore()
-        memory.set_store(self.store)
-        self.addCleanup(memory.set_store, None)
+        self.store, self.embeddings = _install_memory(self)
         self.now = timezone.now()
 
     def seeded(self, binding, content, *, kind="fact", salience=3, pinned=False,
@@ -186,7 +426,7 @@ class MemoryStoreTestCase(TestCase):
             "salience": salience, "pinned": pinned, "use_count": 1,
             "created_at": memory._iso(created), "last_used_at": memory._iso(created),
             "expires_at": memory._iso(expires),
-        })
+        }, vector=self.embeddings.embed_query(content))
         return point_id
 
 
@@ -200,34 +440,65 @@ class MemoryScoringTests(MemoryStoreTestCase):
         self.binding = _binding(self.user)
 
     def test_relevant_memory_outranks_unrelated(self):
-        """问「我叫什么」时,名字那条排在前面。"""
+        """问「我叫什么」时,向量最相近的名字那条排在前面,不相关的进不了候选。"""
         self.seeded(self.binding, "她叫林夏,在杭州做设计", salience=4,
                     tags=["名字", "城市", "职业"])
         self.seeded(self.binding, "她讨厌下雨天", salience=3)
-        self.seeded(self.binding, "她养了一只猫叫豆豆", salience=3)
-        context = memory.retrieve(self.binding, "你还记得我叫什么名字吗", now=self.now)
+        self.seeded(self.binding, "她养了一只猫", salience=3)
+        context = memory.retrieve(self.binding, "我叫什么名字", now=self.now)
         self.assertFalse(context.degraded)
         self.assertTrue(context.memories)
         self.assertIn("林夏", context.memories[0])
+        self.assertNotIn("她讨厌下雨天", context.memories)
 
-    def test_tag_hit_lifts_lexically_weak_memory(self):
-        """正文不重合、标签重合时仍能被召回(不上 embedding 的兜底)。"""
+    def test_search_orders_candidates_by_similarity(self):
+        """``store.search`` 按余弦相似度降序给出候选(相关的排前面)。"""
         self.seeded(self.binding, "住在杭州", salience=4, tags=["城市"])
-        payload = next(iter(self.store.points.values()))
-        self.assertGreater(memory.lexical_score("我是哪个城市的", payload), 0.05)
+        self.seeded(self.binding, "她讨厌下雨天", salience=3)
+        hits = self.store.search(self.binding.pk, self.embeddings.embed_query("杭州"),
+                                 now=self.now)
+        self.assertEqual(hits[0]["payload"]["content"], "住在杭州")
+        self.assertGreater(hits[0]["score"], hits[1]["score"])
+
+    def test_rank_orders_by_similarity(self):
+        """``rank`` 以相似度为主:相似度高的排前面,``top_k`` 生效。"""
+        payload = {"salience": 3, "created_at": memory._iso(self.now),
+                   "last_used_at": memory._iso(self.now)}
+        low = {"id": "a", "payload": dict(payload, content="低"), "score": 0.20}
+        high = {"id": "b", "payload": dict(payload, content="高"), "score": 0.60}
+        picked = memory.rank([low, high], self.now, top_k=1)
+        self.assertEqual([point["payload"]["content"] for point in picked], ["高"])
+
+    def test_find_similar_only_above_threshold(self):
+        """模糊合并只认严格大于阈值的那条(正好等于阈值不算)。"""
+        edge = [{"id": "a", "payload": {}, "score": memory.FUZZY_MERGE_THRESHOLD}]
+        self.assertIsNone(memory.find_similar(edge))
+        both = [*edge, {"id": "b", "payload": {}, "score": 0.86}]
+        self.assertEqual(memory.find_similar(both)["id"], "b")
 
     def test_fallback_when_nothing_is_relevant(self):
-        """全部候选的 lexical < 0.05 时回退「最近 30 天」,更早的不进 prompt。"""
+        """全部候选的相似度 < 0.05 时回退「最近 30 天」,更早的不进 prompt。"""
         self.seeded(self.binding, "她讨厌下雨天", days_ago=1)
         self.seeded(self.binding, "她喜欢吃辣", days_ago=2)
         self.seeded(self.binding, "很久以前说过的事", days_ago=200)
         points = self.store.scroll(self.binding.pk, now=self.now)
         for point in points:
-            self.assertLess(memory.lexical_score("今天好累", point["payload"]), 0.05)
-        picked = memory.rank(points, "今天好累", self.now, top_k=8)
+            point["score"] = 0.0
+        picked = memory.rank(points, self.now, top_k=8)
         contents = [point["payload"]["content"] for point in picked]
         self.assertEqual(len(contents), 2)
         self.assertNotIn("很久以前说过的事", contents)
+
+        class _ZeroEmbeddings(FakeEmbeddings):
+            """查询向量全零的假 embedding(所有候选相似度都是 0,必走回退)。"""
+
+            def embed_query(self, text):
+                return [0.0] * self.dim
+
+        memory.set_embeddings(_ZeroEmbeddings())
+        context = memory.retrieve(self.binding, "嗯嗯", now=self.now)
+        self.assertEqual(len(context.memories), 2)
+        self.assertNotIn("很久以前说过的事", context.memories)
 
     def test_expired_memory_is_not_returned(self):
         """``expires_at`` 已过的记忆读不到(也不参与打分)。"""
@@ -268,7 +539,7 @@ class MemoryWriteTests(MemoryStoreTestCase):
         stronger = dict(item, salience=5)
         self.assertEqual(memory.save_memory(self.binding, stronger, now=self.now), "merged")
         self.assertEqual(len(self.store.points), 1)
-        payload = next(iter(self.store.points.values()))
+        payload = next(iter(self.store.points.values()))["payload"]
         self.assertEqual(payload["salience"], 5)
         self.assertEqual(payload["use_count"], 2)
 
@@ -281,7 +552,7 @@ class MemoryWriteTests(MemoryStoreTestCase):
                            "tags": ["职业"]}, now=self.now)
         self.assertEqual(outcome, "merged")
         self.assertEqual(len(self.store.points), 1)
-        payload = next(iter(self.store.points.values()))
+        payload = next(iter(self.store.points.values()))["payload"]
         self.assertIn("职业", payload["tags"])
 
     def test_different_content_adds_a_point(self):
@@ -298,7 +569,7 @@ class MemoryWriteTests(MemoryStoreTestCase):
                        + "她" * 200,
             "salience": 4}, now=self.now)
         self.assertEqual(outcome, "created")
-        content = next(iter(self.store.points.values()))["content"]
+        content = next(iter(self.store.points.values()))["payload"]["content"]
         self.assertLessEqual(len(content), memory.MAX_CONTENT_CHARS)
         self.assertNotIn("13800001111", content)
         self.assertIn("[手机号]", content)
@@ -388,6 +659,69 @@ class MemoryDegradeTests(MemoryStoreTestCase):
             memory.clear(self.binding)
 
 
+class MemoryEmbeddingDegradeTests(MemoryStoreTestCase):
+    """embedding 不可用:与 Qdrant 挂掉同一口径 —— 只丢长期记忆,不抛给回复链路。"""
+
+    def setUp(self):
+        """把假 embedding 换成一个必抛错的桩。"""
+        super().setUp()
+        memory.set_embeddings(FailingEmbeddings())
+        self.user = User.objects.create_user(phone="13900001024")
+        self.binding = _binding(self.user, tag="emb")
+
+    def test_retrieve_degrades_to_empty(self):
+        """读路径降级为空上下文(置顶也取不到,因为查询向量算不出来)。"""
+        self.seeded(self.binding, "她叫林夏", pinned=True, salience=5)
+        context = memory.retrieve(self.binding, "我叫什么", now=self.now)
+        self.assertTrue(context.degraded)
+        self.assertEqual(context.memories, [])
+        self.assertIsNone(context.card)
+
+    def test_write_returns_unavailable(self):
+        """写路径返回 unavailable,一个点都不写。"""
+        self.assertEqual(memory.save_memory(self.binding, {"content": "她叫林夏"},
+                                            now=self.now), "unavailable")
+        self.assertEqual(self.store.points, {})
+
+    def test_patch_card_returns_false(self):
+        """画像写入同样降级为 False(不抛)。"""
+        self.assertFalse(memory.patch_card(self.binding, {"city": "杭州"}, confidence=0.9,
+                                           now=self.now))
+        self.assertEqual(self.store.points, {})
+
+
+class QdrantStoreTests(TestCase):
+    """``QdrantStore`` 的过滤条件与异常包装(用不出网的客户端替身)。"""
+
+    def test_scroll_builds_binding_filter_and_maps_points(self):
+        """scroll 把 binding / 未过期 / 非画像 的条件传给 Qdrant,并映射成行。"""
+        client = _StubQdrantClient(page=[SimpleNamespace(id="p1",
+                                                         payload={"content": "她叫林夏"})])
+        store = memory.QdrantStore(client=client, collection="bot_memory")
+        rows = store.scroll(7, now=timezone.now(), limit=5)
+        self.assertEqual(rows, [{"id": "p1", "payload": {"content": "她叫林夏"}}])
+        _name, kwargs = client.calls[0]
+        keys = {condition.key for condition in kwargs["scroll_filter"].must}
+        self.assertIn("binding_id", keys)
+        self.assertIn("expires_at", keys)
+        self.assertEqual([condition.key for condition in kwargs["scroll_filter"].must_not],
+                         ["kind"])
+
+    def test_client_errors_become_memory_unavailable(self):
+        """底层客户端抛错一律包装成 ``MemoryUnavailable``(调用方据此降级)。"""
+        store = memory.QdrantStore(client=_StubQdrantClient(error=RuntimeError("boom")))
+        with self.assertRaises(memory.MemoryUnavailable):
+            store.scroll(1)
+        with self.assertRaises(memory.MemoryUnavailable):
+            store.search(1, [0.1, 0.2])
+
+    def test_upsert_requires_vector(self):
+        """写点必须带向量(没有向量就写不进去,明确报错)。"""
+        store = memory.QdrantStore(client=_StubQdrantClient())
+        with self.assertRaises(memory.MemoryUnavailable):
+            store.upsert("p1", {"kind": "fact"})
+
+
 @override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
 class MemoryTurnIntegrationTests(MemoryStoreTestCase):
     """一轮对话里的记忆:关掉时零调用、Qdrant 挂了照发、发送成功后排队抽取。"""
@@ -409,17 +743,17 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
             "kind": "text", "at": timezone.now().isoformat(),
         })
 
-    def _result(self, text=REPLY_JSON):
-        """造一个模型返回。"""
-        return llm.ChatResult(text=text, prompt_tokens=10, completion_tokens=5,
-                              model="cn:hy4flash-free", latency_ms=90)
+    def _model(self, text=REPLY_JSON):
+        """造一个按脚本回一段 JSON 的假模型。"""
+        return ScriptedChatModel(text, prompt_tokens=10, completion_tokens=5,
+                                 model="cn:hy4flash-free")
 
     def test_disabled_memory_never_queues_extraction(self):
         """``memory_enabled=false`` → 不排抽取、不取记忆。"""
         self.binding.memory_opt_out = True
         self.binding.save(update_fields=["memory_opt_out"])
         self._push("在吗", 5001)
-        with patch("bot.llm.chat_complete", return_value=self._result()), \
+        with patch("bot.agent.nodes.generation.build_chat_model", return_value=self._model()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks.extract_memory.apply_async") as queued, \
                 patch("bot.tasks._sleep"), \
@@ -433,7 +767,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
     def test_sent_turn_queues_extraction(self):
         """发出之后排一次抽取(任务参数是 turn id)。"""
         self._push("在吗", 5002)
-        with patch("bot.llm.chat_complete", return_value=self._result()), \
+        with patch("bot.agent.nodes.generation.build_chat_model", return_value=self._model()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks.extract_memory.apply_async") as queued, \
                 patch("bot.tasks._sleep"), \
@@ -447,7 +781,7 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         """Qdrant 不可用时回复照发(只少记忆)。"""
         memory.set_store(FailingStore())
         self._push("在吗", 5003)
-        with patch("bot.llm.chat_complete", return_value=self._result()), \
+        with patch("bot.agent.nodes.generation.build_chat_model", return_value=self._model()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
@@ -459,12 +793,13 @@ class MemoryTurnIntegrationTests(MemoryStoreTestCase):
         """检索到的记忆进了数据消息,但绝不进 system(spec §6.3)。"""
         self.seeded(self.binding, "她喜欢喝乌龙茶,在杭州做设计", salience=5, tags=["喜好"])
         self._push("你还记得我叫什么吗", 5004)
-        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+        model = self._model()
+        with patch("bot.agent.nodes.generation.build_chat_model", return_value=model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
             tasks.handle_turn(self.binding.pk)
-        messages = model.call_args.args[1]
+        messages = messages_as_dicts(model.messages[0])
         self.assertNotIn("乌龙茶", messages[0]["content"])
         data = [item for item in messages[1:-1]
                 if item["role"] == "user" and "乌龙茶" in item["content"]]
@@ -496,10 +831,9 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         """跑一次抽取(模型返回给定 payload),返回任务结果。"""
         turn = turn or self._turn()
         body = json.dumps(payload, ensure_ascii=False)
-        with patch("bot.llm.chat_complete",
-                   return_value=llm.ChatResult(text=body, prompt_tokens=20,
-                                               completion_tokens=10,
-                                               model="cn:hy4flash-free", latency_ms=50)):
+        model = ScriptedChatModel(body, prompt_tokens=20, completion_tokens=10,
+                                  model="cn:hy4flash-free")
+        with patch("bot.agent.chains.build_chat_model", return_value=model):
             return tasks.extract_memory(turn.pk)
 
     def test_memories_and_card_are_written(self):
@@ -512,7 +846,7 @@ class MemoryExtractionTests(MemoryStoreTestCase):
             "crisis": False,
         }, turn)
         self.assertEqual(outcome, "ok")
-        content = next(iter(self.store.points.values()))["content"]
+        content = next(iter(self.store.points.values()))["payload"]["content"]
         self.assertIn("林夏", content)
         card = memory.load_card(self.binding)
         self.assertEqual(card["city"], "杭州")
@@ -522,15 +856,18 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         outcome = self._extract({"memories": [
             {"content": "低置信的事", "salience": 4, "confidence": 0.5},
             {"content": "低显著度的事", "salience": 1, "confidence": 0.9},
+            {"content": "没给显著度", "confidence": 0.9},
             {"content": "第一条", "salience": 3, "confidence": 0.9},
             {"content": "第二条", "salience": 3, "confidence": 0.9},
             {"content": "第三条", "salience": 3, "confidence": 0.9},
             {"content": "第四条", "salience": 3, "confidence": 0.9},
         ]})
         self.assertEqual(outcome, "ok")
-        contents = {payload["content"] for payload in self.store.points.values()}
+        contents = {entry["payload"]["content"] for entry in self.store.points.values()
+                    if entry["payload"].get("kind") != memory.KIND_CARD}
         self.assertNotIn("低置信的事", contents)
         self.assertNotIn("低显著度的事", contents)
+        self.assertNotIn("没给显著度", contents)
         self.assertEqual(len(contents), 3)
 
     def test_explicit_remember_pins_and_maxes_salience(self):
@@ -538,7 +875,7 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         turn = self._turn(user_text="你记住,我讨厌被叫小名")
         self._extract({"memories": [{"content": "她讨厌被叫小名", "salience": 2,
                                      "confidence": 0.9}]}, turn)
-        payload = next(iter(self.store.points.values()))
+        payload = next(iter(self.store.points.values()))["payload"]
         self.assertTrue(payload["pinned"])
         self.assertEqual(payload["salience"], 5)
 
@@ -575,7 +912,7 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         self.binding.memory_opt_out = True
         self.binding.save(update_fields=["memory_opt_out"])
         turn = self._turn()
-        with patch("bot.llm.chat_complete") as model:
+        with patch("bot.agent.chains.build_chat_model") as model:
             self.assertEqual(tasks.extract_memory(turn.pk), "disabled")
         model.assert_not_called()
         self.assertEqual(self.store.points, {})
@@ -585,7 +922,7 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         services.record_probe(self.config.pk, False)
         services.record_probe(self.config.pk, False)
         services.record_probe(self.config.pk, False)
-        with patch("bot.llm.chat_complete") as model:
+        with patch("bot.agent.chains.build_chat_model") as model:
             self.assertEqual(tasks.extract_memory(self._turn().pk), "unavailable")
         model.assert_not_called()
 
@@ -594,17 +931,35 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         turn = BotTurn.objects.create(
             binding=self.binding, session=self.session, user_msg_id=6100,
             user_text="在吗", status=BotTurn.Status.DEFERRED)
-        with patch("bot.llm.chat_complete") as model:
+        with patch("bot.agent.chains.build_chat_model") as model:
             self.assertEqual(tasks.extract_memory(turn.pk), "skipped")
         model.assert_not_called()
+
+    def test_unsupported_structured_output_accepts_fenced_json(self):
+        """不支持结构化输出时，纯文本链仍能抽取代码块里的画像。"""
+        model = ScriptedChatModel(
+            '```json\n{"memories":[{"kind":"fact","content":"她在杭州做设计",'
+            '"salience":3,"confidence":0.95}],"card_patch":{"city":"杭州"}}\n```')
+        with patch("bot.agent.chains.build_chat_model", return_value=model), \
+                patch.object(model, "with_structured_output", side_effect=NotImplementedError):
+            self.assertEqual(tasks.extract_memory(self._turn().pk), "ok")
+        self.assertEqual(memory.load_card(self.binding)["city"], "杭州")
+        self.assertEqual(model.calls, 1)
+        self.assertEqual(model.bound_tools, [])
+
+    def test_extraction_timeout_does_not_retry_as_plain_text(self):
+        """网络超时不触发第二次模型请求。"""
+        model = ScriptedChatModel(side_effect=TimeoutError())
+        with patch("bot.agent.chains.build_chat_model", return_value=model):
+            self.assertEqual(tasks.extract_memory(self._turn().pk), "failed")
+        self.assertEqual(model.calls, 1)
 
     def test_bad_json_returns_failed(self):
         """模型输出不是 JSON → failed,不抛异常。"""
         turn = self._turn()
-        with patch("bot.llm.chat_complete",
-                   return_value=llm.ChatResult(text="好的我记下了", prompt_tokens=1,
-                                               completion_tokens=1, model="m",
-                                               latency_ms=10)):
+        with patch("bot.agent.chains.build_chat_model",
+                   return_value=ScriptedChatModel("好的我记下了", prompt_tokens=1,
+                                                  completion_tokens=1, model="m")):
             self.assertEqual(tasks.extract_memory(turn.pk), "failed")
 
 
@@ -628,20 +983,19 @@ class SessionSummaryTests(MemoryStoreTestCase):
 
     def test_summary_is_written(self):
         """摘要写进 ``BotSession.summary``,重复跑不覆盖(幂等)。"""
-        with patch("bot.llm.chat_complete",
-                   return_value=llm.ChatResult(text="她最近很累,聊了工作压力。",
-                                               prompt_tokens=30, completion_tokens=20,
-                                               model="m", latency_ms=40)) as model:
+        model = ScriptedChatModel("她最近很累,聊了工作压力。", prompt_tokens=30,
+                                  completion_tokens=20, model="m")
+        with patch("bot.agent.chains.build_chat_model", return_value=model):
             self.assertEqual(tasks.summarize_session(self.session.pk), "ok")
             self.assertEqual(tasks.summarize_session(self.session.pk), "cached")
-        self.assertEqual(model.call_count, 1)
+        self.assertEqual(model.calls, 1)
         self.session.refresh_from_db()
         self.assertIn("工作压力", self.session.summary)
 
     def test_summary_failure_does_not_block_reply(self):
         """模型抛错时摘要只返回 failed;之后这一轮照常 sent。"""
-        with patch("bot.llm.chat_complete",
-                   side_effect=llm.LlmUnavailable("boom")):
+        with patch("bot.agent.chains.build_chat_model",
+                   return_value=ScriptedChatModel(side_effect=RuntimeError("boom"))):
             self.assertEqual(tasks.summarize_session(self.session.pk), "failed")
         self.session.refresh_from_db()
         self.assertEqual(self.session.summary, "")
@@ -650,11 +1004,10 @@ class SessionSummaryTests(MemoryStoreTestCase):
         """当前与上一条会话的摘要进数据消息,不进 system。"""
         self.session.summary = "上一段聊了工作压力"
         self.session.save(update_fields=["summary"])
-        messages, _ = tasks.prompt.build_messages(
+        messages, _ = agent_prompts.build_messages(
             self.binding, "在吗", summaries=tasks._recent_summaries(self.binding))
-        self.assertNotIn("工作压力", messages[0]["content"])
-        joined = "\n".join(item["content"] for item in messages[1:])
-        self.assertIn("工作压力", joined)
+        self.assertNotIn("工作压力", message_text(messages[0]))
+        self.assertIn("工作压力", all_content(messages[1:]))
 
     def test_close_idle_sessions_only_closes_idle_or_full(self):
         """刚聊过不动;超过间隔或轮次超限才关,并排摘要。"""
@@ -685,7 +1038,7 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
 
     设计要点:
         1. **主判据是「发往模型的 messages」**,不是开关的布尔值:用例把
-           ``bot.llm.chat_complete`` 换成替身,直接读它收到的那个数组 ——
+           ``build_chat_model`` 换成替身,直接读它收到的那个数组 ——
            「不含摘要段、不含长期记忆段,但仍含最近轮次」三条一起钉,少钉一条都可能
            让「换了个字段名照旧注入」这种改动混过去;
         2. 层 A 的判据是**历史消息条目**(``role`` 为 ``user`` / ``assistant`` 的那几条),
@@ -724,14 +1077,14 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
     def _messages_sent_to_model(self, text="在吗", msg_id=8010):
         """跑一轮真实回复,返回发往模型的 messages(替身记录下来的那一份)。"""
         self._push(text, msg_id)
-        result = llm.ChatResult(text=REPLY_JSON, prompt_tokens=10, completion_tokens=5,
-                                model="cn:hy4flash-free", latency_ms=90)
-        with patch("bot.llm.chat_complete", return_value=result) as model, \
+        model = ScriptedChatModel(REPLY_JSON, prompt_tokens=10, completion_tokens=5,
+                                  model="cn:hy4flash-free")
+        with patch("bot.agent.nodes.generation.build_chat_model", return_value=model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = tasks.handle_turn(self.binding.pk)
         self.assertEqual(outcome, "sent")
-        return model.call_args.args[1]
+        return messages_as_dicts(model.messages[0])
 
     def test_switch_off_drops_summary_and_memory_but_keeps_recent_turns(self):
         """关记忆:没有摘要段、没有长期记忆段,但历史轮次与本轮输入都在。"""
@@ -799,7 +1152,7 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
         self.binding.memory_opt_out = True
         self.binding.save(update_fields=["memory_opt_out"])
 
-        with patch("bot.llm.chat_complete") as model:
+        with patch("bot.agent.chains.build_chat_model") as model:
             self.assertEqual(tasks.summarize_session(closed.pk), "disabled")
         model.assert_not_called()
         closed.refresh_from_db()
@@ -809,11 +1162,10 @@ class MemorySwitchLayerTests(MemoryStoreTestCase):
         """主动消息走同一个摘要取用口:关记忆时它的 system 段也没有摘要。"""
         self.binding.memory_opt_out = True
         self.binding.save(update_fields=["memory_opt_out"])
-        messages, _stats = tasks.prompt.build_proactive_messages(
+        messages, _stats = agent_prompts.build_proactive_messages(
             self.binding, summaries=tasks._recent_summaries(self.binding))
-        self.assertNotIn("之前聊过什么", messages[0]["content"])
-        self.assertNotIn("之前聊过什么",
-                         "\n".join(item["content"] for item in messages))
+        self.assertNotIn("之前聊过什么", message_text(messages[0]))
+        self.assertNotIn("之前聊过什么", all_content(messages))
 
 
 class MemoryApiTests(APITestCase):
@@ -822,9 +1174,7 @@ class MemoryApiTests(APITestCase):
     def setUp(self):
         """建用户、绑定与两条记忆(通过内存存储注入)。"""
         cache.clear()
-        self.store = memory.InMemoryStore()
-        memory.set_store(self.store)
-        self.addCleanup(memory.set_store, None)
+        self.store, self.embeddings = _install_memory(self)
         self.user = User.objects.create_user(phone="13900001008")
         self.binding = _binding(self.user)
         self.client.credentials(
@@ -842,7 +1192,7 @@ class MemoryApiTests(APITestCase):
             "pinned": pinned, "use_count": 1, "created_at": memory._iso(created),
             "last_used_at": memory._iso(created),
             "expires_at": memory._iso(created + timedelta(days=365)),
-        })
+        }, vector=self.embeddings.embed_query(content))
         return point_id
 
     def test_without_binding_returns_40304(self):
@@ -1047,7 +1397,7 @@ class BotMemoryCommandTests(MemoryStoreTestCase):
             binding=self.binding, session=self.session, user_msg_id=8001,
             user_text="在吗", bot_text="嗯,我在", status=BotTurn.Status.FAILED, error="im")
         with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
-                patch("bot.llm.chat_complete") as model, \
+                patch("bot.agent.nodes.generation.build_chat_model") as model, \
                 patch("bot.tasks.extract_memory.apply_async"), \
                 patch("bot.tasks._sleep"), \
                 self.settings(BOT_ENABLED=True, BOT_SECRET_KEY=SECRET):
@@ -1064,6 +1414,105 @@ class BotMemoryCommandTests(MemoryStoreTestCase):
             user_text="在吗", bot_text="嗯", status=BotTurn.Status.SENT)
         with self.assertRaises(CommandError):
             call_command("bot_retry_turn", turn.pk, verbosity=0)
+
+
+@override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
+class MemoryReembedCommandTests(MemoryStoreTestCase):
+    """``bot_memory_reembed``:dry-run 只统计、幂等(第二次 updated=0)、失败计数。"""
+
+    def setUp(self):
+        """建用户、绑定,并放一条带向量、一条没有向量与一个画像点。"""
+        super().setUp()
+        self.user = User.objects.create_user(phone="13900001023")
+        self.binding = _binding(self.user, tag="reembed")
+        self.with_vector = self.seeded(self.binding, "她叫林夏", salience=4)
+        self.without_vector = memory._new_point_id()
+        self.store.upsert(self.without_vector, {
+            "binding_id": self.binding.pk, "kind": "fact", "content": "她养了一只猫",
+            "content_hash": memory.content_hash("她养了一只猫"), "tags": [],
+            "salience": 3, "pinned": False, "use_count": 1,
+            "created_at": memory._iso(self.now), "last_used_at": memory._iso(self.now),
+            "expires_at": memory._iso(self.now + timedelta(days=365)),
+        })
+        self.card = memory.card_point_id(self.binding.pk)
+        self.store.upsert(self.card, {
+            "binding_id": self.binding.pk, "kind": memory.KIND_CARD, "card": {"city": "杭州"},
+            "content_hash": "", "tags": [], "salience": 5, "pinned": True,
+            "created_at": memory._iso(self.now), "last_used_at": memory._iso(self.now),
+            "expires_at": "",
+        })
+
+    def test_dry_run_reports_and_keeps_data(self):
+        """``--dry-run`` 只打印缺向量统计,一个点都不改。"""
+        out = StringIO()
+        call_command("bot_memory_reembed", "--dry-run", stdout=out)
+        self.assertIn("scanned=3 missing=2 skipped=1", out.getvalue())
+        self.assertIsNone(self.store.points[self.without_vector]["vector"])
+        self.assertIsNone(self.store.points[self.card]["vector"])
+        out = StringIO()
+        call_command("bot_memory_reembed", "--dry-run", "--limit", "1", stdout=out)
+        self.assertIn("scanned=1", out.getvalue())
+
+    def test_reembed_fills_vectors_and_is_idempotent(self):
+        """第一次补齐两个缺向量的点;第二次 ``updated=0``(幂等)。"""
+        out = StringIO()
+        call_command("bot_memory_reembed", stdout=out)
+        self.assertIn("scanned=3 updated=2 skipped=1 failed=0", out.getvalue())
+        for point_id in (self.without_vector, self.card):
+            self.assertEqual(len(self.store.points[point_id]["vector"]), self.embeddings.dim)
+        out = StringIO()
+        call_command("bot_memory_reembed", stdout=out)
+        self.assertIn("scanned=3 updated=0 skipped=3 failed=0", out.getvalue())
+        self.assertIsNotNone(self.store.points[self.with_vector]["vector"])
+
+    def test_legacy_migration_is_read_only_at_source_and_resumable(self):
+        """从真实的一维集合分页复制到新集合，试跑不建库，重跑保留新画像。"""
+        from qdrant_client import QdrantClient, models
+
+        client = QdrantClient(":memory:")
+        self.addCleanup(client.close)
+        source = memory.QdrantStore(client=client, collection="bot_memory_v1")
+        target = memory.QdrantStore(client=client)
+        memory.set_store(target)
+        client.create_collection(source.collection, vectors_config=models.VectorParams(
+            size=1, distance=models.Distance.DOT))
+        for point in self.store.scroll_all():
+            source.upsert(point["id"], point["payload"], vector=[0.0])
+        out = StringIO()
+        call_command("bot_memory_reembed", "--from-legacy", "--dry-run", stdout=out)
+        self.assertIn("scanned=3 missing=3 skipped=0", out.getvalue())
+        self.assertFalse(client.collection_exists(target.collection))
+        for expected in ("updated=3 skipped=0", "updated=0 skipped=3"):
+            out = StringIO()
+            call_command("bot_memory_reembed", "--from-legacy", "--batch-size", "2", stdout=out)
+            self.assertIn(f"scanned=3 {expected} failed=0", out.getvalue())
+            if "updated=3" in expected:
+                target.set_payload(self.card, {"card": {"city": "上海"}})
+        self.assertEqual(memory.load_card(self.binding)["city"], "上海")
+        self.assertEqual(len(target.scroll_all()), 3)
+        self.assertTrue(all(len(row["vector"]) == self.embeddings.dim
+                            for row in target.scroll_all()))
+        self.assertTrue(all(row["vector"] == [0.0] for row in source.scroll_all()))
+
+    def test_batch_failure_counts_failed(self):
+        """批量 embedding 挂了:失败数照实打印,点保持原样。"""
+        class _Boom(FakeEmbeddings):
+            """批量嵌入必抛错的假 embedding(单条查询仍可用)。"""
+
+            def embed_documents(self, texts):
+                raise RuntimeError("批量挂了")
+
+        memory.set_embeddings(_Boom())
+        out = StringIO()
+        call_command("bot_memory_reembed", "--batch-size", "1", stdout=out)
+        self.assertIn("scanned=3 updated=0 skipped=1 failed=2", out.getvalue())
+        self.assertIsNone(self.store.points[self.without_vector]["vector"])
+
+    def test_embedding_unavailable_is_command_error(self):
+        """embedding 不可用 → ``CommandError``(不静默成功)。"""
+        memory.set_embeddings(FailingEmbeddings())
+        with self.assertRaises(CommandError):
+            call_command("bot_memory_reembed", "--dry-run", stdout=StringIO())
 
 
 @override_settings(BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
@@ -1326,8 +1775,8 @@ class MemoryPurgeTests(MemoryStoreTestCase):
 
     def _points_of(self, binding_id):
         """从内存库里挑出属于某个绑定的点(用例断言「删干净了」)。"""
-        return [payload for payload in self.store.points.values()
-                if int(payload.get("binding_id") or 0) == int(binding_id)]
+        return [entry["payload"] for entry in self.store.points.values()
+                if int(entry["payload"].get("binding_id") or 0) == int(binding_id)]
 
     def test_account_delete_registers_every_binding_then_task_purges(self):
         """注销:两种状态的绑定都进待办,任务执行后每行 done、每个 binding 恰好删一次。"""
@@ -1461,9 +1910,7 @@ class MemoryPurgeApiTests(APITestCase):
     def setUp(self):
         """建用户、绑定与一条记忆,并登录。"""
         cache.clear()
-        self.store = memory.InMemoryStore()
-        memory.set_store(self.store)
-        self.addCleanup(memory.set_store, None)
+        self.store, self.embeddings = _install_memory(self)
         self.user = User.objects.create_user(phone="13900001022")
         self.binding = _binding(self.user, tag="api")
         self.client.credentials(
@@ -1540,9 +1987,7 @@ class MemorySwitchApiTests(APITestCase):
     def setUp(self):
         """建用户、绑定、一段带摘要的会话与一条记忆,并登录。"""
         cache.clear()
-        self.store = memory.InMemoryStore()
-        memory.set_store(self.store)
-        self.addCleanup(memory.set_store, None)
+        self.store, self.embeddings = _install_memory(self)
         self.user = User.objects.create_user(phone="13900001032")
         self.binding = _binding(self.user, tag="switch")
         self.session = BotSession.objects.create(binding=self.binding, seq=1, ended_at=timezone.now())

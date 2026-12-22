@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **117** 份 / **15** 个目录(不含本文件)。
+共 **120** 份 / **15** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -114,7 +114,7 @@ owner: scripts/docs_index.py
 | [I13-测试门禁与收尾横扫.md](learning/imserver-guide/I13-测试门禁与收尾横扫.md) | I13 · 测试、门禁与收尾横扫 |
 | [README.md](learning/imserver-guide/README.md) | imserver 通读 · 自学指导书（索引） |
 
-### `docs/ops/`(16 份)
+### `docs/ops/`(17 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -122,6 +122,7 @@ owner: scripts/docs_index.py
 | [bot-knowledge.md](ops/bot-knowledge.md) | 搭子帮助知识库(可引用的帮助)运维手册 |
 | [bot-model.md](ops/bot-model.md) | 感情 bot 的模型配置:权限点、出站白名单与审计 |
 | [bot-tools.md](ops/bot-tools.md) | 搭子内置工具(date_diff)运维手册 |
+| [bot-vector-deploy.md](ops/bot-vector-deploy.md) | 4C8G 向量平面运维手册(Qdrant + TEI bge-m3) |
 | [capacity-and-reliability.md](ops/capacity-and-reliability.md) | 容量与可靠性:一页讲清楚(2026-11-04) |
 | [certificates.md](ops/certificates.md) | 证书与续期（生产） |
 | [dual-server-vs-upgrade-2026-11-04.md](ops/dual-server-vs-upgrade-2026-11-04.md) | 双机负载均衡 vs 只升配:决策记录(2026-11-04) |
@@ -201,14 +202,15 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(2 份)
+### `docs/superpowers/plans/`(3 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
+| [2026-12-22-bot-langgraph-migration.md](superpowers/plans/2026-12-22-bot-langgraph-migration.md) | AI 搭子迁移到 LangGraph + LangChain — 实施计划 |
 
-### `docs/superpowers/specs/`(8 份)
+### `docs/superpowers/specs/`(9 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -220,6 +222,7 @@ owner: scripts/docs_index.py
 | [2026-12-17-product-rename-heychance-design.md](superpowers/specs/2026-12-17-product-rename-heychance-design.md) | 产品更名「好巧 / HeyChance」— 修改方案 |
 | [2026-12-22-1000qps-capacity-design.md](superpowers/specs/2026-12-22-1000qps-capacity-design.md) | 1000 QPS 容量目标 — 方案设计（2026-12-22） |
 | [2026-12-22-bot-agent-design.md](superpowers/specs/2026-12-22-bot-agent-design.md) | 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱） |
+| [2026-12-22-bot-langgraph-migration-design.md](superpowers/specs/2026-12-22-bot-langgraph-migration-design.md) | AI 搭子迁移到 LangGraph + LangChain 设计 |
 
 ## 2. 归档
 

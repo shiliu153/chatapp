@@ -1,0 +1,293 @@
+"""结构化输出链:记忆抽取、会话摘要与主动消息(全部不带工具)。
+
+设计要点:
+    1. 每条链只做一件事:输入是 ``BotModelConfig`` 与已经拼好的消息,输出是纯数据;
+       链本身**不抛异常**(失败返回 ``None``),调用方按原有失败分支处理;
+    2. 记忆抽取优先 ``with_structured_output(ExtractionResult)``;模型不支持结构化输出
+       或解析失败时回退「纯文本 + ``prompts.parse_json_object`` 宽容解析」,
+       与迁移前 ``parse_json_object`` 的语义一致;
+    3. 摘要与主动消息是纯文本链:system 文案沿用迁移前的原文,结果带用量(``TextReply``);
+    4. 所有链都**不提供工具**(不 ``bind_tools``):它们不是对话轮次,不该带工具定义。
+
+关联文档:
+    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md §5.3
+"""
+
+import logging
+from typing import NamedTuple
+
+from langchain_core.exceptions import OutputParserException
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.output_parsers import JsonOutputParser
+from openai import BadRequestError
+from pydantic import BaseModel
+
+from . import prompts
+from .models import build_chat_model
+
+logger = logging.getLogger(__name__)
+
+#: 抽取要的是「照着原文抄」,不是发挥
+EXTRACT_TEMPERATURE = 0.2
+#: 摘要同样要低温度(要的是压缩,不是创作)
+SUMMARY_TEMPERATURE = 0.2
+
+EXTRACT_SYSTEM_PROMPT = """你在做「对话记忆抽取」。从下面这一轮对话里挑出**值得长期记住**的东西,
+以及需要更新的画像字段。
+
+只输出一个 JSON 对象,不要解释、不要 markdown:
+{"memories": [{"kind": "fact", "content": "一句不超过 100 字的中文陈述",
+               "salience": 3, "confidence": 0.9, "tags": ["名字", "城市"]}],
+ "card_patch": {"city": "杭州"},
+ "crisis": false}
+
+规则:
+- kind 只能是 fact(事实)/ preference(偏好)/ event(事件)/ relation(关系)/
+  boundary(边界)/ goal(目标);
+- 只记对方**明确说过**、以后还有用的事;寒暄、客套、一次性的情绪发泄不要记;
+- content 用第三人称陈述(「她叫林夏,在杭州做设计」),不要写「对方说」;
+- salience:5 = 身份级(名字、核心边界),3 = 普通偏好,1 = 可能很快失效;
+- confidence 是「确实说过」的把握;模型自己推出来的低于 0.5;
+- 最多 3 条;没有值得记的就给空数组;
+- card_patch 只允许 name / city / relationship / key_people / concerns /
+  boundaries / preferences 这几个键,没提到就整段省略;
+- 对方表达自伤、伤人或极端绝望的念头时,crisis 置 true,并照常抽取 memories。"""
+
+SUMMARY_SYSTEM_PROMPT = """你在给一段聊天写摘要,给「下次接着聊」用。
+
+只输出 120–200 字的中文摘要,不要列表、不要标题、不要解释,包含四件事:
+1) 聊了什么主题;2) 情绪是怎么走的;3) 你给过什么建议;4) 还有什么没解决。
+不写评价、不写建议、不重复原话。"""
+
+#: 主动消息输出不合格时的纠偏约束(与迁移前同文)
+PROACTIVE_RETRY_NUDGE = ("刚才那句不合格:要么是「在吗」这种空话,要么提到了不该提的东西。"
+                         "换一句有具体内容的,只说一句,不要解释。")
+
+
+class TextReply(NamedTuple):
+    """一次纯文本链的结果:正文 + 用量。
+
+    Attributes:
+        text: 模型正文(已 strip)。
+        prompt_tokens / completion_tokens: 本次调用的用量。
+        model: 实际使用的模型 id。
+    """
+
+    text: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    model: str = ""
+
+
+class ExtractedMemory(BaseModel):
+    """抽取出来的一条记忆(结构化输出的元素)。"""
+
+    content: str = ""
+    kind: str = "fact"
+    confidence: float = 0.0
+    salience: int = 0  # 缺少显著度时与纯文本路径一样，不通过任务层写入门槛
+    tags: list[str] = []
+
+
+class ExtractionResult(BaseModel):
+    """一轮对话的抽取结果:记忆列表 + 画像补丁 + 危机标记。"""
+
+    memories: list[ExtractedMemory] = []
+    card_patch: dict = {}
+    crisis: bool = False
+
+
+def extraction_messages(user_text: str, bot_text: str, card_text: str = "") -> list:
+    """拼记忆抽取用的消息数组(system 规则 + 本轮对话 + 现有画像)。
+
+    参数说明:
+        user_text: 用户这一轮说的话。
+        bot_text: bot 这一轮的回复。
+        card_text: 现有画像的纯文本渲染;为空时按「还没有画像」处理。
+
+    返回参数:
+        LangChain 消息列表(``SystemMessage`` + ``HumanMessage``)。
+
+    使用示例:
+        ``messages = extraction_messages("我叫林夏", "记住了")``
+    """
+    return [
+        SystemMessage(content=EXTRACT_SYSTEM_PROMPT),
+        HumanMessage(content=(
+            f"【对方这一轮说】\n{user_text}\n\n"
+            f"【你的回复】\n{bot_text}\n\n"
+            f"【已有画像(可能为空)】\n{card_text or '(还没有画像)'}")),
+    ]
+
+
+def extraction_payload(result: ExtractionResult) -> dict:
+    """把结构化抽取结果转成任务层认的字典形状。
+
+    参数说明:
+        result: ``ExtractionResult`` 实例。
+
+    返回参数:
+        ``{"memories": [...], "card_patch": {...}, "crisis": bool}``(与旧 JSON 输出同形)。
+
+    使用示例:
+        ``payload = extraction_payload(result)``
+    """
+    memories = [{
+        "content": str(item.content or ""),
+        "kind": str(item.kind or "fact"),
+        "confidence": float(item.confidence or 0.0),
+        "salience": int(item.salience or 0),
+        "tags": [str(tag) for tag in (item.tags or [])],
+    } for item in (result.memories or [])]
+    return {"memories": memories, "card_patch": dict(result.card_patch or {}),
+            "crisis": bool(result.crisis)}
+
+
+def _reply_text(response) -> str:
+    """把一次模型响应的正文取成字符串(``AIMessage`` 或纯字符串)。"""
+    content = getattr(response, "content", response)
+    if isinstance(content, list):
+        content = "".join(str(item.get("text") if isinstance(item, dict) else item)
+                          for item in content)
+    return str(content or "")
+
+
+def _reply_usage(response, config) -> tuple[int, int, str]:
+    """从一次模型响应里取用量 ``(输入, 输出, 模型名)``。"""
+    usage = getattr(response, "usage_metadata", None) or {}
+    meta = getattr(response, "response_metadata", None) or {}
+    model = str(meta.get("model_name") or meta.get("model") or
+                getattr(config, "chat_model", "") or "")
+    return (int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0), model)
+
+
+def complete_text(config, messages, *, temperature: float | None = None,
+                  max_tokens: int | None = None) -> TextReply | None:
+    """调一次模型取纯文本(异常只记日志并返回 ``None``)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        messages: LangChain 消息数组。
+        temperature: 温度覆盖;为空沿用配置里的温度。
+        max_tokens: 输出上限覆盖;为空沿用配置里的上限。
+
+    返回参数:
+        ``TextReply``(正文 + 用量);调用失败时返回 ``None``(不抛异常)。
+
+    使用示例:
+        ``reply = complete_text(config, messages)``
+    """
+    try:
+        model = build_chat_model(config, temperature=temperature, max_tokens=max_tokens)
+        response = model.invoke(list(messages))
+    except Exception as exc:  # noqa: BLE001  链失败不冒泡到轮次
+        logger.warning("模型链调用失败:%s", type(exc).__name__)
+        return None
+    prompt_tokens, completion_tokens, model_name = _reply_usage(response, config)
+    return TextReply(text=_reply_text(response).strip(), prompt_tokens=prompt_tokens,
+                     completion_tokens=completion_tokens, model=model_name)
+
+
+def extract_turn(config, *, user_text: str, bot_text: str,
+                 card_text: str = "") -> dict | None:
+    """抽取一轮对话里的记忆、画像补丁与危机标记。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        user_text: 用户这一轮说的话。
+        bot_text: bot 这一轮的回复。
+        card_text: 现有画像的纯文本渲染(可为空)。
+
+    返回参数:
+        ``{"memories", "card_patch", "crisis"}``;模型失败或输出解析不出对象时返回 ``None``。
+
+    使用示例:
+        ``payload = extract_turn(config, user_text="我叫林夏", bot_text="记住了")``
+
+    备注信息:
+        先试 ``with_structured_output``(模型支持时输出形状由 Pydantic 约束),
+        不支持或解析失败再回退「纯文本 + 宽容 JSON 解析」——两条路的结果形状一致。
+    """
+    messages = extraction_messages(user_text, bot_text, card_text)
+    try:
+        chain = build_chat_model(config, temperature=EXTRACT_TEMPERATURE).with_structured_output(
+            ExtractionResult)
+        result = chain.invoke(messages)
+    except (NotImplementedError, BadRequestError, ValueError, OutputParserException) as exc:
+        logger.info("抽取结构化输出不可用,回退纯文本解析:%s", type(exc).__name__)
+        result = None
+    except Exception as exc:  # 网络故障和出站拒绝不再发送第二个请求
+        logger.warning("抽取请求失败:%s", type(exc).__name__)
+        return None
+    if isinstance(result, ExtractionResult):
+        return extraction_payload(result)
+    reply = complete_text(config, messages, temperature=EXTRACT_TEMPERATURE)
+    if reply is None:
+        return None
+    try:
+        payload = JsonOutputParser().parse(reply.text)
+    except OutputParserException:
+        payload = prompts.parse_json_object(reply.text)
+    if not isinstance(payload, dict):
+        logger.warning("记忆抽取输出不是 JSON 对象")
+        return None
+    return payload
+
+
+def summarize_transcript(config, transcript: str) -> TextReply | None:
+    """给一段会话原文写摘要(纯文本链)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        transcript: 已经拼好的会话原文(``_transcript`` 的产物)。
+
+    返回参数:
+        ``TextReply``;调用失败返回 ``None``。
+
+    使用示例:
+        ``reply = summarize_transcript(config, "对方:今天好累\\n你:怎么了")``
+    """
+    messages = [SystemMessage(content=SUMMARY_SYSTEM_PROMPT),
+                HumanMessage(content=str(transcript or ""))]
+    return complete_text(config, messages, temperature=SUMMARY_TEMPERATURE, max_tokens=500)
+
+
+def proactive_message(config, messages) -> TextReply | None:
+    """让模型写一条主动消息(纯文本链,不带工具)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        messages: ``prompts.build_proactive_messages`` 拼好的消息数组。
+
+    返回参数:
+        ``TextReply``;调用失败返回 ``None``。
+
+    使用示例:
+        ``reply = proactive_message(config, messages)``
+    """
+    return complete_text(config, list(messages))
+
+
+def proactive_retry(config, messages) -> TextReply | None:
+    """带一句纠偏约束再问一次(主动消息输出不合格时用)。
+
+    参数说明:
+        config: ``BotModelConfig`` 实例。
+        messages: 已经拼好的主动消息消息数组。
+
+    返回参数:
+        ``TextReply``;调用失败返回 ``None``。
+
+    使用示例:
+        ``reply = proactive_retry(config, messages)``
+
+    备注信息:
+        只追加一条 system 纠偏约束,不改前面的消息;是否采用由调用方判。
+    """
+    return complete_text(config, [*list(messages), SystemMessage(content=PROACTIVE_RETRY_NUDGE)])
+
+
+__all__ = ["EXTRACT_SYSTEM_PROMPT", "EXTRACT_TEMPERATURE", "ExtractedMemory", "ExtractionResult",
+           "PROACTIVE_RETRY_NUDGE", "SUMMARY_SYSTEM_PROMPT", "SUMMARY_TEMPERATURE", "TextReply",
+           "complete_text", "extract_turn", "extraction_messages", "extraction_payload",
+           "proactive_message", "proactive_retry", "summarize_transcript"]

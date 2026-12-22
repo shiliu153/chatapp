@@ -204,7 +204,7 @@ $send.id -eq $ack.id
 |---|---|---|
 | 广场与分页 | [App 数据访问](../../app/lib/features/square/feed_repository.dart) / [Web 状态](../../web/src/stores/feed.ts) → [Django 列表](../../chatapp/feed/views.py) → [游标](../../chatapp/config/cursor.py) | 让两条帖子拥有相同发布时间，解释下一页为什么还需要主键 |
 | 图片和语音 | [Pillow 图片处理](../../chatapp/config/images.py)、[语音处理](../../chatapp/im/voice.py)、[转码队列](../../chatapp/im/transcode_queue.py) | 找出图片重新编码、ffprobe 校验时长、FFmpeg 转码分别在哪里发生 |
-| 机器人与模型调用 | [机器人契约](../api/bot.md)、[异步任务](../../chatapp/bot/tasks.py)、[模型调用](../../chatapp/bot/llm.py)、[记忆测试](../../chatapp/bot/test_memory.py) | 在 `_respond` 找模型暂时不可用时的状态，解释聊天消息为什么仍走 IM。只读测试，无需真实模型密钥 |
+| 机器人与模型调用 | [机器人契约](../api/bot.md)、[异步任务](../../chatapp/bot/tasks.py)、[状态图](../../chatapp/bot/agent/graph.py)、[模型调用](../../chatapp/bot/agent/models.py)、[记忆测试](../../chatapp/bot/test_memory.py) | 在 `_respond` 找模型暂时不可用时的状态，解释聊天消息为什么仍走 IM。只读测试，无需真实模型密钥 |
 | 运营、审核和通知 | [后台路由](../../chatapp/ops/urls.py)、[视图](../../chatapp/ops/views.py)、[Django 模板](../../chatapp/ops/templates/ops/base.html)、[审核规则](../api/moderation.md)、[通知服务](../../chatapp/notifications/services.py) | 对比服务端渲染和 Vue 页面，挑一次审核动作，区分权限检查、业务更新和通知 |
 
 ## 第 10 周 · 怎样证明程序按预期工作

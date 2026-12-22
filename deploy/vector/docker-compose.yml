@@ -1,0 +1,34 @@
+# 4C8G 向量平面:Qdrant(长期记忆 / 帮助知识库向量)+ TEI embedding(bge-m3)。
+#
+# 口径见 docs/ops/bot-vector-deploy.md:
+#   - 镜像引用由 /opt/vector/.env 提供(digest 钉死,compose 不写裸 tag);
+#   - 端口只绑 127.0.0.1,外部只能经 4C8G 上宝塔 nginx 的 443 反代进入;
+#   - 数据与模型缓存落在 /opt/vector 下,容器重建不丢。
+services:
+  qdrant:
+    image: ${QDRANT_IMAGE:?set QDRANT_IMAGE to digest-pinned ref}
+    restart: unless-stopped
+    environment:
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?set QDRANT_API_KEY}
+    volumes:
+      - /opt/vector/qdrant_storage:/qdrant/storage
+    ports:
+      - "127.0.0.1:6333:6333"
+    mem_limit: 1536m
+
+  embeddings:
+    image: ${EMBEDDING_IMAGE:?set EMBEDDING_IMAGE to digest-pinned ref}
+    restart: unless-stopped
+    environment:
+      HF_ENDPOINT: https://hf-mirror.com
+    # 模型 bge-m3 为 1024 维 XLM-R 大模型(fp32 ONNX 权重 ~2.2GB),warmup 时 ONNX Runtime
+    # 的 arena 会把 RSS 推到 ~4-5GB(2560m / 5g 实测都被 cgroup OOM-kill)——这是与本机 4C8G
+    # 内存的硬约束;关掉旧压测栈后整机可用 ~6GB,给 embedding 5800m 并按 CPU 内存口径把
+    # max-batch-tokens 收到 2048 收住激活内存。
+    mem_limit: 5800m
+    command: ["--model-id", "${EMBEDDING_MODEL:-BAAI/bge-m3}", "--port", "80",
+              "--max-batch-tokens", "2048", "--max-client-batch-size", "16"]
+    volumes:
+      - /opt/vector/models:/data
+    ports:
+      - "127.0.0.1:8100:80"

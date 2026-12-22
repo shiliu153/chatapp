@@ -898,14 +898,15 @@ BOT_TURN_DEADLINE_SECONDS = float(os.getenv("BOT_TURN_DEADLINE_SECONDS", "60"))
 BOT_TURN_SEND_RESERVE_SECONDS = float(os.getenv("BOT_TURN_SEND_RESERVE_SECONDS", "15"))
 BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
 
-# 搭子扩展 P1:帮助知识库词面检索(spec §3.2 / §3.3)。同样只在增强开关打开时生效。
-# 检索前先按语言 / 受众 / 生效版本过滤,再用 BM25 排序;分数与查询覆盖率同时过线才算有证据。
+# 帮助知识库向量检索(4C8G TEI bge-m3 + Qdrant):同样只在增强开关打开时生效。
+# 检索按发布版本 / 语言 / 受众过滤后做余弦相似度检索;相似度 >= 门槛才算证据。
 # 阈值由固定评测集校准(见 docs/ops/bot-knowledge.md):调参集定阈值,留出集只用来验收。
-BOT_KNOWLEDGE_MIN_SCORE = float(os.getenv("BOT_KNOWLEDGE_MIN_SCORE", "10.0"))
-BOT_KNOWLEDGE_MIN_COVERAGE = float(os.getenv("BOT_KNOWLEDGE_MIN_COVERAGE", "0.20"))
+# 2026-12-22 真实 bge-m3 评测校准(夹具语料,调参集定阈值):应拒答最高 0.628 < 0.66 < 可回答最低 0.679。
+BOT_KNOWLEDGE_MIN_SIMILARITY = float(os.getenv("BOT_KNOWLEDGE_MIN_SIMILARITY", "0.66"))
 BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
-BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "800"))
-BOT_KNOWLEDGE_INDEX_TTL = int(os.getenv("BOT_KNOWLEDGE_INDEX_TTL", "600"))
+# 真实检索单次 0.7–2.0 秒(embedding 约 0.36 秒 + Qdrant 约 0.35 秒,随网络抖动)、进程冷启动首查约 3 秒;
+# 800 毫秒会大量误判超时回 no_evidence(2026-12-22 实测)。
+BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "3000"))
 
 # 搭子扩展 P2:内置工具(spec §5 / §7.1)。同样只在增强开关(全局 ∧ 绑定)且模型配置
 # 已验证原生工具能力(``BotModelConfig.tools_verified``,由 ``manage.py bot_tools verify``
@@ -917,11 +918,20 @@ BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 
-# 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
-# 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
-# 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。
+# 记忆:Qdrant 向量库 + bge-m3 embedding 检索(与知识库共用同一套向量平面)。
+# 检索口径写在 ``bot/memory.py``:余弦相似度 + 显著度 / 时间重排,相似度 < 0.05 回退最近 30 天。
+# **没有「换回字符打分」的开关**:向量平面挂了只降级为「这次想不起来」。
 BOT_QDRANT_URL = os.getenv("BOT_QDRANT_URL", "http://127.0.0.1:6333")
 BOT_QDRANT_API_KEY = os.getenv("BOT_QDRANT_API_KEY", "")
+# 向量平面(4C8G)的出站白名单:embedding 服务与 Qdrant 各一份,判定口径与
+# ``BOT_LLM_ALLOWED_HOSTS`` 相同(只允许 https、解析必须公网、白名单为空时生产 fail-closed)。
+# 生产值:``BOT_EMBEDDING_ALLOWED_HOSTS=embed.shiliu153.cn``、
+# ``BOT_QDRANT_ALLOWED_HOSTS=vector.shiliu153.cn``。
+BOT_EMBEDDING_ALLOWED_HOSTS = frozenset(
+    h.strip().lower() for h in os.getenv("BOT_EMBEDDING_ALLOWED_HOSTS", "").split(",") if h.strip())
+BOT_QDRANT_ALLOWED_HOSTS = frozenset(
+    h.strip().lower() for h in os.getenv("BOT_QDRANT_ALLOWED_HOSTS", "").split(",") if h.strip())
+BOT_QDRANT_TIMEOUT = float(os.getenv("BOT_QDRANT_TIMEOUT", "10"))
 BOT_MEMORY_ENABLED = os.getenv("BOT_MEMORY_ENABLED", "1") == "1"
 BOT_MEMORY_TOP_K = int(os.getenv("BOT_MEMORY_TOP_K", "8"))
 BOT_MEMORY_MAX_PER_USER = int(os.getenv("BOT_MEMORY_MAX_PER_USER", "2000"))

@@ -19,3 +19,13 @@ redis>=5.0
 django-redis>=5.4
 gunicorn>=21.2
 prometheus-client>=0.21
+
+# AI 搭子迁移到 LangGraph + LangChain(2026-12-22):状态图 / 消息与工具 / ChatOpenAI / Qdrant 向量库 / 切分。
+langgraph>=1.0,<2
+langchain-core>=1.0,<2
+langchain-openai>=1.0,<2
+langchain-qdrant>=1.0,<2
+langchain-text-splitters>=1.0,<2
+qdrant-client>=1.15,<2
+pydantic>=2.7,<3
+httpx>=0.27,<1

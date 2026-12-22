@@ -76,6 +76,13 @@ urlpatterns = [
          name="bot_model_default"),
     path("bots/models/<int:config_id>/test", bot_views.bot_model_test,
          name="bot_model_test"),
+    # embedding 配置(向量检索的 4C8G 入口;权限与模型配置同一套 bot.manage_model)
+    path("bots/embedding/", bot_views.bot_embedding, name="bot_embedding"),
+    path("bots/embedding/save", bot_views.bot_embedding_save, name="bot_embedding_save"),
+    path("bots/embedding/<int:config_id>/default", bot_views.bot_embedding_default,
+         name="bot_embedding_default"),
+    path("bots/embedding/<int:config_id>/test", bot_views.bot_embedding_test,
+         name="bot_embedding_test"),
     # 记忆 / 危机 / 破甲三个页面:记忆原文只在这里可见,所以必须显式指定绑定
     path("bots/memories/", bot_views.bot_memories, name="bot_memories"),
     path("bots/memories/<int:binding_id>/<str:memory_id>/delete",
