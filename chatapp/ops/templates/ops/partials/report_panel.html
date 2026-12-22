@@ -1,21 +1,36 @@
-<div id="report-panel">
-  {% if error %}<p class="ops-error">{{ error }}</p>{% endif %}
+<div id="report-panel" data-id="{{ report.id }}" {% if report.status == 'handled' and not error %}data-resolved{% endif %}>
+  {% if error %}<p class="ops-error" role="alert">{{ error }}</p>{% endif %}
   {% if report.status == 'handled' %}
-    <p>已处理{% if report.handled_by %}({{ report.handled_by.phone }}){% endif %}
-       · {{ report.handled_at|date:"Y-m-d H:i" }}</p>
-    {% if report.handled_note %}<p>备注:{{ report.handled_note }}</p>{% endif %}
+    <p>已处理{% if report.handled_by %}（{{ report.handled_by.phone }}）{% endif %} · {{ report.handled_at|date:"Y-m-d H:i" }}</p>
+    {% if report.handled_note %}<p>备注：{{ report.handled_note }}</p>{% endif %}
   {% else %}
-    <form hx-post="{% url 'ops:report_handle' report.id %}"
-          hx-target="#report-panel" hx-swap="outerHTML">
-      <label>处理备注<input type="text" name="note" maxlength="200"></label>
-      <button type="submit">标记已处理</button>
+    <form id="resolve" hx-post="{% url 'ops:report_handle' report.id %}" hx-target="#report-panel" hx-swap="outerHTML">
+      <label>处理备注 <small>选填</small>
+        <textarea name="note" maxlength="200" rows="3" placeholder="记录本次核查的依据和结论"></textarea>
+      </label>
     </form>
-    <hr>
-    <form hx-post="{% url 'ops:report_ban' report.id %}"
-          hx-target="#report-panel" hx-swap="outerHTML">
-      <label>封禁原因(封禁必填)<input type="text" name="reason" maxlength="200"></label>
-      <button type="submit" name="level" value="ban_light" class="warn">轻度封禁被举报人</button>
-      <button type="submit" name="level" value="ban_heavy" class="danger">重度封禁被举报人</button>
-    </form>
+    <div class="actions">
+      <button type="button" class="secondary" data-open-ban>{% include "ops/partials/icon.html" with icon="ban" %}封禁账号…</button>
+      <button type="submit" form="resolve">{% include "ops/partials/icon.html" with icon="check" %}标记已处理</button>
+    </div>
+    <dialog aria-labelledby="ban-title" id="ban-dialog">
+      <form hx-post="{% url 'ops:report_ban' report.id %}" hx-target="#report-panel" hx-swap="outerHTML">
+        <h2 id="ban-title">封禁被举报人</h2>
+        <p>{{ report.target.profile.nickname|default:report.target.phone }} · ID {{ report.target_id }} · 举报 #{{ report.id }}</p>
+        <label>封禁级别
+          <select name="level" required>
+            <option value="">请选择</option>
+            <option value="ban_light">轻度封禁 · 仅限制滑卡</option>
+            <option value="ban_heavy">重度封禁 · 全面限制账号使用</option>
+          </select>
+        </label>
+        <label>封禁原因（必填）<input type="text" name="reason" maxlength="200" required pattern=".*\S.*"></label>
+        <p class="ops-hint">确认后将同时结案并通知举报人。</p>
+        <div class="actions">
+          <button type="button" class="secondary" data-close-ban>取消</button>
+          <button type="submit" class="danger">{% include "ops/partials/icon.html" with icon="ban" %}确认封禁</button>
+        </div>
+      </form>
+    </dialog>
   {% endif %}
 </div>

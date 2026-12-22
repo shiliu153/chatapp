@@ -1,85 +1,72 @@
-{% extends "ops/base.html" %}
-{% block page_title %}举报详情 #{{ report.id }}{% endblock %}
-{% block content %}
-<p><a href="{% url 'ops:reports' %}">← 返回队列</a></p>
-<article>
-  <p><strong>类型:</strong>{{ report.get_type_display }}
-     　<strong>时间:</strong>{{ report.created_at|date:"Y-m-d H:i" }}
-     　<strong>状态:</strong><span class="tag {% if report.status == 'pending' %}tag-orange{% else %}tag-green{% endif %}">{{ report.get_status_display }}</span></p>
-  <p><strong>说明:</strong>{{ report.detail|default:"(无)" }}</p>
-</article>
-<div class="ops-grid-2">
-  <article>
-    <h3>举报人</h3>
-    {% include "ops/partials/user_card.html" with user_obj=report.reporter profile=reporter_profile %}
-  </article>
-  <article>
-    <h3>被举报人</h3>
-    {% include "ops/partials/user_card.html" with user_obj=report.target profile=target_profile %}
-  </article>
+<div class="review-head" hx-boost="true" hx-target="#review" hx-swap="outerHTML show:none" hx-replace-url="true">
+  <a class="back" href="{{ queue }}?status={{ status }}&amp;type={{ rtype }}" aria-label="返回队列">{% include "ops/partials/icon.html" with icon="back" %}</a>
+  <h2>举报详情 <small>#{{ report.id }}</small></h2>
+  <span class="tag {% if report.status == 'pending' %}tag-orange{% else %}tag-green{% endif %}">{{ report.get_status_display }}</span>
+  <span class="position">{% if position %}{{ position }} / {{ reports|length }}{% endif %}</span>
+  {% if previous %}<a rel="prev" aria-label="上一条" href="{% url 'ops:report_detail' previous.id %}?status={{ status }}&amp;type={{ rtype }}">{% include "ops/partials/icon.html" with icon="prev" %}</a>{% endif %}
+  {% if following %}<a rel="next" aria-label="下一条" href="{% url 'ops:report_detail' following.id %}?status={{ status }}&amp;type={{ rtype }}">{% include "ops/partials/icon.html" with icon="next" %}</a>{% endif %}
 </div>
-<article>
-  <h3>处理</h3>
-  {% include "ops/partials/report_panel.html" with error=None %}
-</article>
-<article>
-  <h3>被举报人封禁历史</h3>
-  <table>
-    <thead><tr><th>时间</th><th>动作</th><th>原因</th><th>操作人</th></tr></thead>
-    <tbody>
-    {% for log in target_ban_logs %}
-      <tr><td>{{ log.created_at|date:"Y-m-d H:i" }}</td><td>{{ log.get_action_display }}</td>
-          <td>{{ log.reason|default:"—" }}</td><td>{{ log.operator.phone|default:"—" }}</td></tr>
-    {% empty %}<tr><td colspan="4">无记录</td></tr>{% endfor %}
-    </tbody>
-  </table>
-</article>
-<article>
-  <h3>双方举报历史</h3>
-  <p>举报人发出的举报:</p>
-  <table>
-    <thead><tr><th>时间</th><th>类型</th><th>被举报人</th><th>状态</th></tr></thead>
-    <tbody>
-    {% for r in reporter_reports %}
-      <tr><td>{{ r.created_at|date:"m-d H:i" }}</td><td>{{ r.get_type_display }}</td>
-          <td>{{ r.target.phone }}</td><td>{{ r.get_status_display }}</td></tr>
-    {% empty %}<tr><td colspan="4">无记录</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  <p>被举报人被举报的历史:</p>
-  <table>
-    <thead><tr><th>时间</th><th>类型</th><th>举报人</th><th>状态</th></tr></thead>
-    <tbody>
-    {% for r in target_reports %}
-      <tr><td>{{ r.created_at|date:"m-d H:i" }}</td><td>{{ r.get_type_display }}</td>
-          <td>{{ r.reporter.phone }}</td><td>{{ r.get_status_display }}</td></tr>
-    {% empty %}<tr><td colspan="4">无记录</td></tr>{% endfor %}
-    </tbody>
-  </table>
-</article>
-<article>
-  <h3>最近聊天图片</h3>
-  <div class="ops-photos">
-  {% for image in chat_images %}
-    <a href="{{ image.file.url }}" target="_blank" rel="noopener">
-      <img src="{{ image.thumb.url }}" alt="聊天图片 {{ image.id }}" width="120">
-    </a>
-  {% empty %}
-    <span>该用户最近 7 天没有聊天图片</span>
-  {% endfor %}
+<div class="case-body">
+  <div class="people">
+    {% include "ops/partials/party.html" with person=report.reporter role="举报人" only %}
+    <span class="direction">举报{% include "ops/partials/icon.html" with icon="arrow" size=24 %}</span>
+    {% include "ops/partials/party.html" with person=report.target role="被举报人" only %}
   </div>
-</article>
-<article>
-  <h3>最近聊天语音</h3>
-  <div class="ops-photos">
-  {% for voice in chat_voices %}
-    <div>
-      <audio controls preload="none" src="{{ voice.signed_file_url }}"></audio>
-      <div><small>{{ voice.created_at|date:"m-d H:i" }} · {{ voice.duration_seconds }} 秒</small></div>
+  <details class="profiles">
+    <summary>双方资料 · 被举报人状态：{{ target_profile.get_status_display|default:"未创建资料" }}</summary>
+    <div class="ops-grid-2">
+      {% include "ops/partials/user_card.html" with user_obj=report.reporter profile=reporter_profile %}
+      {% include "ops/partials/user_card.html" with user_obj=report.target profile=target_profile %}
     </div>
-  {% empty %}
-    <span>该用户最近 7 天没有聊天语音</span>
-  {% endfor %}
-  </div>
-</article>
-{% endblock %}
+  </details>
+  <section class="case-section">
+    <h3>举报说明 · {{ report.get_type_display }}</h3>
+    <p>{{ report.detail|default:"无补充说明" }}</p>
+  </section>
+  <section class="case-section">
+    <h3>核查记录</h3>
+    <div class="event">
+      <span class="pin">{% include "ops/partials/icon.html" with icon="flag" size=16 %}</span>
+      <div><strong>本次举报</strong><p>{{ report.created_at|date:"Y-m-d H:i" }} · {{ report.reporter.phone }} 举报 {{ report.target.phone }}</p></div>
+    </div>
+    <div class="event">
+      <span class="pin">{% include "ops/partials/icon.html" with icon="history" size=16 %}</span>
+      <details>
+        <summary>历史记录 <small>双方举报与封禁记录，各取最近 10 条</small></summary>
+        <h4>被举报人封禁历史</h4>
+        {% for log in target_ban_logs %}
+          <p>{{ log.created_at|date:"Y-m-d H:i" }} · {{ log.get_action_display }} · {{ log.reason|default:"无备注" }} · 操作人 {{ log.operator.phone|default:"—" }}</p>
+        {% empty %}<p>无记录</p>{% endfor %}
+        <h4>被举报人收到的其他举报</h4>
+        {% for r in target_reports %}
+          <p><a href="{% url 'ops:report_detail' r.id %}">#{{ r.id }}</a> · {{ r.created_at|date:"Y-m-d H:i" }} · {{ r.get_type_display }} · 举报人 {{ r.reporter.phone }} · {{ r.get_status_display }}</p>
+        {% empty %}<p>无记录</p>{% endfor %}
+        <h4>举报人发出的其他举报</h4>
+        {% for r in reporter_reports %}
+          <p><a href="{% url 'ops:report_detail' r.id %}">#{{ r.id }}</a> · {{ r.created_at|date:"Y-m-d H:i" }} · {{ r.get_type_display }} · 被举报人 {{ r.target.phone }} · {{ r.get_status_display }}</p>
+        {% empty %}<p>无记录</p>{% endfor %}
+      </details>
+    </div>
+    <div class="event">
+      <span class="pin">{% include "ops/partials/icon.html" with icon="media" size=16 %}</span>
+      <div>
+        <details>
+          <summary>近 7 天媒体 <small>图片 {{ chat_images|length }} 张 · 语音 {{ chat_voices|length }} 条（各最多 12 条）</small></summary>
+          <h4>最近聊天图片</h4>
+          <div class="ops-photos">
+            {% for image in chat_images %}
+              <a href="{{ image.file.url }}" target="_blank" rel="noopener"><img src="{{ image.thumb.url }}" alt="聊天图片 {{ image.id }}" width="120" loading="lazy"></a>
+            {% empty %}<small>近 7 天没有聊天图片</small>{% endfor %}
+          </div>
+          <h4>最近聊天语音</h4>
+          {% for voice in chat_voices %}
+            <div><audio controls preload="none" src="{{ voice.signed_file_url }}"></audio>
+            <small>{{ voice.created_at|date:"m-d H:i" }} · {{ voice.duration_seconds }} 秒</small></div>
+          {% empty %}<small>近 7 天没有聊天语音</small>{% endfor %}
+        </details>
+        <p>来自被举报人的发送记录，可能与本次举报无关。</p>
+      </div>
+    </div>
+  </section>
+  {% include "ops/partials/report_panel.html" %}
+</div>

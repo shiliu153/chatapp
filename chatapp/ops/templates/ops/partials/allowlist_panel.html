@@ -51,7 +51,7 @@
     <table id="allowlist-table">
       <thead>
         <tr>
-          <th>手机号</th><th>备注</th><th>状态</th><th>PIN</th><th>已注册账号</th>
+          <th>手机号</th><th>备注</th><th>状态</th><th>已注册账号</th><th>PIN</th>
           <th>加入人</th><th>加入时间</th><th></th>
         </tr>
       </thead>
@@ -92,7 +92,7 @@
               <input type="hidden" name="status" value="{{ status }}">
               <input type="hidden" name="q" value="{{ q }}">
               {% if r.is_active %}
-                <button type="submit" class="danger">停用</button>
+                <button type="submit" class="danger" data-confirm="确认停用 {{ r.phone }} 的登录准入？">停用</button>
               {% else %}
                 <button type="submit" class="ok">启用</button>
               {% endif %}

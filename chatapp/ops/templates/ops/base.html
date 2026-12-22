@@ -4,114 +4,57 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}运营审核台{% endblock %}</title>
+  <title>好巧 OPS · 运营审核台</title>
+  <link rel="icon" href="{% static 'ops/brand.png' %}">
   <link rel="stylesheet" href="{% static 'ops/ops.css' %}">
-  <script src="{% static 'ops/vendor/htmx.min.js' %}"></script>
+  <script defer src="{% static 'ops/vendor/htmx.min.js' %}"></script>
+  <script defer src="{% static 'ops/ops.js' %}"></script>
 </head>
-<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>
+<body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}' hx-history="false">
 <div class="layout">
   <aside class="sidebar">
-    <div class="brand">运营审核台</div>
-    <nav class="menu">
-      <a href="{% url 'ops:reports' %}" class="{% if '/ops/reports' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4c4-2 8 2 12 0v10c-4 2-8-2-12 0"/></svg>
-        举报{% if pending_report_count %}<span class="ops-badge">{{ pending_report_count }}</span>{% endif %}
-      </a>
-      <a href="{% url 'ops:photos' %}" class="{% if '/ops/photos' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-        照片审核{% if pending_photo_count %}<span class="ops-badge">{{ pending_photo_count }}</span>{% endif %}
-      </a>
-      <a href="{% url 'ops:chat_images' %}" class="{% if '/ops/chat-images' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
-        聊天图片
-      </a>
-      <a href="{% url 'ops:chat_voices' %}" class="{% if '/ops/chat-voices' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
-        聊天语音
-      </a>
-      <a href="{% url 'ops:posts' %}" class="{% if '/ops/posts' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-        动态管理
-      </a>
-      <a href="{% url 'ops:post_reports' %}" class="{% if '/ops/post-reports' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M4 22V4"/><path d="M4 4c4-2 8 2 12 0v10c-4 2-8-2-12 0"/></svg>
-        动态举报{% if pending_post_report_count %}<span class="ops-badge">{{ pending_post_report_count }}</span>{% endif %}
-      </a>
-      <a href="{% url 'ops:feedback' %}" class="{% if '/ops/feedback' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        意见反馈{% if pending_feedback_count %}<span class="ops-badge">{{ pending_feedback_count }}</span>{% endif %}
-      </a>
-      <a href="{% url 'ops:users' %}" class="{% if '/ops/users' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-        用户
-      </a>
-      <a href="{% url 'ops:allowlist' %}" class="{% if '/ops/allowlist' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9"/><path d="m16 4 3 3"/><path d="m14 6 3 3"/></svg>
-        准入名单
-      </a>
-      <a href="{% url 'ops:metrics' %}" class="{% if '/ops/metrics' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-7"/></svg>
-        运营看板
-      </a>
-      <a href="{% url 'ops:bot_models' %}" class="{% if '/ops/bots/models' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 3v4"/><path d="M9 13h.01M15 13h.01"/></svg>
-        模型配置
-      </a>
-      <a href="{% url 'ops:bot_memories' %}" class="{% if '/ops/bots/memories' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a4 4 0 0 0-4 4v1a4 4 0 0 0 0 8v1a4 4 0 0 0 8 0v-1a4 4 0 0 0 0-8V7a4 4 0 0 0-4-4z"/></svg>
-        bot 记忆
-      </a>
-      <a href="{% url 'ops:bot_crisis' %}" class="{% if '/ops/bots/crisis' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 2.5 18a2 2 0 0 0 1.7 3h15.6a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
-        危机事件
-      </a>
-      <a href="{% url 'ops:bot_probes' %}" class="{% if '/ops/bots/probes' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg>
-        破甲事件
-      </a>
-      <a href="{% url 'ops:bot_usage' %}" class="{% if '/ops/bots/usage' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 20v-6"/><path d="M12 20V8"/><path d="M17 20v-9"/></svg>
-        成本看板
-      </a>
-      <a href="{% url 'ops:logs' %}" class="{% if '/ops/logs' in request.path %}active{% endif %}">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
-        日志
-      </a>
+    <div class="brand">
+      <img src="{% static 'ops/brand.png' %}" width="32" height="32" alt="">好巧 OPS
+      <button type="button" class="secondary menu-toggle" aria-controls="ops-menu" aria-expanded="false">
+        {% include "ops/partials/icon.html" with icon="menu" %}菜单
+      </button>
+    </div>
+    <nav class="menu" id="ops-menu" aria-label="运营导航">
+      <h2>审核与反馈</h2>
+      {% include "ops/partials/nav_item.html" with route_name="reports" label="举报处理" count=pending_report_count detail="report_detail" %}
+      {% include "ops/partials/nav_item.html" with route_name="photos" label="照片审核" count=pending_photo_count %}
+      {% include "ops/partials/nav_item.html" with route_name="post_reports" label="动态举报" count=pending_post_report_count %}
+      {% include "ops/partials/nav_item.html" with route_name="feedback" label="意见反馈" count=pending_feedback_count %}
+      <h2>内容与媒体</h2>
+      {% include "ops/partials/nav_item.html" with route_name="posts" label="动态管理" %}
+      {% include "ops/partials/nav_item.html" with route_name="chat_images" label="聊天图片" %}
+      {% include "ops/partials/nav_item.html" with route_name="chat_voices" label="聊天语音" %}
+      <h2>用户与准入</h2>
+      {% include "ops/partials/nav_item.html" with route_name="users" label="用户查询" detail="user_detail" %}
+      {% include "ops/partials/nav_item.html" with route_name="allowlist" label="准入名单" %}
+      <h2>AI 搭子</h2>
+      {% include "ops/partials/nav_item.html" with route_name="bot_models" label="模型配置" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_memories" label="bot 记忆" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_crisis" label="危机事件" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_probes" label="破甲事件" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_usage" label="成本看板" %}
+      <h2>运营与审计</h2>
+      {% include "ops/partials/nav_item.html" with route_name="metrics" label="运营看板" %}
+      {% include "ops/partials/nav_item.html" with route_name="logs" label="操作日志" %}
     </nav>
+    <form method="post" action="{% url 'ops:logout' %}" class="account">
+      {% csrf_token %}
+      <span>{{ user.phone }}</span>
+      <button type="submit" class="secondary" aria-label="退出" title="退出">{% include "ops/partials/icon.html" with icon="logout" %}</button>
+    </form>
   </aside>
-  <div class="main">
-    <header class="topbar">
-      <div class="page-title">{% block page_title %}{% endblock %}</div>
-      <div class="topbar-right">
-        {% if user.is_authenticated %}
-          <span class="who">{{ user.phone }}</span>
-          <form method="post" action="{% url 'ops:logout' %}">
-            {% csrf_token %}
-            <button type="submit" class="secondary">退出</button>
-          </form>
-        {% endif %}
-      </div>
-    </header>
-    <main class="content">
-      {% block content %}{% endblock %}
-    </main>
-  </div>
+  <main class="main">
+    <p id="request-error" class="ops-error" role="alert" hidden></p>
+    {% block workspace %}
+    <header class="topbar"><h1>{% block page_title %}{% endblock %}</h1></header>
+    <div class="content">{% block content %}{% endblock %}</div>
+    {% endblock %}
+  </main>
 </div>
 </body>
 </html>

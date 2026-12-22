@@ -1,0 +1,53 @@
+<div id="review" class="review {% if report %}review-open{% endif %}" data-pending="{{ pending_report_count }}"
+     hx-sync="this:drop">
+  {% url 'ops:reports' as queue %}
+  <section class="inbox" aria-label="举报队列" hx-boost="true" hx-target="#review" hx-swap="outerHTML show:none" hx-replace-url="true">
+    <div class="review-head">
+      <h1>举报处理</h1>
+      <small>{{ reports|length }} 条</small>
+      <details class="type-filter">
+        <summary>{% include "ops/partials/icon.html" with icon="filter" %}{% for value,label in types %}{% if rtype == value %}{{ label }}{% endif %}{% endfor %}{% if not rtype %}全部类型{% endif %}</summary>
+        <div>
+          <a href="{{ queue }}?status={{ status }}">全部类型</a>
+          {% for value,label in types %}<a href="{{ queue }}?status={{ status }}&amp;type={{ value }}">{{ label }}</a>{% endfor %}
+        </div>
+      </details>
+    </div>
+    <nav class="ops-tabs" aria-label="举报状态">
+      <a href="{{ queue }}?status=pending&amp;type={{ rtype }}" {% if status == 'pending' %}class="active"{% endif %}>待处理</a>
+      <a href="{{ queue }}?status=handled&amp;type={{ rtype }}" {% if status == 'handled' %}class="active"{% endif %}>已处理</a>
+      <a href="{{ queue }}?status=all&amp;type={{ rtype }}" {% if status == 'all' %}class="active"{% endif %}>全部</a>
+    </nav>
+    <div class="inbox-list">
+      {% for item in reports %}
+        {% with name=item.target.profile.nickname|default:item.target.phone %}
+        <a class="inbox-row" {% if item == report %}aria-current="true"{% endif %}
+           href="{% url 'ops:report_detail' item.id %}?status={{ status }}&amp;type={{ rtype }}">
+          <span aria-hidden="true" class="avatar">{{ name|first }}</span>
+          <span class="inbox-body">
+            <span class="inbox-line"><strong>{{ name }}</strong><small>{{ item.created_at|date:"m-d H:i" }}</small></span>
+            <span class="excerpt">{{ item.get_type_display }} · {{ item.detail|default:"无补充说明" }}</span>
+            <small>#{{ item.pk }} · 累计被举报 {{ item.target_report_count }} 次{% if status == 'all' %} · {{ item.get_status_display }}{% endif %}</small>
+          </span>
+        </a>
+        {% endwith %}
+      {% empty %}<p class="empty">没有符合条件的举报</p>{% endfor %}
+      {% if reports|length == 200 %}<p class="empty">仅显示前 200 条</p>{% endif %}
+    </div>
+  </section>
+  <section class="case" aria-label="举报详情">
+    {% if report %}
+      {% include "ops/report_detail.html" %}
+    {% else %}
+      <div class="welcome">
+        {% include "ops/partials/icon.html" with icon="reports" size=40 %}
+        {% if reports %}
+          <h2>举报队列</h2>
+          <p>选中一条举报，核查双方资料、历史记录和近期媒体。</p>
+          <a class="start" hx-boost="true" hx-target="#review" hx-swap="outerHTML show:none" hx-replace-url="true"
+             href="{% url 'ops:report_detail' reports.0.pk %}?status={{ status }}&amp;type={{ rtype }}">开始核查 #{{ reports.0.pk }} {% include "ops/partials/icon.html" with icon="arrow" %}</a>
+        {% else %}<h2>当前队列为空</h2>{% endif %}
+      </div>
+    {% endif %}
+  </section>
+</div>

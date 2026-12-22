@@ -9,7 +9,8 @@
 </head>
 <body class="login-body">
 <div class="login-card">
-  <h1>运营审核台</h1>
+  <img src="{% static 'ops/brand.png' %}" alt="" width="48" height="48">
+  <h1>好巧 · 运营审核台</h1>
   <form method="post">
     {% csrf_token %}
     {% if form.non_field_errors %}<p class="ops-error">{{ form.non_field_errors.0 }}</p>{% endif %}

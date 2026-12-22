@@ -1,0 +1,11 @@
+{% with current=request.resolver_match.url_name route="ops:"|add:route_name %}
+<a href="{% url route %}" {% if current == route_name or current == detail %}aria-current="page"{% endif %}>
+  {% if current == route_name or current == detail %}
+    {% include "ops/partials/icon.html" with icon=route_name size=24 filled=True only %}
+  {% else %}
+    {% include "ops/partials/icon.html" with icon=route_name size=24 only %}
+  {% endif %}
+  {{ label }}
+  {% if count != None %}<span class="ops-badge" data-badge="{{ route_name }}" {% if not count %}hidden{% endif %}>{{ count|default:"" }}</span>{% endif %}
+</a>
+{% endwith %}

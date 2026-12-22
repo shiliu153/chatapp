@@ -79,7 +79,7 @@
           <td class="ops-actions">
             <form method="post"
                   action="{% url 'ops:bot_memory_delete' selected.pk row.id %}">
-              {% csrf_token %}<button type="submit" class="secondary">删除</button>
+              {% csrf_token %}<button type="submit" class="secondary" data-confirm="确认删除这条记忆？">删除</button>
             </form>
           </td>
         </tr>
@@ -115,7 +115,7 @@
       <label style="flex:1 1 320px">原因（写进审计日志，事后要靠它区分「用户要求」与「误点」）
         <input type="text" name="reason" placeholder="如：用户在小程序里要求清空">
       </label>
-      <button type="submit" class="danger">清空这段记忆</button>
+      <button type="submit" class="danger" data-confirm="确认清空绑定 #{{ selected.pk }} 的全部记忆？此操作不可恢复。">清空这段记忆</button>
     </form>
     <p class="ops-warn">清空不可恢复。</p>
   {% endif %}
