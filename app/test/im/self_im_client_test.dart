@@ -148,6 +148,51 @@ void main() {
     expect(items.single.isSelf, isFalse);
   });
 
+  test('换号后 init 按新 bootstrap 重建 IM HTTP 客户端(不沿用旧账号 token)', () async {
+    final client = SelfImClient(transportFactory: () => FakeTransport());
+    await client.init(const ImBootstrap(
+      token: 'tok-a',
+      wsUrl: 'ws://test/im/ws',
+      httpUrl: 'http://test/im/api',
+      imUserId: 'u9',
+    ));
+    final first = client.httpClient! as DioSelfHttpClient;
+    expect(first.dio.options.headers['Authorization'], 'Bearer tok-a');
+
+    await client.init(const ImBootstrap(
+      token: 'tok-b',
+      wsUrl: 'ws://test/im/ws',
+      httpUrl: 'http://test/im/api',
+      imUserId: 'u10',
+    ));
+    final second = client.httpClient! as DioSelfHttpClient;
+    expect(identical(first, second), isFalse);
+    expect(second.dio.options.headers['Authorization'], 'Bearer tok-b');
+  });
+
+  test('注入的 httpClient 重复 init 时不被替换', () async {
+    final http = RecordingHttpClient({});
+    final client = SelfImClient(httpClient: http);
+    await client.init(bootstrap);
+    await client.init(const ImBootstrap(
+      token: 'tok-b',
+      wsUrl: 'ws://test/im/ws',
+      httpUrl: 'http://test/im/api',
+      imUserId: 'u10',
+    ));
+    expect(client.httpClient, same(http));
+  });
+
+  test('logout 丢弃带旧账号 token 的 IM HTTP 客户端', () async {
+    final client = SelfImClient(transportFactory: () => FakeTransport());
+    await client.init(bootstrap);
+    expect(client.httpClient, isNotNull);
+
+    await client.logout();
+
+    expect(client.httpClient, isNull);
+  });
+
   test('sendImage uploads then sends an image frame and resolves on ack', () async {
     final transport = FakeTransport();
     final uploader = FakeUploader();

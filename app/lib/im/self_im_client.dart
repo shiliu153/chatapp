@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'im_bootstrap.dart';
 import 'im_client.dart';
 import 'self_image_uploader.dart';
@@ -25,11 +27,16 @@ class SelfImClient extends ImClient {
   SelfImClient({SelfTransport Function()? transportFactory, SelfHttpClient? httpClient,
       SelfImageUploader? imageUploader, SelfVoiceUploader? voiceUploader})
       : _newTransport = transportFactory ?? (() => WebSocketTransport()),
+        _injectedHttp = httpClient,
         _http = httpClient,
         _uploader = imageUploader,
         _voiceUpload = voiceUploader;
 
   final SelfTransport Function() _newTransport;
+
+  /// 测试注入的 HTTP 客户端:重复 [init] 时原样保留,不被按 bootstrap 重建覆盖。
+  final SelfHttpClient? _injectedHttp;
+
   SelfHttpClient? _http;
   final SelfImageUploader? _uploader;
   final SelfVoiceUploader? _voiceUpload;
@@ -61,8 +68,15 @@ class SelfImClient extends ImClient {
   @override
   Future<void> init(ImBootstrap bootstrap) async {
     _bootstrap = bootstrap;
-    _http ??= DioSelfHttpClient(bootstrap.httpUrl, bootstrap.token);
+    // 每次 init 都按本次 bootstrap 重建 HTTP 客户端:同进程换号后 token 是新的,
+    // 沿用旧客户端会把上一个账号的 Bearer token 带下去(旧 token 的 sv 已作废 → 401)。
+    // 测试注入的 httpClient 保留原样。
+    _http = _injectedHttp ?? DioSelfHttpClient(bootstrap.httpUrl, bootstrap.token);
   }
+
+  /// 测试用:当前 IM HTTP 客户端(换号后应已按新 bootstrap 重建)。
+  @visibleForTesting
+  SelfHttpClient? get httpClient => _http;
 
   @override
   Future<void> login({required String userId, required String token}) async {
@@ -223,6 +237,8 @@ class SelfImClient extends ImClient {
     await _sub?.cancel();
     await _transport?.close();
     _transport = null;
+    // 会话结束:丢掉带旧账号 token 的自建客户端,下次 init 按新 bootstrap 重建。
+    _http = _injectedHttp;
   }
 
   @override
