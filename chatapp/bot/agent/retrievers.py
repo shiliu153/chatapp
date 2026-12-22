@@ -14,6 +14,7 @@
 import logging
 import re
 import time
+from urllib.parse import urlparse
 
 from django.conf import settings
 from langchain_qdrant import QdrantVectorStore
@@ -136,7 +137,12 @@ def get_qdrant_client() -> QdrantClient:
         return cached
     allowed = getattr(settings, "BOT_QDRANT_ALLOWED_HOSTS", frozenset())
     transport = GuardedTransport(allowed, env_name="BOT_QDRANT_ALLOWED_HOSTS")
-    client = QdrantClient(url=url, api_key=key or None, timeout=int(timeout + 0.999),
+    # qdrant-client 在 url 没写端口时回落到 6333;而 4C8G 只经 443 的 nginx 反代对外,
+    # 不显式补端口会连 https://vector.shiliu153.cn:6333 超时(2026-12-22 实测)。
+    parsed = urlparse(url)
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    client = QdrantClient(url=url, port=port, api_key=key or None,
+                          timeout=int(timeout + 0.999),
                           check_compatibility=False, transport=transport)
     _CLIENTS[cache_key] = client
     return client

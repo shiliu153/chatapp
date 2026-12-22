@@ -8,6 +8,7 @@ from django.test import TestCase
 
 from . import crypto, outbound
 from .agent import models as agent_models
+from .agent import retrievers
 from .agent.models import (GuardedTransport, OutboundGuardError, build_chat_model,
                            build_embeddings, guarded_httpx_client, probe_chat_model,
                            verify_native_tools)
@@ -277,3 +278,29 @@ class BuildEmbeddingsTests(TestCase):
         BotEmbeddingConfig.objects.all().delete()
         with self.assertRaises(agent_models.ModelUnavailable):
             build_embeddings()
+
+
+class QdrantClientPortTests(TestCase):
+    """get_qdrant_client:URL 没写端口时显式补 443,避免 qdrant-client 回落到 6333。"""
+
+    def setUp(self):
+        """清空检索器缓存,避免用例间串客户端。"""
+        retrievers.reset_vector_stores()
+        self.addCleanup(retrievers.reset_vector_stores)
+
+    def test_url_without_port_uses_443(self):
+        """https://host 不带端口 → 客户端端口 443(不是 qdrant-client 默认的 6333)。"""
+        with self.settings(BOT_QDRANT_URL="https://vector.example.com",
+                           BOT_QDRANT_API_KEY="test-key",
+                           BOT_QDRANT_ALLOWED_HOSTS=frozenset({"vector.example.com"})):
+            client = retrievers.get_qdrant_client()
+        self.assertEqual(client._client._port, 443)
+        self.assertTrue(client._client._https)
+
+    def test_explicit_port_is_kept(self):
+        """URL 写了端口就按写的端口连。"""
+        with self.settings(BOT_QDRANT_URL="https://vector.example.com:8443",
+                           BOT_QDRANT_API_KEY="test-key",
+                           BOT_QDRANT_ALLOWED_HOSTS=frozenset({"vector.example.com"})):
+            client = retrievers.get_qdrant_client()
+        self.assertEqual(client._client._port, 8443)
