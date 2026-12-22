@@ -1531,7 +1531,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
         builder: (context, state) => SizedBox(
           width: tokens.sizeTouchWeb,
           height: tokens.sizeTouchWeb,
-          child: Icon(icon, size: tokens.sizeIcon24, color: color),
+          child: Icon(icon, size: EmberComponentSizes.chatComposerIcon, color: color),
         ),
       );
 
@@ -1573,7 +1573,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                           height: tokens.sizeTouchWeb,
                           child: Icon(
                             MingCuteIcons.micLine,
-                            size: tokens.sizeIcon24,
+                            size: EmberComponentSizes.chatComposerIcon,
                             color: widget.enabled
                                 ? colors.textSecondary
                                 : colors.textTertiary,
@@ -1600,6 +1600,8 @@ class _InputBarState extends ConsumerState<_InputBar> {
                         enabled: widget.enabled,
                         placeholder: '说点什么…',
                         label: '消息',
+                        // 紧凑档 44:与两侧 44×44 图标按钮同高(2026-12-22 主人走查)。
+                        compact: true,
                         onChanged: widget.onInputChanged,
                         onSubmitted: (_) => widget.onSend(),
                       ),
@@ -1625,7 +1627,7 @@ class _InputBarState extends ConsumerState<_InputBar> {
                               child: Center(
                                 child: AppSpinner(
                                   key: const Key('chat.send.busy'),
-                                  size: tokens.sizeIcon20,
+                                  size: tokens.sizeIcon24,
                                   color: colors.brandDefault,
                                 ),
                               ),

@@ -35,6 +35,7 @@ class EmberField extends StatefulWidget {
     this.autofocus = false,
     this.fieldKey,
     this.maxLength,
+    this.compact = false,
   });
 
   /// 文本控制器。
@@ -87,6 +88,12 @@ class EmberField extends StatefulWidget {
 
   /// 最大字数;`null` 不限制。给评论输入这类有后端上限的场合用(不显示计数器)。
   final int? maxLength;
+
+  /// 紧凑档(2026-12-22 主人走查:聊天输入栏的输入框要和两侧 44×44 图标按钮同高)。
+  ///
+  /// `false`(默认)仍是规范 §8.3 的「高 52、内边距 16」;`true` 时高 44、上下内边距 8
+  /// —— **只有聊天输入栏**用紧凑档,登录 / 发帖 / 评论等其它输入框保持 52 不动。
+  final bool compact;
 
   @override
   State<EmberField> createState() => _EmberFieldState();
@@ -170,9 +177,12 @@ class _EmberFieldState extends State<EmberField> {
         suffixIcon: widget.suffix,
         contentPadding: EdgeInsets.symmetric(
           horizontal: tokens.space16,
-          vertical: tokens.space16,
+          vertical: widget.compact ? tokens.space8 : tokens.space16,
         ),
-        constraints: const BoxConstraints(minHeight: tokens.sizeControlHeight),
+        // 紧凑档 44 == 聊天输入栏两侧图标按钮的 44(`tokens.sizeTouchWeb`)。
+        constraints: BoxConstraints(
+          minHeight: widget.compact ? tokens.sizeTouchWeb : tokens.sizeControlHeight,
+        ),
         border: OutlineInputBorder(
           borderRadius: radius,
           borderSide: BorderSide(color: borderColor, width: borderWidth),

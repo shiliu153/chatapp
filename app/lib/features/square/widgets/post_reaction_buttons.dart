@@ -84,17 +84,22 @@ class _PostLikeButtonState extends State<PostLikeButton>
       borderRadius: BorderRadius.circular(tokens.radiusPill),
       semanticLabel: widget.liked ? '赞，已赞' : '赞，未赞',
       builder: (context, state) => SizedBox(
-        width: tokens.sizeTouchApp,
+        // 热区仍 48 高;宽度收到「图标 + 左右各 space4」—— 2026-12-22 主人走查:
+        // 原来是 48 宽的居中盒子,心形右侧空 14,再叠加 [PostLikeCount] 的 48 宽
+        // 居中盒子,心形到数字隔着 ~32dp。现在紧贴数字(与评论钮同一节奏)。
         height: tokens.sizeTouchApp,
-        child: Center(
-          child: ScaleTransition(
-            scale: _scale,
-            child: Icon(
-              widget.liked
-                  ? MingCuteIcons.heartFill
-                  : MingCuteIcons.heartLine,
-              size: tokens.sizeIcon20,
-              color: widget.liked ? colors.brandDefault : colors.textTertiary,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+          child: Center(
+            child: ScaleTransition(
+              scale: _scale,
+              child: Icon(
+                widget.liked
+                    ? MingCuteIcons.heartFill
+                    : MingCuteIcons.heartLine,
+                size: tokens.sizeIcon20,
+                color: widget.liked ? colors.brandDefault : colors.textTertiary,
+              ),
             ),
           ),
         ),
@@ -142,15 +147,18 @@ class PostLikeCount extends StatelessWidget {
       // 数字区读「N 赞,查看点赞列表」—— 0 赞时不说「查看列表」(那里是空的)。
       semanticLabel: active ? '$count 赞，查看点赞列表' : '$count 赞',
       builder: (context, state) => ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: tokens.sizeTouchApp,
-          minHeight: tokens.sizeTouchApp,
-        ),
-        child: Center(
-          child: Text(
-            '$count',
-            style: AppText.caption.copyWith(
-              color: liked ? colors.brandDefault : colors.textTertiary,
+        // 2026-12-22 主人走查:原来这里是 48×48 的居中盒子,数字两侧各空 ~18,
+        // 加上 [PostLikeButton] 的 48 宽居中盒子 → 心形到数字 ~32dp。现在盒子
+        // 收到「数字 + 左右各 space4」,热区高度仍是 48。
+        constraints: const BoxConstraints(minHeight: tokens.sizeTouchApp),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+          child: Center(
+            child: Text(
+              '$count',
+              style: AppText.caption.copyWith(
+                color: liked ? colors.brandDefault : colors.textTertiary,
+              ),
             ),
           ),
         ),

@@ -212,7 +212,7 @@ void main() {
     expect(_navTop(tester), moreOrLessEquals(840, epsilon: 0.5));
   });
 
-  testWidgets('360×640 有卡时卡组预算不变(顶部区块仍按卡组档限高)', (tester) async {
+  testWidgets('360×640 有卡:顶部区块只留首屏块,卡面不再被压到 0', (tester) async {
     _setViewport(tester, const Size(360, 640));
     await pumpApp(
         tester,
@@ -223,10 +223,43 @@ void main() {
         prefs: _loggedIn);
     await tester.pumpAndSettle();
 
-    // 卡组档的预留 = 操作行 88 + space20,不因为本单而变高(否则卡面会被白白压扁)
+    // 2026-12-22 主人走查:卡组档也按卡面下限(SwipeDeck.minCardHeight)反推
+    // 顶部区块的上限 —— 这里放不下「首屏块 + 今日精选」,顶部区块只留首屏块(269),
+    // 卡组拿回视口剩下的部分(566 − 269 = 297),卡面 = 297 − 88 − 20 − 8 ≈ 181
+    // (改前是 0)。
+    final topBlock = _topBlockViewport(tester);
+    expect(topBlock.bottom, moreOrLessEquals(269, epsilon: 1));
     final deck = tester.getRect(find.byType(SwipeDeck));
-    expect(deck.height, moreOrLessEquals(SwipeDeck.actionRowHeight + tokens.space20,
-        epsilon: 0.5));
     expect(deck.bottom, moreOrLessEquals(_navTop(tester), epsilon: 0.5));
+    expect(deck.height, moreOrLessEquals(_navTop(tester) - topBlock.bottom, epsilon: 0.5));
+    final card = tester.getRect(find.byKey(const Key('deck.topCard')));
+    expect(card.height, greaterThan(150),
+        reason: '卡面被压扁:实测 ${card.height}');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('411×914 + 24dp 状态栏 有卡:卡面 ≥ minCardHeight,今日精选整块在折叠线以下',
+      (tester) async {
+    _setViewport(tester, const Size(411, 914), statusBar: 24);
+    await pumpApp(
+        tester,
+        _adapter(
+          deckCandidates: [candidateJson(userId: 9, nickname: '小红')],
+          withDaily: true,
+        ),
+        prefs: _loggedIn);
+    await tester.pumpAndSettle();
+
+    // 主人走查的那一档:改前卡面 ~196dp(照片被裁成一条)。现在顶部区块只留首屏块,
+    // 卡组拿走剩下的 ~547,卡面 ≈ 431。
+    final card = tester.getRect(find.byKey(const Key('deck.topCard')));
+    expect(card.height, greaterThanOrEqualTo(SwipeDeck.minCardHeight - 0.5),
+        reason: '卡面低于下限:实测 ${card.height}');
+    // 今日精选整块在裁切线以下(往下滚顶部区块才能看到),不许只露半截
+    final clip = _topBlockViewport(tester).bottom;
+    final daily = tester.getRect(find.byKey(const Key('discovery.daily')));
+    expect(daily.top, greaterThanOrEqualTo(clip - 0.5),
+        reason: '今日精选被裁成半截:${daily.top}–${daily.bottom},裁切线 $clip');
+    expect(tester.takeException(), isNull);
   });
 }

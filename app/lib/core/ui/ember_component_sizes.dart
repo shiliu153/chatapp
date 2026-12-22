@@ -79,6 +79,13 @@ abstract final class EmberComponentSizes {
   /// 多行气泡高度仍由内容撑开,不受这个下限约束。
   static const chatBubbleMinHeight = 48.0;
 
+  /// 聊天输入栏工具图标的字号(2026-12-22 主人走查:44×44 的图标按钮配 24 号图标
+  /// 偏小,放大到 28;输入框同步收到 44 与按钮同高)。
+  ///
+  /// 规范 §4.2 的图标档只有 16 / 20 / 24,没有 28 —— 属「规范没给的组件级尺寸」,
+  /// 与 [buttonHeight] / [chipHeight] 同处收口。
+  static const chatComposerIcon = 28.0;
+
   /// 圆形操作钮的小档直径(E-5.2 page spec §3「圆形 56 / 64」)。
   static const actionButtonSmall = 56.0;
 

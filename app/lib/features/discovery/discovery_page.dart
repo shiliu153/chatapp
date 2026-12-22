@@ -36,12 +36,18 @@ import 'widgets/undo_button.dart';
 /// 额度用完时的统一提示(discovery.md §3.10)。
 const likeQuotaExhaustedHint = '今日喜欢次数已用完,明天再来';
 
-/// 卡组至少要保留的高度:操作行 + 底部间距(**只**保证卡组不溢出)。
+/// 卡组至少要保留的高度:卡组上内边距 + 卡面下限 + 操作行 + 底部间距。
 ///
-/// 为什么需要它:顶部区块(大标题 + bot 入口卡 + 两个入口 + 筛选 + 今日精选)在矮屏
-/// (360×600)上能占掉 468dp,卡组只剩几十像素 —— 那是 `RenderFlex overflowed` 的
-/// 直接来源。给卡组钉一个下限、顶部区块超出就滚动,矮屏上至少不会崩版。
-const _deckReservedHeight = SwipeDeck.actionRowHeight + tokens.space20;
+/// 为什么需要它:顶部区块(大标题 + bot 入口卡 + 两个入口 + 筛选 + 今日精选)在
+/// 411×914 上就能占掉 468dp,卡面只剩 ~196dp(照片被裁成一条、底部叠字区几乎
+/// 顶满,简介两行或标签换行就溢出);360×640 上卡面甚至是 0。
+/// 2026-12-22 主人走查起,卡组档也按卡面下限([SwipeDeck.minCardHeight])反推
+/// 顶部区块的上限 —— 放不下就让今日精选整块落到折叠线以下(顶部区块自己滚),
+/// 不再拿卡面去补。
+const _deckReservedHeight = tokens.space8 + // 卡组上内边距(SwipeDeck 的 Padding)
+    SwipeDeck.minCardHeight + // 卡面下限
+    SwipeDeck.actionRowHeight + // 操作钮行
+    tokens.space20; // 卡组底部间距
 
 /// 空 / 错 / 引导三态的**整列**高度预算(逐段量自 [EmberEmpty] 的 build)。
 ///
@@ -123,14 +129,17 @@ double _firstScreenBlockHeight(BuildContext context, {required bool botRow}) {
 /// 顶部区块的限高 = 视口 − 下面那块要的高度,并且**只落在块边界上**。
 ///
 /// 三条约束,按优先级:
-/// 1. 整列三态(空 / 错 / 资料不全)要 [_stateColumnBudget]:给小了主按钮被底栏压住(#630);
+/// 1. 整列三态(空 / 错 / 资料不全)要 [_stateColumnBudget]、卡组(有卡 / 骨架)要
+///    [_deckReservedHeight](含卡面下限):给小了主按钮被底栏压住(#630)或卡面被压扁
+///    (2026-12-22 主人走查);
 /// 2. 首屏块(见 [_firstScreenBlockHeight])**必须整块露出**:半截的筛选入口等于藏起来(#632);
 /// 3. 今日精选要么整块露出、要么整块落到折叠线以下:只露一条小标题行同样算「半截元素」。
 ///
 /// 所以:预算够放下「首屏块 + 今日精选」就照预算走;不够就让今日精选整块滚到折叠线以下,
 /// 顶部区块只留首屏块 —— 剩余空间不够整列三态时三态自己降一档到紧凑档(插画 72),
 /// 连紧凑档都放不下的极端视口则由三态自己滚(**首屏块永远整块露出**,这是 #632 的底线)。
-/// 卡组 / 骨架仍按 [_deckReservedHeight] 算,与本单无关,一像素不动。
+/// 卡组档同理:411×914 上预算放不下首屏块 + 今日精选,顶部区块只留首屏块,今日精选
+/// 往下滚才能看到,卡面拿回 [SwipeDeck.minCardHeight] 以上(实测 ≈431dp)。
 double _topBlockLimit(
   BuildContext context, {
   required double viewport,
@@ -138,10 +147,10 @@ double _topBlockLimit(
   required bool dailyShown,
   required bool botRow,
 }) {
-  if (!stateColumn) return viewport - _deckReservedHeight;
   final firstScreen = _firstScreenBlockHeight(context, botRow: botRow);
   final daily = dailyShown ? DailyStrip.blockHeight : 0.0;
-  final budget = viewport - _stateColumnBudget;
+  // 下面那块要留多少:三态档是整列空态,卡组档是卡面下限 + 操作行。
+  final budget = viewport - (stateColumn ? _stateColumnBudget : _deckReservedHeight);
   if (budget >= firstScreen + daily) return budget;
   // 首屏块优先(它一裁就是「藏入口」),今日精选整块让到折叠线以下;
   // 三态这边剩下的空间不够整列就自己降到紧凑档,连紧凑档都不够时才轮到它滚 ——

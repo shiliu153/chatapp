@@ -270,16 +270,36 @@ class _MoreMenu extends StatelessWidget {
             ),
           ),
           if (isMine)
-            const PopupMenuItem(
-              key: Key('post.menu.delete'),
+            PopupMenuItem(
+              key: const Key('post.menu.delete'),
               value: 'delete',
-              child: Text('删除'),
+              child: Row(
+                children: [
+                  Icon(
+                    MingCuteIcons.delete2Line,
+                    size: tokens.sizeIcon20,
+                    color: colors.textTertiary,
+                  ),
+                  SizedBox(width: tokens.space8),
+                  const Text('删除'),
+                ],
+              ),
             )
           else
-            const PopupMenuItem(
-              key: Key('post.menu.report'),
+            PopupMenuItem(
+              key: const Key('post.menu.report'),
               value: 'report',
-              child: Text('举报'),
+              child: Row(
+                children: [
+                  Icon(
+                    MingCuteIcons.warningLine,
+                    size: tokens.sizeIcon20,
+                    color: colors.textTertiary,
+                  ),
+                  SizedBox(width: tokens.space8),
+                  const Text('举报'),
+                ],
+              ),
             ),
         ],
       ),

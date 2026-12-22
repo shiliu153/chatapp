@@ -1,11 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:chatapp_app/features/discovery/discovery_page.dart';
 import 'package:chatapp_app/features/profile/user_profile_page.dart';
 
 import '../../support/harness.dart';
 import '../../support/sample_data.dart';
 import '../../support/scripted_adapter.dart';
+
+/// 2026-12-22 主人走查起:卡面保底 `SwipeDeck.minCardHeight`(360),今日精选整块
+/// 落到折叠线以下 —— 要摸到它得先把顶部区块(它本来就是 SingleChildScrollView)
+/// 往下滚。
+Future<void> _revealDaily(WidgetTester tester) async {
+  final scrollable = find
+      .descendant(
+        of: find.byType(DiscoveryPage),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+  await tester.scrollUntilVisible(
+      find.byKey(const Key('discovery.daily')), 120,
+      scrollable: scrollable);
+  await tester.pumpAndSettle();
+}
 
 /// 批次 S:「今日精选」区块。
 ///
@@ -46,6 +63,7 @@ void main() {
     // 首卡可见,末卡在屏幕外(懒加载),横向拖动后露出来
     expect(find.byKey(const Key('discovery.daily.card.20')), findsOneWidget);
     expect(find.byKey(const Key('discovery.daily.card.25')), findsNothing);
+    await _revealDaily(tester);
     await tester.drag(find.byType(ListView).first, const Offset(-420, 0));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('discovery.daily.card.25')), findsOneWidget);
@@ -79,6 +97,7 @@ void main() {
     await pumpApp(tester, adapter, prefs: _loggedIn);
     await tester.pumpAndSettle();
 
+    await _revealDaily(tester);
     await tester.tap(find.byKey(const Key('discovery.daily.card.9')));
     await tester.pumpAndSettle();
 
