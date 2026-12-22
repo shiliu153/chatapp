@@ -904,7 +904,7 @@ BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
 # 2026-12-22 真实 bge-m3 评测校准(夹具语料,调参集定阈值):应拒答最高 0.628 < 0.66 < 可回答最低 0.679。
 BOT_KNOWLEDGE_MIN_SIMILARITY = float(os.getenv("BOT_KNOWLEDGE_MIN_SIMILARITY", "0.66"))
 BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
-# 真实检索单次 0.7–1.1 秒(embedding 约 0.36 秒 + Qdrant 约 0.35 秒)、进程冷启动首查约 3 秒;
+# 真实检索单次 0.7–2.0 秒(embedding 约 0.36 秒 + Qdrant 约 0.35 秒,随网络抖动)、进程冷启动首查约 3 秒;
 # 800 毫秒会大量误判超时回 no_evidence(2026-12-22 实测)。
 BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "3000"))
 

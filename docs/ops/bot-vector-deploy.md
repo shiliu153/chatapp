@@ -105,7 +105,8 @@ nginx -t && nginx -s reload
 holdout Recall@3 12/12、拒答 12/12（详见[帮助知识库手册 §6](bot-knowledge.md)）。
 过程中发现并修掉：`qdrant-client` 的 URL 不带端口时回落到 6333（4C8G 只开 443）→ `get_qdrant_client`
 显式按协议补端口。生产 2C2G 的 `.env` 与 `BotEmbeddingConfig` 仍是留给人验；存量记忆
-`--from-legacy` 迁移计数待生产停写窗口核对。
+`--from-legacy` 迁移计数待生产停写窗口核对。评测用的夹具集合 `bot_knowledge_bge_m3_1024`
+跑完已删除（Qdrant 当前无集合）。
 
 ## 6. 离线迁移旧记忆
 

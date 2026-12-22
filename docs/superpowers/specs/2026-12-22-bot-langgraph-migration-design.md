@@ -239,7 +239,7 @@ commit_check ── 通过 / stale / 预算耗尽 ──► END
 - 真实向量评测（4C8G TEI bge-m3 + Qdrant，夹具语料 46 题）：holdout Recall@3 12/12 = 1.000、
   拒答率 12/12 = 1.000，过放行线；tune 11/12 = 0.917 / 10/10 = 1.000。阈值由调参集校准为
   `BOT_KNOWLEDGE_MIN_SIMILARITY=0.66`（应拒答最高 0.628 < 0.66 < 可回答最低 0.679）；
-  `BOT_KNOWLEDGE_RETRIEVAL_MS` 由 800 调到 3000（真实单次检索 0.7–1.1 秒、冷启动约 3 秒，800 毫秒会大量误判超时）。
+  `BOT_KNOWLEDGE_RETRIEVAL_MS` 由 800 调到 3000（真实单次检索 0.7–2.0 秒随网络抖动、冷启动约 3 秒，800 毫秒会大量误判超时）。
 - 修 bug：`qdrant-client` 在 URL 无端口时默认连 6333，4C8G 只经 443 → `get_qdrant_client`
   按协议显式补端口（含单测）。
 - 仍待验：生产 2C2G `.env` / `BotEmbeddingConfig` / 重启、生产 Qdrant 点数与

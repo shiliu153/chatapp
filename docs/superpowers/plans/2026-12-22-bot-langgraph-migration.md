@@ -769,7 +769,8 @@ Expected：后端测试全绿；`contract` 全绿；`rg` 只允许出现文档 /
 - 分支 rebase 到 `01f27894` 后推远端（`feat/bot-langgraph-migration`），开 PR #958；`scripts/verify.sh backend`
   4/4、`scripts/verify.sh contract` 21/21 绿。
 - 真实评测（本地评测库 + 4C8G TEI bge-m3 + Qdrant，夹具语料 46 题）：holdout Recall@3 12/12、
-  拒答率 12/12；tune 11/12、10/10。阈值按调参集校准 `MIN_SIMILARITY=0.66`、`RETRIEVAL_MS=3000`。
+  拒答率 12/12；tune 11/12、10/10。阈值按调参集校准 `MIN_SIMILARITY=0.66`、`RETRIEVAL_MS=3000`
+  （评测后已删除 4C8G 上的夹具集合）。
 - 修 `get_qdrant_client` 端口：`qdrant-client` URL 无端口默认 6333，4C8G 只开 443；新增单测。
 - 仍待人工：2C2G 生产 `.env` / `BotEmbeddingConfig` / 重启；生产 Qdrant 点数与
   `bot_memory_reembed --from-legacy` 迁移计数；人工忠实度；真实帮助文章与阈值重校准。

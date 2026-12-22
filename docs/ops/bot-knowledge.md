@@ -66,7 +66,7 @@ python manage.py bot_knowledge rollback --slug memory-settings --article-version
 - `QdrantVectorStore` 在 `bot_knowledge_<模型名>_<维度>` 中按发布指纹、语言和受众过滤。
   默认返回前三段（`BOT_KNOWLEDGE_TOP_K`），余弦相似度低于 `BOT_KNOWLEDGE_MIN_SIMILARITY`（默认 0.66，2026-12-22 真实 bge-m3 评测校准）就丢弃。
 - 前两段来自不同文章且分差不超过首名的 5% 时判冲突。无证据、异常或耗时超过
-  `BOT_KNOWLEDGE_RETRIEVAL_MS`（默认 3000 毫秒；真实检索单次 0.7–1.1 秒、进程冷启动首查约 3 秒，800 毫秒会大量误判超时）时返回固定提示。检索使用嵌入服务，跳过对话模型。
+  `BOT_KNOWLEDGE_RETRIEVAL_MS`（默认 3000 毫秒；真实检索单次 0.7–2.0 秒随网络抖动、进程冷启动首查约 3 秒，800 毫秒会大量误判超时）时返回固定提示。检索使用嵌入服务，跳过对话模型。
 
 ## 4. 引用与固定提示
 
@@ -106,11 +106,12 @@ python manage.py bot_knowledge eval \
 
 | split | 可回答 Recall@3 | 应拒答 拒答率 | 必要事实覆盖 | 最慢检索 |
 |---|---|---|---|---|
-| tune（22 题） | 11/12 = 0.917 | 10/10 = 1.000 | 0.833 | 1037 ms |
-| holdout（24 题） | 12/12 = 1.000 | 12/12 = 1.000 | 1.000 | 1052 ms |
+| tune（22 题） | 11/12 = 0.917 | 10/10 = 1.000 | 0.833 | 1973 ms |
+| holdout（24 题） | 12/12 = 1.000 | 12/12 = 1.000 | 1.000 | 2007 ms |
 
 - 放行判定（holdout）：通过。阈值 `BOT_KNOWLEDGE_MIN_SIMILARITY=0.66` 由调参集校准（应拒答最高分 0.628 < 0.66 < 可回答最低分 0.679），留出集只看不调。
 - 评测时修了一个真实链路 bug：`qdrant-client` 在 URL 不带端口时默认连 6333，4C8G 只经 443 反代对外 → `get_qdrant_client` 按协议显式补端口（含单测）。
+- 评测在本地评测库 + 4C8G 的 `bot_knowledge_bge_m3_1024` 集合上跑，跑完已删掉夹具集合（Qdrant 仍为空，等真实文章发布）。
 - 内存 Qdrant 和假 embedding 仍只用于单测版本切换 / 过滤 / 引用逻辑，不能用于评估线上召回率。
 
 > 阈值随语料变化:换真实帮助文章后必须用 `bot_knowledge eval` 在**调参集**上重新校准,
