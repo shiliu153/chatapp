@@ -240,61 +240,70 @@ class MessageBubble extends StatelessWidget {
               SizedBox(width: tokens.space8),
             ],
             if (!isSelf) ...[avatar, SizedBox(width: tokens.space8)],
-            // 发送失败:左侧 `status.danger` 感叹号,点它重发(§8.3 气泡 error 行)。
-            if (isSelf && message.isFailed)
-              Padding(
-                padding: EdgeInsets.only(right: tokens.space4),
-                child: EmberPressable(
-                  key: const Key('chat.retry'),
-                  onTap: onRetry,
-                  pressedScale: 0.97,
-                  borderRadius: BorderRadius.circular(tokens.radiusPill),
-                  semanticLabel: '发送失败，点按重发',
-                  builder: (context, state) => SizedBox(
-                    width: tokens.sizeTouchWeb,
-                    height: tokens.sizeTouchWeb,
-                    child: Icon(
-                      MingCuteIcons.warningFill,
-                      size: tokens.sizeIcon20,
-                      color: colors.statusDanger,
+            // 气泡 + 它左侧的状态(失败 / 转码中 / 已读)合成一组:组内**垂直居中**
+            // (2026-12-22 主人走查:「已读」要落在气泡高度的中间,不是贴顶);
+            // 组外仍与头像顶边对齐(2026-12-18 走查:气泡顶边 == 头像顶边)。
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // 发送失败:左侧 `status.danger` 感叹号,点它重发(§8.3 气泡 error 行)。
+                if (isSelf && message.isFailed)
+                  Padding(
+                    padding: EdgeInsets.only(right: tokens.space4),
+                    child: EmberPressable(
+                      key: const Key('chat.retry'),
+                      onTap: onRetry,
+                      pressedScale: 0.97,
+                      borderRadius: BorderRadius.circular(tokens.radiusPill),
+                      semanticLabel: '发送失败，点按重发',
+                      builder: (context, state) => SizedBox(
+                        width: tokens.sizeTouchWeb,
+                        height: tokens.sizeTouchWeb,
+                        child: Icon(
+                          MingCuteIcons.warningFill,
+                          size: tokens.sizeIcon20,
+                          color: colors.statusDanger,
+                        ),
+                      ),
                     ),
                   ),
+                if (isSelf && message.isTranscoding)
+                  Padding(
+                    padding: EdgeInsets.only(right: tokens.space4),
+                    child: Text(
+                      voiceTranscodePendingText,
+                      key: const Key('chat.status.transcoding'),
+                      style: AppText.micro.copyWith(color: colors.textTertiary),
+                    ),
+                  ),
+                if (isSelf && _readLabel() != null)
+                  Padding(
+                    padding: EdgeInsets.only(right: tokens.space4),
+                    child: Text(
+                      _readLabel()!,
+                      key: const Key('chat.status.read'),
+                      style: AppText.micro.copyWith(color: colors.textTertiary),
+                    ),
+                  ),
+                // 读屏一句话(§8.4):方向 + 内容 + 时间 + 发送状态。
+                // 用 `excludeSemantics` 是为了**只念这一句**,不让里面的正文再念一遍;
+                // 头像与重发按钮留在外面,各自带自己的语义。
+                Column(
+                  // 评价钮挂在气泡正下方:同一个 Column 才能保证「与气泡左边缘对齐」
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment:
+                      isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                  children: [
+                    Semantics(
+                      container: true,
+                      label: _semanticLabel(),
+                      excludeSemantics: true,
+                      child: bubble,
+                    ),
+                    ?feedbackBar,
+                  ],
                 ),
-              ),
-            if (isSelf && message.isTranscoding)
-              Padding(
-                padding: EdgeInsets.only(right: tokens.space4),
-                child: Text(
-                  voiceTranscodePendingText,
-                  key: const Key('chat.status.transcoding'),
-                  style: AppText.micro.copyWith(color: colors.textTertiary),
-                ),
-              ),
-            if (isSelf && _readLabel() != null)
-              Padding(
-                padding: EdgeInsets.only(right: tokens.space4),
-                child: Text(
-                  _readLabel()!,
-                  key: const Key('chat.status.read'),
-                  style: AppText.micro.copyWith(color: colors.textTertiary),
-                ),
-              ),
-            // 读屏一句话(§8.4):方向 + 内容 + 时间 + 发送状态。
-            // 用 `excludeSemantics` 是为了**只念这一句**,不让里面的正文再念一遍;
-            // 头像与重发按钮留在外面,各自带自己的语义。
-            Column(
-              // 评价钮挂在气泡正下方:同一个 Column 才能保证「与气泡左边缘对齐」
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment:
-                  isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-              children: [
-                Semantics(
-                  container: true,
-                  label: _semanticLabel(),
-                  excludeSemantics: true,
-                  child: bubble,
-                ),
-                ?feedbackBar,
               ],
             ),
             if (isSelf) ...[SizedBox(width: tokens.space8), avatar],
