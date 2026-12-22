@@ -898,14 +898,12 @@ BOT_TURN_DEADLINE_SECONDS = float(os.getenv("BOT_TURN_DEADLINE_SECONDS", "60"))
 BOT_TURN_SEND_RESERVE_SECONDS = float(os.getenv("BOT_TURN_SEND_RESERVE_SECONDS", "15"))
 BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
 
-# 搭子扩展 P1:帮助知识库词面检索(spec §3.2 / §3.3)。同样只在增强开关打开时生效。
-# 检索前先按语言 / 受众 / 生效版本过滤,再用 BM25 排序;分数与查询覆盖率同时过线才算有证据。
+# 帮助知识库向量检索(4C8G TEI bge-m3 + Qdrant):同样只在增强开关打开时生效。
+# 检索按发布版本 / 语言 / 受众过滤后做余弦相似度检索;相似度 >= 门槛才算证据。
 # 阈值由固定评测集校准(见 docs/ops/bot-knowledge.md):调参集定阈值,留出集只用来验收。
-BOT_KNOWLEDGE_MIN_SCORE = float(os.getenv("BOT_KNOWLEDGE_MIN_SCORE", "10.0"))
-BOT_KNOWLEDGE_MIN_COVERAGE = float(os.getenv("BOT_KNOWLEDGE_MIN_COVERAGE", "0.20"))
+BOT_KNOWLEDGE_MIN_SIMILARITY = float(os.getenv("BOT_KNOWLEDGE_MIN_SIMILARITY", "0.45"))
 BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
 BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "800"))
-BOT_KNOWLEDGE_INDEX_TTL = int(os.getenv("BOT_KNOWLEDGE_INDEX_TTL", "600"))
 
 # 搭子扩展 P2:内置工具(spec §5 / §7.1)。同样只在增强开关(全局 ∧ 绑定)且模型配置
 # 已验证原生工具能力(``BotModelConfig.tools_verified``,由 ``manage.py bot_tools verify``

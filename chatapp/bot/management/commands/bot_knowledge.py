@@ -5,6 +5,7 @@
     python manage.py bot_knowledge import --source chatapp/bot/data/knowledge/corpus
     python manage.py bot_knowledge eval --source <dir> --eval-set <json>
     python manage.py bot_knowledge publish --source <dir> --eval-set <json>
+    python manage.py bot_knowledge index
     python manage.py bot_knowledge withdraw --slug memory-settings
     python manage.py bot_knowledge rollback --slug memory-settings --article-version 1
 
@@ -54,7 +55,7 @@ class Command(BaseCommand):
             动作是位置参数(``list`` / ``import`` / ``eval`` / ``publish`` /
             ``withdraw`` / ``rollback``);没给 ``--source`` 的 ``eval`` 评当前发布版本。
         """
-        parser.add_argument("action", choices=["list", "import", "eval", "publish",
+        parser.add_argument("action", choices=["list", "import", "eval", "publish", "index",
                                                "withdraw", "rollback"])
         parser.add_argument("--source", default="", help="审核过的帮助文档目录(含 manifest.json)")
         parser.add_argument("--eval-set", default="", help="固定评测集 JSON 路径")
@@ -95,6 +96,8 @@ class Command(BaseCommand):
             return self._eval(options)
         if action == "publish":
             return self._publish(options)
+        if action == "index":
+            return self._index(options)
         if action == "withdraw":
             if not options["slug"]:
                 raise CommandError("withdraw 需要 --slug")
@@ -155,6 +158,10 @@ class Command(BaseCommand):
             version_map = knowledge.import_source(options["source"])
         elif options["candidate"]:
             version_map = self._candidate_versions() or None
+        else:
+            key = knowledge.current_version_key()
+            if key:
+                knowledge.build_vector_index(key)
         doc = knowledge_eval.load_eval_set(eval_path)
         metrics = knowledge_eval.run(doc, version_map=version_map)
         if options["json"]:
@@ -215,3 +222,34 @@ class Command(BaseCommand):
         """
         return {article.slug: article.latest_version
                 for article in KnowledgeArticle.objects.filter(latest_version__gt=0)}
+
+    def _index(self, options):
+        """为当前发布版本(或指定文章的指定版本)建向量索引。
+
+        参数说明:
+            options: 命令选项(``slug`` / ``article_version``)。
+
+        返回参数:
+            无返回值。
+
+        使用示例:
+            ``python manage.py bot_knowledge index``
+            ``python manage.py bot_knowledge index --slug memory-settings --article-version 2``
+
+        备注信息:
+            索引是幂等的(点 id 由版本指纹与片段派生);``publish`` 时会自动为候选版本建索引。
+        """
+        if options["slug"] and options["article_version"]:
+            version_map = {article.slug: article.published_version
+                           for article in KnowledgeArticle.objects.filter(
+                               published_version__gt=0)}
+            version_map[options["slug"]] = int(options["article_version"])
+            count = knowledge.build_vector_index(knowledge.version_key_for(version_map),
+                                                 version_map=version_map)
+        else:
+            key = knowledge.current_version_key()
+            if not key:
+                raise CommandError("还没有已发布版本:先 publish")
+            count = knowledge.build_vector_index(key)
+        self.stdout.write(f"已建向量索引:{count} 个片段")
+        return None

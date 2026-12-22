@@ -117,7 +117,9 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
             "knowledge_version": str(getattr(retrieval, "version_key", "") or ""),
             "route": "fixed",
         }
-    return {"retrieval": retrieval, "route": "continue"}
+    return {"retrieval": retrieval,
+            "knowledge_version": str(getattr(retrieval, "version_key", "") or ""),
+            "route": "continue"}
 
 
 def route_after_retrieve_memory(state: dict) -> str:

@@ -1952,7 +1952,7 @@ def prune_tool_runs(dry_run: bool = False, days: int | None = None) -> dict:
 
 @shared_task
 def purge_knowledge_index(version_key: str) -> str:
-    """删掉某个旧知识发布版本的索引缓存键(撤回 / 切版本后的异步清理)。
+    """删掉某个旧知识发布版本的向量点(撤回 / 切版本后的异步清理)。
 
     参数说明:
         version_key: 旧发布版本指纹(``knowledge.current_version_key()`` 的结果)。
@@ -1965,12 +1965,10 @@ def purge_knowledge_index(version_key: str) -> str:
         (见 ``bot/knowledge.py`` 的 ``schedule_index_purge``)
 
     备注信息:
-        正确性不依赖这个任务:缓存键里含版本指纹,发布版本一变旧键就不可达;
-        这里只是尽快把旧索引从 Redis 挪走,失败也只留到 TTL 过期。
+        正确性不依赖这个任务:检索按当前版本指纹过滤,旧版本点本来就不可达;
+        这里只是尽快把旧版本的向量从 Qdrant 删掉。
     """
-    from django.core.cache import cache
-
     if not str(version_key or "").strip():
         return "empty"
-    cache.delete(f"{knowledge.INDEX_CACHE_PREFIX}{version_key}")
+    knowledge.purge_vector_index(version_key)
     return "purged"

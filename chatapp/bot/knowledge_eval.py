@@ -225,12 +225,14 @@ def _finalize(bucket: dict) -> dict:
     }
 
 
-def run(eval_doc: dict, *, version_map: dict[str, int] | None = None) -> dict:
+def run(eval_doc: dict, *, version_map: dict[str, int] | None = None,
+        retriever=None) -> dict:
     """跑一遍固定评测集,返回调参 / 留出 / 汇总指标。
 
     参数说明:
         eval_doc: ``load_eval_set`` 的结果。
         version_map: ``{slug: version}``;为空时评当前发布版本,给定时评候选版本。
+        retriever: 可注入的检索器(测试用);为空时用 ``KnowledgeRetriever()``。
 
     返回参数:
         ``{"tune": 指标, "holdout": 指标, "all": 指标, "items": [...]}``;
@@ -245,11 +247,19 @@ def run(eval_doc: dict, *, version_map: dict[str, int] | None = None) -> dict:
           ``chat``(当成普通陪聊混过去)不算正确拒答;
         - ``facts`` 是必要事实子串,只作为诊断指标(是否出现在前三段里),不设自动门槛。
     """
+    if retriever is None:
+        from .agent.retrievers import KnowledgeRetriever
+
+        retriever = KnowledgeRetriever()
+    if version_map is not None:
+        # 候选版本先建向量索引(幂等),再评
+        knowledge.build_vector_index(knowledge.version_key_for(version_map),
+                                     version_map=version_map)
     buckets = {split: _empty_bucket() for split in SPLITS}
     overall = _empty_bucket()
     details: list[dict] = []
     for item in eval_doc.get("items", []):
-        retrieval = knowledge.retrieve(item["question"], version_map=version_map)
+        retrieval = retriever.retrieve(item["question"], version_map=version_map)
         elapsed = int(retrieval.elapsed_ms or 0)
         bucket = buckets[item["split"]]
         for target in (bucket, overall):

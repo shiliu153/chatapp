@@ -1,7 +1,8 @@
-"""产品帮助知识库(搭子扩展 P1):切分、版本流、中文二元词组倒排索引与引用校验。
+"""产品帮助知识库:切分、版本流、向量索引与引用校验(向量 RAG)。
 
-首期只做**词面检索**(spec §3.2):按当前发布版本在本地建一份中文二元词组倒排索引,
-标题 / 别名 / 正文分别匹配后用 BM25 排序;不调模型、不调嵌入、不碰 Qdrant。
+检索走 **向量检索**:片段经 ``OpenAIEmbeddings``(4C8G 的 TEI bge-m3)嵌入后 upsert 到
+Qdrant(``langchain_qdrant.QdrantVectorStore``),查询按当前发布版本过滤后做相似度检索。
+检索不调模型、不生成回答;模型只看到短编号 ``[1]`` / ``[2]``。
 
 设计要点:
     1. **版本先于内容**:片段以 ``(article, version, seq)`` 唯一定位;检索只认
@@ -15,11 +16,14 @@
        模型自己的任何网址都不采信(由编排器判 URL 后回固定提示);
     4. **只收审核过的帮助文档**:``load_source`` 只认显式 ``manifest.json`` 列出的本地
        Markdown / 纯文本,拒绝 URL、拒绝整仓扫描、拒绝运维手册与聊天记录 —— 没有目录遍历,
-       就没有「顺手把什么导进来了」。
+       就没有「顺手把什么导进来了」;
+    5. **索引按发布版本打标**:每个向量点的 payload 带 ``version_key``(发布版本指纹),
+       检索按 ``version_key == 当前发布版本`` 过滤;撤回 / 回切只改 MySQL 状态,
+       旧版本点自然失去引用资格,再由异步任务删除。
 
 注意事项:
-    这里**不存向量**也不生成嵌入:``bot/memory.py`` 的 1 维占位向量不能参与语义搜索
-    (spec §3.2),公共知识集合的向量增强是后续可选单,别在本模块里偷偷加。
+    ``BotEmbeddingConfig`` / Qdrant 客户端 / 集合名在 ``bot/agent/retrievers.py``;
+    本模块只负责领域规则(问题门、PII 最小化、阈值 / 冲突判定、引用校验)。
 
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-22-bot-agent-design.md(§3、§7.1、§8)
@@ -40,17 +44,18 @@
 import hashlib
 import json
 import logging
-import math
 import re
 import time
-from collections import Counter, defaultdict
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.conf import settings
-from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+
+from langchain_core.documents import Document
+from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 
 from .models import KnowledgeArticle, KnowledgeChunk
 
@@ -69,15 +74,6 @@ DEFAULT_AUDIENCE = "user"
 MIN_CHARS = 300
 MAX_CHARS = 500
 HARD_MAX_QA_CHARS = 800
-
-#: BM25 参数与三个字段的权重(标题 / 别名 / 正文分别匹配,再加权求和)
-BM25_K1 = 1.5
-BM25_B = 0.75
-FIELD_WEIGHTS = {"title": 3.0, "alias": 2.0, "body": 1.0}
-FIELDS = tuple(FIELD_WEIGHTS)
-
-#: 缓存键前缀(实际键 = 前缀 + 发布版本指纹,所以旧缓存天然不可达)
-INDEX_CACHE_PREFIX = "bot:knowledge:index:"
 
 #: 产品知识问题的信号词:命中才触发检索(普通陪聊不强塞资料)
 PRODUCT_TERMS = (
@@ -256,33 +252,6 @@ def normalize_text(text: str) -> str:
     return re.sub(r"[^\w\u4e00-\u9fff]+", "", str(text or "").lower())
 
 
-def tokenize(text: str) -> list[str]:
-    """中文按二元词组、英文数字按词切分(词面检索的 token 来源)。
-
-    参数说明:
-        text: 待切分文本(通常是已归一化的查询或片段字段)。
-
-    返回参数:
-        token 列表(保留重复,供词频统计用)。
-
-    使用示例:
-        ``tokenize("关闭记忆设置")`` 得到 ``["关闭", "闭记", "记忆", "忆设", "设置"]``
-
-    备注信息:
-        中文不依赖分词器:二元词组对同义改写弱一些,但零依赖、快、可解释;
-        单字成词(一个汉字)时退回单字,避免空结果。
-    """
-    result: list[str] = []
-    for run in _CJK_RE.findall(str(text or "")):
-        if len(run) == 1:
-            result.append(run)
-        else:
-            result.extend(run[index:index + 2] for index in range(len(run) - 1))
-    for word in _WORD_RE.findall(str(text or "")):
-        result.append(word.lower())
-    return result
-
-
 def strip_pii(text: str) -> str:
     """去掉可识别个人信息(手机号、邮箱、证件号、链接、@用户名)。
 
@@ -367,34 +336,19 @@ def contains_url(text: str) -> bool:
     return bool(URL_RE.search(str(text or "")))
 
 
-# --- Markdown 切分(spec §3.1:约 300–500 汉字,保留标题与小节路径,问答对/例外尽量不拆) ---
+# --- Markdown 切分(spec §7:MarkdownHeaderTextSplitter + RecursiveCharacterTextSplitter) ---
 
-def _split_blocks(lines: list[str]) -> list[str]:
-    """把一个小节的行按空行切成段落块。
-
-    参数说明:
-        lines: 小节内的原始行。
-
-    返回参数:
-        块列表(每个块是一段连续非空行)。
-
-    使用示例:
-        ``blocks = _split_blocks(["问:...", "答:...", "", "下一段"])``
-
-    备注信息:
-        按空行切而不是按行切:问答对常写成相邻两行,按行切会把「答」拆到下一段。
-    """
-    blocks: list[str] = []
-    current: list[str] = []
-    for line in lines:
-        if line.strip():
-            current.append(line.rstrip())
-        elif current:
-            blocks.append("\n".join(current).strip())
-            current = []
-    if current:
-        blocks.append("\n".join(current).strip())
-    return [block for block in blocks if block]
+#: Markdown 标题层级 → 小节路径(一级标题视为文章标题,不进路径)
+_HEADER_SPLITTER = MarkdownHeaderTextSplitter(
+    headers_to_split_on=[("#", "h1"), ("##", "h2"), ("###", "h3")],
+    strip_headers=True,
+)
+#: 片段内的递归切分:先按段落,再按句子,最后按字符(约 300–500 汉字)
+_RECURSIVE_SPLITTER = RecursiveCharacterTextSplitter(
+    chunk_size=MAX_CHARS,
+    chunk_overlap=0,
+    separators=["\n\n", "\n", "。", "！", "？", "；", " ", ""],
+)
 
 
 def _is_qa_block(block: str) -> bool:
@@ -410,126 +364,52 @@ def _is_qa_block(block: str) -> bool:
         ``_is_qa_block("问:...\\n答:...")``
 
     备注信息:
-        问答对是「问题 + 条件例外 + 答案」的完整单元,尽量整块保留。
+        问答对是「问题 + 条件例外 + 答案」的完整单元,不超过硬上限时整块保留。
     """
     lines = block.splitlines()
     return (any(_QUESTION_RE.match(line) for line in lines)
             and any(_ANSWER_RE.match(line) for line in lines))
 
 
-def _split_long_text(text: str, max_chars: int) -> list[str]:
-    """把超长文本按句子切成不超过 ``max_chars`` 的若干段。
+def _section_path(metadata: dict) -> str:
+    """从切分元数据拼出小节路径(跳过一级标题)。
 
     参数说明:
-        text: 超长段落块。
-        max_chars: 每段上限(字符数)。
+        metadata: ``MarkdownHeaderTextSplitter`` 给出的标题元数据。
 
     返回参数:
-        切好的文本段列表(逐段不超过上限,除非单句本身超长)。
+        形如 ``关闭与清空 · 例外`` 的小节路径;没有小节时为空串。
 
     使用示例:
-        ``_split_long_text(block, MAX_CHARS)``
-
-    备注信息:
-        优先在句末标点切;单句超长时才硬切(硬切至少保证不丢内容)。
+        ``_section_path({"h1": "记忆设置", "h2": "关闭与清空"})``
     """
-    if len(text) <= max_chars:
-        return [text]
-    sentences = [part for part in re.split(r"(?<=[。！？!?；;\n])", text) if part.strip()]
-    pieces: list[str] = []
-    buffer = ""
-    for sentence in sentences:
-        if len(sentence) > max_chars:
-            if buffer.strip():
-                pieces.append(buffer.strip())
-                buffer = ""
-            for index in range(0, len(sentence), max_chars):
-                pieces.append(sentence[index:index + max_chars].strip())
+    parts = [str(metadata.get(key) or "").strip() for key in ("h2", "h3")]
+    return " · ".join(part for part in parts if part)
+
+
+def _merge_small_pieces(pieces: list[str]) -> list[str]:
+    """把过短的片段(含条件例外块)并进前一段,不超过 ``MAX_CHARS``。
+
+    参数说明:
+        pieces: 递归切分后的片段列表。
+
+    返回参数:
+        合并后的片段列表(顺序不变)。
+
+    使用示例:
+        ``_merge_small_pieces(_RECURSIVE_SPLITTER.split_text(section))``
+    """
+    merged: list[str] = []
+    for piece in pieces:
+        piece = str(piece or "").strip()
+        if not piece:
             continue
-        if len(buffer) + len(sentence) <= max_chars:
-            buffer += sentence
+        if (merged and (len(piece) < MIN_CHARS or _EXCEPTION_RE.search(piece))
+                and len(merged[-1]) + len(piece) + 1 <= MAX_CHARS):
+            merged[-1] = f"{merged[-1]}\n{piece}"
         else:
-            if buffer.strip():
-                pieces.append(buffer.strip())
-            buffer = sentence
-    if buffer.strip():
-        pieces.append(buffer.strip())
-    return [piece for piece in pieces if piece]
-
-
-def _split_qa_block(block: str, max_chars: int) -> list[str]:
-    """把超长问答对在「答:」处分离,再各自按长度切(不把问和答混切成半句)。
-
-    参数说明:
-        block: 问答对文本块。
-        max_chars: 每段上限(字符数)。
-
-    返回参数:
-        切好的文本段列表。
-
-    使用示例:
-        ``_split_qa_block(block, MAX_CHARS)``
-
-    备注信息:
-        只在「答:」前断开:问题与答案各自仍是完整句子,比按字数硬切可读。
-    """
-    lines = block.splitlines()
-    answer_at = next((index for index, line in enumerate(lines)
-                      if _ANSWER_RE.match(line)), None)
-    if answer_at is None or answer_at == 0:
-        return _split_long_text(block, max_chars)
-    question = "\n".join(lines[:answer_at]).strip()
-    answer = "\n".join(lines[answer_at:]).strip()
-    pieces = []
-    if question:
-        pieces.extend(_split_long_text(question, max_chars))
-    if answer:
-        pieces.extend(_split_long_text(answer, max_chars))
-    return pieces
-
-
-def _chunk_section(section_path: str, blocks: list[str]) -> list[dict]:
-    """把一个小节的段落块合并成约 300–500 汉字的片段。
-
-    参数说明:
-        section_path: 小节路径(如「关闭与清空」)。
-        blocks: ``_split_blocks`` 切出的段落块。
-
-    返回参数:
-        ``[{"section_path", "content"}, ...]``。
-
-    使用示例:
-        ``chunks = _chunk_section("关闭与清空", blocks)``
-
-    备注信息:
-        合并规则是确定性的:按块顺序往当前片段里加,加进去不超过上限就加;
-        条件例外块(如果 / 但是 / 注意)尽量跟着前文走;问答对整块保留,
-        超过硬上限(800 字)时才在「答:」处断开。
-    """
-    units: list[tuple[str, bool]] = []
-    for block in blocks:
-        qa = _is_qa_block(block)
-        if len(block) <= MAX_CHARS or (qa and len(block) <= HARD_MAX_QA_CHARS):
-            units.append((block, bool(_EXCEPTION_RE.search(block))))
-            continue
-        pieces = _split_qa_block(block, MAX_CHARS) if qa else _split_long_text(block, MAX_CHARS)
-        units.extend((piece, False) for piece in pieces)
-
-    chunks: list[dict] = []
-    buffer = ""
-    for text, is_exception in units:
-        if not buffer:
-            buffer = text
-            continue
-        candidate = f"{buffer}\n{text}"
-        if len(candidate) <= MAX_CHARS and (len(buffer) < MIN_CHARS or is_exception):
-            buffer = candidate
-        else:
-            chunks.append({"section_path": section_path, "content": buffer.strip()})
-            buffer = text
-    if buffer.strip():
-        chunks.append({"section_path": section_path, "content": buffer.strip()})
-    return chunks
+            merged.append(piece)
+    return merged
 
 
 def chunk_markdown(markdown: str, *, title: str = "") -> list[dict]:
@@ -546,45 +426,33 @@ def chunk_markdown(markdown: str, *, title: str = "") -> list[dict]:
         ``chunks = chunk_markdown(Path("memory.md").read_text())``
 
     备注信息:
-        保留「小节路径」而不是把标题拼进正文:正文只放这一节说的话,
-        标题与小节路径走单独的索引字段(spec §3.2:标题、别名、正文分别匹配)。
+        先用 ``MarkdownHeaderTextSplitter`` 按标题切成小节(保留小节路径),再用
+        ``RecursiveCharacterTextSplitter`` 把超长小节切到约 ``MAX_CHARS``;
+        问答对在硬上限内整块保留;条件例外块尽量跟着前文;同文重复片段按摘要去重。
     """
     text = str(markdown or "").replace("\r\n", "\n").replace("\r", "\n")
     if not text.strip():
         return []
-    sections: list[tuple[str, list[str]]] = []
-    path: list[str] = []
-    lines: list[str] = []
-    for raw in text.splitlines():
-        match = _HEADING_RE.match(raw)
-        if match:
-            if lines:
-                sections.append((" · ".join(path), lines))
-                lines = []
-            level = len(match.group(1))
-            heading = match.group(2).strip()
-            if level == 1:
-                path = []
-            else:
-                path = path[:max(0, level - 2)] + [heading]
-            continue
-        lines.append(raw)
-    if lines:
-        sections.append((" · ".join(path), lines))
-
     result: list[dict] = []
-    for section_path, section_lines in sections:
-        blocks = _split_blocks(section_lines)
-        if not blocks:
+    for section in _HEADER_SPLITTER.split_text(text):
+        content = str(section.page_content or "").strip()
+        if not content:
             continue
-        for chunk in _chunk_section(section_path, blocks):
-            content = chunk["content"].strip()
-            if not content:
+        section_path = _section_path(section.metadata or {})
+        if _is_qa_block(content) and len(content) <= HARD_MAX_QA_CHARS:
+            pieces = [content]
+        elif len(content) <= MAX_CHARS:
+            pieces = [content]
+        else:
+            pieces = _merge_small_pieces(_RECURSIVE_SPLITTER.split_text(content))
+        for piece in pieces:
+            piece = piece.strip()
+            if not piece:
                 continue
             result.append({
-                "section_path": chunk["section_path"],
-                "content": content,
-                "content_digest": digest_text(content),
+                "section_path": section_path,
+                "content": piece,
+                "content_digest": digest_text(piece),
             })
     # 同一篇文章里完全相同的片段只留第一条(内容摘要用于去重)
     seen: set[str] = set()
@@ -900,202 +768,148 @@ def publication_chunks(version_map: dict[str, int] | None = None) -> list[dict]:
     return result
 
 
-def build_index(chunks: list[dict], fingerprint: str) -> dict:
-    """为一组片段建中文二元词组倒排索引(三个字段各自一套 postings)。
+def version_key_for(version_map: dict[str, int] | None) -> str:
+    """算一组显式版本表 ``{slug: version}`` 的发布版本指纹(与 ``current_version_key`` 同口径)。
 
     参数说明:
-        chunks: ``publication_chunks`` 形状的字典列表。
-        fingerprint: 版本指纹(随索引一起存起来,便于核对)。
+        version_map: ``{slug: version}``;为空返回空串。
 
     返回参数:
-        可 JSON 序列化的索引字典(``chunks`` / ``postings`` / ``doc_lens`` /
-        ``avg_lens`` / ``df_any`` / ``n`` / ``fingerprint``)。
+        64 位十六进制指纹;没有有效版本时为空串。
 
     使用示例:
-        ``index = build_index(chunks, key)``(见 ``get_index``)
-
-    备注信息:
-        标题 / 别名 / 正文分开建 postings(spec §3.2),打分时按
-        ``FIELD_WEIGHTS`` 加权;``df_any`` 用来算查询覆盖率(无证据判定)。
+        ``key = version_key_for({"memory-settings": 1})``
     """
-    postings: dict[str, dict[str, list]] = {name: defaultdict(list) for name in FIELDS}
-    doc_lens: dict[str, list[int]] = {name: [] for name in FIELDS}
-    df_any: Counter = Counter()
-    totals: dict[str, int] = {name: 0 for name in FIELDS}
-
-    def _field_text(chunk: dict, name: str) -> str:
-        if name == "title":
-            return str(chunk.get("title") or "")
-        if name == "alias":
-            return " ".join(str(item) for item in (chunk.get("aliases") or []))
-        return f"{chunk.get('section_path') or ''} {chunk.get('content') or ''}"
-
-    for index, chunk in enumerate(chunks):
-        seen_tokens: set[str] = set()
-        for name in FIELDS:
-            tokens = tokenize(_field_text(chunk, name))
-            doc_lens[name].append(len(tokens))
-            totals[name] += len(tokens)
-            counts = Counter(tokens)
-            for token, freq in counts.items():
-                postings[name][token].append([index, freq])
-                seen_tokens.add(token)
-        for token in seen_tokens:
-            df_any[token] += 1
-
-    count = len(chunks)
-    return {
-        "fingerprint": fingerprint,
-        "n": count,
-        "chunks": chunks,
-        "postings": {name: {token: rows for token, rows in mapping.items()}
-                     for name, mapping in postings.items()},
-        "doc_lens": doc_lens,
-        "avg_lens": {name: (totals[name] / count if count else 0.0) for name in FIELDS},
-        "df_any": dict(df_any),
-    }
+    if not version_map:
+        return ""
+    rows = list(KnowledgeArticle.objects.filter(slug__in=list(version_map))
+                .order_by("slug").values_list("slug", "language", "audience"))
+    parts: list[str] = []
+    for slug, language, audience in rows:
+        version = int(version_map.get(slug) or 0)
+        if version <= 0:
+            continue
+        parts.append(f"{slug}:{version}:{language}:{audience}")
+    if not parts:
+        return ""
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
 
 
-def get_index(version_map: dict[str, int] | None = None) -> dict | None:
-    """取当前发布版本(或显式版本表)的倒排索引,带版本化缓存。
+def qdrant_point_id(version_key: str, chunk: dict) -> str:
+    """为一条知识片段生成稳定的 Qdrant 点 id(UUID 字符串)。
 
     参数说明:
-        version_map: ``{slug: version}``;为空时取当前发布版本并走缓存。
+        version_key: 发布版本指纹。
+        chunk: ``publication_chunks`` 形状的片段字典。
 
     返回参数:
-        索引字典;没有可用片段时返回 ``None``。
+        UUID v5 字符串(同一版本同一片段重复 upsert 命中同一点)。
 
     使用示例:
-        ``index = get_index()``(见 ``retrieve``)
+        ``pid = qdrant_point_id(key, chunk)``
+    """
+    raw = (f"bot-knowledge:{version_key}:{chunk.get('article_id')}:"
+           f"{chunk.get('version')}:{chunk.get('seq')}")
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, raw))
+
+
+def ensure_collection() -> str:
+    """确保知识库向量集合存在(按默认 embedding 配置的维度建集合)。
+
+    返回参数:
+        集合名;没有默认 embedding 配置时抛 ``ModelUnavailable``。
+
+    使用示例:
+        ``name = knowledge.ensure_collection()``
+    """
+    from .agent import retrievers
+
+    store = retrievers.get_vector_store("knowledge")
+    return str(getattr(store, "collection_name", ""))
+
+
+def build_vector_index(version_key: str, version_map: dict[str, int] | None = None) -> int:
+    """为已发布版本(或显式版本表)的片段建立向量索引:批量 embedding 后 upsert 到 Qdrant。
+
+    参数说明:
+        version_key: 发布版本指纹(``current_version_key`` 或 ``version_key_for`` 的结果)。
+        version_map: 显式版本表(评候选版本用);为空时取当前发布版本。
+
+    返回参数:
+        写入的片段数。
+
+    使用示例:
+        ``count = knowledge.build_vector_index(knowledge.current_version_key())``
 
     备注信息:
-        缓存键 = 前缀 + 版本指纹(``current_version_key``):发布 / 撤回 / 回切后
-        指纹就变了,旧缓存**不可能**恢复已撤回的内容;``BOT_KNOWLEDGE_INDEX_TTL``
-        只是兜底过期。显式版本表(发布前评测)不进缓存。
+        每个点的 payload 含 ``version_key`` / ``article_id`` / ``article_version`` / ``seq`` /
+        ``chunk_id`` / ``slug`` / ``title`` / ``section`` / ``language`` / ``audience`` /
+        ``chunk_hash``;点 id 由 ``qdrant_point_id`` 派生,重复 upsert 幂等。
     """
-    if version_map is None:
-        fingerprint = current_version_key()
-        if not fingerprint:
-            return None
-        key = f"{INDEX_CACHE_PREFIX}{fingerprint}"
-        cached = cache.get(key)
-        if isinstance(cached, dict) and cached.get("fingerprint") == fingerprint:
-            return cached
-        chunks = publication_chunks(None)
-        if not chunks:
-            return None
-        index = build_index(chunks, fingerprint)
-        ttl = int(getattr(settings, "BOT_KNOWLEDGE_INDEX_TTL", 600))
-        try:
-            cache.set(key, index, timeout=ttl)
-        except Exception:  # noqa: BLE001  缓存抖动不能把检索打挂
-            logger.warning("知识索引写缓存失败,fingerprint=%s", fingerprint)
-        return index
     chunks = publication_chunks(version_map)
     if not chunks:
-        return None
-    payload = "|".join(f"{slug}:{version}" for slug, version in sorted(version_map.items()))
-    return build_index(chunks, hashlib.sha256(payload.encode("utf-8")).hexdigest())
+        return 0
+    key = str(version_key or version_key_for(version_map) or "")
+    if not key:
+        return 0
+    blocks = [
+        Document(
+            page_content=str(chunk["content"]),
+            metadata={
+                "version_key": key,
+                "chunk_id": int(chunk["chunk_id"]),
+                "article_id": int(chunk["article_id"]),
+                "article_version": int(chunk["version"]),
+                "seq": int(chunk["seq"]),
+                "slug": str(chunk["slug"]),
+                "title": str(chunk["title"]),
+                "section": str(chunk.get("section_path") or ""),
+                "language": str(chunk.get("language") or DEFAULT_LANGUAGE),
+                "audience": str(chunk.get("audience") or DEFAULT_AUDIENCE),
+                "chunk_hash": str(chunk.get("content_digest") or ""),
+            },
+        )
+        for chunk in chunks
+    ]
+    from .agent import retrievers
+
+    store = retrievers.get_vector_store("knowledge")
+    store.add_documents(blocks, ids=[qdrant_point_id(key, chunk) for chunk in chunks])
+    return len(chunks)
 
 
-def _idf(n: int, df: int) -> float:
-    """BM25 的 IDF(平滑版,df=0 时给足权重让「没出现的词」拖低覆盖度)。
+def purge_vector_index(version_key: str) -> int:
+    """删除某个旧版本指纹的知识向量点(异步清理用)。
 
     参数说明:
-        n: 片段总数。
-        df: 含该词的片段数。
+        version_key: 要清理的发布版本指纹。
 
     返回参数:
-        IDF 值(float)。
+        被删除的版本指纹(空串表示没有可删的);实际删除数由 Qdrant 决定,不回报。
 
     使用示例:
-        ``weight = _idf(index["n"], df)``
+        ``knowledge.purge_vector_index(old_key)``(见 ``bot.tasks.purge_knowledge_index``)
 
     备注信息:
-        ``df=0`` 时公式得到 ``log(1 + (n + 0.5) / 0.5)`` —— 查询里没命中的词
-        会显著拉低覆盖率,无依据问题就是这么判出来的。
+        正确性不依赖它:检索按当前 ``version_key`` 过滤,旧版本点本来就不可达;
+        这里只是别让旧版本的向量长期占着 Qdrant。
     """
-    return math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+    if not str(version_key or "").strip():
+        return 0
+    from qdrant_client import models
 
+    from .agent import retrievers
 
-def search(index: dict, query: str, *, audience: str | None = None,
-           language: str | None = None, top_k: int | None = None,
-           deadline: float | None = None) -> list[dict]:
-    """在索引里做 BM25 检索,返回过滤后的前 K 条候选。
-
-    参数说明:
-        index: ``build_index`` 产出的索引字典。
-        query: 最小查询(``minimize_query`` 的结果)。
-        audience: 受众过滤(空表示不过滤)。
-        language: 语言过滤(空表示不过滤)。
-        top_k: 取前几条;为空取 ``BOT_KNOWLEDGE_TOP_K``。
-        deadline: ``time.monotonic()`` 口径的截止时刻(超过就停,保证检索有耗时上限)。
-
-    返回参数:
-        ``[{"chunk": 片段字典, "score": 分数, "coverage": 查询覆盖率}, ...]``,按分数降序。
-
-    使用示例:
-        ``hits = search(index, query)``(见 ``retrieve``)
-
-    备注信息:
-        先按语言 / 受众过滤候选,再用 BM25 排序(spec §3.3);标题 / 别名 / 正文
-        分别打分后按 ``FIELD_WEIGHTS`` 相加,最后用查询覆盖率做「有没有依据」判定。
-    """
-    query_tokens = tokenize(query)
-    if not query_tokens or not index or not index.get("n"):
-        return []
-    limit = int(top_k or getattr(settings, "BOT_KNOWLEDGE_TOP_K", 3))
-    n = int(index["n"])
-    unique_tokens = list(dict.fromkeys(query_tokens))
-    df_any = index.get("df_any") or {}
-    total_weight = sum(_idf(n, int(df_any.get(token, 0))) for token in unique_tokens) or 1.0
-    scores: dict[int, float] = defaultdict(float)
-    matched: dict[int, set[str]] = defaultdict(set)
-    chunks = index["chunks"]
-
-    for field_name in FIELDS:
-        weight = FIELD_WEIGHTS[field_name] * 1.0
-        postings = index["postings"].get(field_name) or {}
-        doc_lens = index["doc_lens"].get(field_name) or []
-        avg_len = float(index["avg_lens"].get(field_name) or 0) or 1.0
-        for token in query_tokens:
-            rows = postings.get(token) or []
-            if not rows:
-                continue
-            df = len(rows)
-            idf = math.log(1.0 + (n - df + 0.5) / (df + 0.5))
-            for chunk_index, freq in rows:
-                if deadline is not None and time.monotonic() > deadline:
-                    break
-                chunk = chunks[chunk_index]
-                if language and chunk.get("language") != language:
-                    continue
-                if audience and chunk.get("audience") != audience:
-                    continue
-                dl = doc_lens[chunk_index] if chunk_index < len(doc_lens) else 0
-                norm = freq * (BM25_K1 + 1.0) / (
-                    freq + BM25_K1 * (1.0 - BM25_B + BM25_B * dl / avg_len))
-                scores[chunk_index] += weight * idf * norm
-                matched[chunk_index].add(token)
-        if deadline is not None and time.monotonic() > deadline:
-            break
-
-    ranked = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))[:max(1, limit)]
-    hits: list[dict] = []
-    for chunk_index, score in ranked:
-        chunk = chunks[chunk_index]
-        if language and chunk.get("language") != language:
-            continue
-        if audience and chunk.get("audience") != audience:
-            continue
-        tokens_hit = matched.get(chunk_index) or set()
-        matched_weight = sum(_idf(n, int(df_any.get(token, 0))) for token in tokens_hit)
-        hits.append({
-            "chunk": chunk,
-            "score": round(float(score), 6),
-            "coverage": round(min(1.0, matched_weight / total_weight), 6),
-        })
-    return hits
+    store = retrievers.get_vector_store("knowledge")
+    client = getattr(store, "client", None)
+    name = getattr(store, "collection_name", "")
+    if client is None or not name:
+        return 0
+    flt = models.Filter(must=[models.FieldCondition(
+        key="metadata.version_key", match=models.MatchValue(value=str(version_key)))])
+    client.delete(collection_name=name, points_selector=models.FilterSelector(filter=flt),
+                  wait=True)
+    return 1
 
 
 def _citation_for(title: str, section_path: str) -> str:
@@ -1124,7 +938,7 @@ def _citation_for(title: str, section_path: str) -> str:
 def retrieve(text: str, *, audience: str | None = DEFAULT_AUDIENCE,
              language: str | None = None,
              version_map: dict[str, int] | None = None) -> Retrieval:
-    """查一次帮助知识库:产品问题门 → 最小查询 → 过滤排序 → 证据阈值。
+    """查一次帮助知识库:产品问题门 → 最小查询 → 向量检索 → 证据阈值。
 
     参数说明:
         text: 用户这一轮的原话。
@@ -1137,81 +951,17 @@ def retrieve(text: str, *, audience: str | None = DEFAULT_AUDIENCE,
 
     使用示例:
         ``result = retrieve("关闭记忆后聊天记录还在吗")``
-        (见 ``bot/orchestrator.py`` 的 ``generate``)
 
     备注信息:
         - 只在产品知识问题上触发检索:普通陪聊直接 ``chat``,一次 DB 都不查;
-        - 检索全程本地(BM25 + 倒排索引),不调模型、不调嵌入;
-        - 耗时上限 ``BOT_KNOWLEDGE_RETRIEVAL_MS``(默认 800ms),超时按无证据处理;
+        - 检索走 ``bot/agent/retrievers.py`` 的 ``KnowledgeRetriever``(向量检索,
+          不调模型);耗时上限 ``BOT_KNOWLEDGE_RETRIEVAL_MS``(默认 800ms);
         - 证据不足 / 条款冲突返回 ``no_evidence``,由编排器回固定提示。
     """
-    started = time.monotonic()
-    if not is_product_question(text):
-        return Retrieval(kind=KIND_CHAT, reason="not_product")
-    query = minimize_query(text)
-    if not query:
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="empty",
-                         elapsed_ms=int((time.monotonic() - started) * 1000))
-    if len(query) < 3:
-        # 问题不完整(只剩一两个字的主题词):不猜,回固定追问(spec §3.3)
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="incomplete", query=query,
-                         elapsed_ms=int((time.monotonic() - started) * 1000))
-    if language is None and _CJK_RE.search(str(text or "")):
-        language = DEFAULT_LANGUAGE
-    deadline = started + float(getattr(settings, "BOT_KNOWLEDGE_RETRIEVAL_MS", 800)) / 1000.0
-    index = get_index(version_map)
-    if not index:
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="no_index", query=query,
-                         elapsed_ms=int((time.monotonic() - started) * 1000))
-    if deadline is not None and time.monotonic() > deadline:
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="timeout", query=query,
-                         version_key=index.get("fingerprint", ""),
-                         elapsed_ms=int((time.monotonic() - started) * 1000))
-    hits = search(index, query, audience=audience, language=language, deadline=deadline)
-    version_key = str(index.get("fingerprint") or "")
-    if time.monotonic() > deadline:
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="timeout", query=query,
-                         version_key=version_key,
-                         elapsed_ms=int((time.monotonic() - started) * 1000))
-    min_score = float(getattr(settings, "BOT_KNOWLEDGE_MIN_SCORE", 10.0))
-    min_coverage = float(getattr(settings, "BOT_KNOWLEDGE_MIN_COVERAGE", 0.20))
-    strong = [hit for hit in hits
-              if float(hit["score"]) >= min_score and float(hit["coverage"]) >= min_coverage]
-    elapsed = int((time.monotonic() - started) * 1000)
-    if not strong:
-        return Retrieval(kind=KIND_NO_EVIDENCE, reason="irrelevant", query=query,
-                         version_key=version_key, elapsed_ms=elapsed)
-    # 条款冲突:最高分来自两篇不同文章且几乎打平 —— 不硬选,回固定追问
-    if len(strong) >= 2:
-        first, second = strong[0], strong[1]
-        if (first["chunk"]["slug"] != second["chunk"]["slug"]
-                and abs(float(first["score"]) - float(second["score"]))
-                <= 0.05 * max(float(first["score"]), 1e-6)):
-            return Retrieval(kind=KIND_NO_EVIDENCE, reason="conflict", query=query,
-                             version_key=version_key, elapsed_ms=elapsed)
-    cap = int(getattr(settings, "BOT_KNOWLEDGE_TOP_K", 3))
-    # 最高分过线才认为「有证据」;其余候选按相对分数保留(Recall@3 需要 3 段,但太弱的不要)
-    floor = max(1.0, float(strong[0]["score"]) * 0.2)
-    selected = [hit for hit in hits if float(hit["score"]) >= floor][:max(1, cap)]
-    chunks: list[EvidenceChunk] = []
-    for number, hit in enumerate(selected, start=1):
-        chunk = hit["chunk"]
-        chunks.append(EvidenceChunk(
-            short_id=str(number),
-            chunk_id=int(chunk["chunk_id"]),
-            article_id=int(chunk["article_id"]),
-            slug=str(chunk["slug"]),
-            title=str(chunk["title"]),
-            version=int(chunk["version"]),
-            seq=int(chunk["seq"]),
-            section_path=str(chunk.get("section_path") or ""),
-            content=str(chunk["content"]),
-            content_digest=str(chunk.get("content_digest") or ""),
-            score=float(hit["score"]),
-            citation=_citation_for(chunk["title"], chunk.get("section_path") or ""),
-        ))
-    return Retrieval(kind=KIND_EVIDENCE, query=query, version_key=version_key,
-                     chunks=chunks, elapsed_ms=elapsed)
+    from .agent.retrievers import KnowledgeRetriever
+
+    return KnowledgeRetriever().retrieve(text, audience=audience, language=language,
+                                         version_map=version_map)
 
 
 def valid_sources(retrieval: Retrieval, source_ids) -> list[EvidenceChunk]:
@@ -1359,7 +1109,8 @@ def publish_versions(version_map: dict[str, int]) -> list[str]:
 
     备注信息:
         整个切换包在一个事务里:要么全部生效,要么都不生效;切完把旧版本指纹对应的
-        缓存键交给异步任务删除(即使删失败,旧键也因指纹变化不可达)。
+        向量点交给异步任务删除(即使删失败,旧 key 也因指纹变化不可达);
+        再为新的发布版本建向量索引(embedding / Qdrant 不可用时只告警,不阻断发布)。
     """
     if not version_map:
         return []
@@ -1385,6 +1136,12 @@ def publish_versions(version_map: dict[str, int]) -> list[str]:
             article.save(update_fields=[
                 "published_version", "status", "published_at", "withdrawn_at",
                 "content_digest", "updated_at"])
+    new_key = current_version_key()
+    if new_key:
+        try:
+            build_vector_index(new_key)
+        except Exception:  # noqa: BLE001  向量平面不可用时降级为无证据,不阻断发布
+            logger.warning("发布后建向量索引失败,version_key=%s", new_key, exc_info=True)
     schedule_index_purge(old_key)
     return list(version_map)
 
