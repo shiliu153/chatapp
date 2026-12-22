@@ -85,7 +85,9 @@ td input[type=text] { min-width: 9em; }
 td audio { min-width: 220px; }
 tbody tr:hover { background: var(--well); }
 tbody tr:last-child td { border-bottom: none; }
-.thumb { display: block; width: 48px; height: 48px; object-fit: cover; border-radius: 6px; }
+/* 动态管理列表的配图:原图最长边可达 4096px,不固定尺寸会把整张表撑爆。 */
+.thumb { display: block; width: 48px; height: 48px; object-fit: cover;
+  border: 1px solid var(--line); border-radius: 4px; }
 .ops-tabs { display: flex; flex-wrap: wrap; gap: 20px; margin: 0 0 16px; border-bottom: 1px solid var(--line); }
 .ops-tabs a { display: inline-flex; align-items: center; min-height: 44px;
   border-bottom: 2px solid transparent; color: var(--label); }

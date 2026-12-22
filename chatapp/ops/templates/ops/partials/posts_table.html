@@ -4,7 +4,7 @@
   <tbody>
   {% for post in posts %}
     <tr>
-      <td>{% with image=post.images.first %}{% if image %}<img class="thumb" src="{{ image.file.url }}" alt="">{% endif %}{% endwith %}</td>
+      <td>{% with image=post.images.first %}{% if image %}<img class="thumb" src="{{ image.file.url }}" width="48" height="48" loading="lazy" alt="">{% endif %}{% endwith %}</td>
       <td>{{ post.created_at|date:"m-d H:i" }}</td>
       <td>{{ post.author.profile.nickname|default:post.author.phone }}({{ post.author.phone }})</td>
       <td>{{ post.text|truncatechars:40|default:"(无文字)" }}</td>
