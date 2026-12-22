@@ -1,11 +1,16 @@
 """LangChain 提示拼装的测试:数据隔离、转义、预算裁剪与解析函数。"""
 
+from datetime import date
+
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from accounts.models import User
+from users.models import Profile
 
+from . import selection, views
 from .agent import prompts
 from .models import BotBinding, BotInstance, BotPersona, BotSession, BotTurn
 
@@ -224,3 +229,111 @@ class ParseHelperTests(TestCase):
         _, _, meta_hit = prompts.parse_bubbles('{"bubbles": ["作为一个AI我没有感情"], "mood": 4}')
         self.assertTrue(meta_hit)
         self.assertEqual(prompts.parse_bubbles(""), ([], None, False))
+
+
+class PersonaProfilePromptTests(TestCase):
+    """bot 自身资料与示例对话注入:资料与用户可见信息同源,示例说话人归一。"""
+
+    def setUp(self):
+        """建一个绑定,并取到它的实例与原型。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900004003")
+        self.binding = _binding(self.user)
+        self.instance = self.binding.instance
+        self.persona = self.instance.persona
+
+    def _add_profile(self, **overrides):
+        """给 bot 账号建一份资料,默认值与原型刻意不同以证明提示取的是资料。"""
+        today = timezone.localdate()
+        values = {
+            "nickname": self.instance.display_name,
+            "gender": "male",
+            "birthday": date(today.year - 27, 1, 1),
+            "city": "宁波",
+            "bio": "爱画画,也爱听你说",
+        }
+        values.update(overrides)
+        return Profile.objects.create(user=self.instance.user, **values)
+
+    def _system(self, proactive=False):
+        """分别用正常轮次或主动消息拼出 system 文本。"""
+        if proactive:
+            messages, _ = prompts.build_proactive_messages(self.binding)
+        else:
+            messages, _ = prompts.build_messages(self.binding, "你多大了")
+        return messages[0].content
+
+    def test_normal_system_carries_instance_profile_fields(self):
+        """正常对话的 system 带实例名字 / 城市 / 职业与 Profile 的性别 / 真实年龄 / 简介。"""
+        self._add_profile()
+        system = self._system()
+        for value in (self.instance.display_name, "性别:男", "年龄:27 岁",
+                      "城市:绍兴", "职业:插画师", "简介:爱画画,也爱听你说"):
+            self.assertIn(value, system)
+        self.assertNotIn("性别:女", system)
+        self.assertNotIn("年龄:25 岁", system)
+        self.assertNotIn(self.persona.tagline, system)
+        self.assertNotIn("宁波", system)
+
+    def test_proactive_system_carries_same_profile_fields(self):
+        """主动消息与正常对话共用同一段资料,字段一致。"""
+        self._add_profile()
+        system = self._system(proactive=True)
+        for value in (self.instance.display_name, "性别:男", "年龄:27 岁",
+                      "城市:绍兴", "职业:插画师", "简介:爱画画,也爱听你说"):
+            self.assertIn(value, system)
+
+    def test_mes_example_is_injected_with_normalized_speakers(self):
+        """示例对话注入 system:正文保留,原型名与「用户:」前缀被换成「对方 / 你」。"""
+        self.persona.mes_example = [
+            ["用户：今天被领导骂了", "小满：因为什么事啊"],
+            ["用户：小满你说我是不是很笨", "小满：谁说的,我陪你捋捋"],
+        ]
+        self.persona.first_mes = ["你好呀,我是小满"]
+        self.persona.save(update_fields=["mes_example", "first_mes"])
+        system = self._system()
+        self.assertIn("对方:今天被领导骂了", system)
+        self.assertIn("你:因为什么事啊", system)
+        self.assertIn("谁说的,我陪你捋捋", system)
+        self.assertIn(self.instance.display_name, system)
+        self.assertNotIn("小满", system)
+        self.assertNotIn("用户：", system)
+        self.assertNotIn("你好呀,我是小满", system)
+
+    def test_missing_profile_falls_back_and_omits_empty_fields(self):
+        """没有 Profile 时回退原型的性别 / 年龄 / 简介;空城市职业不写占位说法。"""
+        BotInstance.objects.filter(pk=self.instance.pk).update(city="", occupation="")
+        self.binding.refresh_from_db()
+        self.instance = self.binding.instance
+        system = self._system()
+        self.assertIn(self.instance.display_name, system)
+        self.assertIn("性别:女", system)
+        self.assertIn("年龄:25 岁", system)
+        self.assertIn(f"简介:{self.persona.tagline}", system)
+        self.assertNotIn("城市:", system)
+        self.assertNotIn("职业:", system)
+        self.assertNotIn("同一个城市", system)
+        self.assertNotIn("自己的事", system)
+
+    def test_real_binding_prompt_matches_user_visible_profile(self):
+        """_create_binding 造出的真实绑定:prompt 字段与 _instance_payload / Profile 一致。"""
+        user = User.objects.create_user(phone="13900004004")
+        persona = BotPersona.objects.create(
+            slug="ali", version=1, gender=BotPersona.Gender.FEMALE, age=26,
+            occupations=["花艺师"], avatar_pool=["ali-1.webp"],
+            tagline="慢热,但记性好",
+            mes_example=[["用户：今天有点累", "阿梨：那就早点歇着"]],
+        )
+        preview = selection.build_preview(user, persona, selection.today())
+        binding = views._create_binding(user, persona, preview)
+        payload = views._instance_payload(binding)
+        profile = Profile.objects.get(user=binding.instance.user)
+        messages, _ = prompts.build_messages(binding, "你好")
+        system = messages[0].content
+        self.assertEqual(profile.nickname, payload["name"])
+        for value in (f"名字:{payload['name']}", f"城市:{payload['city']}",
+                      f"职业:{payload['occupation']}", f"年龄:{profile.age} 岁",
+                      f"简介:{profile.bio}", "性别:女"):
+            self.assertIn(value, system)
+        self.assertNotIn("阿梨", system)
+        self.assertIn("对方:今天有点累", system)

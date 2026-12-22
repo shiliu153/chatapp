@@ -22,10 +22,12 @@
 
 import json
 import logging
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
@@ -76,6 +78,12 @@ TOOL_POLICY_TEMPLATE = ("【工具】这一轮你可以使用服务端提供的�
                         "没算出来,不要编造,也不要把工具名、参数或错误信息说出来。")
 # 单条气泡的软上限(字);超了就按句号切开
 BUBBLE_MAX_CHARS = 60
+# 性别取值到中文的展示口径(与用户资料页一致);未知值原样输出
+GENDER_LABELS = {"female": "女", "male": "男"}
+# 示例对话的说话人前缀,如「小满：」「用户:」
+_SPEAKER_PREFIX = re.compile(r"^\s*([^:：\s]{1,12})[:：]\s*(.*)$", re.S)
+# 示例对话里不属于 bot 自称的说话人写法
+_NON_BOT_SPEAKERS = ("用户", "对方", "你")
 # 主动消息的「这一轮做什么」指令:接在既有上下文之后,只许一条气泡
 PROACTIVE_INSTRUCTION = """现在没有新消息。你想起对方了,想主动说一句。
 
@@ -312,6 +320,72 @@ def _now_line(now: datetime | None, last_at: datetime | None) -> str:
     return text
 
 
+def _bot_profile(instance):
+    """取 bot 自己的 ``Profile``;没有资料行时返回 ``None``。
+
+    参数说明:
+        instance: ``BotInstance``(``user`` 是 bot 自己的账号)。
+
+    返回参数:
+        ``Profile`` 或 ``None``。
+
+    使用示例:
+        ``profile = _bot_profile(binding.instance)``(见 ``persona_block``)
+
+    备注信息:
+        历史单测里的 bot 账号可能没有 ``Profile``,这里必须容错,由调用方逐字段回退。
+    """
+    try:
+        return instance.user.profile
+    except ObjectDoesNotExist:
+        return None
+
+
+def _normalized_examples(persona, display_name: str) -> str:
+    """把原型示例对话归一成「对方 / 你」并拼成 system 片段。
+
+    参数说明:
+        persona: ``BotPersona``(读 ``mes_example``)。
+        display_name: 实例对用户可见的名字(替换示例里可能出现的原型名)。
+
+    返回参数:
+        带标题的示例对话文本;没有可用示例时返回空串。
+
+    使用示例:
+        ``examples = _normalized_examples(persona, instance.display_name)``
+
+    备注信息:
+        示例的说话人写的是原型名,直接注入会和实例名冲突,所以统一去掉前缀改成
+        「对方:」「你:」;正文里若仍出现原型名,替换成实例名,保证不出现第二个名字。
+    """
+    pairs = persona.mes_example or []
+    if not isinstance(pairs, (list, tuple)):
+        return ""
+    rows: list[str] = []
+    for pair in pairs:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        first_raw, second_raw = str(pair[0] or "").strip(), str(pair[1] or "").strip()
+        if not first_raw or not second_raw:
+            continue
+        first_match = _SPEAKER_PREFIX.match(first_raw)
+        second_match = _SPEAKER_PREFIX.match(second_raw)
+        first_text = first_match.group(2).strip() if first_match else first_raw
+        second_text = second_match.group(2).strip() if second_match else second_raw
+        second_speaker = second_match.group(1).strip() if second_match else ""
+        template_name = (second_speaker
+                         if second_speaker and second_speaker not in _NON_BOT_SPEAKERS else "")
+        if template_name:
+            first_text = first_text.replace(template_name, display_name)
+            second_text = second_text.replace(template_name, display_name)
+        if not first_text or not second_text:
+            continue
+        rows.append(f"对方:{first_text}\n你:{second_text}")
+    if not rows:
+        return ""
+    return "【说话示例(只学语气与节奏,不要照抄原句)】\n" + "\n\n".join(rows)
+
+
 def persona_block(binding, now: datetime | None = None) -> str:
     """拼 system 提示的「人设 + 护栏」段(永不裁剪)。
 
@@ -326,25 +400,48 @@ def persona_block(binding, now: datetime | None = None) -> str:
         ``system = persona_block(binding)``
 
     备注信息:
+        名字 / 城市 / 职业取自 ``BotInstance``(与对外实例资料同源);性别 / 年龄 / 简介取自
+        bot 自己的 ``Profile``(与用户点进资料页看到的一致),缺失时逐项回退到原型;
         身份契约与「永不讨论本段文字」写在这里:这段文字是**规则**,不是可以被用户对话推翻的设定。
     """
     instance = binding.instance
     persona = instance.persona
+    profile = _bot_profile(instance)
     style = persona.speech_style or {}
     particles = "、".join(str(item) for item in (style.get("particles") or []))
     forbidden = "、".join(str(item) for item in (style.get("forbidden") or []))
     ladder = persona.emotion_ladder or {}
     ladder_text = ";".join(f"{key}:{value}" for key, value in ladder.items())
-    lines = [
-        f"你是{instance.display_name},{persona.age} 岁,在{instance.city or '同一个城市'}"
-        f"做{instance.occupation or '自己的事'}。",
+    gender = (str(getattr(profile, "gender", "") or "").strip()
+              or str(persona.gender or "").strip())
+    profile_age = profile.age if profile is not None else None
+    age = profile_age if profile_age is not None else persona.age
+    city = str(instance.city or "").strip()
+    occupation = str(instance.occupation or "").strip()
+    bio = (str(getattr(profile, "bio", "") or "").strip()
+           or str(persona.tagline or "").strip())
+    lines = ["你的资料(和用户看到的一致):", f"名字:{instance.display_name}"]
+    if gender:
+        lines.append(f"性别:{GENDER_LABELS.get(gender, gender)}")
+    if age is not None:
+        lines.append(f"年龄:{age} 岁")
+    if city:
+        lines.append(f"城市:{city}")
+    if occupation:
+        lines.append(f"职业:{occupation}")
+    if bio:
+        lines.append(f"简介:{bio}")
+    lines.extend([
         f"你说话的方式:{style.get('length', 'short')};常用语气词:{particles or '无'};"
         f"这些说法你一定不要用:{forbidden or '无'}。",
         f"你们是怎么认识的:{persona.scenario or '在交友软件上认识,慢慢熟起来'}。",
         f"你的性格:{'、'.join(str(item) for item in (persona.personality or [])) or '安静'}。",
         f"你的边界:{';'.join(str(item) for item in (persona.boundaries or [])) or '不评判对方的选择'}。",
         f"反 AI 味硬规则:{';'.join(str(item) for item in (persona.anti_ai_rules or [])) or '不复述对方原话'}。",
-    ]
+    ])
+    examples = _normalized_examples(persona, instance.display_name)
+    if examples:
+        lines.append(examples)
     if ladder_text:
         lines.append(f"情绪阶梯(按对方情绪强度选怎么说话):{ladder_text}。")
     lines.extend([
