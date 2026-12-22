@@ -51,10 +51,12 @@ class TurnState(TypedDict, total=False):
     binding_id: int
     turn_id: int
     config_id: int
+    config: object
     enhanced: bool
     deadline_at: float
     max_model_calls: int
     model_calls: int
+    budget: object
     guard: str
     guard_reply: list
     guard_event: dict
@@ -63,15 +65,25 @@ class TurnState(TypedDict, total=False):
     retrieval: object
     messages: list
     tool_step: dict
+    tool_defs: list
+    tool_exchange: list
+    tool_run: dict | None
     bubbles: list
     mood: int | None
     meta_hit: bool
     status: str
     reason: str
+    skip_reason: str
+    raw: str
+    error: str
+    regenerated: bool
+    route: str
+    scenario: str
+    stats: dict
     usage: dict
+    revision: int
     knowledge_version: str
     sources: list
-    tool_run: dict | None
 
 
 @dataclass
@@ -241,6 +253,8 @@ class TurnResult:
         knowledge: 本轮的检索结果(``knowledge.Retrieval``);没用知识库时为 ``None``。
         sources: 已拼好的引用文本。
         tool_run: 本轮工具步骤的摘要(名称 / 状态 / 错误类别 / 耗时),不含参数与结果。
+        guard: 安全前置结论(``crisis`` / ``probe`` / 空串);任务层据此把轮次记 ``skipped``。
+        guard_event: 安全前置的事件摘要(危机分级 / 破甲类别与处置)。
     """
 
     status: str = FINAL
@@ -261,3 +275,5 @@ class TurnResult:
     knowledge: object | None = None
     sources: list = field(default_factory=list)
     tool_run: dict | None = None
+    guard: str = ""
+    guard_event: dict | None = None
