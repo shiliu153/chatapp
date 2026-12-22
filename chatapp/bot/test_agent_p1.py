@@ -176,6 +176,11 @@ class _VectorMixin:
     def _prepare(self, publish=True):
         """初始化内存向量库并(可选)发布夹具文章。"""
         cache.clear()
+        # 假 embedding 的余弦分数和真实 bge-m3 不可比(真实评测门槛 0.66):夹具测试里
+        # 「相关 0.468 / 无关 0.352 / 冲突 0.337」只有 0.45 能同时区分三类,故在测试内固定。
+        override = override_settings(BOT_KNOWLEDGE_MIN_SIMILARITY=0.45)
+        override.enable()
+        self.addCleanup(override.disable)
         retrievers.reset_vector_stores()
         self.addCleanup(retrievers.reset_vector_stores)
         self.store = _make_store()
