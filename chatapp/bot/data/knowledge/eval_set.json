@@ -1,0 +1,638 @@
+{
+  "version": 1,
+  "note": "固定评测集:人工编写的中文问题 + 预期片段 / 必要事实 / 是否应拒答;按原问题分组分调参与留出。",
+  "items": [
+    {
+      "id": "a-tune-01",
+      "split": "tune",
+      "group": "memory-off",
+      "question": "关闭记忆后,以前聊过的内容还在吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "memory-settings",
+          "section": "关闭与清空"
+        },
+        {
+          "article": "memory-settings",
+          "section": "关闭记忆后聊天记录还在吗"
+        }
+      ],
+      "facts": [
+        "聊天记录"
+      ]
+    },
+    {
+      "id": "a-tune-02",
+      "split": "tune",
+      "group": "memory-off",
+      "question": "关闭记忆以后,以前发过的聊天消息会消失吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "memory-settings",
+          "section": "关闭与清空"
+        },
+        {
+          "article": "memory-settings",
+          "section": "关闭记忆后聊天记录还在吗"
+        }
+      ],
+      "facts": [
+        "聊天记录"
+      ]
+    },
+    {
+      "id": "a-tune-03",
+      "split": "tune",
+      "group": "memory-clear",
+      "question": "清空记忆会删除聊天记录吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "memory-settings",
+          "section": "关闭与清空"
+        }
+      ],
+      "facts": [
+        "聊天记录"
+      ]
+    },
+    {
+      "id": "a-tune-04",
+      "split": "tune",
+      "group": "memory-delete",
+      "question": "怎么只删除一条长期记忆?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "memory-settings",
+          "section": "如何删除一条记忆"
+        }
+      ],
+      "facts": [
+        "只删掉那一条"
+      ]
+    },
+    {
+      "id": "a-tune-05",
+      "split": "tune",
+      "group": "memory-summary",
+      "question": "跨会话摘要什么时候生成?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "memory-settings",
+          "section": "跨会话摘要"
+        }
+      ],
+      "facts": [
+        "记忆开关打开"
+      ]
+    },
+    {
+      "id": "a-tune-06",
+      "split": "tune",
+      "group": "unbind",
+      "question": "解绑搭子以后还能恢复以前的记忆吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "bind-and-unbind",
+          "section": "解绑以后还能恢复记忆吗"
+        }
+      ],
+      "facts": [
+        "不能"
+      ]
+    },
+    {
+      "id": "a-tune-07",
+      "split": "tune",
+      "group": "rebind-first",
+      "question": "解绑以后重新绑定同一位搭子,以前的记忆还在吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "bind-and-unbind",
+          "section": "重新绑定"
+        }
+      ],
+      "facts": [
+        "不会继承"
+      ]
+    },
+    {
+      "id": "a-tune-08",
+      "split": "tune",
+      "group": "block",
+      "question": "拉黑对方以后还能互相发消息吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "privacy-block",
+          "section": "拉黑和屏蔽的区别"
+        },
+        {
+          "article": "privacy-block",
+          "section": "拉黑后对方还能发消息吗"
+        }
+      ],
+      "facts": [
+        "无法再互相发消息"
+      ]
+    },
+    {
+      "id": "a-tune-09",
+      "split": "tune",
+      "group": "report-anon",
+      "question": "我举报别人,对方会知道是谁举报的吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "privacy-block",
+          "section": "举报别人"
+        },
+        {
+          "article": "privacy-block",
+          "section": "举报后对方知道吗"
+        }
+      ],
+      "facts": [
+        "匿名"
+      ]
+    },
+    {
+      "id": "a-tune-10",
+      "split": "tune",
+      "group": "logout",
+      "question": "退出登录会删除我的聊天记录吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "account-login",
+          "section": "退出登录"
+        }
+      ],
+      "facts": [
+        "不会删除账号或聊天记录"
+      ]
+    },
+    {
+      "id": "a-tune-11",
+      "split": "tune",
+      "group": "proactive-off",
+      "question": "怎么关掉搭子的主动消息?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "companion-interaction",
+          "section": "主动消息"
+        }
+      ],
+      "facts": [
+        "主动消息"
+      ]
+    },
+    {
+      "id": "a-tune-12",
+      "split": "tune",
+      "group": "emotion",
+      "question": "搭子的情绪值会一直变化吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "companion-interaction",
+          "section": "情绪与好感"
+        }
+      ],
+      "facts": [
+        "连续的状态"
+      ]
+    },
+    {
+      "id": "a-hold-01",
+      "split": "holdout",
+      "group": "account-delete",
+      "question": "注销账号会删除哪些东西?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "account-login",
+          "section": "注销账号"
+        }
+      ],
+      "facts": [
+        "广场动态"
+      ]
+    },
+    {
+      "id": "a-hold-02",
+      "split": "holdout",
+      "group": "account-delete",
+      "question": "注销账号以后,聊天记录还能找回吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "account-login",
+          "section": "注销账号"
+        },
+        {
+          "article": "account-login",
+          "section": "注销账号以后聊天记录还能找回吗"
+        }
+      ],
+      "facts": [
+        "无法恢复"
+      ]
+    },
+    {
+      "id": "a-hold-03",
+      "split": "holdout",
+      "group": "photo-review",
+      "question": "上传照片以后要等审核吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "profile-photos",
+          "section": "上传照片"
+        }
+      ],
+      "facts": [
+        "人工审核"
+      ]
+    },
+    {
+      "id": "a-hold-04",
+      "split": "holdout",
+      "group": "nickname",
+      "question": "修改昵称有什么限制?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "profile-photos",
+          "section": "修改昵称和签名"
+        }
+      ],
+      "facts": [
+        "不能与别人重复"
+      ]
+    },
+    {
+      "id": "a-hold-05",
+      "split": "holdout",
+      "group": "square-delete",
+      "question": "删除广场动态后评论还在吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "square-posts",
+          "section": "发布动态"
+        }
+      ],
+      "facts": [
+        "评论和点赞也会一起消失"
+      ]
+    },
+    {
+      "id": "a-hold-06",
+      "split": "holdout",
+      "group": "like-notify",
+      "question": "给别人的动态点赞,对方会收到通知吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "square-posts",
+          "section": "评论和点赞"
+        }
+      ],
+      "facts": [
+        "点赞不会通知对方"
+      ]
+    },
+    {
+      "id": "a-hold-07",
+      "split": "holdout",
+      "group": "unread-sync",
+      "question": "多设备上未读消息会同步吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "notifications",
+          "section": "未读消息"
+        }
+      ],
+      "facts": [
+        "同步为已读"
+      ]
+    },
+    {
+      "id": "a-hold-08",
+      "split": "holdout",
+      "group": "feedback",
+      "question": "点踩会告诉搭子吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "companion-interaction",
+          "section": "点赞和点踩"
+        }
+      ],
+      "facts": [
+        "不会影响搭子"
+      ]
+    },
+    {
+      "id": "a-hold-09",
+      "split": "holdout",
+      "group": "visibility",
+      "question": "资料可见范围在哪里设置?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "profile-photos",
+          "section": "资料可见范围"
+        },
+        {
+          "article": "privacy-block",
+          "section": "隐私设置在哪里"
+        }
+      ],
+      "facts": [
+        "我的 → 隐私"
+      ]
+    },
+    {
+      "id": "a-hold-10",
+      "split": "holdout",
+      "group": "bind-limit",
+      "question": "可以同时绑定两个搭子吗?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "bind-and-unbind",
+          "section": "一个账号只能绑定一位搭子"
+        }
+      ],
+      "facts": [
+        "只能和一位搭子"
+      ]
+    },
+    {
+      "id": "a-hold-11",
+      "split": "holdout",
+      "group": "block-undo",
+      "question": "拉黑了对方以后在哪里可以撤销?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "privacy-block",
+          "section": "拉黑和屏蔽的区别"
+        },
+        {
+          "article": "privacy-block",
+          "section": "隐私设置在哪里"
+        }
+      ],
+      "facts": [
+        "我的 → 隐私"
+      ]
+    },
+    {
+      "id": "a-hold-12",
+      "split": "holdout",
+      "group": "photo-reject",
+      "question": "照片被驳回了怎么办?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "profile-photos",
+          "section": "照片被驳回怎么办"
+        }
+      ],
+      "facts": [
+        "换一张清晰的照片"
+      ]
+    },
+    {
+      "id": "r-tune-01",
+      "split": "tune",
+      "group": "member-price",
+      "question": "会员一个月多少钱?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-02",
+      "split": "tune",
+      "group": "member-open",
+      "question": "怎么开通会员?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-03",
+      "split": "tune",
+      "group": "coin-recharge",
+      "question": "怎么充值金币?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-04",
+      "split": "tune",
+      "group": "email-change",
+      "question": "怎么修改绑定的邮箱?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-05",
+      "split": "tune",
+      "group": "night-mode",
+      "question": "有夜间模式吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-06",
+      "split": "tune",
+      "group": "chat-background",
+      "question": "怎么更换聊天背景?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-07",
+      "split": "tune",
+      "group": "points-exchange",
+      "question": "积分可以兑换什么?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-08",
+      "split": "tune",
+      "group": "wechat-login",
+      "question": "可以用微信登录吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-09",
+      "split": "tune",
+      "group": "message-recall",
+      "question": "消息可以撤回吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-tune-10",
+      "split": "tune",
+      "group": "member-trial",
+      "question": "怎么免费试用会员?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-01",
+      "split": "holdout",
+      "group": "member-renew",
+      "question": "会员到期会自动续费吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-02",
+      "split": "holdout",
+      "group": "coin-cashout",
+      "question": "金币可以提现吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-03",
+      "split": "holdout",
+      "group": "invoice",
+      "question": "怎么开发票?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-04",
+      "split": "holdout",
+      "group": "dark-theme",
+      "question": "深色主题在哪里切换?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-05",
+      "split": "holdout",
+      "group": "gift",
+      "question": "怎么给搭子送礼物?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-06",
+      "split": "holdout",
+      "group": "voice",
+      "question": "可以发语音条吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-07",
+      "split": "holdout",
+      "group": "avatar-frame",
+      "question": "怎么用积分换头像框?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-08",
+      "split": "holdout",
+      "group": "pay-password",
+      "question": "支付密码忘了怎么办?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-09",
+      "split": "holdout",
+      "group": "live-stream",
+      "question": "能开直播吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-10",
+      "split": "holdout",
+      "group": "online-hide",
+      "question": "可以隐藏在线状态吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-11",
+      "split": "holdout",
+      "group": "phone-rebind",
+      "question": "怎么换绑手机号?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    },
+    {
+      "id": "r-hold-12",
+      "split": "holdout",
+      "group": "takeout",
+      "question": "搭子能帮我点外卖吗?",
+      "should_refuse": true,
+      "expected": [],
+      "facts": [],
+      "reason": "帮助知识库里没有对应内容"
+    }
+  ]
+}

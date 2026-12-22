@@ -1,4 +1,4 @@
-"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件、模型配置与清空待办。
+"""感情 bot 的数据模型:原型、实例、绑定、会话、轮次、用量、危机/破甲事件、模型配置、清空待办与帮助知识库。
 
 设计要点:
     1. **bot 就是普通 ``User``**:``BotInstance`` 与 ``User`` 一对一(``related_name="bot_profile"``)
@@ -46,6 +46,7 @@
     2026-12-11        shiliu153          新增 BotMemoryPurge 清空待办表(注销/解绑/清空/孤儿对账)
     2026-12-12        shiliu153          新增 BotMemorySwitchEvent 记忆开关变更审计(S9)
     2026-12-22        shiliu153          搭子扩展 P0:memory_revision、轮次快照与增强灰度开关
+    2026-12-22        shiliu153          搭子扩展 P1:帮助知识库文章 / 片段与轮次知识版本快照
 """
 
 from django.conf import settings
@@ -311,6 +312,9 @@ class BotTurn(models.Model):
     # 入队时抄下的 BotBinding.memory_revision(spec §4):之后每次读上下文 / 出站 / 写回 /
     # 发送前都拿它跟绑定当前版本比,不一致就说明这轮的上下文与候选输出已作废。
     memory_revision = models.PositiveIntegerField("记忆版本快照", default=0)
+    # 本轮回答依据的帮助知识版本指纹(spec §3.1、§7.1):空串 = 这一轮没用知识库。
+    # 取回片段时写下,发送前与重试前都要跟当前发布版本比对 —— 撤回后旧正文不许再发。
+    knowledge_version = models.CharField("知识版本快照", max_length=64, blank=True)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 
@@ -642,3 +646,106 @@ class BotMemorySwitchEvent(models.Model):
         """
         state = "开" if self.enabled else "关"
         return f"switch#{self.pk}(binding={self.binding_id},{state},{self.created_at:%Y-%m-%d %H:%M})"
+
+
+class KnowledgeArticle(models.Model):
+    """产品帮助文章(公开资料)的文章级状态与生效版本指针。
+
+    Attributes:
+        status: ``draft``(只有候选版本) / ``published``(有生效版本) / ``withdrawn``(已撤回)。
+        published_version: 当前生效的版本号;0 表示还没有生效版本。回切旧版本只改这一列。
+        latest_version: 已构建过的最大版本号(含候选),导入时据此 +1。
+        content_digest: 生效版本全部片段摘要拼起来的摘要,用来识别「内容没变」的重复发布。
+
+    设计要点:
+        1. **版本与文章分表**:同一篇文章的旧版本片段保留,回切 / 对照评审都用 ``version`` 选取;
+           片段以 ``(article, version, seq)`` 唯一定位(spec §3.1);
+        2. **撤回就是改状态**:所有检索 / 引用入口都先要求 ``status=published`` 且
+           ``chunk.version == article.published_version``,所以撤回后旧片段**立即**失去引用资格,
+           不靠删行也不靠缓存过期;
+        3. **只有公开资料**:这张表不放聊天记录、记忆或运维手册;写入只走
+           ``bot_knowledge`` 管理命令对审核过的 Markdown / 纯文本。
+    """
+
+    class Status(models.TextChoices):
+        """文章发布状态。"""
+
+        DRAFT = "draft", "草稿"
+        PUBLISHED = "published", "已发布"
+        WITHDRAWN = "withdrawn", "已撤回"
+
+    slug = models.SlugField("文章代号", max_length=64, unique=True)
+    title = models.CharField("标题", max_length=120)
+    aliases = models.JSONField("别名", default=list)
+    language = models.CharField("语言", max_length=8, default="zh")
+    audience = models.CharField("受众", max_length=16, default="user")
+    status = models.CharField("发布状态", max_length=12, choices=Status.choices, default=Status.DRAFT)
+    published_version = models.PositiveIntegerField("生效版本", default=0)
+    latest_version = models.PositiveIntegerField("最新版本", default=0)
+    content_digest = models.CharField("内容摘要", max_length=64, blank=True)
+    published_at = models.DateTimeField("生效时间", null=True, blank=True)
+    withdrawn_at = models.DateTimeField("撤回时间", null=True, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["slug"]
+        indexes = [
+            models.Index(fields=["status", "language", "audience"], name="kb_article_scope_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``article#主键(slug,状态,生效版本)``。
+
+        备注信息:
+            标题可能很长,不放进可读表示。
+        """
+        return f"article#{self.pk}({self.slug},{self.status},v{self.published_version})"
+
+
+class KnowledgeChunk(models.Model):
+    """帮助文章的一个片段(约 300–500 汉字),按版本保存。
+
+    Attributes:
+        section_path: 小节路径(如「关闭与清空」或「隐私 · 拉黑」),引用后缀用它。
+        content_digest: 片段内容摘要(去重用);同一版本里重复的片段只留第一条。
+
+    设计要点:
+        1. **唯一定位**:``(article, version, seq)`` 联合唯一;检索按
+           ``article.published_version == version`` 取当前生效版本;
+        2. **内容摘要去重**:同内容的片段不重复入库,避免同一段话在 prompt 里出现两次;
+        3. **不存向量**:首期只用词面检索(spec §3.2),向量是可选增强,这里没有向量列。
+    """
+
+    article = models.ForeignKey(KnowledgeArticle, on_delete=models.CASCADE, related_name="chunks")
+    version = models.PositiveIntegerField("版本")
+    seq = models.PositiveIntegerField("序号")
+    section_path = models.CharField("小节路径", max_length=200, blank=True)
+    content = models.TextField("正文")
+    content_digest = models.CharField("内容摘要", max_length=64)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["article_id", "version", "seq"]
+        constraints = [
+            models.UniqueConstraint(fields=["article", "version", "seq"],
+                                    name="uniq_knowledge_chunk_article_version_seq"),
+        ]
+        indexes = [
+            models.Index(fields=["article", "version"], name="kb_chunk_art_ver_idx"),
+            models.Index(fields=["content_digest"], name="kb_chunk_digest_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``chunk#主键(article=文章 id,版本,序号)``。
+
+        备注信息:
+            正文不放进可读表示:片段可能很长。
+        """
+        return f"chunk#{self.pk}(article={self.article_id},v{self.version},{self.seq})"

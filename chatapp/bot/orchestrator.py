@@ -34,7 +34,8 @@ import time
 from dataclasses import dataclass, field
 
 from django.conf import settings
-from . import llm, memory, prompt, revisions, safety, services
+from config import metrics
+from . import knowledge, llm, memory, prompt, revisions, safety, services
 from .models import BotBinding, BotSession
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,10 @@ class Generation:
         messages: 发往模型的完整消息数组(输出纠偏要复用它)。
         revision: 本轮最终依据的记忆版本。
         tool_request: P2 的工具请求;P0 恒为 ``None``。
+        knowledge_version: 本轮依据的知识发布版本指纹;没用知识库时为空串。
+        knowledge: 本轮的检索结果(``knowledge.Retrieval``);没用知识库时为 ``None`` ——
+            输出自曝重生成后还要用它再校验一次 ``source_ids``。
+        sources: 已拼好的引用文本(日志 / 排障用,不进模型)。
     """
 
     status: str = FINAL
@@ -99,6 +104,9 @@ class Generation:
     messages: list | None = None
     revision: int = 0
     tool_request: ToolRequest | None = None
+    knowledge_version: str = ""
+    knowledge: object | None = None
+    sources: list = field(default_factory=list)
 
 
 @dataclass
@@ -373,6 +381,36 @@ def _secret_error():
     return BotSecretError
 
 
+def finalize_knowledge_reply(raw: str, retrieval) -> tuple[list[str], int | None, bool]:
+    """把模型原文收成可发送的气泡:校验 ``source_ids`` 后拼「依据《…》」。
+
+    参数说明:
+        raw: 模型返回的正文。
+        retrieval: 本轮的 ``knowledge.Retrieval``(``kind=evidence``)。
+
+    返回参数:
+        ``(气泡列表, mood, 是否命中自曝)``;缺引用 / 编号伪造 / 出现网址 /
+        发布版本已变时返回固定提示气泡(``knowledge.fallback_reply``),不让无依据的
+        原文发出去。
+
+    使用示例:
+        ``bubbles, mood, meta = finalize_knowledge_reply(result.text, retrieval)``
+        (见 ``generate`` 与 ``bot/tasks.py`` 的输出自曝重生成)
+
+    备注信息:
+        编号正确只证明出处存在(spec §3.3),答案是否忠实仍由人工评测;
+        这里只做机械校验:编号属于本轮有效片段、片段仍是当前发布版本、没有网址。
+    """
+    bubbles, mood, meta_hit = parse_bubbles(raw)
+    valid = knowledge.valid_sources(retrieval, prompt.parse_source_ids(raw))
+    if not valid or knowledge.contains_url(str(raw or "")):
+        metrics.BOT_KNOWLEDGE.labels(result="rejected").inc()
+        return [knowledge.fallback_reply("no_citation")], None, False
+    if not knowledge.evidence_still_valid(retrieval):
+        return [knowledge.fallback_reply("stale")], None, False
+    return knowledge.attach_citations(bubbles, valid), mood, meta_hit
+
+
 def generate(binding, turn, *, config, budget: TurnBudget | None = None,
              model=None) -> Generation:
     """执行一轮生成:取上下文 → 拼消息 → 模型 → 解析 → 过滤。
@@ -418,9 +456,31 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
             snapshot = int(fresh.memory_revision or 0)
             _record_snapshot(turn, snapshot)
         context = memory.retrieve(fresh, turn.user_text)
+        retrieval = None
+        if budget.enhanced:
+            try:
+                retrieval = knowledge.retrieve(turn.user_text)
+            except Exception:  # noqa: BLE001  检索故障不能把正常聊天打挂
+                logger.warning("知识检索失败,按无证据处理 binding=%s", binding.pk, exc_info=True)
+                retrieval = knowledge.Retrieval(kind=knowledge.KIND_NO_EVIDENCE, reason="error")
+        if retrieval is not None:
+            metrics.BOT_KNOWLEDGE.labels(result=retrieval.kind).inc()
+            metrics.BOT_KNOWLEDGE_SECONDS.observe(max(0.0, retrieval.elapsed_ms / 1000.0))
+        if retrieval is not None and retrieval.kind == knowledge.KIND_NO_EVIDENCE:
+            # 产品问题但没有有效证据 / 条款冲突:不发散、不编,直接回固定提示
+            logger.info("知识检索无证据 binding=%s reason=%s", binding.pk, retrieval.reason)
+            return Generation(status=FINAL,
+                              bubbles=[knowledge.fallback_reply(retrieval.reason)],
+                              latency_ms=int((time.monotonic() - started) * 1000),
+                              stats=stats, messages=messages, revision=snapshot,
+                              knowledge_version=retrieval.version_key,
+                              knowledge=retrieval)
+        knowledge_payload = (retrieval.prompt_payload()
+                             if retrieval is not None
+                             and retrieval.kind == knowledge.KIND_EVIDENCE else None)
         messages, stats = prompt.build_messages(
             fresh, turn.user_text, card=context.card, memories=context.memories,
-            summaries=recent_summaries(fresh))
+            summaries=recent_summaries(fresh), knowledge=knowledge_payload)
         # 模型出站前复查:拼装期间版本变了就重读,不浪费一次模型调用
         if not revision_matches(turn):
             continue
@@ -455,11 +515,30 @@ def generate(binding, turn, *, config, budget: TurnBudget | None = None,
             # 旧上下文与候选输出一律丢弃;下一轮按新权限重读重生成(预算允许才会再调模型)
             logger.info("记忆版本在生成中变化,binding=%s 丢弃候选输出", binding.pk)
             continue
-        bubbles, mood, meta_hit = parse_bubbles(result.text)
+        knowledge_evidence = (retrieval is not None
+                              and retrieval.kind == knowledge.KIND_EVIDENCE)
+        if knowledge_evidence:
+            if not knowledge.evidence_still_valid(retrieval):
+                # 生成期间发布版本变了(撤回 / 回切):本轮证据作废,预算允许就重来
+                if budget.can_call_model():
+                    logger.info("知识版本在生成中变化,binding=%s 重新检索", binding.pk)
+                    continue
+                bubbles, mood, meta_hit = ([knowledge.fallback_reply("stale")], None, False)
+                sources = []
+            else:
+                bubbles, mood, meta_hit = finalize_knowledge_reply(result.text, retrieval)
+                sources = [item.citation for item in knowledge.valid_sources(
+                    retrieval, prompt.parse_source_ids(result.text))]
+        else:
+            bubbles, mood, meta_hit = parse_bubbles(result.text)
+            sources = []
         return Generation(status=FINAL, bubbles=bubbles, mood=mood, meta_hit=meta_hit,
                           prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                           model=model_name, latency_ms=latency_ms, raw=result.text,
-                          stats=stats, messages=messages, revision=snapshot)
+                          stats=stats, messages=messages, revision=snapshot,
+                          knowledge_version=(retrieval.version_key if retrieval else ""),
+                          knowledge=retrieval if knowledge_evidence else None,
+                          sources=sources)
     return Generation(status=STALE, skip_reason="memory_changed",
                       prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                       model=model_name, error="memory revision kept changing",
