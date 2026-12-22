@@ -1413,14 +1413,54 @@ PR #951(P0 轮次编排器 + 提示数据隔离 + 记忆版本)、#952(P1 可引
 - **验证(2026-12-22 晚本机观测)**:`GET https://chat.shiliu153.cn/ops/login/` → 200,HTML 引用
   `/static/ops/brand.png` 与 `/static/ops/ops.css`;`/static/ops/ops.css` 与 `f4dfdfdc` 版本一致
   (Last-Modified 09:29:49 GMT,即 17:29 CST)。
-- **增强开关打开(主人 2026-12-22 晚)**:全局 `BOT_AGENT_ENABLED=1`、按绑定 `BotBinding.agent_enabled=True` ——
-  P0–P2 增强路径(提示数据隔离 / 记忆版本 / 帮助知识库 / `date_diff` 工具)对打开的绑定生效。帮助知识库
-  仍为空、`tools_verified` 未验证前工具不会调用。
+- **增强开关**:部署时 `.env` 里并未写入 `BOT_AGENT_ENABLED`、绑定 `agent_enabled` 也为 0;
+  实际打开是在当日晚些的 §6.21 部署里(`BOT_AGENT_ENABLED=1` + 2 条绑定 `agent_enabled=True`)。
 - **回滚点**:上一版 `2488e89b`(§6.19);回退 `git reset --hard 2488e89b` → `collectstatic` → 重启
   `chatapp-web:*` / `chatapp-celery:*`。
 
-**留给人验**:运营台雾白改版页面排版(桌面与窄窗口)与分栏连续审核;P0–P2 增强打开后的真实对话抽样
-(答案忠实度);`python manage.py bot_tools verify`;真实帮助文章发布与阈值重校准。
+**留给人验**:运营台雾白改版页面排版(桌面与窄窗口)与分栏连续审核;`python manage.py bot_tools verify`;
+真实帮助文章发布与阈值重校准。
+
+## 6.21 2026-12-22 生产部署 `origin/main`(`cb976853`,后端:AI 搭子迁移到 LangGraph + LangChain 向量 RAG,不升版本)
+
+**不升版本**(纯服务端 + 文档,不需要重新分发 App/Web)。本次上线内容:PR #958(`cb976853`),
+AI 搭子后端从自研编排 / BM25 检索 / 字符记忆迁到 **LangGraph + LangChain + Qdrant 向量 RAG**;
+顺带带上 #959(`4aac5bd9`,ops 动态管理缩略图)与 #960(`10c19b88`,docs §6.20)。
+
+- **目标**:`origin/main` `cb976853`(#958 squash)。`python scripts/deploy_gate.py --sha cb976853` →
+  「属于 origin/main ✓ / 改动面 66 个文件;必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+  改动面 `git diff --stat 10c19b88 cb976853`:66 个文件(+11325/−5101)。
+- **改了什么**:新增 `chatapp/bot/agent/`(LangGraph 状态图 / LangChain 组件 / 向量检索器 / 工具);
+  `knowledge.py` 改 Qdrant 向量 RAG;`memory.py` 改 1024 维余弦记忆 + `bot_memory_reembed`;
+  新表 `BotEmbeddingConfig`(迁移 `bot.0011_botembeddingconfig`)+ 运营台 `/ops/bots/embedding/`;
+  删除旧 `orchestrator.py` / `llm.py` / `prompt.py` / `tools.py`;`deploy/vector/**` + 运维手册;
+  `requirements.txt` 加 langgraph / langchain-* / qdrant-client(lock 补 h2 / hpack / hyperframe)。
+- **回滚点(先记后动)**:旧 SHA `f4dfdfdc`;`.env` 备份
+  `/www/backup/chatapp-env-pre-langgraph-20261222-220252.bak`;无 Web dist / APK / imserver 变更。
+  回退:`cd /www/wwwroot/chatapp && git reset --hard f4dfdfdc` → `pip install -r chatapp/requirements.lock`
+  → `cd chatapp && python manage.py migrate bot 0010` → 重启 `chatapp-web:*` / `chatapp-celery:*`。
+- **生产 `.env`(2026-12-22 22:02)**:`BOT_QDRANT_URL` 由 `http://127.0.0.1:6333` 改为 `https://vector.shiliu153.cn`;
+  新增 `BOT_QDRANT_API_KEY`、`BOT_QDRANT_ALLOWED_HOSTS=vector.shiliu153.cn`、
+  `BOT_EMBEDDING_ALLOWED_HOSTS=embed.shiliu153.cn`、`BOT_AGENT_ENABLED=1`。
+- **部署过程**:`git fetch origin main` → `git reset --hard cb976853` → `pip install -r requirements.lock`
+  (aliyun 镜像缺 `hyperframe==6.2.1`,改用 `-i https://pypi.tuna.tsinghua.edu.cn/simple` 装成功)
+  → `manage.py check` 0 issues → `migrate` 应用 `bot.0011_botembeddingconfig` → `migrate --check` 干净
+  → `collectstatic` 0 copied / 160 unmodified → 建 `BotEmbeddingConfig`(`https://embed.shiliu153.cn/v1`,
+  `bge-m3`, 1024, 默认启用) → 2 条 `BotBinding.agent_enabled=True` → 重启
+  `chatapp-web:*` / `chatapp-celery:*`(均 RUNNING)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/readyz` / `/api/v1/health` / `/api/v1/app/config` | 200 / 200 / 200(`latest_version` 1.0.22 不变) |
+| 出站探针(生产 `manage.py shell`) | `build_embeddings().embed_query("测试")` → 1024 维(embed 200);Qdrant `/collections` → 200,空集合 |
+| worker 注册 | 启动日志含 `bot.tasks.handle_turn` / `probe_embedding` / `prune_tool_runs` / `purge_knowledge_index` 等;`resume_deferred` 正常执行 |
+| 日志 | 重启后 nginx 0 个 5xx(重启窗口 22:05:34–36 有短暂 502);`app.log` 0 ERROR;web err 0 ERROR |
+| 命令 | `bot_knowledge list` → 知识库还没有文章;`bot_tools list` → `date_diff v1`(1 个内置工具) |
+| 旧记忆 | 生产本地 Qdrant `bot_memory_v1` 0 个点 → 无存量需 `bot_memory_reembed --from-legacy` |
+
+**留给人验**:真实帮助文章发布与阈值重校准;`python manage.py bot_tools verify`(写回 `tools_verified`);
+P0–P2 增强打开后的真实对话抽样(答案忠实度);4C8G 证书续期 cron。
 
 ## 7. 为什么这条约束值得存在
 
