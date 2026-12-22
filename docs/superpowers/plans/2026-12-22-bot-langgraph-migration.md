@@ -671,11 +671,11 @@ cd chatapp && python manage.py shell -c "from bot import knowledge; r = knowledg
 
 - [ ] **Step 3: 存量记忆重嵌入与生产迁移**
 
-若 2C2G 生产 Qdrant 有存量点：由主人先导出快照（`POST /snapshots`）并恢复到 4C8G（或用 `curl -X POST 'https://vector.shiliu153.cn/collections/.../snapshots/upload'` 上传），若 4C8G 尚未有 Qdrant 数据则新建集合后运行：
+若 2C2G 生产 Qdrant 有存量点：由主人先导出快照（`POST /snapshots`）并恢复到 4C8G（或用 `curl -X POST 'https://vector.shiliu153.cn/collections/.../snapshots/upload'` 上传），恢复原名为 `bot_memory_v1` 的快照后，在停写窗口运行：
 
 ```bash
-cd chatapp && python manage.py bot_memory_reembed --dry-run
-cd chatapp && python manage.py bot_memory_reembed --batch-size 64
+cd chatapp && python manage.py bot_memory_reembed --from-legacy --dry-run
+cd chatapp && python manage.py bot_memory_reembed --from-legacy --batch-size 64
 ```
 
 Expected：dry-run 列出待处理点数；正式执行 `failed=0`，重跑 `updated=0`（幂等）。对账点数（Qdrant `points_count` 与迁移前一致）。生产 `BOT_QDRANT_URL` / API key / 白名单改动与 web/worker 重启属于 **留给人验**（生产服务器本会话不得 ssh）。
@@ -752,3 +752,14 @@ Expected：后端测试全绿；`contract` 全绿；`rg` 只允许出现文档 /
 | **B2** 4C8G 链路验收与文档包装 | backend | Task 10–12 | 含生产配置留给人验 | `scripts/verify.sh backend` + `contract` |
 
 **派单口径：** 每张工单先在 GitHub 开 issue（`.github/ISSUE_TEMPLATE/agent-task.yml`），写清背景 / 可执行验收口径 / 影响面 / 禁止事项 / 该跑哪条栈 / 是否碰 app；评论 `@shiliu655`。生产 2C2G 的 `.env` 改动、重启、快照迁移一律写进「留给人验」。
+
+## 执行记录（2026-12-22）
+
+- Task 1–9 的实现已接入任务层，旧编排、提示、模型和工具模块已移除。输入状态由任务层在图首次调用模型前发送。
+- Task 10 已验证 TEI 合成查询。真实帮助评测与远端 Qdrant 写入未执行，线上指标待验。
+  发现旧库名和维度都不同，新增 `--from-legacy` 分页导入，保留旧集合和已存在的目标点。
+- Task 11 更新架构、知识库、工具和向量服务文档。状态图按实际节点列出，包含纠偏与固定回复分支。
+- Task 12 在后端提交 `a3f0109c` 对应的代码上运行 `scripts/verify.sh backend --keep-deps` 与 `scripts/verify.sh contract`，两者均通过。
+  旧集合导入使用内存 Qdrant 验证试跑、分页、幂等和原始数据保留。
+- 待人工验收的工作包括在获准环境完成真实语料评测，核对远端 Qdrant、快照和旧库迁移计数，
+  确认生产配置与重启窗口，以及检查域名和证书续期任务。操作顺序见[向量服务手册](../../ops/bot-vector-deploy.md)。

@@ -97,7 +97,32 @@ nginx -t && nginx -s reload
   `http://embed.shiliu153.cn/...` → 301 到 https。
 - DNS:`embed.shiliu153.cn` / `vector.shiliu153.cn` A → `47.120.53.113`(阿里云 alidns,TTL 600)。
 
-## 6. 回滚
+### 后端接入复核
+
+使用项目的 `build_embeddings`、出站守卫和合成输入「测试」访问上述 TEI 端点，得到 1024 维向量。
+本次未连接带密钥的远端 Qdrant，未向 TEI 发送评测语料。真实留出集指标、集合点数和生产迁移计数仍待核对。
+知识集合预期为 `bot_knowledge_bge_m3_1024`，评测和发布见[帮助知识库手册](bot-knowledge.md)。
+
+## 6. 离线迁移旧记忆
+
+旧版 `bot_memory_v1` 使用一维占位向量，新版 `bot_memory` 使用 1024 维余弦向量。
+在切换前停写，核对清空待办与快照时间，确保快照没有包含之后应删除的内容。
+将旧集合快照按原名恢复到目标 Qdrant，保留独立备份。在已获准处理该数据的环境中，从 `chatapp/` 执行以下命令。
+
+```bash
+python manage.py bot_memory_reembed --from-legacy --dry-run
+python manage.py bot_memory_reembed --from-legacy --batch-size 64
+python manage.py bot_memory_reembed --from-legacy --dry-run
+```
+
+- 试跑只读集合，通过合成查询确认嵌入维度。正式执行分页读取旧集合，保留点 ID 和 payload，跳过目标已存在的 ID。
+  TEI 单次最多接收 16 条，客户端在批次内拆分请求。
+- 核对首轮 `failed=0`、复查 `missing=0` 和两侧点数。未对齐时先排查失败记录，保持停写，在同一快照上重跑。
+  恢复业务写入后禁止从旧快照重复导入，以免恢复已删除记忆。
+- 全新部署可直接运行 `python manage.py bot_memory_reembed` 建立目标集合。
+  不带 `--from-legacy` 时只处理目标集合内的缺失向量。
+
+## 7. 回滚
 
 停 4C8G 两个容器(`cd /opt/vector && docker compose down`,卷保留)即回到「无向量检索」:
 长期记忆降级为空、知识问答回固定提示,聊天按近轮 + 摘要继续;恢复后再起容器并重跑

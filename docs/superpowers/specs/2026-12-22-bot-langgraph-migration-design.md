@@ -1,6 +1,6 @@
 # AI 搭子迁移到 LangGraph + LangChain 设计
 
-> **状态（2026-12-22）**：设计已确认，待实施。方案 C：全面重写，删除自研编排、提示、模型客户端、检索与工具实现，不留兼容层。4C8G 服务器上的向量平面（embedding 服务 + Qdrant）由本次任务一并部署。
+> **状态（2026-12-22）**：后端已实现，真实检索质量与生产迁移待验。方案 C：全面重写，删除自研编排、提示、模型客户端、检索与工具实现，不留兼容层。4C8G 服务器上的向量平面（embedding 服务 + Qdrant）由本次任务一并部署。
 
 **目标**：让 AI 搭子的 Agent 循环由成熟的 **LangGraph + LangChain** 组件承担，知识库与长期记忆改用 **向量检索（embedding + Qdrant）**；保留全部既有安全边界、开关、审计与门禁，并把项目对外叙事统一到「LangGraph Agent + 向量 RAG」。
 
@@ -226,3 +226,11 @@ commit_check ── 通过 / stale / 预算耗尽 ──► END
 - LangGraph checkpointer / 跨轮图状态持久化（跨轮状态仍以 MySQL 为准）。
 - 调用 LangSmith 等外部 tracing/观测服务（隐私边界不允许外发内容；观测继续用本地 Prometheus 指标与日志）。
 - 业务接口契约变更（`/api/v1/bots/*` 不变）。
+
+## 16. 交付记录（2026-12-22）
+
+分支 `docs/bot-langgraph-migration-plan` 已切换到 LangGraph，保留 Celery 任务和 IM 发送入口。
+实现涵盖模型工厂、提示、工具网关、帮助向量索引和长期记忆。真实 TEI 的合成输入返回 1024 维向量。
+真实留出集 Recall@3、正确拒答率、远端集合点数和迁移计数待验，未发布生产版本。
+旧集合使用一维占位向量，须在停写窗口通过 `bot_memory_reembed --from-legacy` 导入，
+操作与对账见[向量服务手册](../../ops/bot-vector-deploy.md)。

@@ -88,9 +88,9 @@ BOT_LLM_ALLOWLIST_STRICT=
 
 配套的两条硬约束:
 
-- **不跟随重定向**:请求一律 `allow_redirects=False`,3xx 直接判失败 —— 白名单只约束了第一跳,
+- **不跟随重定向**:请求一律 `follow_redirects=False`,3xx 直接判失败 —— 白名单只约束了第一跳,
   跟着 `Location` 走等于把目的地交给响应头。
-- **超时不动**:仍是 `BOT_LLM_TIMEOUT`(默认 30 秒),探针 10 秒。
+- 对话请求以 `BOT_LLM_TIMEOUT`（默认 30 秒）为上限，增强路径按剩余预算收紧。健康探针发最小对话请求，超时 10 秒。
 
 本地模型服务(`http://127.0.0.1:...)` 也在拒绝范围内 —— 这是 fail-closed 的代价。
 真要用本机模型,请给它一个公网域名并写进白名单,别把 SSRF 兜底关掉。
@@ -114,7 +114,7 @@ BOT_LLM_ALLOWLIST_STRICT=
 |---|---|
 | 运营页保存模型配置 → **400**,提示里带「允许的主机:(未配置)」 | 名单为空 + 严格模式 |
 | 「测试连接」也 400,且没有排队探针 | 入队前先过守卫(与保存同一份判定) |
-| Celery 日志出现 `模型出站被拒绝 config=N reason=allowlist-empty` | worker 发请求前的守卫 |
+| Celery 日志出现 `出站被拒绝 host=… reason=allowlist-empty` | worker 发请求前的守卫 |
 | bot 一直不回复(轮次进 `deferred`),但接口全绿、进程健康 | 模型不可用 = 静默 deferred,这是既有降级设计 |
 
 这不是故障,是设计如此:**宁可模型调不动,也不要让生产在没人注意时把请求发到任意地址**。
@@ -149,5 +149,20 @@ grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   #
 | 运营页某几个按钮点下去 403 | 该账号缺权限点(`ops.audit` 里 `reason=missing-permission` 会写明缺哪个) |
 | 保存提示「主机不在白名单」 | `BOT_LLM_ALLOWED_HOSTS` 没写这个主机,或写成了 `https://host/`(只写主机名) |
 | 保存提示「解析到非公网地址」 | 域名指向内网 / `127.0.0.1` / 云元数据;换公网域名,不要放宽守卫 |
-| 「健康」列一直不可用 | `bot.llm` 日志的 `reason=`:白名单、DNS、证书、`BOT_LLM_TIMEOUT` 依次排查 |
+| 「健康」列一直不可用 | `bot.agent.models` 日志的 `reason=`:白名单、DNS、证书、`BOT_LLM_TIMEOUT` 依次排查 |
 | 探针日志 `拒绝跟随重定向` | 该地址回了 3xx;把 `base_url` 直接写成最终地址(带 `/v1`) |
+
+## 8. 嵌入模型与向量库
+
+在完成 `bot.0011` 迁移的环境中，持有 `bot.manage_model` 的运营人员可在
+`/ops/bots/embedding/` 配置并启用默认的 `BotEmbeddingConfig`。使用
+`https://embed.shiliu153.cn/v1`、`bge-m3`、1024 维，点击「测试连接」将探针送入 Celery。
+对话探针与嵌入探针分别检查，后者需要确认返回维度。
+
+- 对话、嵌入、向量库分别使用 `BOT_LLM_ALLOWED_HOSTS`、`BOT_EMBEDDING_ALLOWED_HOSTS` 和
+  `BOT_QDRANT_ALLOWED_HOSTS`。向量库另需 `BOT_QDRANT_URL`、`BOT_QDRANT_API_KEY` 和可选的 `BOT_QDRANT_TIMEOUT`。
+- 向量客户端由 worker 缓存。切换模型时先核对集合维度，重启 worker 并重建帮助索引。
+  同维度的不同模型也可能使用不同向量空间，不能直接混用。
+- 嵌入失败时检查探针、主机白名单、模型名和 TEI 批量限制。知识问答会返回固定提示，聊天仍可使用近轮和摘要。
+
+部署参数、迁移与回滚见[向量服务手册](bot-vector-deploy.md)，知识库评测见[帮助知识库手册](bot-knowledge.md)。

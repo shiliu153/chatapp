@@ -5,12 +5,12 @@
 
 # 搭子内置工具(date_diff)运维手册
 
-搭子扩展 **P2「内置工具」** 的后台操作手册:原生工具调用能力验证、工具登记表与网关、
+本手册介绍原生工具调用能力验证、工具登记表与网关、
 内置纯函数 `date_diff`、单调用与结果回填、`BotToolRun` 执行记录与保留期。
 设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md)。
 
-> 本单**只做内置 `date_diff`**:不接真 MCP(P3)、不做沙箱(P4)、不做写工具 / 确认流。
-> 新增共享状态见 `chatapp/bot/tools.py`(在本手册里叫「工具模块」)。
+> 当前只开放内置 `date_diff`。LangChain `StructuredTool` 提供工具定义，
+> LangGraph 的 `gate_tool` 和 `run_tool` 负责审批与执行。实现见 `chatapp/bot/agent/tools/`。
 
 ## 1. 开关与生效条件
 
@@ -45,11 +45,11 @@ python manage.py bot_tools verify --config-id 3
 
 ## 3. 工具登记与网关
 
-每个工具先登记:`name` / `version` / `description` / 输入输出 JSON Schema / `scenarios` /
+每个工具在 `registry.py` 登记，字段包括 `name` / `version` / `description` / 输入输出 JSON Schema / `scenarios` /
 `data_scope` / `auth` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent`。
 模型只看到**筛选后的** `name`、`description`、`parameters`(执行器、数据范围不发给模型)。
 
-网关(`tools.validate`)独立校验,任何一步失败都**不执行**:
+网关(`agent.tools.validate`)独立校验,任何一步失败都**不执行**:
 
 1. 未登记 → `unknown_tool`;
 2. 场景不允许 → `scenario_denied`;
@@ -79,10 +79,10 @@ python manage.py bot_tools verify --config-id 3
 
 - 每轮**只接受一个**调用;并行 / 多个 / 嵌套 / `arguments` 不是合法 JSON 均判协议错误
   (`protocol_error`),不执行任何工具。
-- 结果按原调用 ID 回填给模型后**关闭工具**(第二次请求不带 `tools`),模型只组织最终答复;
+- 结果通过 `ToolMessage` 按原调用 ID 回填给模型后**关闭工具**(第二次请求不带 `tools`),模型只组织最终答复;
   最终输出仍走原有输出过滤(自曝命中照旧重生成 / 安全句)。
 - 工具失败 / 被拒 / 协议错误 / 重复投递:只发**固定兜底文案**,不编造成功,不把工具名、
-  参数或内部错误当气泡。文案见 `chatapp/bot/tools.py::FALLBACK_*`。
+  参数或内部错误当气泡。文案见 `chatapp/bot/agent/tools/registry.py::FALLBACK_*`。
 - 单轮生成阶段最多两次模型请求(第一次提议工具、第二次总结),沿用 `BOT_TURN_MAX_MODEL_CALLS`;
   额度用尽回安全提示,不再调模型。
 - 工具**含排队**最多 `BOT_TOOL_TIMEOUT_SECONDS`(默认 5 秒);结果最多

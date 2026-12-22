@@ -88,7 +88,7 @@ M0–M3 与后续七次追加均已交付;当前处于 **M4(运营)**。完整�
 - **多端在线**:一个账号同时在线 1 App + 1 网页,同类端互顶(401 + `40101`)。**判端只在签发时看 `X-Client`(缺省 `app`),鉴权一律看令牌里的 `ct`**;`kick_user(..., client_type=None)` 才是踢全部。踩坑见 [pitfalls/backend.md](docs/pitfalls/backend.md)「多端会话」。
 - **封禁两级**:`banned_light` 只禁滑卡;`banned_heavy` 全域 403(全局权限类自动覆盖新接口,白名单仅 `GET /users/me`、`GET /users/tags`)。
 - **在线状态是公开信息**(不依赖配对);「在线」= 120 秒内有认证请求(45s 心跳)。
-- **AI 搭子(bot)**:聊天走 IM WS(没有 `POST /bots/{id}/messages`);记忆三层 —— A 近轮上下文(不受 `memory_enabled` 控制)/ B 跨会话摘要 / C Qdrant 长期记忆(后两层受开关控制);模型出站必须过 `BOT_LLM_ALLOWED_HOSTS` 白名单(fail-closed)。搭子扩展(可引用的帮助、`date_diff` 工具)默认关,要 `BOT_AGENT_ENABLED` ∧ `BotBinding.agent_enabled` 才开。运维见 [bot-model.md](docs/ops/bot-model.md) / [bot-knowledge.md](docs/ops/bot-knowledge.md) / [bot-tools.md](docs/ops/bot-tools.md),设计见 [bot-agent-design](docs/superpowers/specs/2026-12-22-bot-agent-design.md)。
+- **AI 搭子(bot)** 经 IM WS 聊天，Celery 在 `bot/agent/graph.py` 执行 LangGraph。近轮上下文常开，跨会话摘要与 Qdrant 向量记忆受记忆开关控制。帮助 RAG 与原生工具需要 `BOT_AGENT_ENABLED` 和绑定灰度，`date_diff` 还需 `tools_verified`。模型、嵌入和 Qdrant 分别校验出站主机。测试用假模型、假嵌入与内存 Qdrant，跑 `scripts/verify.sh backend`。见[模型](docs/ops/bot-model.md)、[知识库](docs/ops/bot-knowledge.md)、[工具](docs/ops/bot-tools.md)、[向量服务](docs/ops/bot-vector-deploy.md)和[迁移设计](docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md)。
 - **跨栈约定**:IM 账号 = `u{user_id}`(`accounts/models.py::im_user_id`);`system_notice` 相关常量两边别单改。
 - **前端**:401 只走 `AuthInterceptor` 刷新通道;错误统一 `ApiException`;写操作后检查相关 provider 失效。
 - **网页端**:401 只走 `api/http.ts` 的刷新通道(并发去重);错误统一 `ApiError`;页面只碰 store、不直接调 `http`。
