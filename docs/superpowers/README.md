@@ -32,6 +32,8 @@
 | [plans/2026-12-14-nickname-unique-and-qr-friend.md](plans/2026-12-14-nickname-unique-and-qr-friend.md) | **进行中**(B1 #812 / B2 #817 / W1 #824 已合并;A1 #823 待模拟器验收) | 上面那份 spec 的实施计划:拆成 **B1 / B2(backend)、A1(app)、W1(web)** 四张工单,每个 Task 带文件、关键代码与验收命令;顺序固定 `B1 → B2 → (A1 ∥ W1)` |
 | [specs/2026-12-17-product-rename-heychance-design.md](specs/2026-12-17-product-rename-heychance-design.md) | **待拍板**(无实施计划) | 产品更名「好巧 / HeyChance」的修改方案:仓库现有三套品牌名(心跳 / 交友 Chat / chatapp_app)的逐文件改动清单,区分旧 UI 设计语言「心跳」与品牌,含协议正文与 `legalVersion` 升版口径、app / web / docs 工单切分。**未改任何代码** |
 | [specs/2026-12-22-1000qps-capacity-design.md](specs/2026-12-22-1000qps-capacity-design.md) | **待拍板**(无实施计划) | 「1000 QPS」容量方案:现状(2C2G 业务接口几十 rps)到 1000 的差距拆解、口径要写死的 5 个量、四条候选路线(S0–S4)与推荐(先定口径 → 4C8G 升配 → 热路径减负 → 不够再扩)、CPU 预算与验收门禁。**未改任何代码** |
+| [specs/2026-12-22-bot-langgraph-migration-design.md](specs/2026-12-22-bot-langgraph-migration-design.md) | **已确认,待实施**(方案 C:全面重写) | AI 搭子迁移到 LangGraph + LangChain:状态图接管轮次编排,`ChatOpenAI` / `OpenAIEmbeddings` / `QdrantVectorStore` / `StructuredTool` 替换自研模块;知识库与长期记忆改为向量检索;4C8G 部署 Qdrant + TEI bge-m3;删除旧自研模块,不保留双轨 |
+| [plans/2026-12-22-bot-langgraph-migration.md](plans/2026-12-22-bot-langgraph-migration.md) | **待实施**(4C8G 部署 + backend 单栈) | 上面那份 spec 的实施计划:Task 1 4C8G 向量平面 → Task 2–9 后端迁移 → Task 10 真实链路验收与数据迁移 → Task 11–12 文档包装与全量门禁 |
 
 **已交付并归档(2026-12-15 收口)**:facts-numbers 设计、emotion-bot spec+plan、bot-pages spec、E-5.1–E-5.6 与 W-5.0–W-5.6 页面规格 13 份、S1–S12 安全整改 spec(9 份)。逐份清单见 [archive/INDEX.md](archive/INDEX.md);状态与交付记录见 [docs/milestones.md](../milestones.md)。
 
