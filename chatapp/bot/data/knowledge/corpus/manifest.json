@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "测试夹具:仓库里只放自编的帮助文章样本,真实帮助文章由主人 / 运营提供并审核。",
+  "articles": [
+    {"slug": "memory-settings", "title": "记忆设置", "aliases": ["长期记忆", "记忆开关"], "file": "memory-settings.md"},
+    {"slug": "bind-and-unbind", "title": "绑定与解绑", "aliases": ["解绑", "重新绑定"], "file": "bind-and-unbind.md"},
+    {"slug": "privacy-block", "title": "隐私与拉黑", "aliases": ["拉黑", "屏蔽"], "file": "privacy-block.md"},
+    {"slug": "account-login", "title": "账号与登录", "aliases": ["账号", "登录"], "file": "account-login.md"},
+    {"slug": "companion-interaction", "title": "和搭子的互动", "aliases": ["主动消息", "情绪", "好感"], "file": "companion.md"},
+    {"slug": "square-posts", "title": "广场与动态", "aliases": ["广场", "动态"], "file": "square.md"},
+    {"slug": "profile-photos", "title": "个人资料与照片", "aliases": ["照片", "头像", "昵称"], "file": "profile.md"},
+    {"slug": "notifications", "title": "通知与消息", "aliases": ["通知", "未读"], "file": "notifications.md"}
+  ]
+}

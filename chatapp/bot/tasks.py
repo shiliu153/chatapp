@@ -27,6 +27,7 @@
     2026-12-11        shiliu153          记忆清空待办任务(bot_memory_purge)
     2026-12-12        shiliu153          记忆开关覆盖跨会话摘要:关掉就不生成、不注入(S9)
     2026-12-22        shiliu153          搭子扩展 P0:生成部分交给轮次编排器、记忆版本复查与预算
+    2026-12-22        shiliu153          搭子扩展 P1:知识版本快照、发送前复查与索引清理任务
 """
 
 import logging
@@ -41,7 +42,7 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services
+from . import knowledge, llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services
 from .models import (BotBinding, BotCrisisEvent, BotMemoryPurge, BotModelConfig, BotSession,
                      BotTurn)
 from .orchestrator import parse_bubbles as _parse_bubbles
@@ -511,6 +512,8 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
                 im_tasks.typing_now(binding.instance.user_id, binding.user_id)
                 typing_started = time.monotonic()
             generation = orchestrator.generate(binding, turn, config=config, budget=budget)
+            if generation.status == orchestrator.FINAL:
+                _record_knowledge_snapshot(turn, generation.knowledge_version)
             if generation.status == orchestrator.DEFERRED:
                 _finish(turn, BotTurn.Status.DEFERRED, error=generation.error[:200])
                 metrics.BOT_DEFERRED.labels(result="deferred").inc()
@@ -544,7 +547,12 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
                 if retry is not None:
                     turn.prompt_tokens += retry.prompt_tokens
                     turn.completion_tokens += retry.completion_tokens
-                    bubbles, retry_mood, meta_hit = orchestrator.parse_bubbles(retry.text)
+                    if generation.knowledge is not None:
+                        # 带帮助资料的重生成同样要校验 source_ids 与引用,不能丢了引用就发
+                        bubbles, retry_mood, meta_hit = orchestrator.finalize_knowledge_reply(
+                            retry.text, generation.knowledge)
+                    else:
+                        bubbles, retry_mood, meta_hit = orchestrator.parse_bubbles(retry.text)
                     mood = retry_mood if retry_mood is not None else mood
         else:
             # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
@@ -563,6 +571,14 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
             _finish(turn, BotTurn.Status.SKIPPED, skip_reason="memory_changed")
             services.observe_turn("skipped")
             return "skipped"
+        if checked == "knowledge_changed":
+            # 生成后 / 发送前知识发布版本变了(撤回、回切):旧正文与旧引用一起作废
+            if budget.can_call_model():
+                turn.bot_text = ""
+                continue
+            bubbles, mood, meta_hit = [knowledge.fallback_reply("stale")], None, False
+            _record_knowledge_snapshot(turn, "")
+            break
         break
 
     if meta_hit or not bubbles:
@@ -600,6 +616,30 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
     return "sent"
 
 
+def _record_knowledge_snapshot(turn: BotTurn, version_key: str) -> None:
+    """把本轮依据的知识发布版本指纹写到轮次上(只写这一列,变化时才写)。
+
+    参数说明:
+        turn: 当前 ``BotTurn``。
+        version_key: 本轮检索时的发布版本指纹;空串表示这一轮没用知识库。
+
+    返回参数:
+        无返回值。
+
+    使用示例:
+        ``_record_knowledge_snapshot(turn, generation.knowledge_version)``
+
+    备注信息:
+        发送前与发送失败重试时都用它跟当前发布版本比对(spec §3.1、§7.1):
+        撤回后旧正文不许再发,缓存里的旧索引也不会被取回。
+    """
+    value = str(version_key or "")
+    if str(getattr(turn, "knowledge_version", "") or "") == value:
+        return
+    turn.knowledge_version = value
+    turn.save(update_fields=["knowledge_version"])
+
+
 def _check_before_send(binding, turn: BotTurn) -> str:
     """发送前复查绑定状态与记忆版本(候选输出有没有作废)。
 
@@ -608,7 +648,8 @@ def _check_before_send(binding, turn: BotTurn) -> str:
         turn: 当前 ``BotTurn``(``memory_revision`` 是上下文依据的版本快照)。
 
     返回参数:
-        ``""`` 表示可以发;``"unbound"`` 表示绑定已结束;``"changed"`` 表示记忆版本已变。
+        ``""`` 表示可以发;``"unbound"`` 表示绑定已结束;``"changed"`` 表示记忆版本已变;
+        ``"knowledge_changed"`` 表示本轮引用的知识发布版本已变(撤回 / 回切)。
 
     使用示例:
         ``checked = _check_before_send(binding, turn)``(见 ``_respond``)
@@ -622,6 +663,9 @@ def _check_before_send(binding, turn: BotTurn) -> str:
         return "unbound"
     if int(fresh[1] or 0) != int(getattr(turn, "memory_revision", 0) or 0):
         return "changed"
+    snapshot = str(getattr(turn, "knowledge_version", "") or "").strip()
+    if snapshot and knowledge.current_version_key() != snapshot:
+        return "knowledge_changed"
     return ""
 
 
@@ -1836,3 +1880,29 @@ def prune_turns(dry_run: bool = False, days: int | None = None) -> dict:
                     scanned, masked, cutoff.isoformat(), dry_run)
     return {"scanned": scanned, "masked": masked, "oldest": oldest,
             "newest": newest, "cutoff": cutoff}
+
+
+@shared_task
+def purge_knowledge_index(version_key: str) -> str:
+    """删掉某个旧知识发布版本的索引缓存键(撤回 / 切版本后的异步清理)。
+
+    参数说明:
+        version_key: 旧发布版本指纹(``knowledge.current_version_key()`` 的结果)。
+
+    返回参数:
+        ``purged``(已清理)/ ``empty``(指纹为空,无需清理)。
+
+    使用示例:
+        ``purge_knowledge_index.delay(old_key)``
+        (见 ``bot/knowledge.py`` 的 ``schedule_index_purge``)
+
+    备注信息:
+        正确性不依赖这个任务:缓存键里含版本指纹,发布版本一变旧键就不可达;
+        这里只是尽快把旧索引从 Redis 挪走,失败也只留到 TTL 过期。
+    """
+    from django.core.cache import cache
+
+    if not str(version_key or "").strip():
+        return "empty"
+    cache.delete(f"{knowledge.INDEX_CACHE_PREFIX}{version_key}")
+    return "purged"

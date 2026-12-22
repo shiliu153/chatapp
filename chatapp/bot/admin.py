@@ -22,13 +22,14 @@
     修改记录
     2026-12-03        shiliu153          感情 bot P0:十张表的后台登记
     2026-12-12        shiliu153          登记记忆开关审计表(只读,S9)
+    2026-12-22        shiliu153          登记帮助知识库文章 / 片段(只读,写入走 bot_knowledge)
 """
 
 from django.contrib import admin
 
 from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotMemorySwitchEvent,
                      BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn,
-                     BotUsageDaily)
+                     BotUsageDaily, KnowledgeArticle, KnowledgeChunk)
 
 
 @admin.register(BotPersona)
@@ -195,3 +196,24 @@ class BotMemorySwitchEventAdmin(admin.ModelAdmin):
             「他到底关过记忆吗」这类争议要能查回一年前,所以不能让人在界面上把不利的那条删掉。
         """
         return False
+
+
+@admin.register(KnowledgeArticle)
+class KnowledgeArticleAdmin(admin.ModelAdmin):
+    """帮助文章:只读浏览发布状态与生效版本(写入走 ``bot_knowledge`` 命令)。"""
+
+    list_display = ("slug", "title", "status", "published_version", "latest_version",
+                    "language", "audience", "published_at")
+    list_filter = ("status", "language", "audience")
+    search_fields = ("slug", "title")
+    readonly_fields = ("created_at", "updated_at", "published_at", "withdrawn_at")
+
+
+@admin.register(KnowledgeChunk)
+class KnowledgeChunkAdmin(admin.ModelAdmin):
+    """帮助片段:按文章 / 版本 / 序号浏览(只读,正文不进列表页)。"""
+
+    list_display = ("id", "article", "version", "seq", "section_path", "content_digest")
+    list_filter = ("version",)
+    search_fields = ("article__slug", "section_path")
+    readonly_fields = ("created_at",)

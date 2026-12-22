@@ -898,6 +898,15 @@ BOT_TURN_DEADLINE_SECONDS = float(os.getenv("BOT_TURN_DEADLINE_SECONDS", "60"))
 BOT_TURN_SEND_RESERVE_SECONDS = float(os.getenv("BOT_TURN_SEND_RESERVE_SECONDS", "15"))
 BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
 
+# 搭子扩展 P1:帮助知识库词面检索(spec §3.2 / §3.3)。同样只在增强开关打开时生效。
+# 检索前先按语言 / 受众 / 生效版本过滤,再用 BM25 排序;分数与查询覆盖率同时过线才算有证据。
+# 阈值由固定评测集校准(见 docs/ops/bot-knowledge.md):调参集定阈值,留出集只用来验收。
+BOT_KNOWLEDGE_MIN_SCORE = float(os.getenv("BOT_KNOWLEDGE_MIN_SCORE", "10.0"))
+BOT_KNOWLEDGE_MIN_COVERAGE = float(os.getenv("BOT_KNOWLEDGE_MIN_COVERAGE", "0.20"))
+BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
+BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "800"))
+BOT_KNOWLEDGE_INDEX_TTL = int(os.getenv("BOT_KNOWLEDGE_INDEX_TTL", "600"))
+
 # 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
 # 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
 # 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。

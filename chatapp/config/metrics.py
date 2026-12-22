@@ -321,6 +321,21 @@ BOT_PROACTIVE = Counter(
     registry=REGISTRY,
 )
 
+BOT_KNOWLEDGE = Counter(
+    "bot_knowledge_total",
+    "帮助知识库检索结果(有证据 / 无证据 / 未触发 / 引用被拒)",
+    ["result"],
+    registry=REGISTRY,
+)
+
+# 词面检索的耗时(秒):spec §7.2 要求检索建议限 800ms,桶盖到 1 秒。
+BOT_KNOWLEDGE_SECONDS = Histogram(
+    "bot_knowledge_retrieval_seconds",
+    "帮助知识库词面检索耗时(秒)",
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, 0.8, 1.0),
+    registry=REGISTRY,
+)
+
 BOT_COST_MICROS = Counter(
     "bot_cost_micros_total",
     "bot 成本(微单位,按实例)",
