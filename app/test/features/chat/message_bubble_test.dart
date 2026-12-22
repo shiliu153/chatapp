@@ -193,4 +193,40 @@ void main() {
     );
     expectAvatarTopAligned(tester);
   });
+
+  // 2026-12-22 主人走查:#931 把整行从 center 改成 start 后,状态文字跟着贴顶了 ——
+  // 「已读」要在气泡高度的中间;头像/气泡顶边对齐那条不能回退。
+  testWidgets('对齐:「已读」垂直居中于气泡,头像仍贴气泡顶边', (tester) async {
+    await _pump(
+        tester,
+        MessageBubble(
+          message: _m(isSelf: true),
+          isRead: true,
+          readReceiptEnabled: true,
+        ));
+    final readCenter =
+        tester.getCenter(find.byKey(const Key('chat.status.read'))).dy;
+    final bubbleCenter =
+        tester.getCenter(find.byKey(const Key('chat.bubble:m1'))).dy;
+    expect(readCenter, moreOrLessEquals(bubbleCenter, epsilon: 0.5),
+        reason: '「已读」中心 $readCenter 应在气泡中心 $bubbleCenter');
+    expectAvatarTopAligned(tester);
+  });
+
+  testWidgets('对齐:多行自己消息「已读」仍居中于气泡', (tester) async {
+    await _pump(
+        tester,
+        MessageBubble(
+          message: _m(
+              isSelf: true, text: '第一行消息\n第二行消息\n第三行消息\n第四行消息'),
+          isRead: true,
+          readReceiptEnabled: true,
+        ));
+    final readCenter =
+        tester.getCenter(find.byKey(const Key('chat.status.read'))).dy;
+    final bubbleCenter =
+        tester.getCenter(find.byKey(const Key('chat.bubble:m1'))).dy;
+    expect(readCenter, moreOrLessEquals(bubbleCenter, epsilon: 0.5),
+        reason: '多行气泡下「已读」中心 $readCenter 应在气泡中心 $bubbleCenter');
+  });
 }

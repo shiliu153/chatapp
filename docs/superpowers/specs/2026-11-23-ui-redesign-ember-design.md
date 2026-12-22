@@ -381,6 +381,7 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 输入框 | focus | 2px `brand.default` 描边 + 2px 外扩 `brand.default` @12% |
 | 输入框 | error | 2px `status.danger` 描边 + 下方 13 `status.danger` 说明（**必须同时有文字**，不能只变红） |
 | 输入框 | disabled | `surface.sunken` 底 + 字 `text.tertiary` + 描边透明 |
+| 输入框 | 紧凑档（**仅聊天输入栏**，2026-12-22 主人走查） | 高 44（== 两侧 44×44 图标按钮）+ 上下内边距 8；聊天输入栏工具图标 28（`EmberComponentSizes.chatComposerIcon`）。其余输入框仍按上面的 52 |
 | 卡片 | default | `surface.card` + `radius.lg` + `elev.1` + 内边距 20 |
 | 卡片 | pressed | `scale .98`（阴影不变） |
 | 卡片 | selected | 2px `brand.default` 描边（不放大，避免布局跳动） |

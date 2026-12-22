@@ -303,21 +303,34 @@ class _ProfileTopBar extends StatelessWidget {
                   ),
                   onSelected: more,
                   itemBuilder: (context) => [
+                    // 菜单项一律带图标(2026-12-22 主人走查:举报/删除原来只有纯文字)。
                     if (isMatched)
-                      const PopupMenuItem(
-                        key: Key('user.unmatch'),
+                      PopupMenuItem(
+                        key: const Key('user.unmatch'),
                         value: 'unmatch',
-                        child: Text('解除配对'),
+                        child: _menuItem(
+                          context,
+                          icon: MingCuteIcons.unlinkLine,
+                          label: '解除配对',
+                        ),
                       ),
-                    const PopupMenuItem(
-                      key: Key('user.report'),
+                    PopupMenuItem(
+                      key: const Key('user.report'),
                       value: 'report',
-                      child: Text('举报'),
+                      child: _menuItem(
+                        context,
+                        icon: MingCuteIcons.warningLine,
+                        label: '举报',
+                      ),
                     ),
-                    const PopupMenuItem(
-                      key: Key('user.block'),
+                    PopupMenuItem(
+                      key: const Key('user.block'),
                       value: 'block',
-                      child: Text('拉黑'),
+                      child: _menuItem(
+                        context,
+                        icon: MingCuteIcons.forbidCircleLine,
+                        label: '拉黑',
+                      ),
                     ),
                   ],
                 ),
@@ -777,3 +790,16 @@ class _FollowCount extends StatelessWidget {
     );
   }
 }
+
+/// 菜单项行:图标(20,text.tertiary)+ space8 + 文案。
+///
+/// 2026-12-22 主人走查:`···` 菜单里的「举报 / 拉黑 / 解除配对」原来是纯文字,
+/// 与动态卡菜单的「收藏」不一致 —— 菜单项一律带图标。
+Widget _menuItem(BuildContext context, {required IconData icon, required String label}) =>
+    Row(
+      children: [
+        Icon(icon, size: tokens.sizeIcon20, color: context.ember.textTertiary),
+        SizedBox(width: tokens.space8),
+        Text(label),
+      ],
+    );

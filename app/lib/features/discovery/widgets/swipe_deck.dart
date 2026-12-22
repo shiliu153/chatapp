@@ -64,6 +64,14 @@ class SwipeDeck extends StatefulWidget {
   /// 操作钮行的高度(大档 64 + 上下留白,给按压缩放留余量)。
   static const actionRowHeight = 88.0;
 
+  /// 卡面最小高度(2026-12-22 主人走查:顶部区块 + 今日精选把卡面压到 ~196dp,
+  /// 照片被裁成一条、底部叠字区几乎顶满,简介两行或标签换行就溢出)。
+  ///
+  /// 卡面宽 371(411 − 左右 20×2),高 ≥ 360 基本回到近方形;发现页的版面预算
+  /// (`discovery_page.dart::_deckReservedHeight`)按它给卡组留位,不够时顶部区块
+  /// 自己滚(今日精选整块落到折叠线以下),不再拿卡面去补。
+  static const minCardHeight = 360.0;
+
   @override
   State<SwipeDeck> createState() => _SwipeDeckState();
 }
