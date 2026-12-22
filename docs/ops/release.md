@@ -1534,6 +1534,35 @@ App / Web 上线实况见 §6.22;本次后端 `git reset --hard` 落在 `79b53d5
 **留给人验**:真实对话再问一次「你是谁」,确认不再答模型名(答人设名或被安全句兜住);`bot` 日志里
 「输出命中自曝,重生成一次」是否偶发(词表新增后的误杀面)。
 
+## 6.24 2026-12-23 生产部署 `origin/main`(`ca22ee7d`,后端:AI 搭子 24 小时在线,不升版本)
+
+**不升版本**(纯服务端,不需要重新分发 App/Web)。本次上线内容:PR #975(`ca22ee7d`,无 issue ——
+主人会话内联修复):`BOT_QUIET_HOURS` 默认值由 `00:00-08:00` 改为空串,取消主动消息的夜间静默,
+搭子 24 小时在线(用户消息的回复链路本来就没有时间限制)。
+
+- **目标**:`origin/main` `ca22ee7d`(#975 squash)。`python scripts/deploy_gate.py --sha ca22ee7d…` →
+  「属于 origin/main ✓ / 改动面 3 个文件;必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **改了什么**:`config/settings.py` 的 `BOT_QUIET_HOURS` 默认 `""`(要夜间静默就配 `00:00-08:00`);
+  `bot/services.py` 的 `quiet_hours_window` 默认口径同步;`bot/tests.py` 三条夜间静默用例显式覆盖配置,
+  新增 `test_no_quiet_hours_by_default_sends_at_night` / `test_scan_mode_queues_at_night_by_default`。
+- **回滚点(先记后动)**:旧 SHA `79b53d5e`;无 `.env` / 迁移 / 依赖 / Web dist / APK / imserver 变更。
+  回退:`cd /www/wwwroot/chatapp && git reset --hard 79b53d5e` → 重启 `chatapp-web:*` / `chatapp-celery:*`。
+- **部署过程**:`git fetch origin main` → `git reset --hard ca22ee7d` → `manage.py check` 0 issues →
+  `migrate --check` 干净(无迁移)→ `collectstatic` 0 copied / 160 unmodified → 重启
+  `chatapp-web:*` / `chatapp-celery:*`(pid 973804 / 973811;worker 启动日志 `[queues]` 含
+  `bot.tasks.handle_turn`)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/readyz` / `/api/v1/health` / `/api/v1/app/config` | 200 / 200 / 200 |
+| 静默时段已关(生产 `manage.py shell`,2026-12-23 00:13 CST) | `settings.BOT_QUIET_HOURS` → `''`;`quiet_hours_window()` → `None`;`in_quiet_hours()` → `False`(旧默认下此刻本应静默) |
+| supervisor | `chatapp-web:chatapp-web_00`、`chatapp-celery:chatapp-celery_00` 均 RUNNING(重启后) |
+| 日志 | 重启后 0 个新 5xx(最近 200 行里只有 23:38 上一次重启窗口的 3 条 502);`app.log` 0 ERROR / Traceback |
+
+**留给人验**:00:00–08:00 观察 `bot` 日志不再出现「主动消息整轮跳过:静默时段」,夜间主动消息能发出;
+若嫌夜间打扰,`.env` 配回 `BOT_QUIET_HOURS=00:00-08:00` 并重启 celery。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
