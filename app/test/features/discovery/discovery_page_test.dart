@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
 import 'package:chatapp_app/features/discovery/widgets/discovery_illustration.dart';
 
 import '../../support/harness.dart';
@@ -243,5 +244,26 @@ void main() {
 
     expect(find.text('谁看过我'), findsWidgets);
     expect(find.text('小刚'), findsOneWidget);
+  });
+
+  testWidgets('筛选与「喜欢我的人 / 谁看过我」同一行齐平,水平位置不变', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'GET /discovery/candidates': (options) => ok([candidateJson(userId: 9)]),
+    });
+    await pumpApp(tester, adapter, prefs: _loggedIn);
+    await tester.pumpAndSettle();
+
+    final filter = tester.getRect(find.byKey(const Key('discovery.filter')));
+    final likes = tester.getRect(find.byKey(const Key('discovery.likes')));
+    final visits = tester.getRect(find.byKey(const Key('discovery.visits')));
+
+    // 三个入口同一行:垂直中心一致(都是 48 热区,交叉轴居中)
+    expect(filter.center.dy, moreOrLessEquals(likes.center.dy, epsilon: 0.5));
+    expect(filter.center.dy, moreOrLessEquals(visits.center.dy, epsilon: 0.5));
+    // 水平位置不变:筛选仍贴页内边距,两个入口仍靠右
+    expect(filter.left, moreOrLessEquals(tokens.space20, epsilon: 0.5));
+    expect(visits.right, moreOrLessEquals(800 - tokens.space20, epsilon: 0.5));
   });
 }

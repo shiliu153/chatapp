@@ -102,7 +102,7 @@ bool _showsStateColumn(
   return candidates != null && candidates.isEmpty; // → `_EmptyView`
 }
 
-/// 首屏块(「遇见」大标题 + bot 入口卡 + 两个入口 + 筛选行)的自然高度。
+/// 首屏块(「遇见」大标题 + bot 入口卡 + 筛选与两个入口同一行 + 额度行)的自然高度。
 ///
 /// 顶部区块被限高时,这一整块**必须**完整露出 —— 裁成半截的筛选入口等于把主入口藏起来:
 /// #632 评审实测 360×640dp 下筛选只剩 21px(≈7dp)、字完全看不见,用户也想不到去滚。
@@ -111,7 +111,8 @@ bool _showsStateColumn(
 /// 三段盒高都有出处(`BotEntryCard.cardHeight` 76 / 两行 `sizeTouchApp` 48),
 /// 标题行高是 `fontSizeDisplay × fontLineHeightDisplay`(倍数由 token 给,不随字体文件
 /// 漂移)。唯一会随系统字号变的就是标题那一行,所以它过一遍 `TextScaler`。
-double _firstScreenBlockHeight(BuildContext context, {required bool botRow}) {
+double _firstScreenBlockHeight(BuildContext context,
+    {required bool botRow, required bool quotaShown}) {
   final titleLine = MediaQuery.textScalerOf(context).scale(tokens.fontSizeDisplay) *
       tokens.fontLineHeightDisplay;
   // bot 入口卡这一行(卡片 + 它下面的 space12):`40303` 时整行不渲染,首屏块就矮这么多。
@@ -120,9 +121,10 @@ double _firstScreenBlockHeight(BuildContext context, {required bool botRow}) {
       titleLine + // 「遇见」
       tokens.space12 + // → bot 入口卡
       botBlock + // bot 入口卡(§3.2「高 76」;骨架 / 错误态同高)
-      tokens.sizeTouchApp + // 喜欢我的人 / 谁看过我
-      tokens.space8 + // → 筛选行
-      tokens.sizeTouchApp + // 筛选 + 今日额度
+      tokens.sizeTouchApp + // 筛选 + 喜欢我的人 / 谁看过我(同一行)
+      (quotaShown
+          ? tokens.space4 + tokens.fontSizeCaption * tokens.fontLineHeightCaption
+          : 0.0) + // 今日额度行(仅 like_limit > 0 时渲染)
       tokens.space12; // 下内边距
 }
 
@@ -146,8 +148,10 @@ double _topBlockLimit(
   required bool stateColumn,
   required bool dailyShown,
   required bool botRow,
+  required bool quotaShown,
 }) {
-  final firstScreen = _firstScreenBlockHeight(context, botRow: botRow);
+  final firstScreen =
+      _firstScreenBlockHeight(context, botRow: botRow, quotaShown: quotaShown);
   final daily = dailyShown ? DailyStrip.blockHeight : 0.0;
   // 下面那块要留多少:三态档是整列空态,卡组档是卡面下限 + 操作行。
   final budget = viewport - (stateColumn ? _stateColumnBudget : _deckReservedHeight);
@@ -213,6 +217,7 @@ class DiscoveryPage extends ConsumerWidget {
                     stateColumn: stateColumn,
                     dailyShown: dailyShown,
                     botRow: botRow,
+                    quotaShown: remaining != null,
                   ).clamp(0.0, constraints.maxHeight),
                 ),
                 child: SingleChildScrollView(
@@ -243,9 +248,13 @@ class DiscoveryPage extends ConsumerWidget {
                             // 只能独占一行);两个入口的 key 与文案一字未动。
                             const BotEntryCard(),
                             SizedBox(height: tokens.space12),
+                            // 筛选入口与「喜欢我的人 / 谁看过我」同一行(2026-12-22 主人走查):
+                            // 筛选贴左(水平位置与改前一致),两个入口靠右;三者都是 48 热区,
+                            // 默认交叉轴居中即齐平。
                             Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
                               children: [
+                                const _FilterEntry(),
+                                const Spacer(),
                                 _TopEntry(
                                   entryKey: const Key('discovery.likes'),
                                   icon: MingCuteIcons.heartLine,
@@ -265,21 +274,19 @@ class DiscoveryPage extends ConsumerWidget {
                                 ),
                               ],
                             ),
-                            SizedBox(height: tokens.space8),
-                            // 筛选入口单独占一行:入口 + 计数角标挤在标题行里,
-                            // 360dp 窄屏会溢出。
-                            Row(
-                              children: [
-                                const _FilterEntry(),
-                                const Spacer(),
-                                if (remaining != null)
-                                  Text(
-                                    '今日还可喜欢 $remaining 次',
-                                    key: const Key('discovery.quota'),
-                                    style: AppText.caption.copyWith(color: colors.textSecondary),
-                                  ),
-                              ],
-                            ),
+                            // 今日喜欢额度:筛选并进上面一行后,同一行右边放不下(360dp 会溢出),
+                            // 有额度时在下面单独一行右对齐。
+                            if (remaining != null) ...[
+                              SizedBox(height: tokens.space4),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  '今日还可喜欢 $remaining 次',
+                                  key: const Key('discovery.quota'),
+                                  style: AppText.caption.copyWith(color: colors.textSecondary),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

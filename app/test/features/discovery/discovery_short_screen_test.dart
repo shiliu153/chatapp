@@ -148,9 +148,9 @@ void main() {
 
   testWidgets('360×600 + 24dp 状态栏(正文只有 502dp)→ 一个元素都不许裁,主按钮仍完整',
       (tester) async {
-    // 这一档是「物理上放不下」的极端:首屏块 269 + 紧凑三态 250 = 519 > 502,那条
-    // 17dp 的缺口只能由三态自己滚掉自己的内边距来填 —— 但**筛选不许裁、主按钮不许裁**,
-    // 安全间距也就只剩 ~7dp。这是本单明确选定的那一害(见 `_CenteredScrollable` 注释)。
+    // 这一档是「物理上放不下」的极端:筛选并进入口行后首屏块 213,三态区 502 − 213 = 289
+    // 刚好放得下整列预算 286(改前 269 时只剩 233,要降紧凑档还要滚掉内边距)——
+    // 但**筛选不许裁、主按钮不许裁**这条底线不变。
     _setViewport(tester, const Size(360, 600), statusBar: 24);
     await pumpApp(tester, _adapter(deckCandidates: const [], withDaily: true),
         prefs: _loggedIn);
@@ -193,8 +193,8 @@ void main() {
         prefs: _loggedIn);
     await tester.pumpAndSettle();
 
-    // 下面四个数是在同一份代码上实测的:顶部区块 468 高、空态整列居中在 468–840、
-    // 主按钮 725–773(2026-12-18 按钮收紧:可视 44 / 热区 48,原 52 → 723–775)。
+    // 下面四个数是在同一份代码上实测的:顶部区块 412 高(2026-12-22 筛选并进入口行后
+    // 首屏块矮了 56)、空态整列居中在 412–840、主按钮 697–745(原 725–773)。
     // 预算只在「矮到放不下」时生效,所以正常屏必须与当前几何一致。
     //
     // `IndexedStack` 会把四个 tab 都建出来,所以按 `DiscoveryPage` 收窄,别取到别人的滚动视图。
@@ -202,12 +202,12 @@ void main() {
     final button = tester.getRect(find.byKey(const Key('discovery.refresh')));
     final secondary = tester.getRect(find.byKey(const Key('discovery.goSquare')));
     expect(topBlock.top, moreOrLessEquals(0, epsilon: 0.5));
-    expect(topBlock.bottom, moreOrLessEquals(468, epsilon: 0.5));
-    expect(button.top, moreOrLessEquals(725, epsilon: 0.5));
-    expect(button.bottom, moreOrLessEquals(773, epsilon: 0.5));
+    expect(topBlock.bottom, moreOrLessEquals(412, epsilon: 0.5));
+    expect(button.top, moreOrLessEquals(697, epsilon: 0.5));
+    expect(button.bottom, moreOrLessEquals(745, epsilon: 0.5));
     // 两个操作同一行:第二按钮的上下沿与主按钮一致,不额外占高
-    expect(secondary.top, moreOrLessEquals(725, epsilon: 0.5));
-    expect(secondary.bottom, moreOrLessEquals(773, epsilon: 0.5));
+    expect(secondary.top, moreOrLessEquals(697, epsilon: 0.5));
+    expect(secondary.bottom, moreOrLessEquals(745, epsilon: 0.5));
     // 正文高度 = 视口 - 底栏:840,空态区域从顶部区块下沿一直到底栏上沿
     expect(_navTop(tester), moreOrLessEquals(840, epsilon: 0.5));
   });
@@ -224,11 +224,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // 2026-12-22 主人走查:卡组档也按卡面下限(SwipeDeck.minCardHeight)反推
-    // 顶部区块的上限 —— 这里放不下「首屏块 + 今日精选」,顶部区块只留首屏块(269),
-    // 卡组拿回视口剩下的部分(566 − 269 = 297),卡面 = 297 − 88 − 20 − 8 ≈ 181
-    // (改前是 0)。
+    // 顶部区块的上限 —— 这里放不下「首屏块 + 今日精选」,顶部区块只留首屏块(213;
+    // 筛选并进入口行后从 269 矮到 213),卡组拿回视口剩下的部分(566 − 213 = 353),
+    // 卡面 = 353 − 88 − 20 − 8 ≈ 237(改前是 0)。
     final topBlock = _topBlockViewport(tester);
-    expect(topBlock.bottom, moreOrLessEquals(269, epsilon: 1));
+    expect(topBlock.bottom, moreOrLessEquals(213, epsilon: 1));
     final deck = tester.getRect(find.byType(SwipeDeck));
     expect(deck.bottom, moreOrLessEquals(_navTop(tester), epsilon: 0.5));
     expect(deck.height, moreOrLessEquals(_navTop(tester) - topBlock.bottom, epsilon: 0.5));
