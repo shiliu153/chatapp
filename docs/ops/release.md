@@ -1344,6 +1344,61 @@ ops 运营台去冗余 + `/ops/metrics/` 与 `/ops/bots/usage/` 内联 SVG 曲�
 `/ops/metrics/` 目前只有 3 张图(滑卡选择饼图因生产数据全 0 按设计不画);抽查 `/ops/allowlist/`、
 `/ops/bots/models/` 等去冗余页的关键操作仍在。
 
+## 6.19 2026-12-22 生产部署 `origin/main`(`2488e89b`,后端:AI 搭子扩展 P0–P2,不升版本)
+
+**不升版本**(纯服务端 + 文档,不需要重新分发 App/Web;P0–P2 的增强能力默认关)。本次上线内容:
+PR #951(P0 轮次编排器 + 提示数据隔离 + 记忆版本)、#952(P1 可引用的帮助知识库)、#953(P2 内置
+`date_diff` 工具 + 工具网关 + 执行记录),顺带带上 #947(设计稿 + 1000 QPS 设计)、#946(`72faf009`,docs)、
+#856(`eba01321`,注释路径)与 #954(`2488e89b`,docs:README 补 AI 搭子功能说明 + 交付记录)这几笔文档提交。
+
+- **目标**:`origin/main` `2488e89b`(#954 squash)。`python scripts/deploy_gate.py`(WSL)→
+  「目标提交 2488e89b7ff2(origin/main)/ 属于 origin/main ✓ / 改动面 5 个文件;必跑:contract /
+  必跑轨全绿 ✓ 可以部署」。实际部署自 12-21 的 `cfe88d6d` 起累积 7 个提交(92 个文件,+9142/−240,
+  `git diff --name-only cfe88d6d 2488e89b`);其中代码改动只有 #951/#952/#953 的 `chatapp/bot/**` +
+  `config/settings.py` + `config/metrics.py`(#951/#952/#953 自己的 CI:backend / contract / smoke 全 success;
+  `chatapp/im/**`、`accounts/**`、`moderation/**` 只有 #856 的注释路径修改,无行为变化)。
+- **改了什么**(三张工单,backend 单栈):
+  - **P0**(#948→#951):`bot/orchestrator.py` 轮次编排器;提示数据隔离(`system` 只留受控策略与审核人设,
+    画像 / 记忆 / 摘要 / 用户原话改走数据消息);`BotBinding.memory_revision` + `BotTurn` 快照(改开关 /
+    单删 / 清空 / 解绑递增,生成中版本变了丢弃旧上下文与候选输出);增强路径整轮 60 秒硬限、单轮最多两次
+    模型请求;`SimulatedModel`;全局 `BOT_AGENT_ENABLED` + 按绑定 `BotBinding.agent_enabled`(默认关)。
+  - **P1**(#949→#952):`KnowledgeArticle` / `KnowledgeChunk` 版本流;本地中文二元词组倒排 + BM25 词面检索
+    (不调模型 / 嵌入,800ms 上限);`source_ids` 引用校验 + 固定提示;`bot_knowledge` 命令
+    (list / import / eval / publish / withdraw / rollback);固定评测集(46 题)与放行线;`docs/ops/bot-knowledge.md`。
+  - **P2**(#950→#953):原生 `tool_calls` 适配与 `bot_tools verify`(`BotModelConfig.tools_verified`);
+    工具登记表 + 网关(未知工具 / 场景 / 禁用字段 / Schema / 意图);`date_diff` 纯函数(服务端 `today`,
+    不接受表达式,歧义先追问);单调用 + 结果回填 + 固定兜底;`BotToolRun` 原子认领、14 天保留(不存参数与结果);
+    `docs/ops/bot-tools.md`。
+- **回滚点(先记录后动手)**:后端 `cfe88d6d`;`.env` 备份
+  `/www/backup/chatapp-env-pre-bot-agent-p0p2-20261222-130413.bak`(未改 `.env`);无 Web dist / APK / imserver
+  镜像改动(这次没有那三侧的代码变更)。回退命令:`cd /www/wwwroot/chatapp && git reset --hard cfe88d6d`
+  → `cd chatapp && /www/wwwroot/chatapp-venv/bin/python manage.py migrate bot 0007` → 重启 `chatapp-web:*` /
+  `chatapp-celery:*`(回退 bot 0008–0010 三张表 / 三列;无数据依赖)。
+- **后端**:`git fetch origin main` → `git reset --hard 2488e89b` → `manage.py check` **0 issues**
+  (bot 的 W036 警告为既有)→ `migrate --noinput` **应用 3 个迁移**(`bot.0008_bot_memory_revision_agent` /
+  `bot.0009_botturn_knowledge_version_knowledgearticle_and_more` / `bot.0010_botmodelconfig_tools_verified_bottoolrun`)
+  → `migrate --check` 干净 → `collectstatic --noinput` **0 copied / 156 unmodified** →
+  `/www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`(两者 RUNNING)。
+  **worker 必须重启**(P0–P2 改了 `bot/tasks.py` 且新增任务 `prune_tool_runs` / `purge_knowledge_index`):
+  重启后启动日志 `[queues]` 段可见 `bot.tasks.handle_turn` / `prune_tool_runs` / `purge_knowledge_index`。
+- **开关与现状**:`BOT_AGENT_ENABLED=False`(默认关)、`BOT_TOOL_TIMEOUT_SECONDS=5.0`、
+  `BOT_KNOWLEDGE_TOP_K=3`;`manage.py bot_knowledge list` →「知识库还没有文章」;`manage.py bot_tools list` →
+  `date_diff v1 scenarios=chat ... (策略版本 p2.1)`,共 1 个内置工具。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/readyz` | `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| `/api/v1/health` / `/api/v1/app/config` | 200 / `{"min_app_version":"1.0.1","latest_version":"1.0.22",...}`(不变) |
+| `/api/v1/bots/recommended`(未登录) | 401(路由存在、鉴权照旧) |
+| supervisor | `chatapp-web:chatapp-web_00`、`chatapp-celery:chatapp-celery_00` 均 RUNNING(重启后) |
+| 日志 | 重启后 nginx 最近 600 行 0 个 5xx;`app.log` 无 ERROR / Traceback |
+
+**留给人验**:① 增强开关保持关,用户可见行为与上线前一致;要开先开 `BOT_AGENT_ENABLED=1` + 按绑定
+`BotBinding.agent_enabled=True`;② 帮助知识库仍为空 —— 真实帮助文章由运营提供后 `bot_knowledge publish`
+(先过固定评测集,再按真实语料重校准 `BOT_KNOWLEDGE_MIN_SCORE` / `MIN_COVERAGE`);③ 真实模型的原生工具能力
+验证:`python manage.py bot_tools verify`(结果写回 `tools_verified`);④ 人工核对答案忠实度。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
