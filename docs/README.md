@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **113** 份 / **15** 个目录(不含本文件)。
+共 **115** 份 / **15** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -206,7 +206,7 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 
-### `docs/superpowers/specs/`(6 份)
+### `docs/superpowers/specs/`(8 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -216,6 +216,8 @@ owner: scripts/docs_index.py
 | [2026-11-23-ui-redesign-ember-design.md](superpowers/specs/2026-11-23-ui-redesign-ember-design.md) | UI 设计语言「余烬 Ember」— 从零重建的设计规范 |
 | [2026-12-14-nickname-unique-and-qr-friend-design.md](superpowers/specs/2026-12-14-nickname-unique-and-qr-friend-design.md) | 昵称唯一(布隆过滤器实时预检)与二维码互加好友 — 设计 |
 | [2026-12-17-product-rename-heychance-design.md](superpowers/specs/2026-12-17-product-rename-heychance-design.md) | 产品更名「好巧 / HeyChance」— 修改方案 |
+| [2026-12-22-1000qps-capacity-design.md](superpowers/specs/2026-12-22-1000qps-capacity-design.md) | 1000 QPS 容量目标 — 方案设计（2026-12-22） |
+| [2026-12-22-bot-agent-design.md](superpowers/specs/2026-12-22-bot-agent-design.md) | 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱） |
 
 ## 2. 归档
 
