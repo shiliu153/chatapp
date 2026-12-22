@@ -7,13 +7,14 @@
     <input type="hidden" name="status" value="{{ status }}">
     <p>
       <button type="submit" name="action" value="approve">通过所选</button>
-      <button type="submit" name="action" value="reject" class="danger">驳回所选</button>
+      <button type="submit" name="action" value="reject" class="danger" data-confirm="确认驳回所选照片？">驳回所选</button>
     </p>
   </form>
+  <div class="photo-list">
   {% for photo in photos %}
   <div class="ops-photo-row">
-    <label><input type="checkbox" name="ids" value="{{ photo.id }}" form="batch-form"></label>
-    <img src="{{ photo.file.url }}" alt="photo#{{ photo.id }}">
+    <label><input type="checkbox" name="ids" value="{{ photo.id }}" form="batch-form" aria-label="选中照片 #{{ photo.id }}"></label>
+    <a href="{{ photo.file.url }}" target="_blank" rel="noopener"><img src="{{ photo.file.url }}" loading="lazy" alt="照片 #{{ photo.id }}"></a>
     <div class="ops-photo-meta">
       <span>{{ photo.user.phone }} · {{ photo.created_at|date:"m-d H:i" }}</span>
       {% if photo.reviewed_by %}
@@ -27,7 +28,7 @@
           <button type="submit" name="action" value="approve">通过</button>
           <button type="submit" name="action" value="reject" class="danger">驳回</button>
         {% elif photo.status == 'approved' %}
-          <button type="submit" name="action" value="reject" class="danger">撤回并驳回</button>
+          <button type="submit" name="action" value="reject" class="danger" data-confirm="确认撤回并驳回照片 #{{ photo.pk }}？">撤回并驳回</button>
         {% else %}
           <button type="submit" name="action" value="approve">恢复通过</button>
         {% endif %}
@@ -35,6 +36,7 @@
     </div>
   </div>
   {% endfor %}
+  </div>
   {% else %}
   <p>没有照片</p>
   {% endif %}

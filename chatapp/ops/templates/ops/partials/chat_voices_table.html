@@ -15,7 +15,7 @@
       <td>
         <form hx-post="{% url 'ops:chat_voice_delete' voice.id %}"
               hx-target="#chat-voices-table" hx-swap="outerHTML">
-          <button type="submit" class="danger">删除</button>
+          <button type="submit" class="danger" data-confirm="确认删除聊天语音 #{{ voice.pk }}？">删除</button>
         </form>
       </td>
     </tr>

@@ -176,19 +176,41 @@ def reports_list(request):
         按 ``-status`` 字符串降序排,让 ``pending`` 排在 ``handled`` 前(与 admin 审核台同款);
         非法 ``status`` / ``type`` 取值不过滤,退化成全量前 200 条。
     """
-    status = request.GET.get("status", ReportStatus.PENDING)
+    return _review_workspace(request)
+
+
+def _review_workspace(request, report=None):
+    """队列与深链接共用筛选和顺序。仅显式打开单条时读取双方资料与媒体。"""
+    status = request.GET.get("status", report.status if report else ReportStatus.PENDING)
+    if status not in ReportStatus.values:
+        status = "all"
     rtype = request.GET.get("type", "")
-    qs = (Report.objects.select_related("reporter__profile", "target__profile")
+    if rtype not in ReportType.values:
+        rtype = ""
+    qs = (Report.objects.select_related("target__profile")
           .annotate(target_report_count=Count("target__reports_received", distinct=True)))
     if status in ReportStatus.values:
         qs = qs.filter(status=status)
     if rtype in ReportType.values:
         qs = qs.filter(type=rtype)
     # -status:字符串降序让 "pending" 排在 "handled" 前(与 admin 审核台同款)
-    qs = qs.order_by("-status", "-created_at")[:200]
-    return render(request, "ops/reports_list.html", {
-        "reports": qs, "status": status, "rtype": rtype, "types": ReportType.choices,
-    })
+    rows = list(qs.order_by("-status", "-created_at", "-pk")[:200])
+    context = {
+        "reports": rows, "status": status, "rtype": rtype, "types": ReportType.choices,
+    }
+    if report:
+        context.update(_report_context(report))
+        # 直达的举报可能不在本次筛选或前 200 条内,此时仍允许独立查看。
+        if report in rows:
+            index = rows.index(report)
+            context.update({
+                "position": index + 1,
+                "previous": rows[index - 1] if index else None,
+                "following": rows[index + 1] if index + 1 < len(rows) else None,
+            })
+    partial = request.headers.get("HX-Target") == "review"
+    template = "ops/partials/workspace.html" if partial else "ops/reports_list.html"
+    return render(request, template, context)
 
 
 @staff_required
@@ -212,7 +234,7 @@ def report_detail(request, report_id):
     """
     report = get_object_or_404(
         Report.objects.select_related("reporter", "target", "handled_by"), pk=report_id)
-    return render(request, "ops/report_detail.html", _report_context(report))
+    return _review_workspace(request, report)
 
 
 def _report_context(report):
@@ -225,7 +247,7 @@ def _report_context(report):
         模板上下文字典;HTMX 局部刷新复用同一份,保证整页与局部一致。
 
     使用示例:
-        ``return render(request, "ops/report_detail.html", _report_context(report))``
+        ``context.update(_report_context(report))``
         (见本文件 ``report_detail``)
 
     备注信息:
@@ -237,11 +259,11 @@ def _report_context(report):
         "report": report,
         "reporter_profile": getattr(report.reporter, "profile", None),
         "target_profile": getattr(report.target, "profile", None),
-        "reporter_reports": Report.objects.filter(reporter=report.reporter)
+        "reporter_reports": Report.objects.select_related("target").filter(reporter=report.reporter)
                                            .exclude(pk=report.pk)[:10],
-        "target_reports": Report.objects.filter(target=report.target)
+        "target_reports": Report.objects.select_related("reporter").filter(target=report.target)
                                         .exclude(pk=report.pk)[:10],
-        "target_ban_logs": BanLog.objects.filter(user=report.target)[:10],
+        "target_ban_logs": BanLog.objects.select_related("operator").filter(user=report.target)[:10],
         # 举报详情里直接给证据:被举报人最近 7 天的聊天图片(图片无机器审核,靠人工抽审)
         "chat_images": ChatImage.objects.select_related("owner").filter(
             owner=report.target,
@@ -298,6 +320,7 @@ def _apply_status_change(user, action, reason, operator):
 
 @require_POST
 @staff_required
+@transaction.atomic
 def report_handle(request, report_id):
     """把举报标记为已处理,并通知举报者(POST /ops/reports/<report_id>/handle)。
 
@@ -318,7 +341,7 @@ def report_handle(request, report_id):
         只有 ``pending`` 状态会写库并调 ``notify_report_handled``;处理备注截断到 200 字,
         重复提交保留首次的处理人、时间与备注。
     """
-    report = get_object_or_404(Report, pk=report_id)
+    report = get_object_or_404(Report.objects.select_for_update(), pk=report_id)
     if report.status == ReportStatus.PENDING:
         report.status = ReportStatus.HANDLED
         report.handled_note = request.POST.get("note", "").strip()[:200]
@@ -332,6 +355,7 @@ def report_handle(request, report_id):
 
 @require_POST
 @staff_required
+@transaction.atomic
 def report_ban(request, report_id):
     """从举报详情页直接封禁被举报人,并把该举报一并标记为已处理(POST /ops/reports/<report_id>/ban)。
 
@@ -349,10 +373,15 @@ def report_ban(request, report_id):
         (见 ``ops/tests.py`` 的 ``test_quick_ban_heavy_bans_and_handles``)
 
     备注信息:
-        封禁落库走 ``_apply_status_change``;举报仍是 ``pending`` 时才改成 ``handled``、
+        加锁复核举报状态，已结案则拒绝封禁。封禁落库走 ``_apply_status_change``，
+        举报仍是 ``pending`` 时才改成 ``handled``、
         备注写死「封禁处理」并通知举报者。级别与原因都不合法时只回显第一条错误,库表不动。
     """
-    report = get_object_or_404(Report.objects.select_related("target"), pk=report_id)
+    report = get_object_or_404(Report.objects.select_for_update(), pk=report_id)
+    if report.status != ReportStatus.PENDING:
+        return render(request, "ops/partials/report_panel.html", {
+            "report": report, "error": "举报已处理，未执行封禁。"
+        })
     level = request.POST.get("level")
     reason = request.POST.get("reason", "").strip()
     error = None
@@ -362,13 +391,12 @@ def report_ban(request, report_id):
         error = "封禁必须填写原因"
     if error is None:
         _apply_status_change(report.target, level, reason, request.user)
-        if report.status == ReportStatus.PENDING:
-            report.status = ReportStatus.HANDLED
-            report.handled_note = "封禁处理"
-            report.handled_by = request.user
-            report.handled_at = timezone.now()
-            report.save(update_fields=["status", "handled_note", "handled_by", "handled_at"])
-            notify_report_handled(report)
+        report.status = ReportStatus.HANDLED
+        report.handled_note = "封禁处理"
+        report.handled_by = request.user
+        report.handled_at = timezone.now()
+        report.save(update_fields=["status", "handled_note", "handled_by", "handled_at"])
+        notify_report_handled(report)
     return render(request, "ops/partials/report_panel.html",
                   {"report": report, "error": error})
 

@@ -1,0 +1,6 @@
+{% with name=person.profile.nickname|default:person.phone %}
+<a class="party" href="{% url 'ops:user_detail' person.id %}">
+  <span class="avatar" aria-hidden="true">{{ name|first }}</span>
+  <span><small>{{ role }}</small><strong>{{ name }}</strong><small class="number">ID {{ person.pk }}</small></span>
+</a>
+{% endwith %}

@@ -16,7 +16,7 @@
       <td>
         <form hx-post="{% url 'ops:chat_image_delete' image.id %}"
               hx-target="#chat-images-table" hx-swap="outerHTML">
-          <button type="submit" class="danger">删除</button>
+          <button type="submit" class="danger" data-confirm="确认删除聊天图片 #{{ image.pk }}？">删除</button>
         </form>
       </td>
     </tr>

@@ -6,9 +6,9 @@
         hx-target="#ban-panel" hx-swap="outerHTML">
     <label>原因(封禁必填;解封可留空)
       <input type="text" name="reason" maxlength="200"></label>
-    <button type="submit" name="action" value="ban_light" class="warn">轻度封禁</button>
-    <button type="submit" name="action" value="ban_heavy" class="danger">重度封禁</button>
-    <button type="submit" name="action" value="unban" class="ok">解封</button>
+    <button type="submit" name="action" value="ban_light" class="warn" data-confirm="确认限制用户 #{{ target_user.pk }} 滑卡？">轻度封禁</button>
+    <button type="submit" name="action" value="ban_heavy" class="danger" data-confirm="确认重度封禁用户 #{{ target_user.pk }}？">重度封禁</button>
+    <button type="submit" name="action" value="unban" class="ok" data-confirm="确认解封用户 #{{ target_user.pk }}？">解封</button>
   </form>
   <h4>封禁历史</h4>
   <table>

@@ -491,6 +491,37 @@ class ReportListTests(TestCase):
         self.assertContains(resp, "被举报甲")
         self.assertNotContains(resp, "被举报乙")
 
+    def test_workspace_preserves_filter_and_loads_evidence_only_on_selection(self):
+        pending = Report.objects.get(status=ReportStatus.PENDING)
+        filters = {"status": "pending", "type": "harassment"}
+        resp = self.client.get("/ops/reports/", filters)
+        self.assertContains(resp, f'/ops/reports/{pending.id}/?status=pending&amp;type=harassment')
+        self.assertNotContains(resp, "最近聊天图片")
+        self.assertContains(resp, 'aria-current="page"', count=1)
+        self.assertContains(resp, 'phosphor.svg#reports-fill')
+        self.assertContains(resp, 'data-badge="reports"')
+        detail = self.client.get(f"/ops/reports/{pending.id}/", filters, HTTP_HX_TARGET="review")
+        self.assertContains(detail, 'id="review"', count=1)
+        self.assertNotContains(detail, 'class="sidebar"')
+        self.assertContains(detail, 'href="/ops/reports/?status=pending&amp;type=harassment"')
+        self.assertContains(detail, 'id="ban-dialog"')
+        self.assertContains(detail, "最近聊天图片")
+        self.assertNotContains(detail, 'rel="next"')
+
+    def test_queue_navigation_and_direct_link(self):
+        old = Report.objects.get(status=ReportStatus.PENDING)
+        new = Report.objects.create(reporter=self.b, target=self.a, type=ReportType.OTHER)
+        resp = self.client.get(f"/ops/reports/{new.id}/")
+        self.assertEqual(resp.context["following"], old)
+        self.assertContains(resp, 'rel="next"')
+        resp = self.client.get(f"/ops/reports/{old.id}/")
+        self.assertEqual(resp.context["previous"], new)
+        self.assertContains(resp, 'rel="prev"')
+        handled = Report.objects.get(status=ReportStatus.HANDLED)
+        resp = self.client.get(f"/ops/reports/{handled.id}/")
+        self.assertEqual(resp.context["status"], ReportStatus.HANDLED)
+        self.assertNotContains(resp, 'id="ban-dialog"')
+
 
 class ReportDetailTests(TestCase):
     """举报详情页:同时展示举报人与被举报人的信息。"""
@@ -554,6 +585,20 @@ class ReportActionTests(TestCase):
         self.assertEqual(self.report.status, ReportStatus.HANDLED)
         self.assertEqual(self.report.handled_note, "封禁处理")
         delay.assert_called_once_with(self.target.id, "heavy", "色情图片")
+
+    def test_stale_ban_does_not_modify_target_or_notify_again(self):
+        with patch("im.tasks.ban_notice.delay") as ban, patch("im.tasks.report_handled.delay") as handled:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.client.post(f"/ops/reports/{self.report.id}/handle", {"note": "已核实"})
+                resp = self.client.post(f"/ops/reports/{self.report.id}/ban",
+                                        {"level": "ban_heavy", "reason": "过期表单"})
+        self.assertContains(resp, "未执行封禁")
+        self.report.refresh_from_db()
+        self.assertEqual(self.report.handled_note, "已核实")
+        self.assertEqual(Profile.objects.get(user=self.target).status, ProfileStatus.COMPLETE)
+        self.assertFalse(BanLog.objects.filter(user=self.target).exists())
+        ban.assert_not_called()
+        handled.assert_called_once_with(self.reporter.id)
 
     def test_quick_ban_requires_reason(self):
         with patch("im.tasks.ban_notice.delay") as delay:
