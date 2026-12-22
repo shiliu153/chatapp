@@ -61,6 +61,17 @@ export const useLikesStore = defineStore('likes', () => {
     matched.value = null
   }
 
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965):列表与计数属于上一个账号。 */
+  function reset(): void {
+    items.value = []
+    count.value = 0
+    cursor.value = null
+    loading.value = false
+    error.value = ''
+    busyUserId.value = null
+    matched.value = null
+  }
+
   return {
     items,
     count,
@@ -72,5 +83,6 @@ export const useLikesStore = defineStore('likes', () => {
     loadCount,
     accept,
     dismissMatched,
+    reset,
   }
 })

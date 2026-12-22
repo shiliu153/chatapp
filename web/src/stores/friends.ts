@@ -212,6 +212,22 @@ export const useFriendsStore = defineStore('friends', () => {
     }
   }
 
+  /**
+   * 换号 / 退出登录 / 被顶号时清空账号态(issue 965)。
+   *
+   * 方向 / 状态也回到默认(`in` / `pending`):它们是同一个查询的筛选条件,
+   * 留着上一个账号的选择会让新账号先看到错的那一页;冷却倒计时也一并收掉。
+   */
+  function reset(): void {
+    stopTicker()
+    direction.value = 'in'
+    status.value = 'pending'
+    resetList()
+    busyId.value = null
+    cooldownUntil.value = 0
+    nowMs.value = Date.now()
+  }
+
   return {
     direction,
     status,
@@ -231,5 +247,6 @@ export const useFriendsStore = defineStore('friends', () => {
     accept,
     reject,
     cancel,
+    reset,
   }
 })

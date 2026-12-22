@@ -341,6 +341,35 @@ export const useDiscoveryStore = defineStore('discovery', () => {
     matchedSharedTags.value = []
   }
 
+  /**
+   * 换号 / 退出登录 / 被顶号时清空账号态(issue 965)。
+   *
+   * 尤其注意 `filters` 与撤销窗口:`filters` 会带进新账号的候选请求,
+   * `pendingUndo` / `undoDeadline` 会让新账号看到「可撤销」并撤掉上一个人的滑卡。
+   */
+  function reset(): void {
+    clearUndo()
+    candidates.value = []
+    index.value = 0
+    matched.value = null
+    matchedSharedTags.value = []
+    matchesRevision++
+    matches.value = []
+    matchesCount.value = 0
+    matchesCursor.value = null
+    matchesLoaded.value = false
+    loading.value = false
+    submitting.value = false
+    error.value = ''
+    filters.value = {}
+    daily.value = null
+    quota.value = null
+    undoing.value = false
+    likeBlockedUntil.value = null
+    now.value = Date.now()
+    syncTicker()
+  }
+
   /** 配对列表;`reset` 用于下拉首刷,否则顺着 next_cursor 追加。 */
   async function loadMatches(reset = false): Promise<void> {
     if (reset) {
@@ -408,5 +437,6 @@ export const useDiscoveryStore = defineStore('discovery', () => {
     dismissMatched,
     loadMatches,
     unmatch,
+    reset,
   }
 })

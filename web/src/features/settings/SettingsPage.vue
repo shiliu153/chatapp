@@ -9,7 +9,6 @@ import EmberSwitch from '@/components/ember/EmberSwitch.vue'
 import { PhCaretLeft, PhSignOut } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import { useBotStore } from '@/stores/bot'
-import { useChatStore } from '@/stores/chat'
 import { useProfileStore } from '@/stores/profile'
 import { useSessionStore } from '@/stores/session'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
@@ -22,8 +21,9 @@ import DeleteAccountDialog from './DeleteAccountDialog.vue'
 /**
  * 设置(W-5.5b page spec §3.4 / §4 / §5;二级页 shell = 规范 §9.4)。
  *
- * 只换皮:入口清单、跳转目标、隐身浏览的 PATCH 口径(`visits_hidden`)、外观三档、
- * 退出 / 注销的先后顺序(先登出 IM 再清本地会话)**一行未改**。
+ * 只换皮:入口清单、跳转目标、隐身浏览的 PATCH 口径(`visits_hidden`)、外观三档
+ * **一行未改**。退出 / 注销的「先登出 IM 再清本地会话」自 issue 965 起统一由
+ * `session.resetSession()` 负责,页面只调 `session.logout()`。
  *
  * Ember 口径:
  * - 顶栏 `.ember-page-header`(高 52、返回 `caret-left` 22、标题 17/w600 居中、
@@ -48,7 +48,6 @@ import DeleteAccountDialog from './DeleteAccountDialog.vue'
  */
 const router = useRouter()
 const session = useSessionStore()
-const chat = useChatStore()
 /**
  * 感情 bot(P2 / T14,page spec 2026-12-06 §5):设置页给两个入口 —— 「Ta 的记忆」进记忆页,
  * 「结束这段会话」走 `DELETE /bots/bind`(可勾选 `?purge=1`)。没绑定时整组不渲染:
@@ -177,8 +176,7 @@ async function onEndBinding(purge: boolean) {
 
 async function onLogout() {
   if (!window.confirm('确定退出登录?')) return
-  // 顺序不能反:先登出 IM,再清本地会话(否则 IM 还挂着旧账号的长连接)
-  await chat.close().catch(() => {})
+  // chat.close() 已挂在 session.resetSession() 这条唯一通道上(issue 965)
   await session.logout()
   await router.push({ name: 'login' })
 }
@@ -211,8 +209,7 @@ async function onDeleteSubmitted(phone: string) {
   }
   deleting.value = false
   deleteOpen.value = false
-  // 顺序与 onLogout 一致:先登出 IM,再清本地会话
-  await chat.close().catch(() => {})
+  // 与 onLogout 同一条通道:resetSession() 负责断 IM 并清掉按账号隔离的 store
   await session.logout()
   await router.push({ name: 'login' })
 }

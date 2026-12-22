@@ -109,5 +109,11 @@ export const useDevicesStore = defineStore('devices', () => {
     sessionEvents.emitSessionExpired()
   }
 
-  return { devices, loading, current, load, logout, logoutAll }
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965):设备列表属于上一个账号。 */
+  function reset(): void {
+    devices.value = []
+    loading.value = false
+  }
+
+  return { devices, loading, current, load, logout, logoutAll, reset }
 })

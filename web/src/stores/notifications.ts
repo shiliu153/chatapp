@@ -61,6 +61,16 @@ export const useNotificationsStore = defineStore('notifications', () => {
     unread.value = 0
   }
 
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965):列表、游标与未读角标都属于上一个账号。 */
+  function reset(): void {
+    items.value = []
+    count.value = 0
+    cursor.value = null
+    loading.value = false
+    error.value = ''
+    unread.value = 0
+  }
+
   return {
     items,
     count,
@@ -72,5 +82,6 @@ export const useNotificationsStore = defineStore('notifications', () => {
     loadUnread,
     markOne,
     markAll,
+    reset,
   }
 })

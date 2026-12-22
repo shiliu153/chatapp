@@ -60,7 +60,17 @@ function createFeedState<T>(keyOf: (item: T) => number | string) {
     }
   }
 
-  return { items, count, cursor, loading, loadingMore, error, hasMore, loadPage }
+  /** 换号 / 退出登录 / 被顶号时清空这一份列表(issue 965)。 */
+  function reset(): void {
+    items.value = []
+    count.value = 0
+    cursor.value = null
+    loading.value = false
+    loadingMore.value = false
+    error.value = ''
+  }
+
+  return { items, count, cursor, loading, loadingMore, error, hasMore, loadPage, reset }
 }
 
 /** 乐观更新:先改界面,失败回滚(点赞是点缀信息,失败不打断浏览)。 */
@@ -115,7 +125,7 @@ async function removePostIn(
 /** 广场「推荐」tab(全站可见动态)+ 我的动态 + 发布。 */
 export const useFeedStore = defineStore('feed', () => {
   const state = createFeedState<Post>((post) => post.id)
-  const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
+  const { items, count, loading, loadingMore, error, hasMore, loadPage, reset } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchPosts, reset)
   const loadMine = (reset = false) => loadPage(feedApi.fetchMyPosts, reset)
@@ -148,6 +158,7 @@ export const useFeedStore = defineStore('feed', () => {
     removePost,
     prepend,
     create,
+    reset,
   }
 })
 
@@ -159,7 +170,7 @@ export const useFeedStore = defineStore('feed', () => {
  */
 export const useFollowingFeedStore = defineStore('following-feed', () => {
   const state = createFeedState<Post>((post) => post.id)
-  const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
+  const { items, count, loading, loadingMore, error, hasMore, loadPage, reset } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchFollowing, reset)
   const toggleLike = (target: Post) => toggleLikeIn(items, target)
@@ -177,6 +188,7 @@ export const useFollowingFeedStore = defineStore('following-feed', () => {
     toggleLike,
     toggleFavorite,
     removePost,
+    reset,
   }
 })
 
@@ -188,7 +200,7 @@ export const useFollowingFeedStore = defineStore('following-feed', () => {
  */
 export const useFavoritesStore = defineStore('favorites', () => {
   const state = createFeedState<Post>((post) => post.id)
-  const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
+  const { items, count, loading, loadingMore, error, hasMore, loadPage, reset } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchFavorites, reset)
   const toggleLike = (target: Post) => toggleLikeIn(items, target)
@@ -206,6 +218,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
     toggleLike,
     toggleFavorite,
     removePost,
+    reset,
   }
 })
 
@@ -218,7 +231,7 @@ export const useFavoritesStore = defineStore('favorites', () => {
  */
 export const usePostLikesStore = defineStore('post-likes', () => {
   const state = createFeedState<PostLiker>((liker) => liker.user_id)
-  const { items, count, loading, loadingMore, error, hasMore, loadPage } = state
+  const { items, count, loading, loadingMore, error, hasMore, loadPage, reset: resetList } = state
   const currentId = ref<number | null>(null)
 
   const fetchPage: Fetcher<PostLiker> = (limit, cursor) =>
@@ -235,5 +248,11 @@ export const usePostLikesStore = defineStore('post-likes', () => {
     await loadPage(fetchPage, false)
   }
 
-  return { items, count, loading, loadingMore, error, hasMore, load, loadMore }
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965);`currentId` 也是上一个账号的。 */
+  function reset(): void {
+    resetList()
+    currentId.value = null
+  }
+
+  return { items, count, loading, loadingMore, error, hasMore, load, loadMore, reset }
 })

@@ -31,5 +31,12 @@ export const useBlocksStore = defineStore('blocks', () => {
     await moderationApi.blockUser(targetUserId)
   }
 
-  return { blocks, count, load, unblock, block }
+  /** 换号 / 退出登录 / 被顶号时清空账号态(issue 965):黑名单属于上一个账号。 */
+  function reset(): void {
+    blocks.value = []
+    count.value = 0
+    offset.value = 0
+  }
+
+  return { blocks, count, load, unblock, block, reset }
 })
