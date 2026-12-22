@@ -5,11 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api_exception.dart';
 import '../../core/providers.dart';
 import '../../im/im_manager.dart';
+import '../bot/bot_card_controller.dart';
+import '../bot/memories_controller.dart';
 import '../chat/draft_store.dart';
 import '../discovery/discovery_controller.dart';
 import '../discovery/like_quota_controller.dart';
+import '../discovery/likes_received_controller.dart';
 import '../discovery/swipe_undo_controller.dart';
+import '../discovery/visits_controller.dart';
 import '../moderation/moderation_controller.dart';
+import '../notifications/notifications_controller.dart';
 import '../profile/profile_controller.dart';
 import '../profile/profile_repository.dart';
 import '../settings/devices_controller.dart';
@@ -140,6 +145,23 @@ class SessionController extends Notifier<SessionState> {
     // 整族失效:资料卡是公开数据,但「能不能看到」随号主而变(拉黑/重封禁),
     // 留着上一个号看过的卡会让新号绕过可见性判断
     ref.invalidate(userProfileProvider);
+    // 「喜欢我的人 / 谁看过我」的列表与入口角标:都是「这个号」的收件箱,换号必须重拉,
+    // 否则新号会看到上一个号收到的喜欢与访客(#964)
+    ref.invalidate(likesReceivedProvider);
+    ref.invalidate(likesReceivedCountProvider);
+    ref.invalidate(visitsProvider);
+    ref.invalidate(visitsCountProvider);
+    // 今日精选按号推荐;发现页临时筛选也要清 —— discoveryProvider 重建时会读它,
+    // 留着会让新号继承上一个号筛过的城市 / 年龄 / 标签(#964)
+    ref.invalidate(dailyProvider);
+    ref.invalidate(discoveryFilterProvider);
+    // 感情 bot:绑定态、记忆列表与发现页卡片都是按号隔离的(#964)
+    ref.invalidate(botCardProvider);
+    ref.invalidate(botBindingProvider);
+    ref.invalidate(botMemoriesProvider);
+    // 站内通知列表与未读角标同样按账号隔离(#964)
+    ref.invalidate(notificationsProvider);
+    ref.invalidate(notificationsUnreadCountProvider);
   }
 
   /// 草稿按账号隔离(报告 §S11):绑定当前账号 = 清空镜像 → 只读这个账号的盘。
