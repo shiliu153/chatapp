@@ -187,7 +187,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.20 | 2026-12-18 | `v1.0.20` | [v1.0.20 — 对话未读修复与消息气泡对齐](https://github.com/shiliu153/chatapp/releases/tag/v1.0.20)(附件 `chatapp-1.0.20.apk`,79,283,672 字节,SHA-1 `be995b76219cb4a37f2f590a5ae84560c0f8268e`) | `a166310b` | `chatapp-1.0.20.apk` |
 | 1.0.21 | 2026-12-18 | `v1.0.21` | [v1.0.21 — 底栏图标超出胶囊修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.21)(附件 `chatapp-1.0.21.apk`,79,283,672 字节,SHA-1 `d8c9abe0042ec99028e481f0fdf50c5e84023334`) | `e11cb571` | `chatapp-1.0.21.apk` |
 | 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`) | `34c84c2a` | `chatapp-1.0.22.apk` |
-| 1.0.23 | 2026-12-22 | `v1.0.23` | [v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中](https://github.com/shiliu153/chatapp/releases/tag/v1.0.23)(附件 `chatapp-1.0.23.apk`) | — | `chatapp-1.0.23.apk` |
+| 1.0.23 | 2026-12-22 | `v1.0.23` | [v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中](https://github.com/shiliu153/chatapp/releases/tag/v1.0.23)(附件 `chatapp-1.0.23.apk`,79,215,288 字节,SHA-1 `43d2d6cc7878d821e1e239dad4ebb96d8aa610ce`) | `7ff2dac2` | `chatapp-1.0.23.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1462,6 +1462,45 @@ AI 搭子后端从自研编排 / BM25 检索 / 字符记忆迁到 **LangGraph + 
 
 **留给人验**:真实帮助文章发布与阈值重校准;`python manage.py bot_tools verify`(写回 `tools_verified`);
 P0–P2 增强打开后的真实对话抽样(答案忠实度);4C8G 证书续期 cron。
+
+## 6.22 v1.0.23 上线实况(2026-12-22,App 走查修复 + 换号后 IM HTTP 客户端重建)
+
+**目标**:`origin/main` `7ff2dac2`(版本号 PR #970 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑 contract、backend、web;必跑轨全绿 ✓」)。包含 #963(App 走查修复:遇见页
+滑卡保底高度 360、广场点赞数贴图标、`···` 菜单补图标、聊天输入框 44 + 图标 28、已读垂直居中)
+与 #969(换号后重建 SelfImClient 的 IM HTTP 客户端)。
+
+- **回滚点(先记录后动手)**:后端 `cb976853`;imserver 镜像未动;`.env`
+  `/www/backup/chatapp-env-pre-1.0.23-20261222-2330.bak`;旧 Web
+  `/www/backup/chatapp-web-dist-pre-1.0.23-20261222-2330.tar.gz`(并留
+  `assets.old.20261222-233436` / `fonts.old.20261222-233436` / `illustrations.old.20261222-233436` /
+  `stickers.old.20261222-233436` 与 `index.html.bak.20261222-233436`);旧 APK `chatapp-1.0.22.apk`
+  仍在站点根。
+- **后端**:`git reset --hard 7ff2dac2` → `manage.py check` 0 issues → `migrate --check` rc=0(无待执行)
+  → `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`(pid 968039);`chatapp-celery`
+  未动(无 `tasks.py` 改动)。相对已上线 `cb976853` 后端无运行时改动。
+- **imserver**:无运行时改动,镜像保持原样,不重建。
+- **Web**:Node 22 `npm ci` → `npm run build` → dist 打包上传(sha256 两侧一致 `39a7f453…`)→
+  旧 `assets` / `fonts` / `illustrations` / `stickers` 改名 `*.old.20261222-233436`、`index.html`
+  另存 → 解压覆盖站点根(`index-DQ7p2gWk.js`)。
+- **APK**:`chatapp-1.0.23.apk`,79,215,288 字节,SHA-1 `43d2d6cc7878d821e1e239dad4ebb96d8aa610ce`
+  (本机构建自 `3f877131`,与 `7ff2dac2` 树一致;`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1`
+  与 `ERROR_REPORTING=true`;`check_release_apk.py` → 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致),
+  versionName `1.0.23`,versionCode `24`。
+- **`.env`**:`LATEST_APP_VERSION=1.0.23`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.23.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.23` → `7ff2dac2`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.23.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.23","download_url":"https://chat.shiliu153.cn/chatapp-1.0.23.apk"}` |
+| `/health` `/readyz` `/api/v1/health` `/api/v1/readyz` | 200 / 200 / 200 / 200 |
+| 站点根 / `assets/index-DQ7p2gWk.js` | 200 / 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`size_download=1024` |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery` 未重启 |
+| 日志 | nginx 最近 300 行 0 个 5xx |
 
 ## 7. 为什么这条约束值得存在
 
