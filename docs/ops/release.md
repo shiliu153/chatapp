@@ -1399,6 +1399,29 @@ PR #951(P0 轮次编排器 + 提示数据隔离 + 记忆版本)、#952(P1 可引
 (先过固定评测集,再按真实语料重校准 `BOT_KNOWLEDGE_MIN_SCORE` / `MIN_COVERAGE`);③ 真实模型的原生工具能力
 验证:`python manage.py bot_tools verify`(结果写回 `tools_verified`);④ 人工核对答案忠实度。
 
+## 6.20 2026-12-22 生产部署 `origin/main`(`f4dfdfdc`,后端:ops 雾白运营台 + 打开 P0–P2 增强开关,不升版本)
+
+**不升版本**(纯服务端模板 / 静态资源 + 文档,不需要重新分发 App/Web)。本次上线内容:PR #956
+(`f4dfdfdc`,统一雾白运营台并支持分栏连续审核),顺带带上 #955(`249765e7`,docs:回填 P0–P2 上线记录)。
+
+- **目标**:`origin/main` `f4dfdfdc`(#956 squash)。自 `2488e89b` 起 25 个文件(+757/−377):`chatapp/ops/**`
+  (ops.css / ops.js / brand.png / vendor/phosphor / 模板 / views.py / tests.py)、`chatapp/bot/templates/bot/memories.html`
+  与 `docs/**`;无迁移、无 `/api/v1` 变化。
+- **改了什么**:运营台统一「雾白」壳层与配色(新增 brand.png、Phosphor 图标集、ops.js);报告审核页改为
+  分栏连续审核(`workspace.html` / `report_panel.html` / `report_detail.html`,视图 `_review_workspace`
+  共用筛选与顺序);其余 ops 模板去掉开发笔记。
+- **验证(2026-12-22 晚本机观测)**:`GET https://chat.shiliu153.cn/ops/login/` → 200,HTML 引用
+  `/static/ops/brand.png` 与 `/static/ops/ops.css`;`/static/ops/ops.css` 与 `f4dfdfdc` 版本一致
+  (Last-Modified 09:29:49 GMT,即 17:29 CST)。
+- **增强开关打开(主人 2026-12-22 晚)**:全局 `BOT_AGENT_ENABLED=1`、按绑定 `BotBinding.agent_enabled=True` ——
+  P0–P2 增强路径(提示数据隔离 / 记忆版本 / 帮助知识库 / `date_diff` 工具)对打开的绑定生效。帮助知识库
+  仍为空、`tools_verified` 未验证前工具不会调用。
+- **回滚点**:上一版 `2488e89b`(§6.19);回退 `git reset --hard 2488e89b` → `collectstatic` → 重启
+  `chatapp-web:*` / `chatapp-celery:*`。
+
+**留给人验**:运营台雾白改版页面排版(桌面与窄窗口)与分栏连续审核;P0–P2 增强打开后的真实对话抽样
+(答案忠实度);`python manage.py bot_tools verify`;真实帮助文章发布与阈值重校准。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
