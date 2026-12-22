@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **119** 份 / **15** 个目录(不含本文件)。
+共 **120** 份 / **15** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -114,7 +114,7 @@ owner: scripts/docs_index.py
 | [I13-测试门禁与收尾横扫.md](learning/imserver-guide/I13-测试门禁与收尾横扫.md) | I13 · 测试、门禁与收尾横扫 |
 | [README.md](learning/imserver-guide/README.md) | imserver 通读 · 自学指导书（索引） |
 
-### `docs/ops/`(16 份)
+### `docs/ops/`(17 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -122,6 +122,7 @@ owner: scripts/docs_index.py
 | [bot-knowledge.md](ops/bot-knowledge.md) | 搭子帮助知识库(可引用的帮助)运维手册 |
 | [bot-model.md](ops/bot-model.md) | 感情 bot 的模型配置:权限点、出站白名单与审计 |
 | [bot-tools.md](ops/bot-tools.md) | 搭子内置工具(date_diff)运维手册 |
+| [bot-vector-deploy.md](ops/bot-vector-deploy.md) | 4C8G 向量平面运维手册(Qdrant + TEI bge-m3) |
 | [capacity-and-reliability.md](ops/capacity-and-reliability.md) | 容量与可靠性:一页讲清楚(2026-11-04) |
 | [certificates.md](ops/certificates.md) | 证书与续期（生产） |
 | [dual-server-vs-upgrade-2026-11-04.md](ops/dual-server-vs-upgrade-2026-11-04.md) | 双机负载均衡 vs 只升配:决策记录(2026-11-04) |
