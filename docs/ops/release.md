@@ -189,6 +189,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`) | `34c84c2a` | `chatapp-1.0.22.apk` |
 | 1.0.23 | 2026-12-22 | `v1.0.23` | [v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中](https://github.com/shiliu153/chatapp/releases/tag/v1.0.23)(附件 `chatapp-1.0.23.apk`,79,215,288 字节,SHA-1 `43d2d6cc7878d821e1e239dad4ebb96d8aa610ce`) | `7ff2dac2` | `chatapp-1.0.23.apk` |
 | 1.0.24 | 2026-12-23 | `v1.0.24` | [v1.0.24 — 遇见页筛选入口与右侧入口同一行齐平](https://github.com/shiliu153/chatapp/releases/tag/v1.0.24)(附件 `chatapp-1.0.24.apk`,79,215,288 字节,SHA-1 `3e80f1aa241d42fe89361230390c08c5634aa979`) | `1c427a29` | `chatapp-1.0.24.apk` |
+| 1.0.25 | 2026-12-23 | `v1.0.25` | [v1.0.25 — 聊天输入框聚焦光晕修复与换号缓存清理](https://github.com/shiliu153/chatapp/releases/tag/v1.0.25)(附件 `chatapp-1.0.25.apk`) | — | `chatapp-1.0.25.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
