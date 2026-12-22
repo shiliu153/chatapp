@@ -231,6 +231,16 @@ commit_check ── 通过 / stale / 预算耗尽 ──► END
 
 分支 `docs/bot-langgraph-migration-plan` 已切换到 LangGraph，保留 Celery 任务和 IM 发送入口。
 实现涵盖模型工厂、提示、工具网关、帮助向量索引和长期记忆。真实 TEI 的合成输入返回 1024 维向量。
-真实留出集 Recall@3、正确拒答率、远端集合点数和迁移计数待验，未发布生产版本。
 旧集合使用一维占位向量，须在停写窗口通过 `bot_memory_reembed --from-legacy` 导入，
 操作与对账见[向量服务手册](../../ops/bot-vector-deploy.md)。
+
+**2026-12-22 晚 · 分支推远端并开 PR（#958），补做真实链路评测**：
+
+- 真实向量评测（4C8G TEI bge-m3 + Qdrant，夹具语料 46 题）：holdout Recall@3 12/12 = 1.000、
+  拒答率 12/12 = 1.000，过放行线；tune 11/12 = 0.917 / 10/10 = 1.000。阈值由调参集校准为
+  `BOT_KNOWLEDGE_MIN_SIMILARITY=0.66`（应拒答最高 0.628 < 0.66 < 可回答最低 0.679）；
+  `BOT_KNOWLEDGE_RETRIEVAL_MS` 由 800 调到 3000（真实单次检索 0.7–1.1 秒、冷启动约 3 秒，800 毫秒会大量误判超时）。
+- 修 bug：`qdrant-client` 在 URL 无端口时默认连 6333，4C8G 只经 443 → `get_qdrant_client`
+  按协议显式补端口（含单测）。
+- 仍待验：生产 2C2G `.env` / `BotEmbeddingConfig` / 重启、生产 Qdrant 点数与
+  `bot_memory_reembed --from-legacy` 迁移计数、人工忠实度核对、真实帮助文章与阈值重校准。

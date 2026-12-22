@@ -180,4 +180,4 @@ def retrieval_timeout_seconds() -> float:
     使用示例:
         ``timeout = retrieval_timeout_seconds()``
     """
-    return float(getattr(settings, "BOT_KNOWLEDGE_RETRIEVAL_MS", 800)) / 1000.0
+    return float(getattr(settings, "BOT_KNOWLEDGE_RETRIEVAL_MS", 3000)) / 1000.0

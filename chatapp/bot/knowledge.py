@@ -955,7 +955,7 @@ def retrieve(text: str, *, audience: str | None = DEFAULT_AUDIENCE,
     备注信息:
         - 只在产品知识问题上触发检索:普通陪聊直接 ``chat``,一次 DB 都不查;
         - 检索走 ``bot/agent/retrievers.py`` 的 ``KnowledgeRetriever``(向量检索,
-          不调模型);耗时上限 ``BOT_KNOWLEDGE_RETRIEVAL_MS``(默认 800ms);
+          不调模型);耗时上限 ``BOT_KNOWLEDGE_RETRIEVAL_MS``(默认 3000ms);
         - 证据不足 / 条款冲突返回 ``no_evidence``,由编排器回固定提示。
     """
     from .agent.retrievers import KnowledgeRetriever

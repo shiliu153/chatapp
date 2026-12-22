@@ -763,3 +763,13 @@ Expected：后端测试全绿；`contract` 全绿；`rg` 只允许出现文档 /
   旧集合导入使用内存 Qdrant 验证试跑、分页、幂等和原始数据保留。
 - 待人工验收的工作包括在获准环境完成真实语料评测，核对远端 Qdrant、快照和旧库迁移计数，
   确认生产配置与重启窗口，以及检查域名和证书续期任务。操作顺序见[向量服务手册](../../ops/bot-vector-deploy.md)。
+
+### 2026-12-22 晚 · 补做真实评测（PR #958）
+
+- 分支 rebase 到 `01f27894` 后推远端（`feat/bot-langgraph-migration`），开 PR #958；`scripts/verify.sh backend`
+  4/4、`scripts/verify.sh contract` 21/21 绿。
+- 真实评测（本地评测库 + 4C8G TEI bge-m3 + Qdrant，夹具语料 46 题）：holdout Recall@3 12/12、
+  拒答率 12/12；tune 11/12、10/10。阈值按调参集校准 `MIN_SIMILARITY=0.66`、`RETRIEVAL_MS=3000`。
+- 修 `get_qdrant_client` 端口：`qdrant-client` URL 无端口默认 6333，4C8G 只开 443；新增单测。
+- 仍待人工：2C2G 生产 `.env` / `BotEmbeddingConfig` / 重启；生产 Qdrant 点数与
+  `bot_memory_reembed --from-legacy` 迁移计数；人工忠实度；真实帮助文章与阈值重校准。

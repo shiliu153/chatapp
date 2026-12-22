@@ -300,7 +300,7 @@ class KnowledgeRetriever:
             return knowledge.Retrieval(
                 kind=knowledge.KIND_NO_EVIDENCE, reason="no_index", query=text,
                 elapsed_ms=int((time.monotonic() - started) * 1000))
-        deadline = started + float(getattr(settings, "BOT_KNOWLEDGE_RETRIEVAL_MS", 800)) / 1000.0
+        deadline = started + float(getattr(settings, "BOT_KNOWLEDGE_RETRIEVAL_MS", 3000)) / 1000.0
         top_k = int(self._top_k or getattr(settings, "BOT_KNOWLEDGE_TOP_K", 3))
         try:
             store = self._store or get_vector_store("knowledge")
@@ -318,7 +318,7 @@ class KnowledgeRetriever:
                 version_key=version_key,
                 elapsed_ms=int((time.monotonic() - started) * 1000))
         min_score = (float(self._min_score) if self._min_score is not None else
-                     float(getattr(settings, "BOT_KNOWLEDGE_MIN_SIMILARITY", 0.45)))
+                     float(getattr(settings, "BOT_KNOWLEDGE_MIN_SIMILARITY", 0.66)))
         hits = [(doc, float(score)) for doc, score in docs if float(score) >= min_score]
         if not hits:
             return knowledge.Retrieval(

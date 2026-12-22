@@ -100,8 +100,12 @@ nginx -t && nginx -s reload
 ### 后端接入复核
 
 使用项目的 `build_embeddings`、出站守卫和合成输入「测试」访问上述 TEI 端点，得到 1024 维向量。
-本次未连接带密钥的远端 Qdrant，未向 TEI 发送评测语料。真实留出集指标、集合点数和生产迁移计数仍待核对。
-知识集合预期为 `bot_knowledge_bge_m3_1024`，评测和发布见[帮助知识库手册](bot-knowledge.md)。
+2026-12-22 晚补做真实链路评测：本地评测库导入夹具语料 → `build_embeddings` + `GuardedTransport`
+连 4C8G Qdrant 建集合 `bot_knowledge_bge_m3_1024` → `bot_knowledge eval` 真实向量检索：
+holdout Recall@3 12/12、拒答 12/12（详见[帮助知识库手册 §6](bot-knowledge.md)）。
+过程中发现并修掉：`qdrant-client` 的 URL 不带端口时回落到 6333（4C8G 只开 443）→ `get_qdrant_client`
+显式按协议补端口。生产 2C2G 的 `.env` 与 `BotEmbeddingConfig` 仍是留给人验；存量记忆
+`--from-legacy` 迁移计数待生产停写窗口核对。
 
 ## 6. 离线迁移旧记忆
 

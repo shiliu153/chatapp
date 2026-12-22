@@ -901,9 +901,12 @@ BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
 # 帮助知识库向量检索(4C8G TEI bge-m3 + Qdrant):同样只在增强开关打开时生效。
 # 检索按发布版本 / 语言 / 受众过滤后做余弦相似度检索;相似度 >= 门槛才算证据。
 # 阈值由固定评测集校准(见 docs/ops/bot-knowledge.md):调参集定阈值,留出集只用来验收。
-BOT_KNOWLEDGE_MIN_SIMILARITY = float(os.getenv("BOT_KNOWLEDGE_MIN_SIMILARITY", "0.45"))
+# 2026-12-22 真实 bge-m3 评测校准(夹具语料,调参集定阈值):应拒答最高 0.628 < 0.66 < 可回答最低 0.679。
+BOT_KNOWLEDGE_MIN_SIMILARITY = float(os.getenv("BOT_KNOWLEDGE_MIN_SIMILARITY", "0.66"))
 BOT_KNOWLEDGE_TOP_K = int(os.getenv("BOT_KNOWLEDGE_TOP_K", "3"))
-BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "800"))
+# 真实检索单次 0.7–1.1 秒(embedding 约 0.36 秒 + Qdrant 约 0.35 秒)、进程冷启动首查约 3 秒;
+# 800 毫秒会大量误判超时回 no_evidence(2026-12-22 实测)。
+BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "3000"))
 
 # 搭子扩展 P2:内置工具(spec §5 / §7.1)。同样只在增强开关(全局 ∧ 绑定)且模型配置
 # 已验证原生工具能力(``BotModelConfig.tools_verified``,由 ``manage.py bot_tools verify``
