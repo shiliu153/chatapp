@@ -1055,7 +1055,7 @@ def bump_proactive_count(binding_id: int) -> int:
 
 
 def quiet_hours_window():
-    """解析 ``BOT_QUIET_HOURS``(默认 ``00:00-08:00``)成一对时刻。
+    """解析 ``BOT_QUIET_HOURS``(默认留空 = 没有静默时段,即 24 小时在线)成一对时刻。
 
     返回参数:
         ``(开始, 结束)`` 两个 ``datetime.time``;格式非法、留空或起止相同时返回 ``None``。
@@ -1070,7 +1070,7 @@ def quiet_hours_window():
     """
     from datetime import datetime
 
-    raw = str(getattr(settings, "BOT_QUIET_HOURS", "00:00-08:00") or "").strip()
+    raw = str(getattr(settings, "BOT_QUIET_HOURS", "") or "").strip()
     if not raw:
         return None
     parts = [item.strip() for item in raw.split("-")]
@@ -1152,4 +1152,3 @@ def quiet_resume_at(now=None):
         # 跨零点窗口的深夜那一半:结束时刻在明天
         resume += timedelta(days=1)
     return resume
-

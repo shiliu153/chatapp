@@ -2156,6 +2156,7 @@ class BotProactiveTests(TestCase):
         self.assertEqual(outcome, "skipped:daily-cap")
         sent.assert_not_called()
 
+    @override_settings(BOT_QUIET_HOURS="00:00-08:00")
     def test_quiet_hours_skip_then_send_after_quiet_ends(self):
         """00:30 命中静默不发、不写 last_proactive_at;当天 08:01 同一条就发了。"""
         self._mark_model_ok()
@@ -2254,6 +2255,7 @@ class BotProactiveTests(TestCase):
         self.assertEqual(outcome, "queued:1")
         queued.assert_called_once_with(args=[self.binding.pk])
 
+    @override_settings(BOT_QUIET_HOURS="00:00-08:00")
     def test_scan_mode_short_circuits_in_quiet_hours(self):
         """静默时段整轮跳过:一条都不排队(否则每 30 分钟刷一次跳过指标)。"""
         self._seen(hours=7)
@@ -2276,6 +2278,7 @@ class BotProactiveTests(TestCase):
         self.binding.refresh_from_db()
         self.assertIsNone(self.binding.last_proactive_at)
 
+    @override_settings(BOT_QUIET_HOURS="00:00-08:00")
     def test_dry_run_command_explains_quiet_hours(self):
         """静默时段在清单里说清楚原因,而不是只显示「跳过」。"""
         self._mark_model_ok()
@@ -2287,6 +2290,23 @@ class BotProactiveTests(TestCase):
         printed = out.getvalue()
         self.assertIn("静默时段", printed)
         self.assertIn("08:00", printed)
+
+    def test_no_quiet_hours_by_default_sends_at_night(self):
+        """默认没有静默时段(24 小时在线):凌晨 00:30 也照常发主动消息。"""
+        self._mark_model_ok()
+        night = _local(0, 30)
+        self._seen(hours=7, now=night)
+        outcome, sent, _ = self._run(now=night)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual(sent.call_count, 1)
+
+    def test_scan_mode_queues_at_night_by_default(self):
+        """默认 24 小时在线:凌晨的扫描不再整轮短路,照常排队。"""
+        night = _local(0, 30)
+        self._seen(hours=7, now=night)
+        with _frozen(night), patch("bot.tasks.proactive_checkin.apply_async") as queued:
+            self.assertEqual(tasks.proactive_checkin(), "queued:1")
+        queued.assert_called_once_with(args=[self.binding.pk])
 
 
 class BotOpsUsageViewTests(TestCase):

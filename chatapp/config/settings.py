@@ -946,10 +946,12 @@ BOT_PROBE_INTERVAL = int(os.getenv("BOT_PROBE_INTERVAL", "60"))
 # 模型恢复后最多补发多久之前的 deferred 轮次;超过就标 expired 不补。
 BOT_DEFER_MAX_HOURS = int(os.getenv("BOT_DEFER_MAX_HOURS", "24"))
 
-# 主动消息(P3):多久没聊触发一次、每天上限、静默时段(即可发 08:00–24:00)。
+# 主动消息(P3):多久没聊触发一次、每天上限、静默时段。
+# 静默时段默认留空 = 24 小时在线(2026-12-22 主人拍板:搭子全天可发,夜间不再静默);
+# 要恢复夜间静默就在 ``.env`` 里写 ``BOT_QUIET_HOURS=00:00-08:00``(``HH:MM-HH:MM``,可跨零点)。
 BOT_PROACTIVE_AFTER_HOURS = int(os.getenv("BOT_PROACTIVE_AFTER_HOURS", "6"))
 BOT_PROACTIVE_MAX_PER_DAY = int(os.getenv("BOT_PROACTIVE_MAX_PER_DAY", "2"))
-BOT_QUIET_HOURS = os.getenv("BOT_QUIET_HOURS", "00:00-08:00")
+BOT_QUIET_HOURS = os.getenv("BOT_QUIET_HOURS", "")
 
 # 成本换算(分/千 token):只用于看板与告警,不参与限额判断。
 BOT_PRICE_INPUT_PER_1K = float(os.getenv("BOT_PRICE_INPUT_PER_1K", "0"))
