@@ -21,7 +21,7 @@
 
 | 文档 | 状态 | 说明 |
 |---|---|---|
-| [specs/2026-12-22-bot-agent-design.md](specs/2026-12-22-bot-agent-design.md) | **设计稿，待评审** | AI 搭子扩展方案，覆盖可引用的知识检索、私人记忆、工具调用、MCP 授权、安全沙箱与分阶段验收 |
+| [specs/2026-12-22-bot-agent-design.md](specs/2026-12-22-bot-agent-design.md) | **进行中：P0–P2 已交付（2026-12-22）；P3 / P4 待开单** | AI 搭子扩展方案：P0 轮次编排器 + 提示数据隔离 + 记忆版本、P1 可引用的帮助知识库、P2 内置 `date_diff` 工具均已交付；MCP 授权（P3）、隔离沙箱（P4）与可选向量增强尚未开单 |
 | [specs/2026-11-23-ui-redesign-ember-design.md](specs/2026-11-23-ui-redesign-ember-design.md) | **v1.2 生效(2026-11-23 起),唯一在用的 UI 规范** | 「余烬 Ember」:从零重建的 UI 设计语言(双模式色彩、APCA 分级对比度、spring 动效、组件状态矩阵、含信息架构)。**token 单一事实来源 + 生成链路 + 对比度门禁**是它的核心,不只是一套配色。§12 的三项生效条件已于 2026-11-23 全部满足(首个页面是 E-5.1 底栏 shell,[#476](https://github.com/shiliu153/chatapp/pull/476)) |
 | [plans/2026-11-23-ui-redesign-ember.md](plans/2026-11-23-ui-redesign-ember.md) | **进行中**(E-1–E-4 已落地;**App 线 E-5.1–E-5.6 与 Web 线 W-5.0–W-5.6c 均已交付**;余下人工验证项见计划「执行记录」) | 上面那份 spec 的实施计划:E-1 token 链路 → E-2 app 接线 → E-3 web 接线(三者均在会话内联交付,E-1 的工单没开、E-2 / E-3 的工单 #465 / #466 随之关闭)→ E-4 转正归档(2026-11-23 完成)→ E-5+ 逐页迁移。**E-5 起走工单**(E-5.1–E-5.6 已全部交付)。**Web 线 W-5.0–W-5.6c 已于 2026-12-03 全部交付**(收口见计划「执行记录」),过渡期的 `ember-compat.css` 与 10 个存量 `AppXxx` 已删除,`AppSidebar` 按拍板保留。E-5 / W-5 页面规格已归档到 `archive/specs/` |
 | [archive/specs/2026-09-15-ui-design-language-design.md](archive/specs/2026-09-15-ui-design-language-design.md) | **已归档(2026-11-23)** | 「心跳」UI 设计规则 v1.5,被「余烬 Ember」v1.0 取代后 `git mv` 到这里,**只作历史证据**(引用它说明「当时怎么做的」可以,拿它当规则不行) |
