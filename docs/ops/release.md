@@ -1596,6 +1596,45 @@ App / Web 上线实况见 §6.22;本次后端 `git reset --hard` 落在 `79b53d5
 
 **留给人验**:模拟器重装 1.0.24 后看遇见页(筛选与右侧两个入口同一行齐平;有额度时额度文案在下一行右对齐)。
 
+## 6.26 2026-12-23 生产部署 `origin/main`(`e8553144`,后端:搭子 persona 资料补齐 + Web:换号重置账号 store,不升版本)
+
+**不升版本**(App 无改动;后端 + Web,不需要重新分发 APK)。本次上线内容:PR #980(`0409fea3`,后端:
+`bot/agent/prompts.py` 的 `persona_block` 从 `BotInstance` 与 bot 自己的 `Profile` 补齐名字 / 城市 / 职业 /
+性别 / 真实年龄 / 简介,缺失时回退原型;把 `persona.mes_example` 归一成「对方 / 你」后注入 system)
+与 PR #967(`e8553144`,Web:换号时 `resetSession()` 统一清掉按账号隔离的 Pinia store —— profile / bot /
+discovery / notifications / likes / visits / feed ×4 / friends / stats / devices / blocks,`chat.close()`
+挂到同一通道;`SettingsPage` 去掉重复 close)。
+
+- **目标**:`origin/main` `e8553144`(#967 squash)。`python scripts/deploy_gate.py --sha e8553144`(WSL 母体)→
+  「属于 origin/main ✓ / 改动面 15 个文件;必跑:contract、web / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点(先记录后动手)**:后端 `1c427a29`(v1.0.24);imserver 镜像未动;`.env` 未动(`LATEST_APP_VERSION`
+  保持 1.0.24);旧 Web `/www/backup/chatapp-web-dist-pre-e8553144-20261223-011228.tar.gz`(835K)+
+  `assets` / `fonts` / `illustrations` / `stickers` 的 `.old.20261223-011228` 与
+  `index.html.bak.20261223-011228`;旧 APK 不变。回退:`cd /www/wwwroot/chatapp && git reset --hard 1c427a29`
+  → 重启 `chatapp-web:*` / `chatapp-celery:*`;Web 用备份 tar 覆盖站点根。
+- **后端**:`git fetch origin main` → `git reset --hard e8553144` → `manage.py check` 0 issues →
+  `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启
+  `chatapp-web:*` 与 `chatapp-celery:*`(pid 981172 / 981196;worker 启动日志 `[queues]` 含
+  `bot.tasks.handle_turn`;`prompts.py` 由 worker 加载,所以 celery 必须重启)。
+- **imserver / APK**:无运行时改动,不重建。
+- **Web**:WSL 母体 reset 到 `e8553144` 后 Node 22 `npm ci` → `npm run build` → dist 打包
+  (`web-dist-e8553144.tgz`,865,954 字节,sha256 `c49c0363…` 两侧一致)→ 旧 `assets` / `fonts` /
+  `illustrations` / `stickers` 改名 `*.old.20261223-011228`、`index.html` 另存 → 解压覆盖站点根
+  (`index-IlifRJig.js`)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.24","download_url":"https://chat.shiliu153.cn/chatapp-1.0.24.apk"}` |
+| `/health` `/readyz` `/api/v1/health` `/api/v1/readyz` | 200 / 200 / 200 / 200 |
+| 站点根 / 新 chunk `assets/index-IlifRJig.js` | 200(`index.html` 指向新 chunk)/ 200 |
+| supervisor | `chatapp-web:chatapp-web_00`(pid 981172)、`chatapp-celery:chatapp-celery_00`(pid 981196)均 RUNNING(重启后) |
+| 日志 | 重启窗口 01:12:42–49 有 4 条 502(预期,等待 gunicorn 起来);01:13 起 0 个新 5xx |
+
+**留给人验**:① 浏览器换号(退出 / 被顶号 / 会话过期后登另一个账号):我的资料 / 遇见页候选与筛选 /
+bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子问「你叫什么 / 住哪 / 多大 / 做什么的」,
+与 bot 卡片 / 资料页一致,示例对话语气更像人设(#980)。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
