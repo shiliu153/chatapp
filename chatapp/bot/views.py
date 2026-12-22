@@ -36,6 +36,7 @@
     2026-12-06        shiliu153          感情 bot P3:POST /bots/feedback(幂等按 (turn, user))
     2026-12-06        shiliu153          新增只读 GET /bots/turns(bot 消息 → 轮次映射)
     2026-12-11        shiliu153          清空记忆改走待办表;清空失败真的回 503(S4)
+    2026-12-22        shiliu153          搭子扩展 P0:改记忆开关 / 解绑推进 memory_revision
 """
 
 import logging
@@ -56,7 +57,7 @@ from config.params import int_param
 from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
-from . import memory, purge, selection, services
+from . import memory, purge, revisions, selection, services
 from .constants import FEEDBACK_TURN_STATUSES
 from .models import (BotBinding, BotFeedback, BotInstance, BotMemoryPurge, BotMemorySwitchEvent,
                      BotPersona, BotSession, BotTurn)
@@ -349,6 +350,8 @@ def _unbind(request) -> Response:
     with transaction.atomic():
         binding.status = BotBinding.Status.CLOSED
         binding.save(update_fields=["status", "updated_at"])
+        # 解绑一律推进记忆版本:在途轮次 / 抽取任务据此作废旧上下文与候选输出
+        revisions.bump(binding.pk)
         if retire:
             instance = binding.instance
             instance.retired_at = timezone.now()
@@ -440,7 +443,8 @@ def binding(request):
     with transaction.atomic():
         binding.save(update_fields=["memory_opt_out", "proactive_opt_out", "updated_at"])
         if binding.memory_opt_out != before_memory:
-            # 审计与开关在同一个事务里:要么都留痕,要么都不落地
+            # 开关真的变了:版本 +1 并留一条审计(同一事务:要么都留痕,要么都不落地)
+            revisions.bump(binding.pk)
             BotMemorySwitchEvent.objects.create(
                 user_id=request.user.pk, binding_id=binding.pk,
                 enabled=not binding.memory_opt_out)

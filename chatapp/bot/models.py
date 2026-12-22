@@ -45,6 +45,7 @@
     2026-12-06        shiliu153          BotFeedback 补 user 字段(幂等键 (turn, user))
     2026-12-11        shiliu153          新增 BotMemoryPurge 清空待办表(注销/解绑/清空/孤儿对账)
     2026-12-12        shiliu153          新增 BotMemorySwitchEvent 记忆开关变更审计(S9)
+    2026-12-22        shiliu153          搭子扩展 P0:memory_revision、轮次快照与增强灰度开关
 """
 
 from django.conf import settings
@@ -200,6 +201,11 @@ class BotBinding(models.Model):
         "危机分级", max_length=8, choices=RiskLevel.choices, default=RiskLevel.NONE,
     )
     mood = models.PositiveSmallIntegerField("情绪值", default=5)
+    # 记忆版本(spec §4、§7.1):改开关 / 删一条 / 清空 / 解绑都 +1;
+    # 轮次入队时把当时的值抄到 BotTurn.memory_revision,读到版本变了就丢弃旧上下文与候选输出。
+    memory_revision = models.PositiveIntegerField("记忆版本", default=0)
+    # 搭子增强总开关的按绑定灰度(spec §8 P0,默认关):全局 BOT_AGENT_ENABLED 与它取与。
+    agent_enabled = models.BooleanField("启用搭子增强", default=False)
     last_user_msg_at = models.DateTimeField("最近用户消息", null=True, blank=True)
     last_bot_msg_at = models.DateTimeField("最近 bot 消息", null=True, blank=True)
     last_proactive_at = models.DateTimeField("最近主动消息", null=True, blank=True)
@@ -302,6 +308,9 @@ class BotTurn(models.Model):
     completion_tokens = models.PositiveIntegerField("输出 token", default=0)
     latency_ms = models.PositiveIntegerField("耗时(毫秒)", null=True, blank=True)
     error = models.TextField("错误信息", blank=True)
+    # 入队时抄下的 BotBinding.memory_revision(spec §4):之后每次读上下文 / 出站 / 写回 /
+    # 发送前都拿它跟绑定当前版本比,不一致就说明这轮的上下文与候选输出已作废。
+    memory_revision = models.PositiveIntegerField("记忆版本快照", default=0)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 

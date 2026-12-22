@@ -889,6 +889,15 @@ BOT_DEBOUNCE_MS = int(os.getenv("BOT_DEBOUNCE_MS", "1200"))
 BOT_CONTEXT_TURNS = int(os.getenv("BOT_CONTEXT_TURNS", "30"))
 BOT_CONTEXT_TOKEN_BUDGET = int(os.getenv("BOT_CONTEXT_TOKEN_BUDGET", "12000"))
 
+# 搭子扩展增强总开关(spec §8 的 P0):默认关;关着时行为与上线前的今天等价。
+# 按绑定灰度由 BotBinding.agent_enabled 控制,两处都开才算启用(增强预算 / 以后的检索与工具)。
+BOT_AGENT_ENABLED = os.getenv("BOT_AGENT_ENABLED", "0") == "1"
+# 增强路径的整轮硬时限(秒,从拿到绑定锁起算)与留给过滤 / 打字 / 发送的尾巴(秒)。
+# 只有增强开时生效;单轮生成阶段最多两次模型请求(含纠偏与重试),不叠加默认重试。
+BOT_TURN_DEADLINE_SECONDS = float(os.getenv("BOT_TURN_DEADLINE_SECONDS", "60"))
+BOT_TURN_SEND_RESERVE_SECONDS = float(os.getenv("BOT_TURN_SEND_RESERVE_SECONDS", "15"))
+BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
+
 # 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
 # 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
 # 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。

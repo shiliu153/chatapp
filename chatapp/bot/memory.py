@@ -45,6 +45,7 @@
     修改记录
     2026-12-06        shiliu153          感情 bot P1:Qdrant 文档库与字符检索
     2026-12-11        shiliu153          clear 失败改为抛出;新增全集合 binding_id 扫描(孤儿对账)
+    2026-12-22        shiliu153          搭子扩展 P0:memory_revision、待清空读排除与写入串行化
 """
 
 import base64
@@ -63,7 +64,7 @@ from django.utils import timezone
 
 from config import metrics
 
-from . import safety
+from . import revisions, safety
 
 logger = logging.getLogger(__name__)
 
@@ -970,6 +971,8 @@ def load_card(binding) -> dict | None:
         与 ``retrieve`` 分开是刻意的:运营页只要画像,不该为它跑一遍 2000 条的打分;
         两条路径共用 ``_card_payload`` 的白名单过滤,免得一处显示、一处不显示。
     """
+    if revisions.pending_clear(binding.pk):
+        return None
     try:
         point = (get_store().scroll(binding.pk, kind=KIND_CARD, limit=1) or [None])[0]
     except MemoryUnavailable as exc:
@@ -999,7 +1002,7 @@ def retrieve(binding, query_text: str = "", *, now: datetime | None = None) -> M
         置顶记忆与画像单独取(它们不该被 2000 条上限和 top-K 挤掉),
         这里用两次 scroll 换「置顶永远在」。
     """
-    if not memory_enabled(binding):
+    if not memory_enabled(binding) or revisions.pending_clear(binding.pk):
         return MemoryContext(card=None, memories=[], degraded=False)
     current = now or timezone.now()
     store = get_store()
@@ -1047,6 +1050,8 @@ def list_memories(binding, *, limit: int = 20, cursor: str | None = None) -> tup
         Qdrant 不可用时**抛 ``MemoryUnavailable``**(不吞):列表接口要据此回 503,
         而不是假装「你没有记忆」—— 那种假象会让用户以为记忆被清空了。
     """
+    if revisions.pending_clear(binding.pk):
+        return [], None
     size = max(1, min(100, int(limit or 20)))
     points = get_store().scroll(binding.pk, limit=SCROLL_HARD_LIMIT)
     rows = []
@@ -1206,7 +1211,7 @@ def save_memory(binding, item: dict, *, now: datetime | None = None) -> str:
         ``bot/tasks.py::_clean_item`` 已经打过一次,这里再打一次是刻意的 —— 记忆的写入
         入口只有这一个,把「不许把手机号写进库」钉在这一层,将来新增写入方不会漏。
     """
-    if not memory_enabled(binding):
+    if not memory_enabled(binding) or revisions.pending_clear(binding.pk):
         return "disabled"
     masked, _hits = safety.mask_sensitive(str(item.get("content") or "").strip())
     content = masked[:MAX_CONTENT_CHARS].strip()
@@ -1260,7 +1265,7 @@ def patch_card(binding, patch: dict, *, confidence: float, now: datetime | None 
         合并规则(设计稿 §6.3):列表字段「追加 + 去重」,标量字段只有
         ``confidence >= 0.8`` 才覆盖 —— 低置信的一句话不该把人家的城市改掉。
     """
-    if not memory_enabled(binding):
+    if not memory_enabled(binding) or revisions.pending_clear(binding.pk):
         return False
     allowed = {key: value for key, value in (patch or {}).items() if key in CARD_KEYS}
     if not allowed:
@@ -1336,7 +1341,7 @@ def forget(binding, hint_text: str, *, now: datetime | None = None) -> int:
         **只标过期、不删点**:模型误解「忘掉这回事吧」的成本,是下次还记得;
         真删的成本是不可恢复 —— 所以真删除只走用户亲手调 ``DELETE /bots/memories``。
     """
-    if not memory_enabled(binding):
+    if not memory_enabled(binding) or revisions.pending_clear(binding.pk):
         return 0
     hint = str(hint_text or "").strip()
     if not hint:
@@ -1385,10 +1390,14 @@ def delete_memory(binding, memory_id: str) -> bool:
     if not target:
         return False
     store = get_store()
-    owned = any(str(point["id"]) == target for point in store.scroll(binding.pk))
-    if not owned:
-        return False
-    store.delete(binding.pk, target)
+    with revisions.lock_binding(binding.pk) as locked:
+        if locked is None:
+            return False
+        owned = any(str(point["id"]) == target for point in store.scroll(locked.pk))
+        if not owned:
+            return False
+        store.delete(locked.pk, target)
+        revisions.bump_locked(locked)
     metrics.BOT_MEMORY.labels(op="delete").inc()
     return True
 
@@ -1436,6 +1445,7 @@ def clear_binding(binding_id: int) -> int:
         ``clear`` 只是它的对象版本,两者共用一份实现,不会出现「接口清得干净、任务清不干净」。
     """
     removed = get_store().delete(int(binding_id))
+    revisions.bump(int(binding_id))
     metrics.BOT_MEMORY.labels(op="clear").inc()
     return int(removed)
 
@@ -1460,6 +1470,8 @@ def prune_binding(binding_id: int, *, now: datetime | None = None,
         排序用 ``effective_score`` + 空查询(等价于「按显著度与新近度排」),
         与读路径的打分同一份公式,不会出现「读的时候重要、裁的时候不重要」。
     """
+    if revisions.pending_clear(binding_id):
+        return {"expired": 0, "trimmed": 0}
     current = now or timezone.now()
     limit = int(max_per_user if max_per_user is not None else
                 getattr(settings, "BOT_MEMORY_MAX_PER_USER", 2000))

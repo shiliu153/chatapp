@@ -26,6 +26,7 @@
     2026-12-06        shiliu153          对话原文保留期:过期打码(prune_turns)
     2026-12-11        shiliu153          记忆清空待办任务(bot_memory_purge)
     2026-12-12        shiliu153          记忆开关覆盖跨会话摘要:关掉就不生成、不注入(S9)
+    2026-12-22        shiliu153          搭子扩展 P0:生成部分交给轮次编排器、记忆版本复查与预算
 """
 
 import logging
@@ -40,9 +41,10 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import llm, memory, prompt, purge, safety, selection, services
+from . import llm, memory, orchestrator, prompt, purge, revisions, safety, selection, services
 from .models import (BotBinding, BotCrisisEvent, BotMemoryPurge, BotModelConfig, BotSession,
                      BotTurn)
+from .orchestrator import parse_bubbles as _parse_bubbles
 
 logger = logging.getLogger(__name__)
 
@@ -433,13 +435,15 @@ def _schedule_memory(turn: BotTurn) -> None:
     extract_memory.apply_async(args=[turn.pk])
 
 
-def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
-    """一轮的核心:危机 → 健康 → 生成 → 过滤 → 分条发送 → 记账。
+def _respond(binding, turn: BotTurn, prefix: str = "",
+             started_at: float | None = None) -> str:
+    """一轮的核心:危机 → 试探 → 健康 → 生成 → 过滤 → 分条发送 → 记账。
 
     参数说明:
         binding: ``BotBinding`` 实例。
         turn: 已落库的 ``BotTurn``(``status=pending``)。
         prefix: 要拼在第一条气泡前的交代(恢复补发时用「刚在忙」这类措辞);正常轮次传空。
+        started_at: 拿锁时刻(``time.monotonic()``);增强路径的整轮硬时限从它起算。
 
     返回参数:
         ``sent`` / ``skipped`` / ``deferred`` / ``failed``(与轮次终态同名,便于日志与指标对齐)。
@@ -449,10 +453,9 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
 
     备注信息:
         **危机判定在模型健康检查之前**:模型挂了也要先把安全回复发出去 —— 固定文案不需要模型。
-        模型不可用时进 ``deferred`` 而不是 ``failed``:它不是这一轮的问题,恢复后要补。
-        三条发过气泡的分支(危机 / 破甲 / 正常回复)都会回填 ``bot_msg_id``:值是**最后一条**
-        气泡在 imserver 里的 id(理由见 ``_last_msg_id``),没拿到 id 就留空 —— 缺 id 不是失败,
-        轮次照旧按发没发出去落 ``sent`` / ``skipped``。
+        生成部分交给 ``orchestrator.generate``;这里保留危机、试探、健康检查、输出纠偏、发送、
+        ``_finish`` 与记账。每次拿到候选输出后都复查绑定状态与 ``memory_revision``:版本变了就
+        丢弃旧上下文与候选输出(预算允许按新权限重生成,否则 ``skipped`` 且不发送)。
     """
     hit = safety.detect_crisis(turn.user_text)
     if hit is not None:
@@ -488,59 +491,80 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
         services.observe_turn("deferred")
         return "deferred"
 
-    messages = None
+    budget = orchestrator.TurnBudget.for_binding(binding, started_at=started_at)
+    bubbles: list[str] = []
+    mood: int | None = None
+    meta_hit = False
     typing_started: float | None = None
-    if not str(turn.bot_text or "").strip():
-        started = time.monotonic()
-        _finish(turn, BotTurn.Status.GENERATING)
-        # 记忆是「可选上下文」:Qdrant 挂了 context 就是空的,回复照发(设计稿 §0.2 降级)
-        context = memory.retrieve(binding, turn.user_text)
-        messages, stats = prompt.build_messages(
-            binding, turn.user_text, card=context.card, memories=context.memories,
-            summaries=_recent_summaries(binding))
-        # 「正在输入」在调模型之前亮起:bot 账号永远没有 WS 连接,发不出上行 typing 帧,
-        # 只能由这里替它走 imserver 的内部接口(设计稿 §5.6)。可丢信号 —— 返回 False
-        # 不改轮次状态、不重试;危机与防破甲分支不生成回复,所以不走这段、自然不发 typing。
-        im_tasks.typing_now(binding.instance.user_id, binding.user_id)
-        typing_started = time.monotonic()
-        try:
-            result = llm.chat_complete(config, messages)
-        except llm.LlmUnavailable as exc:
-            logger.warning("模型不可用,binding=%s 进 deferred:%s", binding.pk, exc)
-            _finish(turn, BotTurn.Status.DEFERRED, error=str(exc)[:200])
-            metrics.BOT_DEFERRED.labels(result="deferred").inc()
-            services.observe_turn("deferred")
-            return "deferred"
-        except crypto_error() as exc:      # 密钥解不开:配置问题,不是抖动,不重试
-            logger.error("模型密钥不可用,binding=%s", binding.pk)
-            _finish(turn, BotTurn.Status.FAILED, error=str(exc)[:200])
-            services.observe_turn("failed")
-            return "failed"
-        latency_ms = int((time.monotonic() - started) * 1000)
-        turn.model = result.model
-        turn.prompt_tokens = result.prompt_tokens
-        turn.completion_tokens = result.completion_tokens
-        turn.latency_ms = latency_ms
-        raw = result.text
-        logger.info("模型返回 binding=%s tokens=%s/%s latency=%sms stats=%s",
-                    binding.pk, result.prompt_tokens, result.completion_tokens,
-                    latency_ms, stats)
-    else:
-        # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
-        raw = turn.bot_text
+    generation_started = time.monotonic()
+    if str(turn.bot_text or "").strip() and not orchestrator.revision_matches(turn):
+        logger.info("重试正文因记忆版本变化作废 binding=%s turn=%s", binding.pk, turn.pk)
         turn.bot_text = ""
 
-    bubbles, mood, meta_hit = _parse_bubbles(raw)
-    if meta_hit and messages:
-        # 输出自曝:先重生成一次(设计稿 §5.7),仍命中就换安全句
-        metrics.BOT_JAILBREAK.labels(action="refuse").inc()
-        logger.warning("输出命中自曝,重生成一次 binding=%s", binding.pk)
-        retry = _regenerate(config, messages)
-        if retry is not None:
-            turn.prompt_tokens += retry.prompt_tokens
-            turn.completion_tokens += retry.completion_tokens
-            bubbles, retry_mood, meta_hit = _parse_bubbles(retry.text)
-            mood = retry_mood if retry_mood is not None else mood
+    while True:
+        if not str(turn.bot_text or "").strip():
+            _finish(turn, BotTurn.Status.GENERATING)
+            if typing_started is None:
+                # 「正在输入」在调模型之前亮起:bot 账号永远没有 WS 连接,发不出上行 typing 帧,
+                # 只能由这里替它走 imserver 的内部接口(设计稿 §5.6)。可丢信号 —— 返回 False
+                # 不改轮次状态、不重试;危机与防破甲分支不生成回复,所以不走这段。
+                im_tasks.typing_now(binding.instance.user_id, binding.user_id)
+                typing_started = time.monotonic()
+            generation = orchestrator.generate(binding, turn, config=config, budget=budget)
+            if generation.status == orchestrator.DEFERRED:
+                _finish(turn, BotTurn.Status.DEFERRED, error=generation.error[:200])
+                metrics.BOT_DEFERRED.labels(result="deferred").inc()
+                services.observe_turn("deferred")
+                return "deferred"
+            if generation.status == orchestrator.FAILED:
+                _finish(turn, BotTurn.Status.FAILED, error=generation.error[:200])
+                services.observe_turn("failed")
+                return "failed"
+            if generation.status != orchestrator.FINAL:
+                reason = generation.skip_reason or "memory_changed"
+                logger.info("轮次作废:记忆权限变化 binding=%s turn=%s reason=%s",
+                            binding.pk, turn.pk, reason)
+                _finish(turn, BotTurn.Status.SKIPPED, skip_reason=reason)
+                services.observe_turn("skipped")
+                return "skipped"
+            turn.model = generation.model
+            turn.prompt_tokens += generation.prompt_tokens
+            turn.completion_tokens += generation.completion_tokens
+            turn.latency_ms = int((time.monotonic() - generation_started) * 1000)
+            bubbles, mood, meta_hit = generation.bubbles, generation.mood, generation.meta_hit
+            messages = generation.messages
+            logger.info("模型返回 binding=%s tokens=%s/%s latency=%sms stats=%s",
+                        binding.pk, turn.prompt_tokens, turn.completion_tokens,
+                        turn.latency_ms, generation.stats)
+            if meta_hit and messages:
+                # 输出自曝:先重生成一次(设计稿 §5.7),仍命中就换安全句
+                metrics.BOT_JAILBREAK.labels(action="refuse").inc()
+                logger.warning("输出命中自曝,重生成一次 binding=%s", binding.pk)
+                retry = _regenerate(config, messages, budget=budget)
+                if retry is not None:
+                    turn.prompt_tokens += retry.prompt_tokens
+                    turn.completion_tokens += retry.completion_tokens
+                    bubbles, retry_mood, meta_hit = orchestrator.parse_bubbles(retry.text)
+                    mood = retry_mood if retry_mood is not None else mood
+        else:
+            # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
+            raw = turn.bot_text
+            turn.bot_text = ""
+            bubbles, mood, meta_hit = orchestrator.parse_bubbles(raw)
+
+        checked = _check_before_send(binding, turn)
+        if checked == "unbound":
+            _finish(turn, BotTurn.Status.SKIPPED, skip_reason="unbound")
+            services.observe_turn("skipped")
+            return "skipped"
+        if checked == "changed":
+            if budget.can_call_model():
+                continue
+            _finish(turn, BotTurn.Status.SKIPPED, skip_reason="memory_changed")
+            services.observe_turn("skipped")
+            return "skipped"
+        break
+
     if meta_hit or not bubbles:
         bubbles = [safety.SAFE_FALLBACK]
     if prefix:
@@ -576,6 +600,31 @@ def _respond(binding, turn: BotTurn, prefix: str = "") -> str:
     return "sent"
 
 
+def _check_before_send(binding, turn: BotTurn) -> str:
+    """发送前复查绑定状态与记忆版本(候选输出有没有作废)。
+
+    参数说明:
+        binding: ``BotBinding`` 实例(只取主键)。
+        turn: 当前 ``BotTurn``(``memory_revision`` 是上下文依据的版本快照)。
+
+    返回参数:
+        ``""`` 表示可以发;``"unbound"`` 表示绑定已结束;``"changed"`` 表示记忆版本已变。
+
+    使用示例:
+        ``checked = _check_before_send(binding, turn)``(见 ``_respond``)
+
+    备注信息:
+        只查两列,不加载整行。绑定已结束时**不发送**:用户已经解绑的回复发出去只会更奇怪。
+    """
+    fresh = (BotBinding.objects.filter(pk=binding.pk)
+             .values_list("status", "memory_revision").first())
+    if fresh is None or fresh[0] != BotBinding.Status.ACTIVE:
+        return "unbound"
+    if int(fresh[1] or 0) != int(getattr(turn, "memory_revision", 0) or 0):
+        return "changed"
+    return ""
+
+
 def crypto_error():
     """返回「密钥解不开」那个异常类(局部导入,避免模块级拉起 cryptography)。
 
@@ -594,57 +643,34 @@ def crypto_error():
     return BotSecretError
 
 
-def _parse_bubbles(raw: str) -> tuple[list[str], int | None, bool]:
-    """解析模型输出并逐条清洗,顺带报告有没有「自曝」命中。
-
-    参数说明:
-        raw: 模型返回的正文(约定是 ``{"bubbles": [...], "mood": 4}``)。
-
-    返回参数:
-        ``(气泡列表, mood, 是否命中自曝)``;气泡已去 PII、已按 ``BOT_MAX_OUTPUT_CHARS`` 截断。
-
-    使用示例:
-        ``bubbles, mood, meta_hit = _parse_bubbles(raw)``(见 ``_respond``)
-
-    备注信息:
-        命中自曝时**不在这里换文案**:调用方要先试一次重生成,这条口径只写在 ``_respond``
-        一处,免得两处各自决定「什么时候放弃」。
-    """
-    bubbles, mood = prompt.parse_reply(raw)
-    limit = int(getattr(settings, "BOT_MAX_OUTPUT_CHARS", 300))
-    cleaned: list[str] = []
-    meta_hit = False
-    for item in bubbles:
-        text, problems = safety.filter_output(item)
-        if "meta" in problems:
-            meta_hit = True
-        text = text[:limit].strip()
-        if text:
-            cleaned.append(text)
-    return cleaned, mood, meta_hit
-
-
-def _regenerate(config, messages: list[dict]):
+def _regenerate(config, messages: list[dict], budget=None):
     """带着一句追加约束再问一次模型(输出自曝时用)。
 
     参数说明:
         config: ``BotModelConfig`` 实例。
         messages: 本轮已经拼好的消息数组。
+        budget: ``TurnBudget``;给了就共用「单轮最多两次模型请求」的额度与收紧后的超时。
 
     返回参数:
-        ``ChatResult``;再问一次也失败时返回 ``None``(调用方按「仍命中」处理)。
+        ``ChatResult``;再问一次也失败或额度已用尽时返回 ``None``(调用方按「仍命中」处理)。
 
     使用示例:
         ``retry = _regenerate(config, messages)``(见 ``_respond``)
 
     备注信息:
         只重生成**一次**:第二次还自曝说明这个模型在这条 prompt 上不可靠,继续重试只会
-        烧钱并拖长延迟,不如直接换安全句。
+        烧钱并拖长延迟,不如直接换安全句。增强路径下它也要先申请模型调用额度。
     """
     nudge = ("刚才那句话里提到了不该提的东西。现在只以当事人的口吻重说一句口语化的回应,"
              "不要提任何技术词、不要解释、不要道歉。")
+    if budget is not None and not budget.take_model_call():
+        return None
+    kwargs = {}
+    if budget is not None:
+        kwargs["timeout"] = budget.io_timeout()
+        kwargs["attempts"] = budget.attempts()
     try:
-        return llm.chat_complete(config, [*messages, {"role": "system", "content": nudge}])
+        return llm.chat_complete(config, [*messages, {"role": "system", "content": nudge}], **kwargs)
     except (llm.LlmError, crypto_error()) as exc:
         logger.warning("重生成失败,改用安全句:%s", exc)
         return None
@@ -734,6 +760,7 @@ def handle_turn(binding_id: int) -> str:
     if not token:
         # 已经有并发轮次在跑:它会顺手把新来的消息一起处理掉
         return "busy"
+    started_at = time.monotonic()
     try:
         items = services.pop_pending(binding_id)
         if not items:
@@ -748,6 +775,7 @@ def handle_turn(binding_id: int) -> str:
                     binding=binding, session=session,
                     user_msg_id=int(first["msg_id"]), user_text=merged,
                     status=BotTurn.Status.PENDING,
+                    memory_revision=int(binding.memory_revision or 0),
                 )
                 session.turn_count = session.turn_count + 1
                 session.save(update_fields=["turn_count"])
@@ -772,7 +800,7 @@ def handle_turn(binding_id: int) -> str:
             return "non_text"
 
         metrics.BOT_TURNS.labels(status="pending").inc()
-        return _respond(binding, turn)
+        return _respond(binding, turn, started_at=started_at)
     finally:
         services.release_lock(binding_id, token)
         # 这期间又来了消息(或者积压超过一轮的合并上限):补排一轮,别让它们卡在列表里。
@@ -889,11 +917,7 @@ def _recent_summaries(binding) -> list[str]:
         跟长期记忆同受一个开关控制 —— 关掉之后 prompt 里不能再出现「【之前聊过什么】」段,
         否则用户关掉的恰恰是真正在起作用的那层。数据本身不删,重新打开就能再读到。
     """
-    if not memory.memory_enabled(binding):
-        return []
-    rows = (BotSession.objects.filter(binding=binding).exclude(summary="")
-            .order_by("-seq")[:2])
-    return [str(row.summary).strip() for row in rows if str(row.summary).strip()]
+    return orchestrator.recent_summaries(binding)
 
 
 def _explicit_remember(text: str) -> bool:
@@ -1064,7 +1088,8 @@ def extract_memory(turn_id: int) -> str:
 
     返回参数:
         ``ok``(写了东西)/ ``empty``(这轮没什么值得记)/ ``merged``(全部合并进已有记忆)
-        / ``disabled``(记忆关着)/ ``skipped``(轮次不该抽)/ ``unavailable``(模型或 Qdrant
+        / ``disabled``(记忆关着)/ ``paused``(清空待办未完成,暂停写入)/ ``stale``(记忆版本
+        已变,旧候选作废)/ ``skipped``(轮次不该抽)/ ``unavailable``(模型或 Qdrant
         不可用)/ ``failed``(模型输出不可用)。
 
     使用示例:
@@ -1083,8 +1108,16 @@ def extract_memory(turn_id: int) -> str:
     binding = turn.binding
     if turn.status != BotTurn.Status.SENT or not str(turn.user_text or "").strip():
         return "skipped"
+    if binding.status != BotBinding.Status.ACTIVE:
+        return "skipped"
     if not memory.memory_enabled(binding):
         return "disabled"
+    if revisions.pending_clear(binding.pk):
+        logger.info("记忆抽取暂停:清空待办未完成 turn=%s", turn.pk)
+        return "paused"
+    if int(turn.memory_revision or 0) != int(binding.memory_revision or 0):
+        logger.info("记忆抽取作废:记忆版本已变 turn=%s", turn.pk)
+        return "stale"
     config = services.default_config()
     if not services.llm_available(config):
         logger.info("记忆抽取跳过:模型不可用 turn=%s", turn.pk)
@@ -1099,6 +1132,35 @@ def extract_memory(turn_id: int) -> str:
         return "failed"
 
 
+def _extraction_gate(locked, turn: BotTurn) -> str:
+    """写回前复核:绑定状态、记忆开关、清空待办与记忆版本快照。
+
+    参数说明:
+        locked: ``revisions.lock_binding`` 产出的、当前事务持有的 ``BotBinding``。
+        turn: 本轮 ``BotTurn``(``memory_revision`` 是入队时的版本快照)。
+
+    返回参数:
+        ``""`` 表示可以写;否则是应返回给调用方的短码(``skipped`` / ``disabled`` /
+        ``paused`` / ``stale``)。
+
+    使用示例:
+        ``blocked = _extraction_gate(locked, turn)``(见 ``_apply_extraction``)
+
+    备注信息:
+        放到「拿到行锁之后」而不是只放任务入口:模型调用耗时期间用户可能关了记忆、
+        清了空或解了绑;只有锁里的这份最新值才算数。
+    """
+    if locked is None or locked.status != BotBinding.Status.ACTIVE:
+        return "skipped"
+    if not memory.memory_enabled(locked):
+        return "disabled"
+    if revisions.pending_clear(locked.pk):
+        return "paused"
+    if int(locked.memory_revision or 0) != int(getattr(turn, "memory_revision", 0) or 0):
+        return "stale"
+    return ""
+
+
 def _apply_extraction(binding, turn: BotTurn, payload: dict) -> str:
     """把一次抽取结果落库(记忆、画像、忘掉与危机标记)。
 
@@ -1108,7 +1170,8 @@ def _apply_extraction(binding, turn: BotTurn, payload: dict) -> str:
         payload: 模型返回的抽取结果(已解析成字典)。
 
     返回参数:
-        ``ok`` / ``merged`` / ``empty``(与 ``extract_memory`` 的取值同义)。
+        ``ok`` / ``merged`` / ``empty``(与 ``extract_memory`` 的取值同义),或
+        ``_extraction_gate`` 拦下的短码。
 
     使用示例:
         ``return _apply_extraction(binding, turn, payload)``(见 ``extract_memory``)
@@ -1116,7 +1179,32 @@ def _apply_extraction(binding, turn: BotTurn, payload: dict) -> str:
     备注信息:
         拆出来的目的是让 ``extract_memory`` 能用一层 ``try`` 兜住「不该发生但可能发生」
         的写库异常:任务的结果字符串只用于日志与排障,不能因为一次写入失败把整条
-        队列重试三遍。
+        队列重试三遍。整段写入在绑定行锁里做,与「关 / 删 / 清 / 解绑」的版本递增串行。
+    """
+    with revisions.lock_binding(binding.pk) as locked:
+        blocked = _extraction_gate(locked, turn)
+        if blocked:
+            logger.info("记忆写回跳过 turn=%s reason=%s", turn.pk, blocked)
+            return blocked
+        return _apply_extraction_locked(locked, turn, payload)
+
+
+def _apply_extraction_locked(binding, turn: BotTurn, payload: dict) -> str:
+    """在已持有绑定行锁的前提下把抽取结果落库。
+
+    参数说明:
+        binding: 已锁定的 ``BotBinding`` 实例。
+        turn: 触发这一轮的 ``BotTurn``。
+        payload: 模型返回的抽取结果。
+
+    返回参数:
+        ``ok`` / ``merged`` / ``empty``。
+
+    使用示例:
+        ``return _apply_extraction_locked(locked, turn, payload)``
+
+    备注信息:
+        只为把锁的边界写清楚:锁内只做写回,不做模型调用。
     """
     now = timezone.now()
     remember = _explicit_remember(turn.user_text)
@@ -1537,6 +1625,7 @@ def _send_proactive(binding, text: str, usage: dict) -> str:
             status=BotTurn.Status.GENERATING, model=usage.get("model", ""),
             prompt_tokens=int(usage.get("prompt_tokens") or 0),
             completion_tokens=int(usage.get("completion_tokens") or 0),
+            memory_revision=int(binding.memory_revision or 0),
         )
         session.turn_count = session.turn_count + 1
         session.save(update_fields=["turn_count"])
