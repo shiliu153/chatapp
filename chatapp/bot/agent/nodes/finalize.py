@@ -16,6 +16,7 @@ from config import metrics
 from ... import safety
 from ...models import BotBinding
 from .. import prompts
+from .. import tools as agent_tools
 from ..state import FINAL, STALE
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,13 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
         return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": sources,
                 "route": "output_filter"}
     bubbles, mood, meta_hit = prompts.parse_bubbles(raw)
+    if (state.get("tool_defs") or state.get("tool_exchange")) \
+            and agent_tools.looks_like_tool_call_text(raw):
+        # 模型把调用写进了正文(伪造调用):不执行,也不把参数当气泡发出去
+        logger.info("模型正文出现工具调用形状,按固定兜底处理 binding=%s",
+                    state.get("binding_id"))
+        return {"bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "mood": None,
+                "meta_hit": False, "sources": [], "route": "output_filter"}
     return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": [],
             "route": "output_filter"}
 

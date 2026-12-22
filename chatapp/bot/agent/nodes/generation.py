@@ -12,13 +12,17 @@
 import logging
 import time
 
+from django.conf import settings
 from langchain_core.messages import SystemMessage
 
+from config import metrics
+
 from ... import crypto
-from ...models import BotModelConfig, BotTurn
+from ...models import BotModelConfig, BotToolRun, BotTurn
 from .. import prompts
 from ..models import ModelUnavailable, OutboundGuardError, build_chat_model
 from ..state import DEFERRED, FAILED, FINAL, STALE
+from .. import tools as agent_tools
 from .context import fresh_binding, revision_matches
 
 logger = logging.getLogger(__name__)
@@ -170,6 +174,74 @@ def _config_for(state: dict):
     return None
 
 
+def _tools_allowed(budget, config, scenario: str) -> bool:
+    """工具是否可用:增强开关 ∧ 模型已验证原生工具能力 ∧ 场景允许。
+
+    参数说明:
+        budget: ``TurnBudget``(``enhanced`` 是全局开关 ∧ 绑定灰度)。
+        config: ``BotModelConfig``(``tools_verified`` 来自 ``manage.py bot_tools verify``)。
+        scenario: 本轮场景短码(``chat`` 或空串)。
+
+    返回参数:
+        True 表示本轮可以向模型提供工具定义。
+
+    使用示例:
+        ``if _tools_allowed(budget, config, scenario): ...``
+    """
+    if budget is None or not getattr(budget, "enhanced", False) or not scenario:
+        return False
+    if config is None or not bool(getattr(config, "tools_verified", False)):
+        return False
+    return bool(agent_tools.visible_tools(scenario))
+
+
+def _tool_failure_bubble(error_category: str) -> str:
+    """把工具失败类别映射成固定兜底文案(不暴露参数与内部错误)。
+
+    参数说明:
+        error_category: 网关 / 执行器的错误类别。
+
+    返回参数:
+        一条用户可见的固定气泡。
+
+    使用示例:
+        ``bubble = _tool_failure_bubble(step["error_category"])``
+    """
+    if error_category == agent_tools.ERR_AMBIGUOUS_DATE:
+        return agent_tools.FALLBACK_AMBIGUOUS
+    return agent_tools.FALLBACK_NOT_COMPUTED
+
+
+def _record_rejection(turn, *, tool_name: str, error_category: str,
+                      tool_version: str = "unknown",
+                      definition_tokens: int = 0) -> dict:
+    """认领步骤并记为拒绝(不执行任何工具)。
+
+    参数说明:
+        turn: ``BotTurn``。
+        tool_name: 模型提出的工具名(截断保存,不存参数)。
+        error_category: 拒绝类别短码。
+        tool_version: 已知工具版本;未登记 / 协议错误时写 ``unknown``。
+        definition_tokens: 本轮工具定义估算 token 数。
+
+    返回参数:
+        写进 ``TurnState["tool_run"]`` 的摘要字典。
+
+    使用示例:
+        ``summary = _record_rejection(turn, tool_name="date_diff",
+        error_category="invalid_format")``
+    """
+    claimed, _state = agent_tools.claim_step(
+        turn, step=1, tool_name=tool_name, tool_version=tool_version,
+        definition_tokens=definition_tokens)
+    if claimed is not None:
+        agent_tools.finish_step(claimed, status=BotToolRun.Status.REJECTED,
+                                error_category=error_category)
+    return {"name": str(tool_name or "unknown")[:64],
+            "status": str(BotToolRun.Status.REJECTED),
+            "error_category": error_category}
+
+
 def compose(state: dict, *, knowledge_module=None) -> dict:
     """拼装本轮发往模型的消息数组(含版本复查)。
 
@@ -196,21 +268,28 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     evidence = (retrieval is not None
                 and getattr(retrieval, "kind", "") == knowledge_module.KIND_EVIDENCE)
     knowledge_payload = retrieval.prompt_payload() if evidence else None
-    tool_defs = list(state.get("tool_defs") or [])
+    scenario = ("chat" if retrieval is None
+                or getattr(retrieval, "kind", "") == knowledge_module.KIND_CHAT else "")
+    budget = state.get("budget")
+    config = _config_for(state)
+    tool_defs = []
+    if (not state.get("tools_closed") and not state.get("tool_exchange")
+            and _tools_allowed(budget, config, scenario)):
+        tool_defs = list(agent_tools.visible_tools(scenario))
     messages, stats = prompts.build_messages(
         binding, turn.user_text, card=context.get("card"),
         memories=context.get("memories"), summaries=context.get("summaries"),
         knowledge=knowledge_payload, tools=bool(tool_defs))
+    if tool_defs:
+        stats["tool_definition_tokens"] = agent_tools.definition_tokens(tool_defs)
     tool_exchange = list(state.get("tool_exchange") or [])
     if tool_exchange:
         messages = [*messages, *tool_exchange]
     if not revision_matches(turn):
         logger.info("拼装期间记忆版本变化,重读上下文 binding=%s", binding.pk)
         return {"route": "reload"}
-    scenario = ("chat" if retrieval is None
-                or getattr(retrieval, "kind", "") == knowledge_module.KIND_CHAT else "")
     return {"messages": messages, "stats": stats, "scenario": scenario,
-            "route": "call_model"}
+            "tool_defs": tool_defs, "route": "call_model"}
 
 
 def call_model(state: dict, *, model=None) -> dict:
@@ -231,6 +310,11 @@ def call_model(state: dict, *, model=None) -> dict:
     if budget is None:
         return {"status": STALE, "skip_reason": "memory_changed", "route": "end"}
     if not budget.take_model_call():
+        if state.get("tool_run") is not None:
+            # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
+            logger.info("工具已执行但模型额度用尽 binding=%s", state.get("binding_id"))
+            return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
+                    "model_calls": budget.model_calls, "route": "end"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "model_calls": budget.model_calls, "route": "end"}
     config = _config_for(state)
@@ -239,6 +323,12 @@ def call_model(state: dict, *, model=None) -> dict:
         try:
             chat = build_chat_model(config, budget)
         except Exception as exc:  # noqa: BLE001  密钥解不开 / 配置缺失
+            return _failure(exc)
+    tool_defs = list(state.get("tool_defs") or [])
+    if tool_defs and hasattr(chat, "bind_tools"):
+        try:
+            chat = chat.bind_tools(tool_defs)
+        except Exception as exc:  # noqa: BLE001  工具定义绑定失败按模型异常处理
             return _failure(exc)
     started = time.monotonic()
     try:
@@ -254,6 +344,10 @@ def call_model(state: dict, *, model=None) -> dict:
             return {"usage": usage, "model_calls": budget.model_calls, "route": "reload"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "usage": usage, "model_calls": budget.model_calls, "route": "end"}
+    tool_calls = list(getattr(response, "tool_calls", None) or [])
+    if tool_calls:
+        return {"tool_calls_raw": tool_calls, "usage": usage,
+                "model_calls": budget.model_calls, "route": "gate_tool"}
     return {"raw": _content_text(response), "usage": usage, "model_calls": budget.model_calls,
             "route": "finalize"}
 
@@ -296,6 +390,176 @@ def regenerate(state: dict, *, model=None) -> dict:
     usage = _accumulate(usage, _usage_delta(response, config))
     return {"raw": _content_text(response), "regenerated": True, "usage": usage,
             "model_calls": budget.model_calls, "route": "finalize"}
+
+
+def gate_tool(state: dict) -> dict:
+    """工具网关节点:协议解析 → 是否向模型提供过工具 → 独立校验。
+
+    参数说明:
+        state: ``TurnState``(读 ``tool_calls_raw`` / ``tool_defs`` / ``scenario`` / ``turn_id``)。
+
+    返回参数:
+        通过时 ``tool_step`` 含 ``call`` / ``spec`` / ``arguments`` 且 ``route="run_tool"``;
+        拒绝 / 协议错误时写 ``tool_run``、``status="final"``、固定兜底 ``bubbles`` 且
+        ``route="fixed"``(执行次数为 0)。
+
+    使用示例:
+        ``gate_tool(state)``(由 LangGraph 的 gate_tool 节点调用)
+    """
+    turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
+    raw_calls = list(state.get("tool_calls_raw") or [])
+    definition_tokens = int((state.get("stats") or {}).get("tool_definition_tokens") or 0)
+    calls, protocol_error = agent_tools.parse_tool_calls(raw_calls)
+    if protocol_error:
+        first_name = "unknown"
+        if raw_calls and isinstance(raw_calls[0], dict):
+            first_name = str(raw_calls[0].get("name") or "unknown")
+        summary = _record_rejection(turn, tool_name=first_name, error_category=agent_tools.ERR_PROTOCOL,
+                                    definition_tokens=definition_tokens)
+        metrics.BOT_TOOL.labels(tool="unknown", result="protocol_error").inc()
+        logger.warning("工具协议错误 binding=%s turn=%s reason=%s",
+                       state.get("binding_id"), state.get("turn_id"), protocol_error)
+        return {"tool_run": summary, "status": FINAL,
+                "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
+    if not state.get("tool_defs"):
+        first = raw_calls[0] if raw_calls and isinstance(raw_calls[0], dict) else {}
+        summary = _record_rejection(turn, tool_name=str(first.get("name") or "unknown"),
+                                    error_category=agent_tools.ERR_TOOLS_UNAVAILABLE)
+        metrics.BOT_TOOL.labels(tool="unknown", result="rejected").inc()
+        logger.info("工具未向模型提供,忽略调用 binding=%s turn=%s",
+                    state.get("binding_id"), state.get("turn_id"))
+        return {"tool_run": summary, "status": FINAL,
+                "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
+    call = calls[0]
+    spec = agent_tools.get_tool(call.name)
+    label = spec.name if spec is not None else "unknown"
+    user_text = str(getattr(turn, "user_text", "") or "")
+    checked = agent_tools.validate(call.name, call.arguments, user_text=user_text,
+                                   scenario=str(state.get("scenario") or ""))
+    if not checked.ok:
+        summary = _record_rejection(
+            turn, tool_name=call.name, error_category=checked.error_category,
+            tool_version=(spec.version if spec is not None else "unknown"),
+            definition_tokens=definition_tokens)
+        metrics.BOT_TOOL.labels(tool=label, result="rejected").inc()
+        return {"tool_run": summary, "status": FINAL,
+                "bubbles": [_tool_failure_bubble(checked.error_category)], "route": "fixed"}
+    return {"tool_step": {"call": call, "spec": checked.spec,
+                          "arguments": dict(checked.arguments)}, "route": "run_tool"}
+
+
+def run_tool(state: dict) -> dict:
+    """工具执行节点:原子认领 → 执行(含超时)→ 落 ``BotToolRun`` → 回填 ``ToolMessage``。
+
+    参数说明:
+        state: ``TurnState``(读 ``tool_step`` / ``budget`` / ``messages`` / ``stats``)。
+
+    返回参数:
+        成功时把工具结果按原调用 id 以 ``ToolMessage`` 回填到 ``messages``,关闭工具
+        (``tool_defs=[]``、``tools_closed=True``)并 ``route="call_model"``;
+        失败 / 超时 / 重复投递时回固定兜底、``status="final"``、``route="fixed"``。
+
+    使用示例:
+        ``run_tool(state)``(由 LangGraph 的 run_tool 节点调用)
+    """
+    tool_step = state.get("tool_step") or {}
+    call = tool_step.get("call")
+    spec = tool_step.get("spec")
+    arguments = dict(tool_step.get("arguments") or {})
+    if call is None or spec is None:
+        return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
+                "route": "fixed"}
+    turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
+    definition_tokens = int((state.get("stats") or {}).get("tool_definition_tokens") or 0)
+    queued = time.monotonic()
+    claimed, existing = agent_tools.claim_step(
+        turn, step=1, tool_name=call.name, tool_version=spec.version,
+        definition_tokens=definition_tokens)
+    if claimed is None:
+        logger.warning("工具步骤已被认领,不再执行 turn=%s step=1 state=%s",
+                       state.get("turn_id"), existing)
+        metrics.BOT_TOOL.labels(tool=spec.name, result="duplicate").inc()
+        return {"tool_run": {"name": str(call.name)[:64], "status": "duplicate",
+                             "error_category": "duplicate"},
+                "status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
+                "route": "fixed"}
+    budget = state.get("budget")
+    timeout = float(getattr(settings, "BOT_TOOL_TIMEOUT_SECONDS", 5))
+    if spec.timeout_seconds:
+        timeout = min(timeout, float(spec.timeout_seconds))
+    remaining = budget.remaining() if budget is not None else None
+    if remaining is not None:
+        timeout = min(timeout, max(0.001, float(remaining)))
+    queue_seconds = max(0.0, time.monotonic() - queued)
+    queue_ms = int(queue_seconds * 1000)
+    timeout = max(0.001, timeout - queue_seconds)
+    result = agent_tools.execute(spec, arguments, timeout_seconds=timeout)
+    if not result.ok:
+        status = BotToolRun.Status.TIMEOUT if result.timeout else BotToolRun.Status.FAILED
+        label_result = "timeout" if result.timeout else "failed"
+        agent_tools.finish_step(claimed, status=status, error_category=result.error_category,
+                                latency_ms=result.latency_ms, queue_ms=queue_ms,
+                                result_tokens=result.result_tokens)
+        metrics.BOT_TOOL.labels(tool=spec.name, result=label_result).inc()
+        metrics.BOT_TOOL_SECONDS.labels(tool=spec.name, result=label_result).observe(
+            result.latency_ms / 1000.0)
+        return {"tool_run": {"name": spec.name, "version": spec.version,
+                             "status": str(status), "error_category": result.error_category,
+                             "latency_ms": result.latency_ms},
+                "status": FINAL, "bubbles": [_tool_failure_bubble(result.error_category)],
+                "route": "fixed"}
+    agent_tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
+                            latency_ms=result.latency_ms, queue_ms=queue_ms,
+                            result_tokens=result.result_tokens)
+    metrics.BOT_TOOL.labels(tool=spec.name, result="ok").inc()
+    metrics.BOT_TOOL_SECONDS.labels(tool=spec.name, result="ok").observe(
+        result.latency_ms / 1000.0)
+    metrics.BOT_TOOL_QUEUE_SECONDS.labels(tool=spec.name).observe(queue_ms / 1000.0)
+    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments,
+                                            result.value)
+    stats = dict(state.get("stats") or {})
+    stats["tool_result_tokens"] = int(result.result_tokens or 0)
+    return {
+        "messages": [*list(state.get("messages") or []), *exchange],
+        "tool_exchange": exchange,
+        "tools_closed": True,
+        "tool_defs": [],
+        "stats": stats,
+        "tool_run": {"name": spec.name, "version": spec.version,
+                     "status": str(BotToolRun.Status.SUCCEEDED), "error_category": "",
+                     "latency_ms": result.latency_ms},
+        "route": "call_model",
+    }
+
+
+def route_after_gate_tool(state: dict) -> str:
+    """gate_tool 之后的条件边:``run_tool`` 或 ``fixed_reply``。
+
+    参数说明:
+        state: ``TurnState``。
+
+    返回参数:
+        ``"run_tool"`` 或 ``"fixed"``。
+
+    使用示例:
+        ``g.add_conditional_edges("gate_tool", route_after_gate_tool, {...})``
+    """
+    return str(state.get("route") or "fixed")
+
+
+def route_after_run_tool(state: dict) -> str:
+    """run_tool 之后的条件边:``call_model``(结果已回填)或 ``fixed_reply``。
+
+    参数说明:
+        state: ``TurnState``。
+
+    返回参数:
+        ``"call_model"`` 或 ``"fixed"``。
+
+    使用示例:
+        ``g.add_conditional_edges("run_tool", route_after_run_tool, {...})``
+    """
+    return str(state.get("route") or "fixed")
 
 
 def route_after_compose(state: dict) -> str:

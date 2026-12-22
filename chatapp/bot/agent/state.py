@@ -67,6 +67,8 @@ class TurnState(TypedDict, total=False):
     tool_step: dict
     tool_defs: list
     tool_exchange: list
+    tool_calls_raw: list
+    tools_closed: bool
     tool_run: dict | None
     bubbles: list
     mood: int | None

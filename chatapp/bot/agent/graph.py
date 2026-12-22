@@ -8,6 +8,8 @@
     retrieve_knowledge ── no_evidence ──► fixed_reply → END
     retrieve_knowledge ── chat / evidence ──► compose → call_model
     call_model ── 最终文本 ──► finalize → output_filter
+    call_model ── tool_calls ──► gate_tool ──（通过）──► run_tool → 回填 ToolMessage → call_model
+    call_model ── tool_calls ──► gate_tool ──（拒绝 / 协议错误）──► fixed_reply → END
     output_filter ── 命中自曝且预算允许 ──► regenerate → finalize
     output_filter ── 其余 ──► commit_check
     commit_check ── 版本变化且预算允许 ──► load_context
@@ -70,6 +72,8 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
     graph.add_node("compose",
                    partial(generation.compose, knowledge_module=knowledge_module))
     graph.add_node("call_model", partial(generation.call_model, model=model))
+    graph.add_node("gate_tool", generation.gate_tool)
+    graph.add_node("run_tool", generation.run_tool)
     graph.add_node("regenerate", partial(generation.regenerate, model=model))
     graph.add_node("finalize",
                    partial(finalize.finalize, knowledge_module=knowledge_module))
@@ -94,7 +98,11 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
                                  "end": END})
     graph.add_conditional_edges("call_model", generation.route_after_call_model,
                                 {"finalize": "finalize", "reload": "load_context",
-                                 "end": END})
+                                 "gate_tool": "gate_tool", "end": END})
+    graph.add_conditional_edges("gate_tool", generation.route_after_gate_tool,
+                                {"run_tool": "run_tool", "fixed": "fixed_reply"})
+    graph.add_conditional_edges("run_tool", generation.route_after_run_tool,
+                                {"call_model": "call_model", "fixed": "fixed_reply"})
     graph.add_conditional_edges("finalize", finalize.route_after_finalize,
                                 {"output_filter": "output_filter", "reload": "load_context"})
     graph.add_conditional_edges("output_filter", finalize.route_after_output_filter,
