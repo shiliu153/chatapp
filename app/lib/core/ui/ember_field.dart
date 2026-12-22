@@ -214,6 +214,13 @@ class _EmberFieldState extends State<EmberField> {
     // 字段 `enterText` 静默丢字(登录页的验证码框正是第二个),真机上也会丢
     // IME 组字/光标位置。所以改成「恒定包一层、不聚焦时内边距 0 + 全透明」。
     final haloOn = _focused && widget.enabled && !hasError;
+    // 外圈光晕与内框必须同心:外圈比内框外扩了 `fieldFocusHalo`,圆角也要同步加上这段
+    // 外扩量(16 + 2 = 18)。若内外都取 `radius.md`,四角处粉色外圈会明显比内框「方」,
+    // 看着像两个形状叠在一起(2026-12-23 主人反馈聊天输入框内外形状不一样)。
+    final haloRadius = BorderRadius.circular(
+      tokens.radiusMd +
+          (haloOn ? EmberComponentSizes.fieldFocusHalo : 0),
+    );
     field = Container(
       padding: EdgeInsets.all(
         haloOn ? EmberComponentSizes.fieldFocusHalo : 0,
@@ -222,7 +229,7 @@ class _EmberFieldState extends State<EmberField> {
         color: haloOn
             ? colors.brandDefault.withValues(alpha: 0.12)
             : Colors.transparent,
-        borderRadius: radius,
+        borderRadius: haloRadius,
       ),
       child: field,
     );
