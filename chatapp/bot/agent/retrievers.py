@@ -142,13 +142,14 @@ def get_qdrant_client() -> QdrantClient:
     return client
 
 
-def ensure_collection(client, name: str, dimensions: int) -> bool:
+def ensure_collection(client, name: str, dimensions: int, *, indexes: dict | None = None) -> bool:
     """确保集合存在(不存在就按维度建 COSINE 集合与 payload 索引)。
 
     参数说明:
         client: ``QdrantClient``。
         name: 集合名。
         dimensions: 向量维度。
+        indexes: payload 索引 ``{字段: 类型}``;为空用知识库的默认索引。
 
     返回参数:
         True 表示这次新建了集合;False 表示本来就有。
@@ -166,7 +167,8 @@ def ensure_collection(client, name: str, dimensions: int) -> bool:
         vectors_config=models.VectorParams(size=int(dimensions),
                                            distance=models.Distance.COSINE),
     )
-    for field, schema in KNOWLEDGE_PAYLOAD_INDEXES.items():
+    for field, schema in (indexes if indexes is not None
+                          else KNOWLEDGE_PAYLOAD_INDEXES).items():
         try:
             client.create_payload_index(collection_name=name, field_name=field,
                                         field_schema=schema, wait=True)

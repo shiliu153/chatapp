@@ -915,9 +915,9 @@ BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 
-# 记忆:Qdrant 文档库 + 字符 bigram 检索,零 embedding 成本。
-# 检索方式**没有开关**:永远是「拉文档 + Python 字符打分」,见 ``bot/memory.py``。
-# 设计稿的 dense 升级路径尚未实现,要做时新增配置与字段,不提前留空壳(#743)。
+# 记忆:Qdrant 向量库 + bge-m3 embedding 检索(与知识库共用同一套向量平面)。
+# 检索口径写在 ``bot/memory.py``:余弦相似度 + 显著度 / 时间重排,相似度 < 0.05 回退最近 30 天。
+# **没有「换回字符打分」的开关**:向量平面挂了只降级为「这次想不起来」。
 BOT_QDRANT_URL = os.getenv("BOT_QDRANT_URL", "http://127.0.0.1:6333")
 BOT_QDRANT_API_KEY = os.getenv("BOT_QDRANT_API_KEY", "")
 # 向量平面(4C8G)的出站白名单:embedding 服务与 Qdrant 各一份,判定口径与

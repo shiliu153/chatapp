@@ -72,7 +72,7 @@ def _config():
     return config
 
 
-def _seed_memory(store, binding, content):
+def _seed_memory(store, binding, content, vector=None):
     """往内存存储里塞一条置顶记忆(绕过抽取)。"""
     now = timezone.now()
     store.upsert(memory._new_point_id(), {
@@ -81,7 +81,7 @@ def _seed_memory(store, binding, content):
         "salience": 5, "pinned": True,
         "created_at": memory._iso(now),
         "expires_at": memory._iso(now + timedelta(days=365)),
-    })
+    }, vector=vector)
 
 
 def _push(binding, user, text, msg_id):
@@ -274,10 +274,15 @@ class RevisionRaceTests(TestCase):
 
     def setUp(self):
         """建用户、绑定、内存记忆、模型配置与一段已发送的会话。"""
+        from .test_memory import FakeEmbeddings
+
         cache.clear()
         self.store = memory.InMemoryStore()
         memory.set_store(self.store)
         self.addCleanup(memory.set_store, None)
+        self.embeddings = FakeEmbeddings()
+        memory.set_embeddings(self.embeddings)
+        self.addCleanup(memory.set_embeddings, None)
         self.user = User.objects.create_user(phone="13900002003")
         self.binding = _binding(self.user)
         self.session = BotSession.objects.create(binding=self.binding, seq=1)
@@ -302,7 +307,8 @@ class RevisionRaceTests(TestCase):
 
     def test_switch_off_during_generation_discards_old_context(self):
         """生成中关记忆:旧候选丢弃,按新权限重生成,发出去的是新回答。"""
-        _seed_memory(self.store, self.binding, "她喜欢喝乌龙茶")
+        _seed_memory(self.store, self.binding, "她喜欢喝乌龙茶",
+                     self.embeddings.embed_query("她喜欢喝乌龙茶"))
 
         def _turn_off(index, *_args):
             if index == 0:
@@ -322,7 +328,8 @@ class RevisionRaceTests(TestCase):
 
     def test_clear_during_generation_drops_old_context(self):
         """生成中清空记忆:旧上下文与旧候选丢弃,按新权限重生成。"""
-        _seed_memory(self.store, self.binding, "她喜欢喝乌龙茶")
+        _seed_memory(self.store, self.binding, "她喜欢喝乌龙茶",
+                     self.embeddings.embed_query("她喜欢喝乌龙茶"))
 
         def _clear(index, *_args):
             if index == 0:
