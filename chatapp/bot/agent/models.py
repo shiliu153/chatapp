@@ -14,9 +14,8 @@
        守卫仍然生效 —— 这样「不跟随重定向 / 未授权主机不发 Authorization」都能被断言。
 
 注意事项:
-    本模块不抛 ``bot.llm`` 的异常类型(那套旧客户端在迁移完成后删除):出站被拒在
-    transport 层抛 ``OutboundGuardError``(``httpx.HTTPError`` 的子类),
-    调用方按 ``LlmError`` / 通用异常统一映射成「模型不可用 → deferred」。
+    出站被拒时在 transport 层抛 ``OutboundGuardError``(``httpx.HTTPError`` 的子类),
+    调用方将网络错误映射成「模型不可用 → deferred」。
 
 关联文档:
     - 设计与决策:docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md §5.1
@@ -115,6 +114,7 @@ class GuardedTransport(httpx.BaseTransport):
             raise OutboundGuardError(exc.reason, exc.message) from exc
         response = self._transport.handle_request(request)
         if 300 <= response.status_code < 400:
+            response.close()
             raise OutboundGuardError(outbound.REASON_REDIRECT, "拒绝跟随重定向")
         return response
 
@@ -167,12 +167,15 @@ def _timeout_for(budget=None) -> float:
     return base
 
 
-def build_chat_model(config, budget=None) -> ChatOpenAI:
+def build_chat_model(config, budget=None, *, temperature: float | None = None,
+                     max_tokens: int | None = None) -> ChatOpenAI:
     """按 ``BotModelConfig`` 构造 ``ChatOpenAI``。
 
     参数说明:
         config: ``BotModelConfig`` 实例(提供 base_url / 模型 / 密钥 / 温度与输出上限)。
         budget: ``TurnBudget``;给了就按剩余时间收紧超时(增强路径),为空用 ``BOT_LLM_TIMEOUT``。
+        temperature: 温度覆盖;为空沿用配置里的温度(抽取 / 摘要要低温度)。
+        max_tokens: 输出上限覆盖;为空沿用配置里的 ``max_output_tokens``。
 
     返回参数:
         配置好的 ``ChatOpenAI``(``max_retries=0``,``http_client`` 带出站守卫)。
@@ -188,8 +191,8 @@ def build_chat_model(config, budget=None) -> ChatOpenAI:
         model=config.chat_model,
         base_url=config.chat_base_url,
         api_key=decrypt_secret(config.chat_api_key_cipher),
-        temperature=config.temperature,
-        max_tokens=config.max_output_tokens,
+        temperature=config.temperature if temperature is None else float(temperature),
+        max_tokens=config.max_output_tokens if max_tokens is None else int(max_tokens),
         timeout=timeout,
         max_retries=0,
         http_client=client,
@@ -225,17 +228,20 @@ def build_embeddings(config=None) -> OpenAIEmbeddings:
         model=cfg.model,
         dimensions=int(cfg.dimensions or 0) or None,
         check_embedding_ctx_length=False,
+        chunk_size=16,  # 与 TEI 的 max-client-batch-size 一致，重嵌入可按更大批次读库
+        max_retries=0,
         timeout=timeout,
         http_client=client,
     )
 
 
-def _probe_chat(config, timeout: float = 10.0) -> ChatOpenAI:
+def _probe_chat(config, timeout: float = 10.0, *, max_tokens: int = 1) -> ChatOpenAI:
     """构造一个用于探针的最小 ``ChatOpenAI``(``max_tokens=1``,短超时)。
 
     参数说明:
         config: ``BotModelConfig`` 实例。
         timeout: 本次探测超时(秒)。
+        max_tokens: 健康检查只需一个 token，原生工具验证要留出完整参数的生成空间。
 
     返回参数:
         ``ChatOpenAI`` 实例。
@@ -251,7 +257,7 @@ def _probe_chat(config, timeout: float = 10.0) -> ChatOpenAI:
         base_url=config.chat_base_url,
         api_key=decrypt_secret(config.chat_api_key_cipher),
         temperature=0.0,
-        max_tokens=1,
+        max_tokens=max_tokens,
         timeout=timeout,
         max_retries=0,
         http_client=client,
@@ -335,11 +341,13 @@ def verify_native_tools(config, timeout: float = 10.0) -> bool:
     )
     ok = False
     try:
-        model = _probe_chat(config, timeout=timeout)
+        model = _probe_chat(config, timeout=timeout, max_tokens=128)
         bound = model.bind_tools([probe_tool])
         reply = bound.invoke([HumanMessage(content="请调用 echo 工具,把 value 设为 1。")])
         calls = list(getattr(reply, "tool_calls", None) or [])
-        ok = len(calls) == 1 and str(calls[0].get("name") or "") == "echo"
+        ok = (len(calls) == 1 and not getattr(reply, "invalid_tool_calls", None)
+              and bool(calls[0].get("id")) and calls[0].get("name") == "echo"
+              and calls[0].get("args") == {"value": 1})
     except Exception as exc:  # noqa: BLE001  探针失败只记类型
         logger.warning("原生工具能力验证失败 config=%s err=%s",
                        getattr(config, "pk", None), type(exc).__name__)

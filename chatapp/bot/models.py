@@ -19,7 +19,7 @@
        没有对应的用户消息,就用空 ``user_msg_id`` 记一轮(MySQL 的唯一索引允许多个 NULL,
        「同一首条消息只对应一轮」的约束不受影响)。空 ``user_msg_id`` 是**唯一**的判定依据,
        统计「用户轮次」时用 ``user_msg_id__isnull=False`` 把它摘出去;记这一轮的目的是让
-       ``prompt.history_messages`` 带上 bot 自己说过的话,否则用户回一句「谢谢」时
+       ``agent.prompts.history_messages`` 带上 bot 自己说过的话,否则用户回一句「谢谢」时
        bot 会完全不知道自己刚才说了什么。
 
 注意事项:
@@ -474,7 +474,7 @@ class BotUsageDaily(models.Model):
             ``usage#日期(实例 id,轮次)``。
 
         备注信息:
-            成本单位是「微」,与 ``BOT_PRICE_*_PER_1K`` 的换算口径一致(见 ``bot/llm.py``)。
+            成本单位是「微」,与 ``BOT_PRICE_*_PER_1K`` 的换算口径一致(见 ``bot/services.py``)。
         """
         return f"usage#{self.date}({self.instance_id},{self.turns} 轮)"
 

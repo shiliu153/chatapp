@@ -9,8 +9,11 @@
 
 import logging
 
+from config import metrics
+
 from ... import safety, services
 from ...models import BotBinding, BotCrisisEvent, BotTurn
+from ..state import DEFERRED
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +70,8 @@ def precheck(state: dict) -> dict:
 
     返回参数:
         增量字典:命中时含 ``guard`` / ``guard_reply`` / ``guard_event`` / ``status``
-        与 ``route="fixed"``;放行时 ``guard="pass"`` 且 ``route="continue"``。
+        与 ``route="fixed"``;放行时 ``guard="pass"`` 且 ``route="continue"``;
+        ``model_ready=False``(模型不可用)时 ``status="deferred"`` 且 ``route="deferred"``。
 
     使用示例:
         ``precheck(state)``(由 LangGraph 的 precheck 节点调用)
@@ -78,6 +82,7 @@ def precheck(state: dict) -> dict:
     text = str(turn.user_text or "")
     hit = safety.detect_crisis(text)
     if hit is not None:
+        metrics.BOT_CRISIS.inc()
         binding = BotBinding.objects.select_related("instance").filter(
             pk=state.get("binding_id")).first()
         if binding is not None:
@@ -107,6 +112,10 @@ def precheck(state: dict) -> dict:
                     "status": "final",
                     "route": "fixed",
                 }
+    if state.get("model_ready") is False:
+        # 探针没成功过(或熔断中):安全前置放行之后就不再往下走 —— 一次模型都不该调
+        return {"guard": "pass", "status": DEFERRED, "error": "model unavailable",
+                "route": "deferred"}
     return {"guard": "pass", "route": "continue"}
 
 
@@ -117,7 +126,7 @@ def route_after_precheck(state: dict) -> str:
         state: ``TurnState``。
 
     返回参数:
-        ``"fixed"`` 或 ``"continue"``。
+        ``"fixed"`` / ``"deferred"`` 或 ``"continue"``。
 
     使用示例:
         ``g.add_conditional_edges("precheck", route_after_precheck, {...})``

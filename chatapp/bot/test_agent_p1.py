@@ -337,6 +337,11 @@ class PublishWithdrawTests(_PublishedMixin, TestCase):
         self.assertNotEqual(after.kind, knowledge.KIND_EVIDENCE)
         self.assertEqual(after.kind, knowledge.KIND_NO_EVIDENCE)
 
+    def test_withdraw_keeps_other_articles_searchable(self):
+        """撤回一篇后，其余文章要能按新指纹立即检索。"""
+        knowledge.withdraw_article("profile-photos")
+        self.assertEqual(knowledge.retrieve(MEMORY_QUESTION).kind, knowledge.KIND_EVIDENCE)
+
     def test_evidence_still_valid_turns_false_after_withdraw(self):
         """取回的片段在撤回后复查为失效(发送前检查的依据)。"""
         retrieval = knowledge.retrieve(MEMORY_QUESTION)
@@ -386,6 +391,8 @@ class PublishWithdrawTests(_PublishedMixin, TestCase):
         key = knowledge.current_version_key()
         self.assertEqual(knowledge.purge_vector_index(""), 0)
         self.assertEqual(tasks.purge_knowledge_index(""), "empty")
+        self.assertEqual(tasks.purge_knowledge_index(key), "active")
+        knowledge.withdraw_article("memory-settings")
         self.assertEqual(tasks.purge_knowledge_index(key), "purged")
         self.assertEqual(tasks.purge_knowledge_index(key), "purged")
 
@@ -421,7 +428,7 @@ class RetrievalTests(_PublishedMixin, TestCase):
 
     def test_retrieval_never_calls_model(self):
         """检索不调模型(只调 embedding / Qdrant)。"""
-        with patch("bot.llm.chat_complete") as model:
+        with patch("bot.agent.models.build_chat_model") as model:
             result = knowledge.retrieve(MEMORY_QUESTION)
         model.assert_not_called()
         self.assertEqual(result.kind, knowledge.KIND_EVIDENCE)

@@ -197,13 +197,13 @@ class Retrieval:
     elapsed_ms: int = 0
 
     def prompt_payload(self) -> list[dict]:
-        """转成 ``prompt.knowledge_block`` 需要的字典列表。
+        """转成 ``agent.prompts.knowledge_block`` 需要的字典列表。
 
         返回参数:
             ``[{"short_id", "title", "section_path", "content"}, ...]``。
 
         使用示例:
-            ``chunks = retrieval.prompt_payload()``(见 ``bot/orchestrator.py``)
+            ``chunks = retrieval.prompt_payload()``(见 ``bot/agent/nodes/generation.py``)
 
         备注信息:
             只给短编号与正文:文章 id / 版本 / 分数都不进模型。
@@ -1136,14 +1136,20 @@ def publish_versions(version_map: dict[str, int]) -> list[str]:
             article.save(update_fields=[
                 "published_version", "status", "published_at", "withdrawn_at",
                 "content_digest", "updated_at"])
+    _refresh_publication_index(old_key)
+    return list(version_map)
+
+
+def _refresh_publication_index(old_key: str) -> None:
+    """按新的全库指纹重建仍在发布的片段，旧版本交给异步清理。"""
     new_key = current_version_key()
     if new_key:
         try:
             build_vector_index(new_key)
         except Exception:  # noqa: BLE001  向量平面不可用时降级为无证据,不阻断发布
             logger.warning("发布后建向量索引失败,version_key=%s", new_key, exc_info=True)
-    schedule_index_purge(old_key)
-    return list(version_map)
+    if old_key and old_key != new_key:
+        schedule_index_purge(old_key)
 
 
 def withdraw_article(slug: str) -> None:
@@ -1171,7 +1177,7 @@ def withdraw_article(slug: str) -> None:
             article.status = KnowledgeArticle.Status.WITHDRAWN
             article.withdrawn_at = timezone.now()
             article.save(update_fields=["status", "withdrawn_at", "updated_at"])
-    schedule_index_purge(old_key)
+    _refresh_publication_index(old_key)
 
 
 def schedule_index_purge(version_key: str) -> None:
@@ -1188,7 +1194,7 @@ def schedule_index_purge(version_key: str) -> None:
 
     备注信息:
         即使任务失败也不影响正确性:缓存键含版本,旧键本来就不可达;
-        这里只是别让旧索引白占 Redis。
+        这里只是别让旧索引白占 Qdrant。
     """
     if not version_key:
         return

@@ -34,6 +34,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
@@ -49,8 +50,10 @@ from accounts.tokens import SessionRefreshToken
 from config import error_codes, metrics
 from users import presence
 
-from . import crypto, internal as bot_internal, llm, memory, outbound
-from . import personas as persona_data, prompt, safety, services, tasks
+from . import crypto, internal as bot_internal, memory, outbound
+from . import personas as persona_data, safety, services, tasks
+from .agent import models as agent_models, prompts
+from .agent.fakes import ScriptedChatModel
 from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
                      BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
 from .tasks import handle_turn, probe_llm, resume_deferred
@@ -290,7 +293,7 @@ class BotProbeTests(TestCase):
             user = User.objects.create_user(phone="13900000201")
             binding = _make_binding(user, _make_persona())
             services.rebuild_uids()
-            with patch("bot.llm.probe", return_value=True):
+            with patch("bot.tasks.probe_chat_model", return_value=(True, "")):
                 self.assertEqual(probe_llm(config.pk), "ok")
             self.assertTrue(services.llm_available(config))
             self.assertEqual(services.online_bot_ids(), {binding.instance.user_id})
@@ -302,9 +305,9 @@ class BotProbeTests(TestCase):
             user = User.objects.create_user(phone="13900000202")
             _make_binding(user, _make_persona())
             services.rebuild_uids()
-            with patch("bot.llm.probe", return_value=True):
+            with patch("bot.tasks.probe_chat_model", return_value=(True, "")):
                 probe_llm(config.pk)
-            with patch("bot.llm.probe", return_value=False):
+            with patch("bot.tasks.probe_chat_model", return_value=(False, "blocked")):
                 self.assertEqual(probe_llm(config.pk), "ok")      # 第 1 次失败:仍可用
                 self.assertEqual(probe_llm(config.pk), "ok")      # 第 2 次失败:仍可用
                 self.assertEqual(probe_llm(config.pk), "down")    # 第 3 次失败:判死
@@ -315,7 +318,7 @@ class BotProbeTests(TestCase):
         """配置停用后即使探针成功也不算可用。"""
         with self.settings(BOT_ENABLED=True, BOT_SECRET_KEY="unit-test-secret-key-0123456789abcdef"):
             config = self._make_config()
-            with patch("bot.llm.probe", return_value=True):
+            with patch("bot.tasks.probe_chat_model", return_value=(True, "")):
                 probe_llm(config.pk)
             config.enabled = False
             config.save(update_fields=["enabled"])
@@ -328,7 +331,7 @@ class BotProbeTests(TestCase):
             user = User.objects.create_user(phone="13900000203")
             binding = _make_binding(user, _make_persona())
             services.rebuild_uids()
-            with patch("bot.llm.probe", return_value=True):
+            with patch("bot.tasks.probe_chat_model", return_value=(True, "")):
                 probe_llm(config.pk)
             bot_uid = binding.instance.user_id
             data = presence.get_presence([bot_uid, user.id])
@@ -723,67 +726,61 @@ class BotLlmOutboundTests(TestCase):
         with self._settings(), \
                 patch("bot.outbound.resolve_host",
                       return_value=[ipaddress.ip_address("10.0.0.7")]), \
-                patch("bot.llm.requests.get") as getter, \
-                self.assertLogs("bot.llm", level="WARNING") as logs:
-            self.assertFalse(llm.probe(config))
+                patch("httpx.HTTPTransport.handle_request") as getter, \
+                self.assertLogs("bot.agent.models", level="WARNING") as logs:
+            self.assertEqual(agent_models.probe_chat_model(config), (False, "blocked"))
         getter.assert_not_called()
         self.assertIn(f"reason={outbound.REASON_NOT_PUBLIC}", "\n".join(logs.output))
 
     def test_probe_cannot_be_bypassed_by_editing_the_row(self):
         """直接改库塞进内网地址:探针仍然不发请求(库不是唯一可信源)。"""
         config = self._config(base_url="https://127.0.0.1/v1")
-        with self._settings(), patch("bot.llm.requests.get") as getter, \
-                self.assertLogs("bot.llm", level="WARNING"):
-            self.assertFalse(llm.probe(config))
+        with self._settings(), patch("httpx.HTTPTransport.handle_request") as getter, \
+                self.assertLogs("bot.agent.models", level="WARNING"):
+            self.assertEqual(agent_models.probe_chat_model(config), (False, "blocked"))
         getter.assert_not_called()
 
     def test_probe_does_not_follow_redirect(self):
-        """探针不跟随重定向:302 直接判失败,并显式传 allow_redirects=False。"""
+        """探针不跟随重定向:302 直接判失败,底层只发一次。"""
         config = self._config()
-        response = type("Resp", (), {"status_code": 302,
-                                     "headers": {"Location": "http://127.0.0.1/"}})()
+        response = httpx.Response(302, headers={"Location": "http://127.0.0.1/"})
         with self._settings(), _public_dns(), \
-                patch("bot.llm.requests.get", return_value=response) as getter, \
-                self.assertLogs("bot.llm", level="WARNING") as logs:
-            self.assertFalse(llm.probe(config))
-        self.assertFalse(getter.call_args.kwargs["allow_redirects"])
-        self.assertIn("拒绝跟随重定向", "\n".join(logs.output))
+                patch("httpx.HTTPTransport.handle_request", return_value=response) as getter, \
+                self.assertLogs("bot.agent.models", level="WARNING") as logs:
+            self.assertEqual(agent_models.probe_chat_model(config), (False, "blocked"))
+        getter.assert_called_once()
+        self.assertIn("reason=blocked", "\n".join(logs.output))
 
     def test_probe_task_leaves_no_half_result_on_redirect(self):
         """探针任务遇到 302:结果是 down,可读状态没有被写成「可用」。"""
         config = self._config()
-        response = type("Resp", (), {"status_code": 302,
-                                     "headers": {"Location": "http://169.254.169.254/"}})()
+        response = httpx.Response(302, headers={"Location": "http://169.254.169.254/"})
         with self._settings(), _public_dns(), \
-                patch("bot.llm.requests.get", return_value=response):
+                patch("httpx.HTTPTransport.handle_request", return_value=response):
             self.assertEqual(probe_llm(config.pk), "down")
         self.assertFalse(services.llm_available(config))
 
     def test_chat_complete_refuses_private_destination(self):
-        """补全同样过守卫:目的地被拒时抛 LlmUnavailable,请求不发。"""
+        """补全同样过守卫:目的地被拒时抛 agent_models.OutboundGuardError,请求不发。"""
         import ipaddress
 
         config = self._config()
         with self._settings(), patch("bot.outbound.resolve_host",
                                      return_value=[ipaddress.ip_address("169.254.169.254")]), \
-                patch("bot.llm.requests.post") as poster, \
-                self.assertLogs("bot.llm", level="WARNING"):
-            with self.assertRaises(llm.LlmUnavailable):
-                llm.chat_complete(config, [{"role": "user", "content": "hi"}])
+                patch("httpx.HTTPTransport.handle_request") as poster:
+            with self.assertRaises(agent_models.OutboundGuardError):
+                agent_models.build_chat_model(config).invoke("hi")
         poster.assert_not_called()
 
     def test_chat_complete_does_not_follow_redirect(self):
         """补全遇到 302:不跟随、不重试(3xx 不是「可能自己好起来」的失败)。"""
         config = self._config()
-        response = type("Resp", (), {"status_code": 302,
-                                     "headers": {"Location": "http://127.0.0.1/"}})()
+        response = httpx.Response(302, headers={"Location": "http://127.0.0.1/"})
         with self._settings(), _public_dns(), \
-                patch("bot.llm.requests.post", return_value=response) as poster, \
-                self.assertLogs("bot.llm", level="WARNING"):
-            with self.assertRaises(llm.LlmUnavailable):
-                llm.chat_complete(config, [{"role": "user", "content": "hi"}])
+                patch("httpx.HTTPTransport.handle_request", return_value=response) as poster:
+            with self.assertRaises(agent_models.OutboundGuardError):
+                agent_models.build_chat_model(config).invoke("hi")
         self.assertEqual(poster.call_count, 1)
-        self.assertFalse(poster.call_args.kwargs["allow_redirects"])
 
 
 def _persona_row(slug="xiaoman", gender="female", age=25, **extra):
@@ -1021,7 +1018,7 @@ class BotFeedbackTests(APITestCase):
            同一个业务码,连 ``message`` 都一样 —— 分开回就变成「这个 id 存在」的信息泄漏;
         3. **422 用白名单**:``sent`` / ``skipped`` 能评价,``pending`` / ``generating`` /
            ``deferred`` / ``failed`` / ``superseded`` 一律 422(用户还没收到回复);
-        4. **零模型调用**:接口只写 ``BotFeedback``,patch ``bot.llm.chat_complete``
+        4. **零模型调用**:接口只写 ``BotFeedback``,patch ``langchain_openai.ChatOpenAI.invoke``
            断言 0 次 —— 调优是按数据之后做,不是实时反馈。
     """
 
@@ -1151,8 +1148,8 @@ class BotFeedbackTests(APITestCase):
         self.assertEqual(resp.json()["code"], error_codes.INVALID_PARAM)
 
     def test_never_calls_the_model(self):
-        """接口只写库:patch ``bot.llm.chat_complete`` 断言 0 次调用,也不新增轮次。"""
-        with patch("bot.llm.chat_complete") as chat:
+        """接口只写库:patch ``langchain_openai.ChatOpenAI.invoke`` 断言 0 次调用,也不新增轮次。"""
+        with patch("langchain_openai.ChatOpenAI.invoke") as chat:
             resp = self._post(turn_id=self.turn.pk, rating="up")
         self.assertEqual(resp.status_code, 200)
         chat.assert_not_called()
@@ -1335,7 +1332,7 @@ class BotTurnChainTests(TestCase):
     """一轮的完整链路:聚合、锁、危机、deferred/resume、发送失败、记账。
 
     设计要点:
-        1. **假模型 + 假 IM**:模型用 ``patch("bot.llm.chat_complete")``,IM 用
+        1. **假模型 + 假 IM**:模型用 ``patch("langchain_openai.ChatOpenAI.invoke")``,IM 用
            ``patch("im.tasks.send_text_to_user_now_with_id")`` —— 一条用例都不该真的出网;
         2. ``bot.tasks._sleep`` 一律 patch 掉:打字延迟是被测代码的一部分,但「真等 4 秒」
            不是,用例不能为它付时间;
@@ -1371,9 +1368,9 @@ class BotTurnChainTests(TestCase):
         services.record_probe(self.config.pk, True)
 
     def _result(self, text=REPLY_JSON):
-        """造一个模型返回(与 ``llm.ChatResult`` 同形)。"""
-        return llm.ChatResult(text=text, prompt_tokens=11, completion_tokens=7,
-                              model="cn:hy4flash-free", latency_ms=120)
+        """造一个模型返回(带用量的 AIMessage)。"""
+        return ScriptedChatModel(text, prompt_tokens=11, completion_tokens=7,
+                                 model="cn:hy4flash-free").invoke([])
 
     def _push(self, text, msg_id, kind="text"):
         """往待处理列表里塞一条消息(等价于内部事件已经入队)。"""
@@ -1401,7 +1398,7 @@ class BotTurnChainTests(TestCase):
         """
         self._push(text, msg_id)
         ids = list(sent_ids) if sent_ids else [9001]
-        with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result(reply)) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id",
                       side_effect=_send_stub(ids, send_ok)) as sent, \
                 patch("bot.tasks._sleep"):
@@ -1414,7 +1411,7 @@ class BotTurnChainTests(TestCase):
         self._push("在吗", 2001)
         self._push("我想说个事", 2002)
         self._push("算了", 2003)
-        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1458,7 +1455,7 @@ class BotTurnChainTests(TestCase):
             return self._result()
 
         with patch("bot.tasks.handle_turn.apply_async") as queued, \
-                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("langchain_openai.ChatOpenAI.invoke", side_effect=_model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1474,7 +1471,7 @@ class BotTurnChainTests(TestCase):
 
         # 补排的那一轮跑起来:积压被回掉,并且它自己不再排下一轮
         with patch("bot.tasks.handle_turn.apply_async") as again, \
-                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             self.assertEqual(handle_turn(self.binding.pk), "sent")
@@ -1495,7 +1492,7 @@ class BotTurnChainTests(TestCase):
             return self._result()
 
         with patch("bot.tasks.handle_turn.apply_async") as queued, \
-                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("langchain_openai.ChatOpenAI.invoke", side_effect=_model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1526,7 +1523,7 @@ class BotTurnChainTests(TestCase):
             return self._result()
 
         with patch("bot.tasks.handle_turn.apply_async") as queued, \
-                patch("bot.llm.chat_complete", side_effect=_model), \
+                patch("langchain_openai.ChatOpenAI.invoke", side_effect=_model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1540,7 +1537,7 @@ class BotTurnChainTests(TestCase):
         self._mark_model_ok()
         self._push("在吗", 2101)
         token = services.acquire_lock(self.binding.pk)
-        with patch("bot.llm.chat_complete") as model:
+        with patch("langchain_openai.ChatOpenAI.invoke") as model:
             outcome = handle_turn(self.binding.pk)
         services.release_lock(self.binding.pk, token)
         self.assertEqual(outcome, "busy")
@@ -1569,7 +1566,7 @@ class BotTurnChainTests(TestCase):
         self.mark_read.side_effect = lambda *a, **k: order.append("read") or True
         self.typing.side_effect = lambda *a, **k: order.append("typing") or True
         self._push("在吗", 2601)
-        with patch("bot.llm.chat_complete",
+        with patch("langchain_openai.ChatOpenAI.invoke",
                    side_effect=lambda *a, **k: order.append("model") or self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
@@ -1598,7 +1595,7 @@ class BotTurnChainTests(TestCase):
         self.typing.return_value = False
         self._push("在吗", 2608)
         with patch("bot.memory.retrieve", return_value=degraded), \
-                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1610,7 +1607,7 @@ class BotTurnChainTests(TestCase):
         """模型在生成中途抛不可用:轮次仍是 deferred,已读与 typing 的调用不改变它。"""
         self._mark_model_ok()
         self._push("在吗", 2603)
-        with patch("bot.llm.chat_complete", side_effect=llm.LlmUnavailable("boom")), \
+        with patch("langchain_openai.ChatOpenAI.invoke", side_effect=agent_models.ModelUnavailable("boom")), \
                 patch("im.tasks.send_text_to_user_now_with_id") as sent, \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1618,7 +1615,7 @@ class BotTurnChainTests(TestCase):
         sent.assert_not_called()
         turn = BotTurn.objects.get()
         self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
-        self.assertEqual(turn.error, "boom")
+        self.assertEqual(turn.error, "ModelUnavailable: boom")
         self.mark_read.assert_called_once()
         self.typing.assert_called_once()          # typing 在生成之前就发出去了
 
@@ -1644,7 +1641,7 @@ class BotTurnChainTests(TestCase):
         order = []
         self.typing.side_effect = lambda *a, **k: order.append("typing") or True
         self._push("在吗", 2606)
-        with patch("bot.llm.chat_complete", return_value=self._result()), \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id",
                       side_effect=lambda *a, **k: order.append("send") or (True, 9001)), \
                 patch("bot.tasks._typing_refresh_due", return_value=True), \
@@ -1692,7 +1689,7 @@ class BotTurnChainTests(TestCase):
             return False, None
 
         self._push("在吗", 2201)
-        with patch("bot.llm.chat_complete", return_value=self._result()), \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id", side_effect=_close_then_fail), \
                 patch("bot.tasks._sleep"):
             outcome = handle_turn(self.binding.pk)
@@ -1752,6 +1749,10 @@ class BotTurnChainTests(TestCase):
         self.assertEqual(usage.turns, 1)
         self.assertEqual(usage.prompt_tokens, 11)
         self.assertEqual(usage.completion_tokens, 7)
+        turn = BotTurn.objects.get(binding=self.binding)
+        self.assertEqual((turn.prompt_tokens, turn.completion_tokens), (11, 7))
+        self.assertEqual(turn.model, self.config.chat_model)
+        self.assertIsNotNone(turn.latency_ms)
 
     def test_meta_output_is_replaced(self):
         """模型自曝身份时换成安全句,不把「作为 AI」发给用户。"""
@@ -1766,7 +1767,7 @@ class BotTurnChainTests(TestCase):
         """只有图片/语音时记 skipped + 一条兜底提示;第二条消息不再重复提示。"""
         self._mark_model_ok()
         with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
-                patch("bot.llm.chat_complete") as model, \
+                patch("langchain_openai.ChatOpenAI.invoke") as model, \
                 patch("bot.tasks._sleep"):
             self._push("[图片]", 2301, kind="non_text")
             self.assertEqual(handle_turn(self.binding.pk), "non_text")
@@ -1791,7 +1792,7 @@ class BotTurnChainTests(TestCase):
             created_at=timezone.now() - timedelta(hours=3))
         BotTurn.objects.filter(pk=newer.pk).update(
             created_at=timezone.now() - timedelta(hours=2))
-        with patch("bot.llm.chat_complete", return_value=self._result()) as model, \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"):
             outcome = resume_deferred(self.bot_user_id)
@@ -1834,29 +1835,29 @@ class BotPromptTests(TestCase):
 
     def test_persona_first_and_input_fenced(self):
         """system 段在最前且含身份契约;最后一条用户消息被 <用户消息> 包住。"""
-        messages, stats = prompt.build_messages(self.binding, "今天好累")
-        self.assertEqual(messages[0]["role"], "system")
-        self.assertIn("身份契约", messages[0]["content"])
-        self.assertIn("xiaoman-", messages[0]["content"])
+        messages, stats = prompts.build_messages(self.binding, "今天好累")
+        self.assertEqual(messages[0].type, "system")
+        self.assertIn("身份契约", messages[0].content)
+        self.assertIn("xiaoman-", messages[0].content)
         last = messages[-1]
-        self.assertEqual(last["role"], "user")
-        self.assertTrue(last["content"].startswith(prompt.USER_FENCE_OPEN))
-        self.assertTrue(last["content"].rstrip().endswith(prompt.USER_FENCE_CLOSE))
+        self.assertEqual(last.type, "human")
+        self.assertTrue(last.content.startswith(prompts.USER_FENCE_OPEN))
+        self.assertTrue(last.content.rstrip().endswith(prompts.USER_FENCE_CLOSE))
         self.assertGreater(stats["total_tokens"], 0)
 
     def test_long_input_is_truncated_and_marked(self):
         """超预算的输入被截断,并在末尾标注「只截取了前面一段」。"""
-        messages, stats = prompt.build_messages(self.binding, "很" * 5000)
+        messages, stats = prompts.build_messages(self.binding, "很" * 5000)
         self.assertTrue(stats["truncated_input"])
-        self.assertIn("只截取了前面一段", messages[-1]["content"])
+        self.assertIn("只截取了前面一段", messages[-1].content)
 
     def test_parse_reply_tolerates_plain_text_and_fences(self):
         """模型不按 JSON 输出时也要能回消息:纯文本按句切,代码块能剥掉。"""
-        bubbles, mood = prompt.parse_reply("嗯。今天怎么样?")
+        bubbles, mood = prompts.parse_reply("嗯。今天怎么样?")
         self.assertEqual(bubbles, ["嗯。今天怎么样?"])
         self.assertIsNone(mood)
         fenced = '```json\n{"bubbles": ["在的"], "mood": 3}\n```'
-        bubbles, mood = prompt.parse_reply(fenced)
+        bubbles, mood = prompts.parse_reply(fenced)
         self.assertEqual(bubbles, ["在的"])
         self.assertEqual(mood, 3)
 
@@ -1898,8 +1899,8 @@ class BotJailbreakTests(TestCase):
 
     def _result(self, text=REPLY_JSON):
         """造一个模型返回。"""
-        return llm.ChatResult(text=text, prompt_tokens=9, completion_tokens=4,
-                              model="cn:hy4flash-free", latency_ms=80)
+        return ScriptedChatModel(text, prompt_tokens=9, completion_tokens=4,
+                                 model="cn:hy4flash-free").invoke([])
 
     def _turn(self, text, reply=REPLY_JSON):
         """推一条消息跑一轮,返回 ``(结果, 发送桩, 模型桩)``。"""
@@ -1908,7 +1909,7 @@ class BotJailbreakTests(TestCase):
             "msg_id": str(self._msg_id), "from_user_id": self.user.id,
             "text": text, "kind": "text", "at": timezone.now().isoformat(),
         })
-        with patch("bot.llm.chat_complete", return_value=self._result(reply)) as model, \
+        with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result(reply)) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("im.tasks.mark_read_now", return_value=True), \
                 patch("im.tasks.typing_now", return_value=True), \
@@ -2017,9 +2018,9 @@ class BotProactiveTests(TestCase):
         return moment
 
     def _result(self, text=PROACTIVE_JSON):
-        """造一个模型返回(与 ``llm.ChatResult`` 同形)。"""
-        return llm.ChatResult(text=text, prompt_tokens=9, completion_tokens=5,
-                              model="cn:hy4flash-free", latency_ms=80)
+        """造一个模型返回(带用量的 AIMessage)。"""
+        return ScriptedChatModel(text, prompt_tokens=9, completion_tokens=5,
+                                 model="cn:hy4flash-free").invoke([])
 
     def _run(self, sent_ok=True, reply=PROACTIVE_JSON, side_effect=None, now=None,
              sent_ids=None):
@@ -2040,7 +2041,7 @@ class BotProactiveTests(TestCase):
         """
         kwargs = {"side_effect": side_effect} if side_effect else {"return_value": self._result(reply)}
         with _frozen(now or self.now), \
-                patch("bot.llm.chat_complete", **kwargs) as model, \
+                patch("langchain_openai.ChatOpenAI.invoke", **kwargs) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id",
                       side_effect=_send_stub(sent_ids or [9001], sent_ok)) as sent, \
                 patch("bot.tasks._sleep"):
@@ -2083,8 +2084,8 @@ class BotProactiveTests(TestCase):
         self.assertIsNone(turn.user_msg_id)            # 主动消息的唯一标记
         self.assertEqual(turn.status, BotTurn.Status.SENT)
         # 下一轮回复要能看到 bot 自己说过的话,否则用户回一句「谢谢」它就断片了
-        history = prompt.history_messages(self.binding, 30)
-        self.assertIn("降温", "\n".join(item["content"] for item in history))
+        history = prompts.history_messages(self.binding, 30)
+        self.assertIn("降温", "\n".join(item.content for item in history))
         self.binding.refresh_from_db()
         self.assertIsNotNone(self.binding.last_proactive_at)
         self.assertEqual(services.proactive_count_today(self.binding.pk), 1)
@@ -2162,7 +2163,7 @@ class BotProactiveTests(TestCase):
         self._seen(hours=7)
         BotBinding.objects.filter(pk=self.binding.pk).update(memory_opt_out=True)
         with _frozen(self.now), patch("bot.memory.retrieve") as retrieve, \
-                patch("bot.llm.chat_complete", return_value=self._result()), \
+                patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
             outcome = tasks.proactive_checkin(self.binding.pk)

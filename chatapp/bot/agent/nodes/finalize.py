@@ -144,14 +144,9 @@ def commit_check(state: dict, *, knowledge_module=None) -> dict:
                 "route": "end"}
     snapshot = str(state.get("knowledge_version") or "").strip()
     if snapshot:
-        current_fn = getattr(knowledge_module, "current_version_key", None)
-        current = ""
-        if callable(current_fn):
-            try:
-                current = str(current_fn() or "")
-            except Exception:  # noqa: BLE001  版本复查失败按未变处理
-                current = snapshot
-        if current and current != snapshot:
+        # 全部撤回时当前指纹为空，同样意味着原有证据失效。
+        current = knowledge_module.current_version_key()
+        if current != snapshot:
             budget = state.get("budget")
             if budget is not None and budget.can_call_model():
                 return {"route": "reload"}

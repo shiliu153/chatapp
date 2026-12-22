@@ -1,6 +1,6 @@
 """LangGraph 状态图:一轮生成的节点、条件边与 ``run_turn``。
 
-状态图(无工具路径,工具节点在 Task 6 补上)::
+状态图::
 
     START → precheck
     precheck ── crisis / probe ──► fixed_reply → END
@@ -39,7 +39,8 @@ logger = logging.getLogger(__name__)
 RECURSION_LIMIT = 30
 
 
-def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=None):
+def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=None,
+                on_model_start=None):
     """构建一轮生成用的 LangGraph StateGraph。
 
     参数说明:
@@ -48,6 +49,7 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
         memory_fn: 记忆检索可调用对象 ``memory_fn(binding, query) -> MemoryContext``;
             为空用 ``memory.retrieve``。
         model: 可注入的模型对象(测试用);为空时节点内 ``build_chat_model``。
+        on_model_start: 首次调用对话模型前由任务层发送输入状态的回调。
         knowledge_module: 知识领域模块;为空用 ``bot.knowledge``。
 
     返回参数:
@@ -71,7 +73,7 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
                            knowledge_module=knowledge_module))
     graph.add_node("compose",
                    partial(generation.compose, knowledge_module=knowledge_module))
-    graph.add_node("call_model", partial(generation.call_model, model=model))
+    graph.add_node("call_model", partial(generation.call_model, model=model, on_model_start=on_model_start))
     graph.add_node("gate_tool", generation.gate_tool)
     graph.add_node("run_tool", generation.run_tool)
     graph.add_node("regenerate", partial(generation.regenerate, model=model))
@@ -84,7 +86,8 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
 
     graph.add_edge(START, "precheck")
     graph.add_conditional_edges("precheck", gates.route_after_precheck,
-                                {"fixed": "fixed_reply", "continue": "load_context"})
+                                {"fixed": "fixed_reply", "deferred": END,
+                                 "continue": "load_context"})
     graph.add_edge("fixed_reply", END)
     graph.add_conditional_edges("load_context", context.route_after_load_context,
                                 {"continue": "retrieve_memory", "end": END})
@@ -113,7 +116,8 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
     return graph.compile()
 
 
-def _initial_state(binding, turn, config, budget: TurnBudget) -> dict:
+def _initial_state(binding, turn, config, budget: TurnBudget,
+                   model_ready: bool | None = None) -> dict:
     """构造进入图之前的初始状态。
 
     参数说明:
@@ -121,6 +125,7 @@ def _initial_state(binding, turn, config, budget: TurnBudget) -> dict:
         turn: ``BotTurn`` 实例。
         config: ``BotModelConfig`` 实例。
         budget: ``TurnBudget`` 实例。
+        model_ready: 任务层给出的模型可用性结论;``None`` 表示不判(图内直接生成)。
 
     返回参数:
         初始 ``TurnState`` 字典。
@@ -134,6 +139,7 @@ def _initial_state(binding, turn, config, budget: TurnBudget) -> dict:
         "config_id": int(config.pk) if getattr(config, "pk", None) else None,
         "config": config,
         "enhanced": bool(budget.enhanced),
+        "model_ready": model_ready,
         "budget": budget,
         "max_model_calls": int(budget.max_model_calls),
         "model_calls": int(budget.model_calls),
@@ -186,7 +192,8 @@ def _to_result(state: dict, started: float) -> TurnResult:
 
 
 def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
-             memory_fn=None, knowledge_module=None) -> TurnResult:
+             memory_fn=None, knowledge_module=None,
+             model_ready: bool | None = None, on_model_start=None) -> TurnResult:
     """执行一轮生成:构造初始状态 → 编译并运行状态图 → 转成 ``TurnResult``。
 
     参数说明:
@@ -197,7 +204,10 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
         model: 可注入的模型对象(测试用);为空走 ``build_chat_model``。
         retriever: 可注入的知识检索(测试用);为空用 ``knowledge.retrieve``。
         memory_fn: 可注入的记忆检索(测试用);为空用 ``memory.retrieve``。
+        on_model_start: 首次调用对话模型前由任务层发送输入状态的回调。
         knowledge_module: 可注入的知识领域模块(测试用);为空用 ``bot.knowledge``。
+        model_ready: 任务层给的模型可用性结论(``services.llm_available``);
+            ``False`` 时安全前置放行后直接 ``deferred``(一次模型都不调)。
 
     返回参数:
         ``TurnResult``:``final`` / ``stale`` / ``deferred`` / ``failed``。
@@ -207,9 +217,9 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
     """
     budget = budget or TurnBudget.for_binding(binding)
     started = time.monotonic()
-    state = _initial_state(binding, turn, config, budget)
+    state = _initial_state(binding, turn, config, budget, model_ready=model_ready)
     graph = build_graph(retriever=retriever, memory_fn=memory_fn, model=model,
-                        knowledge_module=knowledge_module)
+                        knowledge_module=knowledge_module, on_model_start=on_model_start)
     try:
         final = graph.invoke(state, config={"recursion_limit": RECURSION_LIMIT})
     except GraphRecursionError:

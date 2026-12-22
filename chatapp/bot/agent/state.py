@@ -35,6 +35,9 @@ class TurnState(TypedDict, total=False):
     字段说明(全部可缺省:节点只读自己关心的字段、只写自己负责的字段):
         binding_id / turn_id / config_id: 内部 id;节点内部按 id 查库。
         enhanced: 是否走增强路径(全局 ``BOT_AGENT_ENABLED`` ∧ 绑定 ``agent_enabled``)。
+        model_ready: 任务层给出的「模型现在可用」结论(``services.llm_available``);
+            ``False`` 时 precheck 放行后直接 ``deferred``,一次模型都不调。
+        typed: 本轮是否已经替 bot 打过「正在输入」(整轮只打一次)。
         deadline_at / max_model_calls / model_calls: 单轮预算(与 ``TurnBudget`` 同步)。
         guard / guard_reply / guard_event: 安全前置结论(``pass`` / ``crisis`` / ``probe``)。
         context: 近轮对话、跨会话摘要与画像。
@@ -53,6 +56,8 @@ class TurnState(TypedDict, total=False):
     config_id: int
     config: object
     enhanced: bool
+    model_ready: bool
+    typed: bool
     deadline_at: float
     max_model_calls: int
     model_calls: int

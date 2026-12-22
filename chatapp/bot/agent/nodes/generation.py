@@ -292,11 +292,12 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
             "tool_defs": tool_defs, "route": "call_model"}
 
 
-def call_model(state: dict, *, model=None) -> dict:
+def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
     """申请模型额度并调用 ``ChatOpenAI``(或注入的假模型)。
 
     参数说明:
         state: ``TurnState``(读 ``messages`` / ``budget`` / ``turn_id``)。
+        on_model_start: 首次生成前发送输入状态的回调。
         model: 可注入的模型对象(测试用);为空时 ``build_chat_model(config, budget)``。
 
     返回参数:
@@ -317,39 +318,49 @@ def call_model(state: dict, *, model=None) -> dict:
                     "model_calls": budget.model_calls, "route": "end"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "model_calls": budget.model_calls, "route": "end"}
+    typed = bool(state.get("typed"))
+    if not typed:
+        # 「正在输入」在调模型之前亮起(整轮只打一次):危机 / 破甲 / 模型不可用都不走这里
+        if on_model_start is not None:
+            on_model_start()
+        typed = True
     config = _config_for(state)
     chat = model
     if chat is None:
         try:
             chat = build_chat_model(config, budget)
         except Exception as exc:  # noqa: BLE001  密钥解不开 / 配置缺失
-            return _failure(exc)
+            return {**_failure(exc), "typed": typed}
     tool_defs = list(state.get("tool_defs") or [])
     if tool_defs and hasattr(chat, "bind_tools"):
         try:
             chat = chat.bind_tools(tool_defs)
         except Exception as exc:  # noqa: BLE001  工具定义绑定失败按模型异常处理
-            return _failure(exc)
+            return {**_failure(exc), "typed": typed}
     started = time.monotonic()
     try:
         response = chat.invoke(list(state.get("messages") or []))
     except Exception as exc:  # noqa: BLE001  模型异常一律映射成终态
-        return _failure(exc)
+        return {**_failure(exc), "typed": typed}
     usage = _accumulate(dict(state.get("usage") or {}), _usage_delta(response, config))
     usage["latency_ms"] = int((time.monotonic() - started) * 1000)
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     if turn is not None and not revision_matches(turn):
         logger.info("记忆版本在生成中变化,丢弃候选输出 binding=%s", state.get("binding_id"))
         if budget.can_call_model():
-            return {"usage": usage, "model_calls": budget.model_calls, "route": "reload"}
+            return {"usage": usage, "model_calls": budget.model_calls, "typed": typed,
+                    "route": "reload"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
-                "usage": usage, "model_calls": budget.model_calls, "route": "end"}
+                "usage": usage, "model_calls": budget.model_calls, "typed": typed,
+                "route": "end"}
     tool_calls = list(getattr(response, "tool_calls", None) or [])
+    # LangChain 将参数解析失败的调用单列。混合返回同样属于多调用，整批拒绝。
+    tool_calls.extend(getattr(response, "invalid_tool_calls", None) or [])
     if tool_calls:
         return {"tool_calls_raw": tool_calls, "usage": usage,
-                "model_calls": budget.model_calls, "route": "gate_tool"}
+                "model_calls": budget.model_calls, "typed": typed, "route": "gate_tool"}
     return {"raw": _content_text(response), "usage": usage, "model_calls": budget.model_calls,
-            "route": "finalize"}
+            "typed": typed, "route": "finalize"}
 
 
 def regenerate(state: dict, *, model=None) -> dict:

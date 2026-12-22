@@ -149,7 +149,7 @@ def agent_enabled(binding) -> bool:
         True 表示增强路径启用;默认(全局或绑定任一关)为 False。
 
     使用示例:
-        ``budget = TurnBudget.for_binding(binding)``(见 ``bot/orchestrator.py``)
+        ``budget = TurnBudget.for_binding(binding)``(见 ``bot/agent/state.py``)
 
     备注信息:
         两处都必须开才是灰度语义:``BOT_AGENT_ENABLED`` 是发版级总闸(默认关),
@@ -850,7 +850,7 @@ def load_mood(binding) -> int:
         0–10 的整数;读不到时用库里那个值。
 
     使用示例:
-        ``mood = load_mood(binding)``(见 ``bot/prompt.py`` 的 ``persona_block``)
+        ``mood = load_mood(binding)``(见 ``bot/agent/prompts.py`` 的 ``persona_block``)
 
     备注信息:
         prompt 里直接读 ``binding.mood``;本函数给「需要先刷新」的地方用(例如写回前的对比)。

@@ -496,6 +496,19 @@ class ToolFlowTests(TestCase):
         self.assertEqual(result.bubbles, [agent_tools.FALLBACK_NOT_COMPUTED])
         self.assertNotIn("2027-05-01", "\n".join(result.bubbles))
 
+    def test_invalid_call_alongside_valid_call_rejects_both(self):
+        """原生调用中只有一个解析成功时，也不能执行其中任何一个。"""
+        response = _ai_tool_message([_tool_call()])
+        response.invalid_tool_calls = [{"id": "c2", "type": "invalid_tool_call",
+                                        "name": "date_diff", "args": "{"}]
+        executor, calls = _counted()
+        with _replace_spec(executor=executor):
+            result = self._run(FakeToolChatModel(response))
+        self.assertEqual(calls, [])
+        self.assertEqual(result.bubbles, [agent_tools.FALLBACK_NOT_COMPUTED])
+        self.assertEqual(BotToolRun.objects.get(turn=self.turn).error_category,
+                         agent_tools.ERR_PROTOCOL)
+
     def test_protocol_error_never_executes(self):
         """协议错误(并行调用):不执行,记 rejected + protocol_error,回固定兜底。"""
         executor, calls = _counted({"days": 19})

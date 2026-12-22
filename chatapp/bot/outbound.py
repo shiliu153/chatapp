@@ -7,7 +7,7 @@ worker 会带着 ``Authorization`` 头(模型密钥)向 ``BotModelConfig.chat_ba
 
 设计要点:
     1. **判定只有一份实现**:运营页保存(``bot/ops_views.py``)与 worker 发请求
-       (``bot/llm.py``)都调 :func:`validate_base_url`,口径不会两处漂移 —— 只守一处的话,
+       (``bot/agent/models.py``)都调 :func:`validate_base_url`,口径不会两处漂移 —— 只守一处的话,
        直接改库(``manage.py bot_set_model`` / 手写 SQL)就绕过去了;
     2. **按解析结果判,不按字面量判**:``2130706433`` / ``0x7f.0.0.1`` / ``127.1`` 这类写法
        解析后都落到回环地址,只看字符串必然漏;所以先解析,再逐地址判「是否公网」;
@@ -18,7 +18,7 @@ worker 会带着 ``Authorization`` 头(模型密钥)向 ``BotModelConfig.chat_ba
 
 注意事项:
     - 解析会做两次(保存时一次、发请求前一次),这是刻意的:DNS 记录在两次之间可能被改;
-    - 本模块**不发任何请求**,只做判定;发请求与「不跟随重定向」在 ``bot/llm.py``;
+    - 本模块**不发任何请求**,只做判定;发请求与「不跟随重定向」在 ``bot/agent/models.py``;
     - 回环 / 私网 / 链路本地 / 元数据地址一律拒绝,本地模型服务(``127.0.0.1``)也在拒绝范围内 ——
       这是 fail-closed 的代价,需要本地模型时改用公网域名并写进白名单。
 
@@ -319,7 +319,7 @@ def validate_base_url(base_url: str, *, allowed_hosts: frozenset | None = None,
 
     使用示例:
         ``host = validate_base_url("https://api.example.com/v1")``
-        (见 ``bot/ops_views.py`` 的 ``bot_model_save`` 与 ``bot/llm.py`` 的 ``_guarded_base``)
+        (见 ``bot/ops_views.py`` 的 ``bot_model_save`` 与 ``bot/agent/models.py`` 的 ``GuardedTransport.handle_request``)
 
     备注信息:
         判定顺序(命中即抛 ``OutboundRejected``):协议必须是 https → 必须有主机 →

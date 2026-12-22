@@ -262,6 +262,8 @@ class BuildEmbeddingsTests(TestCase):
         self.assertEqual(embeddings.openai_api_base, f"https://{EMBED_HOST}/v1")
         self.assertEqual(float(embeddings.request_timeout), 7.0)
         self.assertIs(embeddings.check_embedding_ctx_length, False)
+        self.assertEqual(embeddings.chunk_size, 16)
+        self.assertEqual(embeddings.max_retries, 0)
         self.assertIsNotNone(embeddings.http_client)
 
     def test_build_embeddings_default_row(self):
