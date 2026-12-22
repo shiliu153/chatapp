@@ -189,7 +189,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.22 | 2026-12-19 | `v1.0.22` | [v1.0.22 — App 界面图标统一替换为 MingCute](https://github.com/shiliu153/chatapp/releases/tag/v1.0.22)(附件 `chatapp-1.0.22.apk`,79,215,288 字节,SHA-1 `3572d58dc961eb3ff4a68bd15aa409349d4a8150`) | `34c84c2a` | `chatapp-1.0.22.apk` |
 | 1.0.23 | 2026-12-22 | `v1.0.23` | [v1.0.23 — App 走查修复：滑卡保底高度、点赞数贴图标、菜单图标、聊天输入框 44、已读居中](https://github.com/shiliu153/chatapp/releases/tag/v1.0.23)(附件 `chatapp-1.0.23.apk`,79,215,288 字节,SHA-1 `43d2d6cc7878d821e1e239dad4ebb96d8aa610ce`) | `7ff2dac2` | `chatapp-1.0.23.apk` |
 | 1.0.24 | 2026-12-23 | `v1.0.24` | [v1.0.24 — 遇见页筛选入口与右侧入口同一行齐平](https://github.com/shiliu153/chatapp/releases/tag/v1.0.24)(附件 `chatapp-1.0.24.apk`,79,215,288 字节,SHA-1 `3e80f1aa241d42fe89361230390c08c5634aa979`) | `1c427a29` | `chatapp-1.0.24.apk` |
-| 1.0.25 | 2026-12-23 | `v1.0.25` | [v1.0.25 — 聊天输入框聚焦光晕修复与换号缓存清理](https://github.com/shiliu153/chatapp/releases/tag/v1.0.25)(附件 `chatapp-1.0.25.apk`) | — | `chatapp-1.0.25.apk` |
+| 1.0.25 | 2026-12-23 | `v1.0.25` | [v1.0.25 — 聊天输入框聚焦光晕修复与换号缓存清理](https://github.com/shiliu153/chatapp/releases/tag/v1.0.25)(附件 `chatapp-1.0.25.apk`,79,215,288 字节,SHA-1 `7001a0c60cdb9db413ba5c059d23b3eb78e50558`) | `c6ef20e6` | `chatapp-1.0.25.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1635,6 +1635,40 @@ discovery / notifications / likes / visits / feed ×4 / friends / stats / device
 **留给人验**:① 浏览器换号(退出 / 被顶号 / 会话过期后登另一个账号):我的资料 / 遇见页候选与筛选 /
 bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子问「你叫什么 / 住哪 / 多大 / 做什么的」,
 与 bot 卡片 / 资料页一致,示例对话语气更像人设(#980)。
+
+## 6.27 v1.0.25 上线实况(2026-12-23,聊天输入框聚焦光晕贴合 + 换号缓存清理)
+
+**目标**:`origin/main` `c6ef20e6`(版本号 PR #984 的 squash 合并提交;`deploy_gate.py` →
+「改动面 7 个文件;必跑:contract、backend、web;必跑轨全绿 ✓ 可以部署」)。包含 #982(App:聊天输入框
+聚焦光晕圆角随 2px 外扩同步 +2,内外同心;补回归测试并更新 4 张金图)与 #966(App:换号时补齐 11 个
+按账号隔离 provider 清理,Closes #964);以及此前已上线的 #983 / #980 搭子后端与 #967 Web 换号重置 store。
+
+- **回滚点(先记录后动手)**:后端 / Web `1dfce89b`;imserver 镜像未动;`.env` 备份
+  `/www/backup/chatapp-env-pre-1.0.25-20261223-021316.bak`;旧 APK `chatapp-1.0.24.apk` 仍在站点根;Web dist 无变化。
+- **后端**:`git fetch origin main` → `git reset --hard c6ef20e6` → `manage.py check` 0 issues →
+  `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`
+  (pid 988921);`chatapp-celery` 未动(pid 985301,本版无任务代码改动)。相对已上线 `1dfce89b` 只有版本号与发版记录变化。
+- **imserver / Web**:无运行时改动,未重建 / 未重新部署。
+- **APK**:`chatapp-1.0.25.apk`,79,215,288 字节,SHA-1 `7001a0c60cdb9db413ba5c059d23b3eb78e50558`;
+  `--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` → 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **`.env`**:`LATEST_APP_VERSION=1.0.25`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.25.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.25` → `c6ef20e6`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.25.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.25","download_url":"https://chat.shiliu153.cn/chatapp-1.0.25.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200(`readyz` 的 db / redis 均 ok) |
+| APK 下载 | `Range: bytes=0-1023` → **206**,1024 字节 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 988921,重启后);`chatapp-celery:chatapp-celery_00` RUNNING(pid 985301,未重启) |
+| 日志 | `app.log` 0 个 5xx |
+
+**留给人验**:模拟器安装 1.0.25 后确认①聊天输入框聚焦态内外圆角贴合(修复前 / 后对比见 PR #982);
+②换号(退出登录 / 被顶号后登另一个账号)后「喜欢我的人 / 谁看过我」列表与角标、今日精选、发现页临时筛选、
+搭子卡片 / 记忆、通知与未读角标全部按新账号刷新(#966)。
 
 ## 7. 为什么这条约束值得存在
 
