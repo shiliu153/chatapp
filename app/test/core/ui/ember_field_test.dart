@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:chatapp_app/core/theme/ember_colors.dart';
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
+import 'package:chatapp_app/core/ui/ember_component_sizes.dart';
 import 'package:chatapp_app/core/ui/ember_field.dart';
 
 import 'ember_test_kit.dart';
@@ -15,6 +16,14 @@ InputDecoration _decoration(WidgetTester tester) =>
 
 BorderSide _side(WidgetTester tester) =>
     (_decoration(tester).enabledBorder! as OutlineInputBorder).borderSide;
+
+/// 包在 `TextField` 外面的聚焦光晕容器(恒定存在,不聚焦时透明)。
+BoxDecoration _halo(WidgetTester tester) {
+  final container = tester.widget<Container>(
+    find.ancestor(of: _input, matching: find.byType(Container)).first,
+  );
+  return container.decoration! as BoxDecoration;
+}
 
 void main() {
   group('EmberField · default(§8.3 输入框表)', () {
@@ -59,6 +68,31 @@ void main() {
             c.r == EmberColors.light.brandDefault.withValues(alpha: 0.12).r),
         isTrue,
         reason: '聚焦时应有 brand@12% 的外扩光晕',
+      );
+    });
+
+    testWidgets('外圈光晕与内框同心:圆角随 2px 外扩同步 +2,内框仍为 radius.md', (tester) async {
+      await pumpEmber(tester, EmberField(placeholder: '搜索'));
+      expect(
+        _halo(tester).borderRadius,
+        BorderRadius.circular(tokens.radiusMd),
+        reason: '未聚焦时没有外扩,光晕圆角与内框一致',
+      );
+
+      await tester.tap(_input);
+      await tester.pump();
+
+      expect(
+        _halo(tester).borderRadius,
+        BorderRadius.circular(
+          tokens.radiusMd + EmberComponentSizes.fieldFocusHalo,
+        ),
+        reason: '外圈比内框外扩 2px,外圈圆角也必须是 16 + 2,否则四角内外形状不贴合',
+      );
+      expect(
+        (_decoration(tester).enabledBorder! as OutlineInputBorder).borderRadius,
+        BorderRadius.circular(tokens.radiusMd),
+        reason: '内框仍按 §8.3 取 radius.md',
       );
     });
   });
