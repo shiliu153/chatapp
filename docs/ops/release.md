@@ -1502,6 +1502,38 @@ P0–P2 增强打开后的真实对话抽样(答案忠实度);4C8G 证书续期 
 | supervisor | `chatapp-web:chatapp-web_00` RUNNING(重启后);`chatapp-celery` 未重启 |
 | 日志 | nginx 最近 300 行 0 个 5xx |
 
+## 6.23 2026-12-22 生产部署 `origin/main`(`79b53d5e`,后端:AI 搭子输出自曝过滤补模型名与空白变体,不升版本)
+
+**不升版本**(纯服务端,不需要重新分发 App/Web)。本次上线内容:PR #971(`79b53d5e`,无 issue ——
+主人会话内联修复),修 2026-12-22 晚实测「用户发『你是谁』,搭子答了模型名称」。同晚 1.0.23 的
+App / Web 上线实况见 §6.22;本次后端 `git reset --hard` 落在 `79b53d5e`,已包含 `7ff2dac2` 的全部改动。
+
+- **目标**:`origin/main` `79b53d5e`(#971 squash)。`python scripts/deploy_gate.py --sha 79b53d5e…` →
+  「属于 origin/main ✓ / 改动面 4 个文件;必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **改了什么**:`bot/safety.py` 的 `META_TERMS` 补模型 / 厂商名(混元、Hunyuan、DeepSeek、通义、Qwen、GPT、
+  Claude、Kimi、GLM 等)与「我是一个 AI」「AI 助手」变体,`meta_terms_in` 匹配前压掉空白;有歧义的
+  模型名(豆包 / 星火 / 海螺)走 `META_PATTERNS`(要求自称上下文);`bot/agent/prompts.py` 身份契约补
+  「被问『你是谁』就用上面那个名字回答」;新增 `BotMetaFilterTests` 与
+  `test_model_name_meta_triggers_regenerate`。
+- **回滚点(先记后动)**:旧 SHA `7ff2dac2`(与 §6.22 同一版);无 `.env` / 迁移 / 依赖 / Web dist / APK /
+  imserver 变更。回退:`cd /www/wwwroot/chatapp && git reset --hard 7ff2dac2` → 重启
+  `chatapp-web:*` / `chatapp-celery:*`。
+- **部署过程**:`git fetch origin main` → `git reset --hard 79b53d5e` → `manage.py check` 0 issues →
+  `migrate --check` 干净(无迁移)→ `collectstatic` 0 copied / 160 unmodified → 重启
+  `chatapp-web:*` / `chatapp-celery:*`(pid 968662 / 968669;worker 启动日志 `[queues]` 含
+  `bot.tasks.handle_turn`)。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/readyz` / `/api/v1/health` / `/api/v1/app/config` | 200 / 200 / 200 |
+| 新词表生效(生产 `manage.py shell`) | `meta_terms_in("我是混元")` → `['混元']`;`meta_terms_in("作为 AI 我不能")` → `['作为ai']`;`meta_terms_in("我早上吃了豆包")` → `[]` |
+| supervisor | `chatapp-web:chatapp-web_00`、`chatapp-celery:chatapp-celery_00` 均 RUNNING(重启后) |
+| 日志 | 重启窗口(23:38:23–24)有 6 条 502(客户端 unread_count 轮询),之后 0 个 5xx;`app.log` 0 ERROR / Traceback |
+
+**留给人验**:真实对话再问一次「你是谁」,确认不再答模型名(答人设名或被安全句兜住);`bot` 日志里
+「输出命中自曝,重生成一次」是否偶发(词表新增后的误杀面)。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
