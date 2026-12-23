@@ -129,6 +129,31 @@ void main() {
     final message = await future;
     expect(message.msgId, '100');
     expect(message.text, 'hi');
+    // 已读回执按 `seq > 0 && seq <= peerReadSeq` 判定:ack 的 seq 必须落到本地消息上,
+    // 否则刚发出的消息在本次会话里永远不显示「已读」,要重进会话才更新。
+    expect(message.seq, 1);
+  });
+
+  test('发送 ack 缺 seq(老服务端)时按 0 兜底,不崩', () async {
+    final transport = FakeTransport();
+    final client = SelfImClient(transportFactory: () => transport);
+    await client.init(bootstrap);
+    final login = client.login(userId: 'u9', token: 'tok');
+    await pumpEventQueue();
+    transport.emit('{"v":1,"type":"auth_ok","data":{"uid":9}}');
+    await login;
+
+    final future = client.sendText(peerId: 'u2', text: 'hi');
+    await pumpEventQueue();
+    final frame = jsonDecode(transport.sent.last) as Map<String, dynamic>;
+    transport.emit(jsonEncode({
+      'v': 1,
+      'type': 'ack',
+      'id': frame['id'],
+      'data': {'msg_id': '101', 'ts': 1},
+    }));
+    final message = await future;
+    expect(message.seq, 0);
   });
 
   test('fetchHistory maps ascending items', () async {
@@ -222,6 +247,7 @@ void main() {
     expect(sent.kind, ChatMessageKind.image);
     expect(sent.imageUrl, 'http://cdn/media/chat/a_thumb.jpg');
     expect(sent.imageLargeUrl, 'http://cdn/media/chat/a.jpg');
+    expect(sent.seq, 1);
   });
 
   test('sendImage surfaces upload failure as ImException', () async {
@@ -390,6 +416,7 @@ void main() {
     expect(sent.kind, ChatMessageKind.voice);
     expect(sent.voiceUrl, 'http://cdn/media/chat/voices/a.m4a');
     expect(sent.voiceDurationMs, 12500);
+    expect(sent.seq, 3);
   });
 
   test('sendVoice 把转码回调透传给上传器(M-3)', () async {
@@ -511,6 +538,31 @@ void main() {
     expect(message.kind, ChatMessageKind.voice);
     expect(message.voiceUrl, 'http://cdn/media/chat/voices/b.m4a?e=1&s=2');
     expect(message.voiceDurationMs, 8000);
+  });
+
+  test('sendSticker ack 的 seq 也落到 ChatMessage 上(已读判定依赖)', () async {
+    final transport = FakeTransport();
+    final client = SelfImClient(transportFactory: () => transport);
+    await client.init(bootstrap);
+    final login = client.login(userId: 'u9', token: 'tok');
+    await pumpEventQueue();
+    transport.emit(jsonEncode({
+      'v': 1, 'type': 'auth_ok', 'data': {'uid': 9, 'heartbeat_sec': 25},
+    }));
+    await login;
+
+    final pending = client.sendSticker(peerId: 'u2', stickerId: 'sticker_01');
+    await pumpEventQueue();
+    final frame = jsonDecode(transport.sent.last) as Map<String, dynamic>;
+    expect(frame['data']['kind'], 'custom');
+
+    transport.emit(jsonEncode({
+      'v': 1, 'type': 'ack', 'id': frame['id'],
+      'data': {'msg_id': '88', 'seq': 9, 'ts': 1700000000002},
+    }));
+    final sent = await pending;
+    expect(sent.kind, ChatMessageKind.sticker);
+    expect(sent.seq, 9);
   });
 }
 

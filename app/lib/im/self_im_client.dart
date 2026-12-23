@@ -192,6 +192,9 @@ class SelfImClient extends ImClient {
     final stickerId = pending.stickerId;
     pending.completer.complete(ChatMessage(
       msgId: '${data['msg_id'] ?? ''}',
+      // ack 里带服务端分配的会话内序号:已读回执按 `seq <= peerReadSeq` 判定,
+      // 漏了它刚发的消息会一直是 seq=0,要重进会话重新拉历史才会变「已读」。
+      seq: (data['seq'] as num?)?.toInt() ?? 0,
       peerId: pending.peerId,
       isSelf: true,
       timestamp: (data['ts'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
