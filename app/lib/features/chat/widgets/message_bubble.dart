@@ -19,11 +19,12 @@ import 'voice_bubble.dart';
 /// 单条消息(「余烬 Ember」§8.3 气泡行 / E-5.3 page spec §3)。
 ///
 /// 与心跳期(附录 B.3)的差别只有取值,结构不变:
-/// - 圆角 18 → **16**(`radius.md`),靠头像侧上角 6;整行(头像 + 气泡)最大宽为消息区的 72%
-///   (气泡吃剩余宽度);内边距 12/16;
+/// - 圆角 18 → **16**(`radius.md`),靠头像侧上角 6;气泡最宽 = 消息区 − 两侧头像列
+///   (头像 + 间距),即微信口径的「长消息可越过中线、但不压到对侧头像」;
+///   内边距 8/16;
 /// - 自己 `brand.default` 实底 + `brand.on` 字;对方 `surface.card` + `text.primary`
 ///   (深色下再补 1px `border.divider` 分层 —— §5.3「深色不用阴影」);
-/// - 头像 [EmberAvatar] 48,顶边与气泡顶边持平,直径 == 单行文本气泡高(2026-12-18 走查);
+/// - 头像 [EmberAvatar] 40,顶边与气泡顶边持平,直径 == 单行文本气泡高(2026-12-23 走查);
 ///   发送中在气泡右下角出 12 转圈;**失败不静默丢弃**:
 ///   左侧 `status.danger` 感叹号,点它重发;
 /// - 读屏一句话(§8.4):「我 / 对方，内容，时间，发送状态」。
@@ -211,12 +212,12 @@ class MessageBubble extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        // 72% 是**整行**(头像 + 状态字 + 气泡)相对消息区的上限,与 Web 的
-        // `--ember-bubble-max-ratio` 同口径(2026-12-23 主人反馈:只按整屏 72% 限气泡时,
-        // 对方的长消息右缘会伸到「我」那侧头像列的下方,像气泡越过了自己的头像)。
+        // 微信口径(2026-12-23 主人走查):气泡最宽 = 消息区 − 两侧头像列。
+        // 整行(头像 + 间距 + 气泡)的上限因此 = 消息区 − (头像 + 间距) —— 长消息
+        // 可以越过中线,但到对侧头像列前会停住(留 `space8` 气口)。
         final messageArea = constraints.maxWidth - tokens.space12 * 2;
-        final rowMaxWidth =
-            messageArea * EmberComponentSizes.chatBubbleMaxRatio;
+        final side = EmberComponentSizes.avatarMd + tokens.space8;
+        final rowMaxWidth = messageArea - side;
         return AnimatedContainer(
           // 搜索定位命中时整个消息行淡入主色底,1.5s 后由外层把 highlight 置回 false
           key: highlight ? Key('chat.highlight:${message.msgId}') : null,
@@ -230,7 +231,8 @@ class MessageBubble extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: tokens.space12,
-              vertical: tokens.space4,
+              // 微信消息间距:相邻两条气泡边缘约 12(每边 6),原来 4 + 4 = 8 偏挤。
+              vertical: tokens.space12 / 2,
             ),
             // 整行限宽后按己方 / 对方贴左或贴右;`Row` 用 min 宽,短消息保持原样。
             // `heightFactor: 1` 让 Align 只按内容高(不撑满父级给的有限高度),
@@ -342,8 +344,8 @@ class MessageBubble extends StatelessWidget {
   Widget _avatar(bool isSelf) {
     final avatar = EmberAvatar(
       image: _avatarProvider(isSelf ? selfAvatarUrl : peerAvatarUrl),
-      // 2026-12-18 主人走查:头像直径 == 单行文本气泡高(48 = chatBubbleMinHeight)。
-      size: EmberComponentSizes.avatarLg,
+      // 2026-12-23 主人走查:按微信聊天布局,头像 40 == 单行文本气泡高。
+      size: EmberComponentSizes.avatarMd,
       name: isSelf ? '我' : (peerName ?? ''),
     );
     final onTap = onTapAvatar;
@@ -532,15 +534,15 @@ class MessageBubble extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isSelf = message.isSelf;
     return Container(
-      // 单行文本气泡的最小高度 = 头像直径(2026-12-18 主人走查):
-      // 15×1.55 + 上下 12×2 ≈ 47.25,补到 48 后与头像(avatarLg)齐平;
+      // 单行文本气泡的最小高度 = 头像直径(2026-12-23 主人走查,微信口径):
+      // 15×1.55 + 上下 8×2 ≈ 39.25,补到 40 后与头像(avatarMd)齐平;
       // 多行气泡仍由内容撑开,不受这个下限约束。
       constraints: const BoxConstraints(
         minHeight: EmberComponentSizes.chatBubbleMinHeight,
       ),
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space16,
-        vertical: tokens.space12,
+        vertical: tokens.space8,
       ),
       decoration: BoxDecoration(
         color: isSelf ? colors.brandDefault : colors.surfaceCard,

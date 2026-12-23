@@ -1367,7 +1367,8 @@ class _QuoteBar extends StatelessWidget {
   }
 }
 
-/// 时间条:12 / `text.tertiary` 居中,上下边距 12,间隔 >5 分钟插入(§8.2)。
+/// 时间条:12 / `text.tertiary` 居中,上下边距 24(微信聊天口径,2026-12-23 走查),
+/// 间隔 >5 分钟插入(§8.2)。
 ///
 /// 「12」这一档在 `design/tokens/scale.json` 里没有(只有 11 `micro` 与 13 `caption`),
 /// 规范又禁止裸字号,所以取最接近的 `caption` 13 —— 与相邻的摘要同档,不跳字。
@@ -1381,7 +1382,7 @@ class _TimeSeparator extends StatelessWidget {
     final colors = context.ember;
     return Padding(
       key: const Key('chat.time'),
-      padding: EdgeInsets.symmetric(vertical: tokens.space12),
+      padding: EdgeInsets.symmetric(vertical: tokens.space24),
       child: Center(
         child: Text(
           label,

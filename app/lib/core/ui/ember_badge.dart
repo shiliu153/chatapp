@@ -67,8 +67,12 @@ class EmberBadge extends StatelessWidget {
           borderRadius: BorderRadius.circular(tokens.radiusPill),
         ),
         // 不用 Container.alignment:有界约束下会撑满整格(ListTile trailing 断言)。
+        // `heightFactor: 1` 同样必需:放进定高 Row 时 Row 给子节点的 `maxHeight`
+        // 是有界的,只写 `widthFactor` 的 Center 会撑到整行高(48),角标就变成
+        // 竖长条 —— 2026-12-23 遇见页「喜欢我的人 / 谁看过我」计数就是这一格。
         child: Center(
           widthFactor: 1,
+          heightFactor: 1,
           child: Text(
             text,
             // §8.4:`micro` 档**不跟随**系统字号缩放(角标固定,避免撑破容器)。

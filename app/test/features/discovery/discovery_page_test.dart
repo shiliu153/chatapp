@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
+import 'package:chatapp_app/core/ui/ember_badge.dart';
 import 'package:chatapp_app/features/discovery/widgets/discovery_illustration.dart';
 
 import '../../support/harness.dart';
@@ -199,6 +200,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('3'), findsOneWidget);
+    // 2026-12-23:计数气泡在 48 高的入口行里不许被撑成竖长条。
+    final badge = find.descendant(
+      of: find.byKey(const Key('discovery.likes')),
+      matching: find.byType(EmberBadge),
+    );
+    expect(tester.getSize(badge).height, 18);
+    expect(tester.getSize(badge).width, lessThan(tokens.sizeTouchApp));
 
     // Semantics:入口读作「喜欢我的人，3 人」(计数不只在角标里,§8.4)
     final handle = tester.ensureSemantics();
