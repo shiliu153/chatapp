@@ -27,7 +27,7 @@ import time
 import jwt
 import websockets
 
-from _support import ensure, pair
+from _support import call, ensure, http_get, pair, wait_until
 
 SECRET = os.environ["IM_JWT_SECRET"]
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
@@ -298,6 +298,69 @@ async def case_self_read_never_goes_back(base: int) -> None:
         await ws.close()
 
 
+async def case_system_notice_peer_is_accepted(base: int) -> None:
+    """5. 系统通知会话的 peer 是字面量 `system_notice`(不是 `u<id>`):read / 删除都要认。
+
+    2026-12-23 反馈:App 打开系统通知后本地清掉未读,刷新又从服务端拉回红点 ——
+    根因是 WS 的 `handle_read` 只认 `u<数字>`,`system_notice` 的 read 帧回 42201,
+    服务端 unread 永远清不掉。`conversation_delete` 同一处解析,一并钉住。
+    """
+    me = base + 8
+    ensure(me)
+    call(
+        "/internal/send",
+        {
+            "from": 0,
+            "to": me,
+            "kind": "custom",
+            "custom": {"type": "match_notice", "desc": "系统通知", "data": {}},
+            "client_msg_id": f"sys-{me}-{int(time.time() * 1000)}",
+        },
+    )
+    wait_until(
+        lambda: http_get("/conversations", me)["items"],
+        lambda items: any(
+            item["peer"]["id"] == "system_notice" and item["unread"] == 1
+            for item in items
+        ),
+        what="系统通知进入会话列表且 unread=1",
+    )
+    ws = await connect(me, "app")
+    await ws.send(
+        json.dumps(
+            {
+                "v": 1,
+                "type": "read",
+                "id": "r-sys",
+                "data": {"peer": "system_notice", "seq": 0},
+            }
+        )
+    )
+    ack = await recv_until(ws, "ack")
+    assert ack["id"] == "r-sys" and ack["data"]["ok"] is True, ack
+    wait_until(
+        lambda: http_get("/conversations", me)["items"],
+        lambda items: any(
+            item["peer"]["id"] == "system_notice" and item["unread"] == 0
+            for item in items
+        ),
+        what="系统通知 read 后 unread 清 0(刷新不再出现红点)",
+    )
+    await ws.send(
+        json.dumps(
+            {
+                "v": 1,
+                "type": "conversation_delete",
+                "id": "del-sys",
+                "data": {"peer": "system_notice"},
+            }
+        )
+    )
+    delete_ack = await recv_until(ws, "ack")
+    assert delete_ack["id"] == "del-sys" and delete_ack["data"]["ok"] is True, delete_ack
+    await ws.close()
+
+
 async def main() -> None:
     """依次跑四条用例(账号 id 按时间 + pid 取号,避免与其它测试撞号)。"""
     base = 500000 + (int(time.time() * 1000) + os.getpid()) % 90000
@@ -305,7 +368,8 @@ async def main() -> None:
     await case_delete_fans_out_only_to_own_clients(base)
     await case_single_client_gets_no_downlink(base)
     await case_self_read_never_goes_back(base)
-    print("test_self_read ok: 跨端已读扇出 / 跨端删除只发自己 / 单端不产生下行 / seq 不回退")
+    await case_system_notice_peer_is_accepted(base)
+    print("test_self_read ok: 跨端已读扇出 / 跨端删除只发自己 / 单端不产生下行 / seq 不回退 / 系统通知已读")
 
 
 asyncio.run(main())

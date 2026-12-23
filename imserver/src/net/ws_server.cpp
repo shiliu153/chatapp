@@ -91,6 +91,21 @@ std::optional<uint64_t> parse_uid(const std::string& value) {
   }
 }
 
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     把对端 id 文本解析成 uid(`u42` 或系统通知 `system_notice`)
+// 参数说明     value            对端 id 文本
+// 返回参数     std::optional<uint64_t>     合法返回 uid 否则 nullopt
+// 使用示例     const auto peer = parse_peer("system_notice");
+// 备注信息     `system_notice` 映射为 0,与 `peer_id(0)` 和 HTTP 侧 `parse_peer` 同口径
+//              只接受 `system_notice` / `u<数字>`,其余一律 nullopt
+//-------------------------------------------------------------------------------------------------------------------
+std::optional<uint64_t> parse_peer(const std::string& value) {
+  if (value == "system_notice") {
+    return 0;
+  }
+  return parse_uid(value);
+}
+
 // `peer_id()` 在 `net/frames.h`:与下行 `message` 帧共用一份 id 映射。
 
 /// 贴纸 id 的合法形状:`sticker_` + 两位数字(`sticker_01` … `sticker_99`)。
@@ -758,7 +773,10 @@ void WsSession::handle_read(const nlohmann::json& frame) {
   }
   try {
     const auto data = frame.at("data");
-    const auto peer = parse_uid(data.value("peer", std::string()));
+    // `peer` 可能是 `system_notice`(打开系统通知会话后 App 发的已读帧)。
+    // 早先这里只认 `u<数字>`,系统通知的 read 帧回 42201、服务端 unread 永远
+    // 清不掉:App 本地先清 0,刷新从服务端拉回来又出现红点(2026-12-23 反馈)。
+    const auto peer = parse_peer(data.value("peer", std::string()));
     if (!peer.has_value()) {
       send_raw(error_frame(42201, "peer 不合法"));
       return;
@@ -881,7 +899,7 @@ void WsSession::handle_revoke(const nlohmann::json& frame) {
 void WsSession::handle_delete(const nlohmann::json& frame) {
   try {
     const auto data = frame.at("data");
-    const auto peer = parse_uid(data.value("peer", std::string()));
+    const auto peer = parse_peer(data.value("peer", std::string()));
     if (!peer.has_value()) {
       send_raw(error_frame(42201, "peer 不合法"));
       return;
