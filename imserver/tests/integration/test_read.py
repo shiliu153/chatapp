@@ -21,7 +21,7 @@ import time
 import websockets
 
 # JWT 签发与写入可见性轮询都走 `_support` 那一份(#785),本文件不再自带副本。
-from _support import ensure, http_get, pair, token, wait_until
+from _support import call, ensure, http_get, pair, token, wait_until
 
 WS = os.environ.get("IM_TEST_WS", "ws://127.0.0.1:19100/im/ws")
 
@@ -171,9 +171,55 @@ async def main():
         pass
     assert 25 <= acks < sent, f"read 帧限流没生效或被误伤: acks={acks}"
 
+    # 6. 系统通知(system_notice):read 帧的 peer 是字面量,不是 u<id>。
+    #    2026-12-23 反馈:App 打开系统通知后本地清掉未读,刷新又从服务端拉回红点
+    #    —— 根因是这里只认 u<数字>,system_notice 的 read 帧被 42201 拒掉。
+    notice_uid = base + 10
+    ensure(notice_uid, nickname="系统通知接收方")
+    call(
+        "/internal/send",
+        {
+            "from": 0,
+            "to": notice_uid,
+            "kind": "custom",
+            "custom": {"type": "match_notice", "desc": "系统通知", "data": {}},
+            "client_msg_id": f"sys-{notice_uid}-{int(time.time() * 1000)}",
+        },
+    )
+    wait_until(
+        lambda: conversations(notice_uid),
+        lambda items: any(
+            item["peer"]["id"] == "system_notice" and item["unread"] == 1
+            for item in items
+        ),
+        what="系统通知进入会话列表且 unread=1",
+    )
+    notice = await auth(notice_uid)
+    await notice.send(
+        json.dumps(
+            {
+                "v": 1,
+                "type": "read",
+                "id": "r-sys",
+                "data": {"peer": "system_notice", "seq": 0},
+            }
+        )
+    )
+    notice_ack = await recv_until(notice, "ack")
+    assert notice_ack["id"] == "r-sys" and notice_ack["data"]["ok"] is True, notice_ack
+    wait_until(
+        lambda: conversations(notice_uid),
+        lambda items: any(
+            item["peer"]["id"] == "system_notice" and item["unread"] == 0
+            for item in items
+        ),
+        what="系统通知 read 后 unread 清 0(刷新不再出现红点)",
+    )
+    await notice.close()
+
     await writer.close()
     await reader.close()
-    print(f"test_read ok: 下行 read 帧 / 不回退 / 补拉 / 限流(acks={acks})")
+    print(f"test_read ok: 下行 read 帧 / 不回退 / 补拉 / 限流(acks={acks}) / 系统通知已读")
 
 
 asyncio.run(main())
