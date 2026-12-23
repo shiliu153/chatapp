@@ -198,7 +198,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.24 | 2026-12-23 | `v1.0.24` | [v1.0.24 — 遇见页筛选入口与右侧入口同一行齐平](https://github.com/shiliu153/chatapp/releases/tag/v1.0.24)(附件 `chatapp-1.0.24.apk`,79,215,288 字节,SHA-1 `3e80f1aa241d42fe89361230390c08c5634aa979`) | `1c427a29` | `chatapp-1.0.24.apk` |
 | 1.0.25 | 2026-12-23 | `v1.0.25` | [v1.0.25 — 聊天输入框聚焦光晕修复与换号缓存清理](https://github.com/shiliu153/chatapp/releases/tag/v1.0.25)(附件 `chatapp-1.0.25.apk`,79,215,288 字节,SHA-1 `7001a0c60cdb9db413ba5c059d23b3eb78e50558`) | `c6ef20e6` | `chatapp-1.0.25.apk` |
 | 1.0.26 | 2026-12-23 | `v1.0.26` | [v1.0.26 — 聊天输入框聚焦光晕贴合与消息气泡限宽](https://github.com/shiliu153/chatapp/releases/tag/v1.0.26)(附件 `chatapp-1.0.26.apk`,79,280,824 字节,SHA-1 `ca56e94229716e36b882236243618d44ecacfea3`) | `938fcacc` | `chatapp-1.0.26.apk` |
-| 1.0.27 | 2026-12-23 | `v1.0.27` | [v1.0.27 — App 已读回执实时更新](https://github.com/shiliu153/chatapp/releases/tag/v1.0.27)(附件 `chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`) | — | `chatapp-1.0.27.apk` |
+| 1.0.27 | 2026-12-23 | `v1.0.27` | [v1.0.27 — App 已读回执实时更新](https://github.com/shiliu153/chatapp/releases/tag/v1.0.27)(附件 `chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`) | `f37e4800` | `chatapp-1.0.27.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1702,6 +1702,29 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 | 日志 | `app.log` 最近 300 行 0 个 5xx / ERROR |
 
 **留给人验**:模拟器安装 1.0.26 后确认①聊天输入框聚焦态光晕上下左右等厚、内外圆角贴合;②对方长消息气泡不再伸到自己的头像列下方(行上限 = 消息区 72%,与 Web 同口径)。
+
+## 6.29 v1.0.27 上线实况(2026-12-23,App 已读回执实时更新)
+
+**目标**:`origin/main` `f37e4800`（含修复 PR #992 合并 `36bc4679`、版本号 PR #993 合并 `3b0f8818`、文档回填 #994）。`deploy_gate.py`（WSL 母体运行）→「改动面 2 个文件;必跑:contract;必跑轨全绿 ✓ 可以部署」。
+
+- **回滚点(先记录后动手)**:后端 / Web `2e12108a`;imserver 镜像未动;`.env` 备份 `/www/backup/chatapp-env-pre-1.0.27-20261223-1157.bak`;旧 APK `chatapp-1.0.26.apk` 仍在站点根;Web dist 无变化。
+- **后端**:`git fetch origin main` → `git reset --hard f37e4800` → `manage.py check` 0 issues → `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`(pid 1055767);`chatapp-celery` 未动(pid 1051813,本版相对已上线 `2e12108a` 无后端运行时改动)。
+- **imserver / Web**:无运行时改动,未重建 / 未重新部署。
+- **APK**:`chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`;`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;构建自 `858f10ca`(树 `f9005580`,与上线树一致);`check_release_apk.py` → 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **`.env`**:`LATEST_APP_VERSION=1.0.27`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.27.apk`;`MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.27` → `f37e4800`(附注 tag);Release 由 `scripts/create_release.py` 创建,附件 `chatapp-1.0.27.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **发布插曲**:`3b0f8818` 合并后 main 上定时 Dependabot check 失败(`domutils` 更新)且不可重跑,`deploy_gate.py` 拒绝该 SHA;按 §3 口径合入 docs-only #994 把 main 推进到 `f37e4800` 后闸门通过再部署。另:Windows 上直接跑 `deploy_gate.py` 会因 `bash` 路径问题把 backend/web 误判为必跑,须在 WSL 母体运行。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.27","download_url":"https://chat.shiliu153.cn/chatapp-1.0.27.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200 |
+| 站点根 | 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,1024 字节 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1055767,重启后);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1051813,未重启) |
+
+**留给人验**:模拟器安装 1.0.27(或带修复的 debug 包)双端实测:①A 给 B 发文本消息,B 打开会话看到消息后,A 的聊天气泡无需刷新 / 重进会话即显示「已读」;②图片 / 语音 / 贴纸同验;③`read` 帧乱序 / 重复到达时已读不回退。
 
 ## 7. 为什么这条约束值得存在
 
