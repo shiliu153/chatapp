@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:chatapp_app/core/theme/tokens.g.dart' as tokens;
 import 'package:chatapp_app/core/ui/ember_ui.dart';
 import 'package:chatapp_app/features/chat/widgets/message_bubble.dart';
 import 'package:chatapp_app/im/im_client.dart';
@@ -192,6 +193,67 @@ void main() {
       greaterThan(tester.getSize(find.byType(EmberAvatar)).height),
     );
     expectAvatarTopAligned(tester);
+  });
+
+  // 2026-12-23 主人反馈:对方的长消息气泡一直伸到「我」那侧头像列的下方。
+  // 72% 是整行(头像 + 状态 + 气泡)相对消息区的上限(与 Web 同口径),不是整屏气泡宽。
+  const viewportWidth = 360.0;
+  double rowMaxWidth() =>
+      (viewportWidth - tokens.space12 * 2) * EmberComponentSizes.chatBubbleMaxRatio;
+
+  testWidgets('限宽:对方长消息整行 ≤ 消息区 72%,气泡不伸到「我」头像列下方', (tester) async {
+    tester.view.physicalSize = const Size(viewportWidth, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await _pump(tester, MessageBubble(message: _m(text: '很长' * 60), peerName: '小红'));
+
+    final bubbleRect = tester.getRect(find.byKey(const Key('chat.bubble:m1')));
+    expect(
+      bubbleRect.right,
+      moreOrLessEquals(tokens.space12 + rowMaxWidth(), epsilon: 0.5),
+      reason: '长消息应恰好撑到「消息区 72%」的行上限',
+    );
+    // 「我」那侧头像列从屏幕右边往里 12 + 48 开始;对方气泡不得越过它。
+    expect(
+      bubbleRect.right,
+      lessThanOrEqualTo(viewportWidth - tokens.space12 - EmberComponentSizes.avatarLg),
+    );
+  });
+
+  testWidgets('限宽:自己长消息整行 ≤ 消息区 72%,气泡不伸到对方头像列下方', (tester) async {
+    tester.view.physicalSize = const Size(viewportWidth, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await _pump(
+      tester,
+      MessageBubble(message: _m(isSelf: true, text: '很长' * 60), peerName: '小红'),
+    );
+
+    final bubbleRect = tester.getRect(find.byKey(const Key('chat.bubble:m1')));
+    expect(
+      bubbleRect.left,
+      moreOrLessEquals(viewportWidth - tokens.space12 - rowMaxWidth(), epsilon: 0.5),
+      reason: '长消息应恰好撑到「消息区 72%」的行上限',
+    );
+    expect(
+      bubbleRect.left,
+      greaterThanOrEqualTo(tokens.space12 + EmberComponentSizes.avatarLg),
+    );
+  });
+
+  testWidgets('限宽:短消息保持原有贴边与气泡宽度(不因行上限变宽)', (tester) async {
+    tester.view.physicalSize = const Size(viewportWidth, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await _pump(tester, MessageBubble(message: _m(text: '你好'), peerName: '小红'));
+
+    final bubbleRect = tester.getRect(find.byKey(const Key('chat.bubble:m1')));
+    expect(
+      bubbleRect.left,
+      tokens.space12 + EmberComponentSizes.avatarLg + tokens.space8,
+      reason: '短消息仍紧跟头像、保持内容宽度',
+    );
+    expect(bubbleRect.width, lessThan(rowMaxWidth()));
   });
 
   // 2026-12-22 主人走查:#931 把整行从 center 改成 start 后,状态文字跟着贴顶了 ——
