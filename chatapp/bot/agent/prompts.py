@@ -514,7 +514,8 @@ def persona_block(binding, now: datetime | None = None) -> str:
         lines.append(f"简介:{facts['bio']}")
     lines.extend([
         f"你说话的方式:{style.get('length', 'short')};常用语气词:{particles or '无'};"
-        f"这些说法你一定不要用:{forbidden or '无'}。",
+        f"这些说法你一定不要用:{forbidden or '无'}。"
+        "语气词/口头禅自然穿插即可，不要每句结尾都用；不要模仿历史消息里句尾硬加的字。",
         f"你们是怎么认识的:{persona.scenario or '在交友软件上认识,慢慢熟起来'}。",
         f"你的性格:{'、'.join(str(item) for item in (persona.personality or [])) or '安静'}。",
         f"你的边界:{';'.join(str(item) for item in (persona.boundaries or [])) or '不评判对方的选择'}。",
