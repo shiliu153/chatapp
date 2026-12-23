@@ -1,15 +1,16 @@
 import 'package:flutter/material.dart';
-import 'package:mingcute_icons/mingcute_icons.dart';
 
-import '../../core/theme/ember_theme_context.dart';
-import '../../core/theme/tokens.g.dart' as tokens;
-
-/// 准入线(启动 / 登录 / 完善资料)的品牌 mark:朱砂圆角方 + `brand.on` 心形。
+/// 准入线(启动 / 登录 / 完善资料)的品牌 mark:好巧图形(透明底蓝青双气泡 + 星形)。
 ///
-/// 为什么不再用 `core/widgets/app_brand_mark.dart`:那个是「心跳」期的**渐变**方块
-/// (§2 心跳渐变),而 Ember 是「暖纸 + 朱砂、单一强调色、没有渐变主按钮」
-/// (§1 / §3.5)—— 品牌区留渐变等于把旧语言钉在最显眼的位置。这里只用
-/// `brand.default` 实底 + `radius.lg`,不新增色值、不新增 token。
+/// 2026-12-23 起(#996):图形与桌面 / 启动器图标、网页端侧栏同源 —— 复用
+/// `web/src/assets/brand-mark.png` 的透明底图形(逐字节复制到
+/// `app/assets/brand/brand_mark.png`,来源与规格见该目录 README)。此前这里是
+/// 「朱砂圆角方 + `brand.on` 心形」:桌面图标已换成好巧图形,启动页却还是爱心,
+/// 两处对不上;而网页端侧栏(#920)早已换成同一张图。
+///
+/// 只画图形本身,**不垫朱砂底块**:图标是透明底,直接落在 `surfacePage` 暖纸上,
+/// 与 Web 侧栏一致,也不再消费 `brand.default` / `brand.on`。旧「心跳」期的渐变
+/// mark(`core/widgets/app_brand_mark.dart`)继续退役,别拿回来。
 ///
 /// **必须静态、不带任何常驻动画**:启动页 / 登录页有一批 `pumpAndSettle` 用例
 /// (login_page_test / startup_flow_test / account_switch_test / kicked_offline_test /
@@ -18,29 +19,21 @@ class EmberBrandMark extends StatelessWidget {
   /// 构造品牌 mark;默认 72(与 `AppBrandMark` 同尺寸,版式不变)。
   const EmberBrandMark({super.key, this.size = 72});
 
+  /// 图片资源路径(必须与 `pubspec.yaml` 的 `assets/brand/` 登记一致)。
+  static const assetPath = 'assets/brand/brand_mark.png';
+
   /// 边长(正方形)。
   final double size;
 
   @override
   Widget build(BuildContext context) {
-    final colors = context.ember;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: colors.brandDefault,
-        borderRadius: BorderRadius.circular(tokens.radiusLg),
-      ),
-      child: Center(
-        // 装饰图形:品牌名由下方标题念出,图标本身不再占读屏(§8.4)。
-        child: ExcludeSemantics(
-          child: Icon(
-            MingCuteIcons.heartFill,
-            // 心形占 mark 的 4/9 —— 沿用旧 mark 的比例,视觉重量不变。
-            size: size * 4 / 9,
-            color: colors.brandOn,
-          ),
-        ),
+    // 装饰图形:品牌名由下方标题念出,图标本身不再占读屏(§8.4)。
+    return ExcludeSemantics(
+      child: Image.asset(
+        assetPath,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
       ),
     );
   }

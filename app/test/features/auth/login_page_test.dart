@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mingcute_icons/mingcute_icons.dart';
 
 import 'package:chatapp_app/features/shell/ember_nav_bar.dart';
 
@@ -19,6 +20,24 @@ void main() {
     expect(find.textContaining('验证码'), findsNothing);
     expect(find.byKey(const Key('login.sendCode')), findsNothing);
     await drainToast(tester);
+  });
+
+  testWidgets('登录页品牌区是好巧图形,不是爱心(#996)', (tester) async {
+    await pumpApp(tester, ScriptedAdapter({}));
+    await tester.pumpAndSettle();
+
+    final brand = find.byKey(const Key('login.brand'));
+    expect(brand, findsOneWidget);
+    // 品牌区共用 EmberBrandMark:静态渲染好巧图形资源
+    final image = tester.widget<Image>(
+      find.descendant(of: brand, matching: find.byType(Image)),
+    );
+    expect((image.image as AssetImage).assetName, 'assets/brand/brand_mark.png');
+    // 旧「朱砂底 + 白爱心」不再出现
+    expect(
+      find.descendant(of: brand, matching: find.byIcon(MingCuteIcons.heartFill)),
+      findsNothing,
+    );
   });
 
   testWidgets('手机号格式不对 → 不发请求', (tester) async {

@@ -102,6 +102,9 @@ flutter:
     # (主色改 `brand.default`,深色版把墨色与浅灰换成暖中性阶)。来源 / 导出方式见
     # assets/illustrations/README.md;不引 flutter_svg,插画一律 PNG。
     - assets/illustrations/
+    # 品牌图形(好巧图标):逐字节复用 web/src/assets/brand-mark.png,来源与规格见
+    # assets/brand/README.md;启动页 / 登录页 / 关于页的 EmberBrandMark 共用这一张。
+    - assets/brand/
 
   # To add assets to your application, add an assets section, like this:
   # assets:
