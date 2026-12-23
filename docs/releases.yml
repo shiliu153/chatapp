@@ -307,3 +307,14 @@
   asset_bytes: 79215288
   asset_sha1: "7001a0c60cdb9db413ba5c059d23b3eb78e50558"
   deploy_sha: "c6ef20e6"
+
+- version: "1.0.26"
+  date: "2026-12-23"
+  tag: "v1.0.26"
+  title: "v1.0.26 — 聊天输入框聚焦光晕贴合与消息气泡限宽"
+  release: "https://github.com/shiliu153/chatapp/releases/tag/v1.0.26"
+  note: ""
+  asset: "chatapp-1.0.26.apk"
+  asset_bytes: 0
+  asset_sha1: ""
+  deploy_sha: ""
