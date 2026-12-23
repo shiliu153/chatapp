@@ -199,7 +199,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.25 | 2026-12-23 | `v1.0.25` | [v1.0.25 — 聊天输入框聚焦光晕修复与换号缓存清理](https://github.com/shiliu153/chatapp/releases/tag/v1.0.25)(附件 `chatapp-1.0.25.apk`,79,215,288 字节,SHA-1 `7001a0c60cdb9db413ba5c059d23b3eb78e50558`) | `c6ef20e6` | `chatapp-1.0.25.apk` |
 | 1.0.26 | 2026-12-23 | `v1.0.26` | [v1.0.26 — 聊天输入框聚焦光晕贴合与消息气泡限宽](https://github.com/shiliu153/chatapp/releases/tag/v1.0.26)(附件 `chatapp-1.0.26.apk`,79,280,824 字节,SHA-1 `ca56e94229716e36b882236243618d44ecacfea3`) | `938fcacc` | `chatapp-1.0.26.apk` |
 | 1.0.27 | 2026-12-23 | `v1.0.27` | [v1.0.27 — App 已读回执实时更新](https://github.com/shiliu153/chatapp/releases/tag/v1.0.27)(附件 `chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`) | `f37e4800` | `chatapp-1.0.27.apk` |
-| 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`) | — | `chatapp-1.0.28.apk` |
+| 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`) | `a03c405b` | `chatapp-1.0.28.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1726,6 +1726,29 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 | supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1055767,重启后);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1051813,未重启) |
 
 **留给人验**:模拟器安装 1.0.27(或带修复的 debug 包)双端实测:①A 给 B 发文本消息,B 打开会话看到消息后,A 的聊天气泡无需刷新 / 重进会话即显示「已读」;②图片 / 语音 / 贴纸同验;③`read` 帧乱序 / 重复到达时已读不回退。
+
+## 6.30 v1.0.28 上线实况(2026-12-23,启动页品牌标识换好巧图标)
+
+**目标**:`origin/main` `a03c405b`（含修复 PR #997 合并 `49cfca89`、版本号 PR #998 合并 `a03c405b`）。`deploy_gate.py`（WSL 母体运行）→「改动面 7 个文件;必跑:contract、backend、web;必跑轨全绿 ✓ 可以部署」。
+
+- **回滚点(先记录后动手)**:后端 / Web `f37e4800`;imserver 镜像未动;`.env` 备份 `/www/backup/chatapp-env-pre-1.0.28-20261223-140106.bak`;旧 APK `chatapp-1.0.27.apk` 仍在站点根;Web dist 无变化。
+- **后端**:`git fetch origin main` → `git reset --hard a03c405b` → `manage.py check` 0 issues → `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`(pid 1069815);`chatapp-celery` 未动(pid 1051813,本版相对已上线 `f37e4800` 无后端运行时改动)。
+- **imserver / Web**:无运行时改动,未重建 / 未重新部署。
+- **APK**:`chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`;`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;`check_release_apk.py` → 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **`.env`**:`LATEST_APP_VERSION=1.0.28`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.28.apk`;`MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.28` → `a03c405b`(附注 tag);Release 由 `scripts/create_release.py` 创建,附件 `chatapp-1.0.28.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.28","download_url":"https://chat.shiliu153.cn/chatapp-1.0.28.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200 |
+| 站点根 | 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,1024 字节 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1069815,重启后);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1051813,未重启) |
+| 日志 | `app.log` 最近 300 行 0 个 5xx / ERROR |
+
+**留给人验**:模拟器 / 真机安装 1.0.28 后确认启动页、登录页、关于页品牌标识均为好巧透明底图形（不再是朱砂底白爱心）。
 
 ## 7. 为什么这条约束值得存在
 
