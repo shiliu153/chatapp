@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/ember_theme_context.dart';
@@ -141,6 +143,19 @@ class _EmberFieldState extends State<EmberField> {
       borderWidth = 1;
     }
 
+    // 紧凑档(44)与两侧 44×44 图标按钮同高。**上下内边距必须把文本行盒补到 44**:
+    // `InputDecoration.constraints.minHeight` 只把外框撑到 44,内部 `_BorderContainer`
+    // 的填充/描边仍按内容高度(约 23 + 16 = 39)画在顶部,底部会多出约 5px 的空档;
+    // 聚焦时这层空档露出的是外扩光晕,于是光晕变成「上 2 / 下 6」,内外圆角自然对不上
+    // (2026-12-23 主人反馈)。让内容高度自己达到 44,填充与描边才会铺满整个框。
+    final bodyLineHeight = Theme.of(context).textTheme.bodyLarge?.height ?? 1.5;
+    final scaledBodyFont = MediaQuery.textScalerOf(context).scale(tokens.fontSizeBody);
+    final compactLineBox = (scaledBodyFont * bodyLineHeight).roundToDouble();
+    final compactVertical = math.max(
+      0.0,
+      (tokens.sizeTouchWeb - compactLineBox) / 2,
+    );
+
     Widget field = TextField(
       key: widget.fieldKey ?? const Key('ember.field.input'),
       controller: widget.controller,
@@ -177,7 +192,7 @@ class _EmberFieldState extends State<EmberField> {
         suffixIcon: widget.suffix,
         contentPadding: EdgeInsets.symmetric(
           horizontal: tokens.space16,
-          vertical: widget.compact ? tokens.space8 : tokens.space16,
+          vertical: widget.compact ? compactVertical : tokens.space16,
         ),
         // 紧凑档 44 == 聊天输入栏两侧图标按钮的 44(`tokens.sizeTouchWeb`)。
         constraints: BoxConstraints(

@@ -136,6 +136,38 @@ void main() {
     expect(field.enabled, isTrue);
   });
 
+  group('EmberField · compact(聊天输入栏,高 44)', () {
+    testWidgets('内框填充/描边铺满 44 高:聚焦光晕上下等厚,不再从底部露出', (tester) async {
+      await pumpEmber(
+        tester,
+        const EmberField(placeholder: '说点什么…', compact: true, autofocus: true),
+      );
+      // 聚焦描边有过渡动画,推一帧让它落到 brand 并完成布局。
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final input = find.byKey(const Key('ember.field.input'));
+      final borderPaint = find.descendant(
+        of: find.byType(InputDecorator),
+        matching: find.byType(CustomPaint),
+      );
+      expect(borderPaint, findsOneWidget);
+      expect(
+        tester.getSize(borderPaint).height,
+        tester.getSize(input).height,
+        reason: '填充/描边必须铺满整个 44 高;只撑外框会让聚焦光晕底部露出额外色带',
+      );
+      expect(tester.getSize(input).height, tokens.sizeTouchWeb);
+      expect(tester.getSize(borderPaint).height, tokens.sizeTouchWeb);
+
+      final halo = tester.widget<Container>(
+        find.ancestor(of: input, matching: find.byType(Container)).first,
+      );
+      final padding = halo.padding! as EdgeInsets;
+      expect(padding.top, padding.bottom);
+      expect(padding.top, EmberComponentSizes.fieldFocusHalo);
+    });
+  });
+
   testWidgets('同一页两个 EmberField:第二个字段也能 enterText(聚焦光晕不得改结构)', (tester) async {
     final first = TextEditingController();
     final second = TextEditingController();
