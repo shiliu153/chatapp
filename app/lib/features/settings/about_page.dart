@@ -19,7 +19,7 @@ import 'widgets/settings_rows.dart';
 ///
 /// 展示内容仍以 `core/app_info.dart` 为唯一事实来源(`appDisplayName` /
 /// `appVersion` / `appIcpNumber`)。品牌 mark 换成准入线用的
-/// [`EmberBrandMark`](朱砂圆角方 + 心形,没有渐变 —— 心跳期的渐变 mark 已退役);
+/// [`EmberBrandMark`](好巧图形,透明底 —— 旧「朱砂圆角方 + 心形」与心跳期渐变 mark 均已退役);
 /// 协议入口走 [`EmberSettingsTile`],版权两行走 `micro` + `text.tertiary`。
 ///
 /// 「检查更新」(与 Web 端 `web/src/features/settings/AboutPage.vue` 同一口径,

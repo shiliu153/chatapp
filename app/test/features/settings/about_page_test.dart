@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/app_info.dart';
 import 'package:chatapp_app/core/providers.dart';
+import 'package:chatapp_app/features/auth/ember_brand_mark.dart';
 import 'package:chatapp_app/features/settings/about_page.dart';
 
 import '../../support/harness.dart';
@@ -79,6 +80,17 @@ void main() {
     final version = match!.group(1)!.split('+').first;
 
     expect(find.text('好巧'), findsOneWidget);
+    // 品牌区与启动 / 登录页共用同一个好巧图形(EmberBrandMark,#996)
+    final brandImage = tester.widget<Image>(
+      find.descendant(
+        of: find.byType(EmberBrandMark),
+        matching: find.byType(Image),
+      ),
+    );
+    expect(
+      (brandImage.image as AssetImage).assetName,
+      'assets/brand/brand_mark.png',
+    );
     expect(find.byKey(const Key('about.version')), findsOneWidget);
     expect(find.text('版本 $version'), findsOneWidget);
     expect(find.byKey(const Key('about.checkUpdate')), findsOneWidget);
