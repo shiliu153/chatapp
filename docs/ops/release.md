@@ -86,6 +86,13 @@ python scripts/sync_version.py --check    # CI 用;不一致退出码 1
 > 而 CI 的 `contract` 轨没装它,加进去只会把每个 PR 都判红(或逼着别人给它开豁免)。
 > 所以真跑留在上面这一步 —— 它守的是「发出去的包」,天然只发生在发版时。
 > 打包机上一次手跑的成本是十秒,值。
+> **`deploy_gate.py` 被无关的定时 Dependabot check 挡下时(2026-12-23 1.0.26 实遇)**:
+> Dependabot 的版本更新是 scheduled dynamic workflow,会在当时的 `main` HEAD 上挂 check;它一旦失败
+> (如 `npm_and_yarn in /web for domutils - Update` 的 updater error),那条 `failure` 就留在该 SHA 上且
+> **不能重跑**(`rerun` API 返回 403),`deploy_gate.py` 的「任何一条 check 都不能红」会因此拒绝这个 SHA ——
+> 即使本次改动的必跑轨全绿。正确做法不是 `--offline` 绕过:确认必跑轨(contract / backend / web…)全绿后,
+> 推一个**不碰依赖清单**的 docs-only 提交把 `main` 推进到新 SHA(新 SHA 不会带那条定时 check),
+> 对新 SHA 重跑闸门再部署;tag 指向的版本号提交仍在该 SHA 的历史里。
 
 ### 3.1 步骤 2 之前先跑一条命令(2026-11-09 起)
 
