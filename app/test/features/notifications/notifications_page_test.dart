@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/providers.dart';
+import 'package:chatapp_app/core/ui/ember_ui.dart';
 import 'package:chatapp_app/features/notifications/notifications_page.dart';
 
 import '../../support/fake_im_client.dart';
@@ -92,6 +93,86 @@ void main() {
     await tester.tap(find.byKey(const Key('notifications.retry')));
     await pumpFrames(tester);
     expect(find.text('小明 赞了你的动态'), findsOneWidget);
+  });
+
+  testWidgets('「全部已读」→ POST /notifications/read {all:true};未读点消失、按钮变灰', (tester) async {
+    final adapter = ScriptedAdapter({
+      'GET /notifications': (options) => ok(cursorPageJson([
+            notificationJson(id: 2, text: '小明 赞了你的动态'),
+            notificationJson(id: 1, text: '小红 评论了你的动态', isRead: true),
+          ])),
+      'POST /notifications/read': (options) => ok(const <String, dynamic>{}, status: 204),
+      'GET /notifications/unread_count': (options) => ok({'unread': 0}),
+    });
+    await _pumpStandalone(tester, adapter);
+    expect(find.byKey(const Key('notifications.unreadDot')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('notifications.markAll')));
+    await pumpFrames(tester);
+
+    final request = adapter.log.lastWhere((r) => r.method == 'POST');
+    expect(request.path, '/notifications/read');
+    expect(request.data, {'all': true});
+    expect(find.byKey(const Key('notifications.unreadDot')), findsNothing);
+    expect(
+      tester.widget<EmberButton>(find.byKey(const Key('notifications.markAll'))).onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('没有未读时「全部已读」不可点,也不发请求', (tester) async {
+    final adapter = ScriptedAdapter({
+      'GET /notifications': (options) => ok(cursorPageJson([
+            notificationJson(id: 1, text: '小红 评论了你的动态', isRead: true),
+          ])),
+    });
+    await _pumpStandalone(tester, adapter);
+
+    expect(
+      tester.widget<EmberButton>(find.byKey(const Key('notifications.markAll'))).onPressed,
+      isNull,
+    );
+    await tester.tap(find.byKey(const Key('notifications.markAll')));
+    await pumpFrames(tester);
+    expect(adapter.log.where((r) => r.method == 'POST'), isEmpty);
+  });
+
+  testWidgets('「全部已读」失败 → EmberToast 提示后端文案,未读点还在', (tester) async {
+    final adapter = ScriptedAdapter({
+      'GET /notifications': (options) =>
+          ok(cursorPageJson([notificationJson(id: 2, text: '小明 赞了你的动态')])),
+      'POST /notifications/read': (options) => jsonError(500, '服务器开小差了'),
+    });
+    await _pumpStandalone(tester, adapter);
+
+    await tester.tap(find.byKey(const Key('notifications.markAll')));
+    await pumpFrames(tester);
+
+    expect(find.text('服务器开小差了'), findsOneWidget);
+    expect(find.byKey(const Key('notifications.unreadDot')), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('列表滚到近底部 → loadMore 带前端游标', (tester) async {
+    var calls = 0;
+    final adapter = ScriptedAdapter({
+      'GET /notifications': (options) {
+        calls += 1;
+        return calls == 1
+            ? ok(cursorPageJson([
+                for (var i = 1; i <= 12; i++)
+                  notificationJson(id: i, text: '通知 $i'),
+              ], hasMore: true, count: 13, cursor: 'page-2'))
+            : ok(cursorPageJson([notificationJson(id: 13, text: '通知 13')], count: 13));
+      },
+    });
+    await _pumpStandalone(tester, adapter);
+
+    await tester.drag(find.byKey(const Key('notifications.list')), const Offset(0, -2000));
+    await pumpFrames(tester);
+
+    expect(calls, 2);
+    expect(adapter.log.last.queryParameters, {'limit': 20, 'before': 'page-2'});
   });
 
   testWidgets('消息页铃铛角标 → 进通知页 → 点一条标已读并跳动态详情', (tester) async {

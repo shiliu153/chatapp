@@ -69,6 +69,13 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   fake_async: ^1.3.3
 
+  # 插件适配层的单测要在 widget 测试里注入假平台实现(扫码 / 选图 / 录音 / 临时目录),
+  # 这三个包本身是上面几个插件的传递依赖,这里显式列出来才能直接 import 它们的 Platform 接口
+  #(不列会被 lint `depend_on_referenced_packages` 拦;版本跟 pubspec.lock 的实际解析一致)。
+  image_picker_platform_interface: ^2.11.1
+  path_provider_platform_interface: ^2.1.3
+  record_platform_interface: ^2.1.0
+
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
 

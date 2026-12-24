@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:chatapp_app/core/api_client.dart';
 import 'package:chatapp_app/core/api_exception.dart';
+import 'package:chatapp_app/im/im_bootstrap.dart';
 import 'package:chatapp_app/im/im_repository.dart';
 
 import '../support/sample_data.dart';
@@ -82,5 +83,24 @@ void main() {
 
     final request = adapter.log.lastWhere((item) => item.method == 'DELETE');
     expect(request.path, '/matches/9');
+  });
+
+  test('ImBootstrap.fromJson:四个字段齐全;缺字段兜空串不崩', () {
+    final full = ImBootstrap.fromJson({
+      'token': 't',
+      'ws_url': 'ws://test/im/ws',
+      'http_url': 'http://test/im/api',
+      'im_user_id': 'u9',
+    });
+    expect(full.token, 't');
+    expect(full.wsUrl, 'ws://test/im/ws');
+    expect(full.httpUrl, 'http://test/im/api');
+    expect(full.imUserId, 'u9');
+
+    final empty = ImBootstrap.fromJson({});
+    expect(empty.token, '');
+    expect(empty.wsUrl, '');
+    expect(empty.httpUrl, '');
+    expect(empty.imUserId, '');
   });
 }

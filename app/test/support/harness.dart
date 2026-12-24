@@ -33,6 +33,7 @@ Future<FakeImClient> pumpApp(WidgetTester tester, ScriptedAdapter adapter,
     {Map<String, Object> prefs = const {},
     FakeImClient? imClient,
     Duration? notificationsBadgeRefreshInterval,
+    bool appConfigCheckEnabled = false,
     List<Override> overrides = const []}) async {
   final fake = imClient ?? FakeImClient();
   // 默认已同意协议,绝大多数用例直接进 App;协议用例自己传 legal.agreed_version: 0
@@ -51,7 +52,8 @@ Future<FakeImClient> pumpApp(WidgetTester tester, ScriptedAdapter adapter,
       refreshDioProvider.overrideWithValue(refreshDio),
       tokenStoreProvider.overrideWithValue(tokenStore),
       imClientProvider.overrideWithValue(fake),
-      appConfigCheckEnabledProvider.overrideWithValue(false),
+      // 启动版本检查默认关:绝大多数用例不想多一次 /app/config;测强更分支时打开
+      appConfigCheckEnabledProvider.overrideWithValue(appConfigCheckEnabled),
       initialThemeModeProvider.overrideWithValue(themeMode),
       // 默认关掉登录态心跳:避免测试里周期性假请求干扰用例,心跳用例自己 override
       heartbeatIntervalProvider.overrideWithValue(null),
