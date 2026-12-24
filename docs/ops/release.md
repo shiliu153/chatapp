@@ -1805,6 +1805,28 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 
 **留给人验**:① 真实模型离线配对评测(原图 vs 同预算强单 Agent 基线 vs 方案 C)与「编号真实、结论相反」忠实度负例(见 PR #1011「留了什么给人验」);② `python manage.py bot_tools verify` 通过后,把现网 `.env` 加上 `BOT_COMPOUND_TASKS=1` 并重启 `chatapp-celery:*`,按绑定小范围观察复合请求与日期子任务。
 
+## 6.33 2026-12-24 19:07 打开方案 C 开关(`BOT_COMPOUND_TASKS=1` + `tools_verified=True`,不升版本)
+
+承接 §6.32。主人拍板「打开功能」:先跑 `bot_tools verify --config-id 1`(**第 3 次**成功;前两次因
+`finish_reason=length` —— 128 token 探针预算被推理 token 吃光而失败;第 3 次返回合法原生 `echo`
+tool_call,`BotModelConfig #1.tools_verified` 写为 `True`),再在 `.env` 追加 `BOT_COMPOUND_TASKS=1`
+并只重启 `chatapp-celery:*`(web 不读这个开关,未动)。
+
+- **回滚点(先记后动)**:`.env` 备份 `/www/backup/chatapp-env-pre-plan-c-enable-20261224-190650.bak`;
+  记录 `/www/backup/chatapp-rollback-pre-plan-c-enable-20261224-190650.txt`。
+  回退:`cp -a <bak> /www/wwwroot/chatapp/chatapp/.env && /www/server/panel/pyenv/bin/supervisorctl restart chatapp-celery:*`;
+  如需回到 `tools_verified=False`:`BotModelConfig.objects.filter(pk=1).update(tools_verified=False)`。
+- **生效确认**:`settings.BOT_COMPOUND_TASKS=True`;`BotModelConfig #1(cn:hy4flash-free).tools_verified=True`
+  (`max_output_tokens=2048`,探针 `max_tokens=128` 偏紧);`BOT_AGENT_ENABLED=1`;3 个 active 绑定里 2 个
+  `agent_enabled=True`(方案 C 只对这 2 个灰度绑定生效)。
+- **服务**:`chatapp-celery:chatapp-celery_00` RUNNING(pid 1274831,重启后);`chatapp-web:chatapp-web_00` 未动(pid 1267727)。
+- **冒烟**:站点根 200;`/api/v1/readyz` 200(`db=ok,redis=ok`);重启后 `app.log` 最近 100 行 0 个 ERROR / Traceback;
+  celery 最近 20 行 0 个 ERROR / Traceback。
+
+**留给人验**:真实模型上发一句复合问题(如「关闭记忆会删聊天记录吗?顺便算下 2026-12-24 到 2027-01-01 差几天。」)
+看是否命中 `help_and_date`、日期是否由服务端渲染、帮助引用是否带对;若工具调用不稳定,看日志里的
+`原生工具能力验证` / 网关拒绝 reason,必要时另开单把 `bot_tools verify` 探针 token 预算调大。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
