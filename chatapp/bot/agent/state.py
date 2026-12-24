@@ -43,6 +43,8 @@ class TurnState(TypedDict, total=False):
         context: 近轮对话、跨会话摘要与画像。
         memory_hits: 长期记忆检索结果。
         retrieval: 知识检索结果(``chat`` / ``no_evidence`` / ``evidence``)。
+        compound_route / compound_phase / compound: 复合任务路由(``help_and_date``)、
+            当前子任务阶段(``date`` / ``help``)与原始区间 / 分项结果;开关关闭时恒为空。
         messages: 发往模型的 LangChain 消息数组。
         tool_step: 本轮工具请求、网关结论与执行结果摘要。
         bubbles / mood / meta_hit: 解析后的候选输出与自曝命中标记。
@@ -68,6 +70,9 @@ class TurnState(TypedDict, total=False):
     context: dict
     memory_hits: list
     retrieval: object
+    compound_route: str
+    compound_phase: str
+    compound: dict
     messages: list
     tool_step: dict
     tool_defs: list

@@ -128,19 +128,21 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
 
 
 def route_after_retrieve_memory(state: dict) -> str:
-    """retrieve_memory 之后的条件边:绑定已关闭走 ``end``,否则去 ``retrieve_knowledge``。
+    """retrieve_memory 之后的条件边:绑定已关闭走 ``end``;复合路由走 ``compound``。
 
     参数说明:
         state: ``TurnState``。
 
     返回参数:
-        ``"end"`` 或 ``"continue"``。
+        ``"end"`` / ``"compound"``(复合任务帮助检索节点)或 ``"continue"``(原图)。
 
     使用示例:
         ``g.add_conditional_edges("retrieve_memory", route_after_retrieve_memory, {...})``
     """
     if state.get("status") in ("stale", "failed", "deferred"):
         return "end"
+    if state.get("compound_route"):
+        return "compound"
     return "continue"
 
 

@@ -19,15 +19,20 @@ from pydantic import BaseModel, ConfigDict
 
 from .registry import (ERR_AMBIGUOUS_DATE, ERR_INVALID_FORMAT, ERR_INVALID_VALUE,
                        ERR_INTENT_MISMATCH, MAX_TOOL_DATE, MIN_TOOL_DATE, SCENARIO_CHAT,
-                       ToolError, ToolSpec, register)
+                       SCENARIO_DATE_SUBTASK, ToolError, ToolSpec, register)
 
 #: 日期差问题的词面判据(网关的「用户原始意图」校验):要有「差多少」类问法 + 日期线索
 _DIFF_RE = re.compile(r"(相差|差几|差多少|隔几|隔了?多少|还有(?:几|多少)天|多少天|几天|多久)")
 _DATE_HINT_RE = re.compile(
     r"(\d{4}\s*[-/.年]\s*\d{1,2}|\d{1,2}\s*月\s*\d{1,2}\s*[日号]?|\d{1,2}\s*[-/]\s*\d{1,2}"
     r"|今天|明天|昨天|后天)")
+#: 公开别名：复合任务路由复用同一词面口径（差多少 / 还有几天 + 日期线索）
+DIFF_RE = _DIFF_RE
+DATE_HINT_RE = _DATE_HINT_RE
 _TODAY_WORDS = ("今天", "今日", "现在", "today")
 _WHITESPACE_RE = re.compile(r"\s+")
+#: 明确的起止关系词（复合日期子任务要求端点顺序清楚，缺了就只追问）
+_ORDER_CUE_RE = re.compile(r"到|至|之间")
 
 _DIFF_SCHEMA = {
     "type": "object",
@@ -109,6 +114,21 @@ def _resolve_date(value: str) -> date:
         return date.fromisoformat(str(value))
     except (TypeError, ValueError) as exc:
         raise ToolError(ERR_INVALID_FORMAT) from exc
+
+
+def resolve_date(value: str) -> date:
+    """公开的日期值解析:只接受 ``YYYY-MM-DD`` 或 ``today``(与工具同一口径)。
+
+    参数说明:
+        value: 日期值字符串。
+
+    返回参数:
+        ``date`` 对象;格式不对抛 ``ToolError(ERR_INVALID_FORMAT)``。
+
+    使用示例:
+        ``resolve_date("today")``
+    """
+    return _resolve_date(value)
 
 
 def _date_diff_tool(start: str, end: str) -> dict:
@@ -207,6 +227,32 @@ def _date_diff_intent(user_text: str, arguments: dict) -> str:
     return ""
 
 
+def _date_clause_check(clause: str, arguments: dict) -> str:
+    """复合日期子任务的子句校验：参数要匹配日期子句本身，且端点顺序要明确。
+
+    参数说明:
+        clause: 已验证的日期子句原文（不是整句）。
+        arguments: 模型给出的参数。
+
+    返回参数:
+        空串表示通过；否则是错误类别短码（``intent_mismatch`` / ``ambiguous_date``）。
+
+    使用示例:
+        ``_date_clause_check("顺便算下 2026-12-24 到 2027-01-01 差几天", args)``
+
+    备注信息:
+        整句的意图校验仍由 ``_date_diff_intent`` 单独做；这里防的是「拿产品子句里的数字 /
+        日期去过 ``_date_grounded``」，以及「两个日期先后不明」。
+    """
+    error = _date_diff_intent(str(clause or ""), arguments)
+    if error:
+        return error
+    text = _WHITESPACE_RE.sub("", str(clause or ""))
+    if not _ORDER_CUE_RE.search(text):
+        return ERR_AMBIGUOUS_DATE
+    return ""
+
+
 #: 模块级别名:计划里的 ``agent.tools.date_diff.args_schema``
 args_schema = DateDiffArgs
 
@@ -225,12 +271,13 @@ register(ToolSpec(
     description=DATE_DIFF.description,
     input_schema=_DIFF_SCHEMA,
     output_schema=_DIFF_OUTPUT_SCHEMA,
-    scenarios=(SCENARIO_CHAT,),
+    scenarios=(SCENARIO_CHAT, SCENARIO_DATE_SUBTASK),
     data_scope="public_dates_only",
     auth="none",
     timeout_seconds=1.0,
     max_result_tokens=64,
     executor=_date_diff,
     intent=_date_diff_intent,
+    clause_check=_date_clause_check,
     tool=DATE_DIFF,
 ))

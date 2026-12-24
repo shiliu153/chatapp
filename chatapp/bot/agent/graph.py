@@ -4,7 +4,9 @@
 
     START → precheck
     precheck ── crisis / probe ──► fixed_reply → END
-    precheck ── pass ──► load_context → retrieve_memory → retrieve_knowledge
+    precheck ── pass ──► route_tasks（只在 BOT_COMPOUND_TASKS 下做本地路由）
+    route_tasks ──► load_context → retrieve_memory
+    retrieve_memory ── 普通路径 ──► retrieve_knowledge
     retrieve_knowledge ── no_evidence ──► fixed_reply → END
     retrieve_knowledge ── chat / evidence ──► compose → call_model
     call_model ── 最终文本 ──► finalize → output_filter
@@ -14,6 +16,12 @@
     output_filter ── 其余 ──► commit_check
     commit_check ── 版本变化且预算允许 ──► load_context
     commit_check ── 通过 / stale / 预算耗尽 ──► END
+
+复合任务分支(``compound_route=help_and_date`` 时;开关关闭时不经过):
+    retrieve_memory ──► compound_retrieve(帮助子句检索 + 日期子任务可用性)
+    compound_retrieve ──► compound_date_compose → call_model ── tool_calls ──► gate_tool
+    gate_tool / run_tool ──成功 / 拒绝 / 失败──► compound_help → call_model(帮助子任务)
+    compound_help / compound_date_done ──► compound_merge → output_filter → commit_check
 
 设计要点:
     1. **图按轮执行**,不引入 LangGraph checkpointer:跨轮状态仍以 MySQL ``BotTurn`` /
@@ -30,12 +38,13 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 
 from .. import knowledge, memory
+from .nodes import compound as compound_nodes
 from .nodes import context, finalize, gates, generation, retrieval
 from .state import FINAL, STALE, TurnBudget, TurnResult, TurnState
 
 logger = logging.getLogger(__name__)
 
-#: 单轮图的最大超步数(一次正常轮次约 12 步;含两次重读重生成的最坏路径 < 30)
+#: 单轮图的最大超步数(一次正常轮次约 12 步;复合任务含一次重读的最坏路径 < 30)
 RECURSION_LIMIT = 30
 
 
@@ -73,6 +82,16 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
                            knowledge_module=knowledge_module))
     graph.add_node("compose",
                    partial(generation.compose, knowledge_module=knowledge_module))
+    graph.add_node("route_tasks", compound_nodes.route_tasks)
+    graph.add_node("compound_retrieve",
+                   partial(compound_nodes.compound_retrieve, retriever=retriever,
+                           knowledge_module=knowledge_module))
+    graph.add_node("compound_date_compose", compound_nodes.date_compose)
+    graph.add_node("compound_date_done", compound_nodes.date_done)
+    graph.add_node("compound_help",
+                   partial(compound_nodes.compound_help, knowledge_module=knowledge_module))
+    graph.add_node("compound_merge",
+                   partial(compound_nodes.compound_merge, knowledge_module=knowledge_module))
     graph.add_node("call_model", partial(generation.call_model, model=model, on_model_start=on_model_start))
     graph.add_node("gate_tool", generation.gate_tool)
     graph.add_node("run_tool", generation.run_tool)
@@ -87,25 +106,45 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
     graph.add_edge(START, "precheck")
     graph.add_conditional_edges("precheck", gates.route_after_precheck,
                                 {"fixed": "fixed_reply", "deferred": END,
-                                 "continue": "load_context"})
+                                 "continue": "route_tasks"})
+    graph.add_edge("route_tasks", "load_context")
     graph.add_edge("fixed_reply", END)
     graph.add_conditional_edges("load_context", context.route_after_load_context,
                                 {"continue": "retrieve_memory", "end": END})
     graph.add_conditional_edges("retrieve_memory", retrieval.route_after_retrieve_memory,
-                                {"continue": "retrieve_knowledge", "end": END})
+                                {"continue": "retrieve_knowledge", "end": END,
+                                 "compound": "compound_retrieve"})
     graph.add_conditional_edges("retrieve_knowledge",
                                 retrieval.route_after_retrieve_knowledge,
                                 {"fixed": "fixed_reply", "continue": "compose"})
+    graph.add_conditional_edges("compound_retrieve", compound_nodes.route_after_compound_retrieve,
+                                {"date": "compound_date_compose", "help": "compound_help",
+                                 "merge": "compound_merge"})
+    graph.add_conditional_edges("compound_date_compose",
+                                compound_nodes.route_after_date_compose,
+                                {"call_model": "call_model", "reload": "load_context",
+                                 "end": END})
+    graph.add_edge("compound_date_done", "compound_help")
+    graph.add_conditional_edges("compound_help", compound_nodes.route_after_compound_help,
+                                {"call_model": "call_model", "reload": "load_context",
+                                 "end": END, "merge": "compound_merge"})
+    graph.add_conditional_edges("compound_merge",
+                                compound_nodes.route_after_compound_merge,
+                                {"output_filter": "output_filter", "reload": "load_context"})
     graph.add_conditional_edges("compose", generation.route_after_compose,
                                 {"reload": "load_context", "call_model": "call_model",
                                  "end": END})
     graph.add_conditional_edges("call_model", generation.route_after_call_model,
                                 {"finalize": "finalize", "reload": "load_context",
-                                 "gate_tool": "gate_tool", "end": END})
+                                 "gate_tool": "gate_tool", "end": END,
+                                 "compound_date_done": "compound_date_done",
+                                 "compound_merge": "compound_merge"})
     graph.add_conditional_edges("gate_tool", generation.route_after_gate_tool,
-                                {"run_tool": "run_tool", "fixed": "fixed_reply"})
+                                {"run_tool": "run_tool", "fixed": "fixed_reply",
+                                 "compound_help": "compound_help"})
     graph.add_conditional_edges("run_tool", generation.route_after_run_tool,
-                                {"call_model": "call_model", "fixed": "fixed_reply"})
+                                {"call_model": "call_model", "fixed": "fixed_reply",
+                                 "compound_help": "compound_help"})
     graph.add_conditional_edges("finalize", finalize.route_after_finalize,
                                 {"output_filter": "output_filter", "reload": "load_context"})
     graph.add_conditional_edges("output_filter", finalize.route_after_output_filter,
@@ -146,6 +185,9 @@ def _initial_state(binding, turn, config, budget: TurnBudget,
         "revision": int(getattr(turn, "memory_revision", 0) or 0),
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "model": "", "latency_ms": 0},
         "context": {},
+        "compound_route": "",
+        "compound_phase": "",
+        "compound": {},
         "bubbles": [],
         "sources": [],
     }

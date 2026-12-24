@@ -150,6 +150,15 @@ def commit_check(state: dict, *, knowledge_module=None) -> dict:
             budget = state.get("budget")
             if budget is not None and budget.can_call_model():
                 return {"route": "reload"}
+            if state.get("compound_route"):
+                # 复合路径:只丢弃失效帮助与引用,保留已渲染的日期项。
+                from .. import compound as compound_rules
+
+                bubbles, updated = compound_rules.stale_help_update(
+                    dict(state.get("compound") or {}), knowledge_module)
+                return {"compound": updated, "bubbles": bubbles, "status": FINAL,
+                        "mood": None, "meta_hit": False, "knowledge_version": "",
+                        "sources": [], "route": "end"}
             return {"bubbles": [knowledge_module.fallback_reply("stale")], "status": FINAL,
                     "mood": None, "meta_hit": False, "knowledge_version": "", "sources": [],
                     "route": "end"}
