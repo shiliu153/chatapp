@@ -918,6 +918,11 @@ BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 
+# 方案 C:复合任务受限编排(产品帮助 + 日期差)。默认关;关着时行为与今天完全等价。
+# 打开后也只认本地白名单路由(必须两个独立子句 / 连接词 + 两个意图各自成立),
+# 日期子任务走独立场景 ``date_subtask``,共用同一轮预算与截止时间。
+BOT_COMPOUND_TASKS = os.getenv("BOT_COMPOUND_TASKS", "0") == "1"
+
 # 记忆:Qdrant 向量库 + bge-m3 embedding 检索(与知识库共用同一套向量平面)。
 # 检索口径写在 ``bot/memory.py``:余弦相似度 + 显著度 / 时间重排,相似度 < 0.05 回退最近 30 天。
 # **没有「换回字符打分」的开关**:向量平面挂了只降级为「这次想不起来」。

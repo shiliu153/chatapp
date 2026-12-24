@@ -293,7 +293,8 @@ class RegistryTests(TestCase):
         spec = agent_tools.get_tool("date_diff")
         self.assertEqual(spec.version, "1")
         self.assertTrue(spec.description)
-        self.assertEqual(spec.scenarios, (agent_tools.SCENARIO_CHAT,))
+        self.assertEqual(spec.scenarios, (agent_tools.SCENARIO_CHAT,
+                                          agent_tools.SCENARIO_DATE_SUBTASK))
         self.assertTrue(spec.data_scope)
         self.assertEqual(spec.auth, "none")
         self.assertGreater(spec.timeout_seconds, 0)

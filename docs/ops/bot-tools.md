@@ -6,8 +6,10 @@
 # 搭子内置工具(date_diff)运维手册
 
 本手册介绍原生工具调用能力验证、工具登记表与网关、
-内置纯函数 `date_diff`、单调用与结果回填、`BotToolRun` 执行记录与保留期。
-设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md)。
+内置纯函数 `date_diff`、单调用与结果回填、`BotToolRun` 执行记录与保留期,
+以及方案 C 的复合任务(产品帮助 + 日期差,`BOT_COMPOUND_TASKS`)。
+设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md);
+复合任务见 `chatapp/bot/agent/compound.py` 与 `chatapp/bot/agent/nodes/compound.py`。
 
 > 当前只开放内置 `date_diff`。LangChain `StructuredTool` 提供工具定义，
 > LangGraph 的 `gate_tool` 和 `run_tool` 负责审批与执行。实现见 `chatapp/bot/agent/tools/`。
@@ -23,8 +25,9 @@
 | 模型已通过原生工具能力验证 | `BotModelConfig.tools_verified=True` | 关 |
 
 - `tools_verified` 只由 `bot_tools verify` 写入;模型配置换模型会新建一行(仍是 False)。
-- 允许场景只有 `chat`(正常轮次):带知识证据的产品问答、主动消息、记忆抽取、会话摘要、
-  输出纠偏都不给工具;带引用纪律时也不会给。
+- 允许场景只有两个:普通轮次 `chat`,以及方案 C 复合任务的独立日期子任务 `date_subtask`
+  (仅 `BOT_COMPOUND_TASKS=1` 时进入)。主动消息、记忆抽取、会话摘要、输出纠偏都不给工具;
+  带引用纪律时也不会给;复合任务的帮助子任务也不带工具。
 - **没有**「从自然语言 / Markdown 代码块 / 宽松 JSON 里抠命令」这回事:只有供应商原生的
   `tool_calls` 字段才算工具请求;正文里写得再像调用也只当文本(并拦下不让它变气泡)。
 
@@ -46,7 +49,7 @@ python manage.py bot_tools verify --config-id 3
 ## 3. 工具登记与网关
 
 每个工具在 `registry.py` 登记，字段包括 `name` / `version` / `description` / 输入输出 JSON Schema / `scenarios` /
-`data_scope` / `auth` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent`。
+`data_scope` / `auth` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent` / `clause_check`。
 模型只看到**筛选后的** `name`、`description`、`parameters`(执行器、数据范围不发给模型)。
 
 网关(`agent.tools.validate`)独立校验,任何一步失败都**不执行**:
@@ -59,7 +62,10 @@ python manage.py bot_tools verify --config-id 3
 5. Schema 校验:`unknown_field` / `missing_field` / `invalid_type` / `invalid_format` /
    `invalid_value`(未知字段由 `additionalProperties: false` 拦);
 6. 用户原始意图(`intent`):不是日期差问题 → `intent_mismatch`;日期缺年份 / 对不上原话 →
-   `ambiguous_date`。
+   `ambiguous_date`;
+7. 复合日期子句(`clause_check`,只在 `date_subtask` 带日期子句时):参数还必须同时匹配已验证的
+   日期子句(防止拿产品子句里的数字 / 日期过 `_date_grounded`),并且两个日期要有明确起止
+   关系(缺「到 / 至」等 → `ambiguous_date`)。
 
 ## 4. `date_diff` 口径
 
@@ -135,3 +141,43 @@ python manage.py bot_prune_tool_runs --days 30
 | 用户只收到「没算出来」 | 工具失败 / 协议错误 / 额度用尽都会回固定兜底;看日志 `reason=` |
 
 真实模型的原生工具调用能力验证结果需要人白名单跑 `bot_tools verify`,不作文档内的常驻结论。
+
+## 9. 复合任务(方案 C:产品帮助 + 日期差)
+
+默认关;开关 `BOT_COMPOUND_TASKS=1`(`os.getenv("BOT_COMPOUND_TASKS", "0") == "1"`),
+关着时所有路径与今天完全等价,回退 = 关开关或回退后端 SHA。
+
+- **只认本地白名单**:不调模型、不做模型改写授权。原文要能切成恰好两个独立子句 / 明确问句
+  (标点或「顺便 / 另外 / 还有 / 再帮我」等连接词),两段各自像独立问句、不含依赖句;
+  一段是产品帮助意图(沿用 `knowledge.is_product_question` 词面),另一段是日期差意图
+  (沿用 `date_diff` 词面 + 至少两个日期表达)。路由结果保存两个子句在原文的区间与原文。
+- **不拆的反例**:「关掉记忆多少天后会自动清空?」(产品规则)、「从我注册到今天几天?」
+  (缺起始日期 / 要读账号资料)、只有日期 / 只有帮助 / 普通闲聊 / 只有连接词 /
+  前后依赖句 → 留在原图。
+- **帮助子任务**:只用产品子句做最小查询(沿用已发布版本、冲突判断、短编号与引用);
+  无证据只给该项固定提示(`knowledge.fallback_reply`),不短路整轮;只在有证据且预算允许时调模型。
+  消息数组独立,不带工具定义、工具调用消息或结果。
+- **日期子任务**:独立专用场景 `date_subtask`(不标 `chat`),消息里只有受控策略、当日日期与
+  时区、工具 Schema 与日期子句,**不带**帮助片段、私人记忆、会话摘要与用户画像。
+  网关仍校验完整原始输入,并要求参数同时匹配已验证的日期子句(`clause_check`)。
+- **确定性汇合**:帮助项必须过引用校验;日期项只由服务端从**成功**的工具结果渲染
+  (正负方向照实写,`today` 沿用 `BOT_TOOL_TODAY_TIMEZONE`),例如:
+  `2026-12-24` → `2027-01-01`,`days=8` → 「从 2026 年 12 月 24 日到 2027 年 1 月 1 日，相差 8 天。」。
+  按原问题顺序拼接,帮助引用紧随帮助结论,日期项不附帮助出处。
+- **预算与账本**:整轮共享同一预算与截止时间,`BOT_TURN_MAX_MODEL_CALLS` 默认 2 次模型请求
+  (先日期子任务、后帮助子任务),不为复合路径增加第三次;日期工具成功即转入汇合准备,
+  跳过原图「回填 ToolMessage 再调一次模型」的第二次日期生成。`BotToolRun` 的 `(turn, step)`
+  原子认领与唯一约束保留,重复投递不重复执行;帮助自曝命中不发起第三次请求。
+- **分项失败口径**:
+
+| 注入的故障 | 预期结果 |
+|---|---|
+| 帮助无证据,日期正确 | 帮助项固定提示 + 日期答案,日期不附帮助出处 |
+| 日期缺年份,帮助有效 | 回答帮助,再问哪一年,工具执行 0 次 |
+| 工具未验证 / 超时 / 拒绝 | 不输出猜测天数;有合格证据时保留帮助回答 |
+| 第二次请求后需要纠偏 | 不增加第三次请求;保留日期项,帮助项换固定安全句 |
+| 知识版本变化 | 丢弃失效帮助与引用,预算允许时重查;不再执行工具 |
+| 解绑 / 记忆版本变化 | 整轮走原 `commit_check`,stale,不发送部分结果 |
+| 前后依赖 / 缺必要信息 | 不进复合路径(原图或澄清),禁止猜值 |
+
+- **日志**:只留路由 / 分项状态枚举与原因码,不记录提示全文、私人记忆、检索原文、工具参数与结果。

@@ -22,7 +22,9 @@ from ...models import BotModelConfig, BotToolRun, BotTurn
 from .. import prompts
 from ..models import ModelUnavailable, OutboundGuardError, build_chat_model
 from ..state import DEFERRED, FAILED, FINAL, STALE
+from .. import compound as compound_rules
 from .. import tools as agent_tools
+from . import compound as compound_nodes
 from .context import fresh_binding, revision_matches
 
 logger = logging.getLogger(__name__)
@@ -420,6 +422,7 @@ def gate_tool(state: dict) -> dict:
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     raw_calls = list(state.get("tool_calls_raw") or [])
     definition_tokens = int((state.get("stats") or {}).get("tool_definition_tokens") or 0)
+    compound_date = str(state.get("compound_phase") or "") == "date"
     calls, protocol_error = agent_tools.parse_tool_calls(raw_calls)
     if protocol_error:
         first_name = "unknown"
@@ -430,6 +433,9 @@ def gate_tool(state: dict) -> dict:
         metrics.BOT_TOOL.labels(tool="unknown", result="protocol_error").inc()
         logger.warning("工具协议错误 binding=%s turn=%s reason=%s",
                        state.get("binding_id"), state.get("turn_id"), protocol_error)
+        if compound_date:
+            return {**compound_nodes.compound_date_failure(state, agent_tools.ERR_PROTOCOL),
+                    "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     if not state.get("tool_defs"):
@@ -439,20 +445,30 @@ def gate_tool(state: dict) -> dict:
         metrics.BOT_TOOL.labels(tool="unknown", result="rejected").inc()
         logger.info("工具未向模型提供,忽略调用 binding=%s turn=%s",
                     state.get("binding_id"), state.get("turn_id"))
+        if compound_date:
+            return {**compound_nodes.compound_date_failure(
+                state, agent_tools.ERR_TOOLS_UNAVAILABLE), "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     call = calls[0]
     spec = agent_tools.get_tool(call.name)
     label = spec.name if spec is not None else "unknown"
     user_text = str(getattr(turn, "user_text", "") or "")
+    clause_text = ""
+    if compound_date:
+        clause_text = str((state.get("compound") or {}).get("date_clause") or "")
     checked = agent_tools.validate(call.name, call.arguments, user_text=user_text,
-                                   scenario=str(state.get("scenario") or ""))
+                                   scenario=str(state.get("scenario") or ""),
+                                   clause_text=clause_text or None)
     if not checked.ok:
         summary = _record_rejection(
             turn, tool_name=call.name, error_category=checked.error_category,
             tool_version=(spec.version if spec is not None else "unknown"),
             definition_tokens=definition_tokens)
         metrics.BOT_TOOL.labels(tool=label, result="rejected").inc()
+        if compound_date:
+            return {**compound_nodes.compound_date_failure(state, checked.error_category),
+                    "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [_tool_failure_bubble(checked.error_category)], "route": "fixed"}
     return {"tool_step": {"call": call, "spec": checked.spec,
@@ -490,10 +506,12 @@ def run_tool(state: dict) -> dict:
         logger.warning("工具步骤已被认领,不再执行 turn=%s step=1 state=%s",
                        state.get("turn_id"), existing)
         metrics.BOT_TOOL.labels(tool=spec.name, result="duplicate").inc()
-        return {"tool_run": {"name": str(call.name)[:64], "status": "duplicate",
-                             "error_category": "duplicate"},
-                "status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
-                "route": "fixed"}
+        summary = {"name": str(call.name)[:64], "status": "duplicate",
+                   "error_category": "duplicate"}
+        if str(state.get("compound_phase") or "") == "date":
+            return {**compound_nodes.compound_date_failure(state, ""), "tool_run": summary}
+        return {"tool_run": summary, "status": FINAL,
+                "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     budget = state.get("budget")
     timeout = float(getattr(settings, "BOT_TOOL_TIMEOUT_SECONDS", 5))
     if spec.timeout_seconds:
@@ -514,11 +532,14 @@ def run_tool(state: dict) -> dict:
         metrics.BOT_TOOL.labels(tool=spec.name, result=label_result).inc()
         metrics.BOT_TOOL_SECONDS.labels(tool=spec.name, result=label_result).observe(
             result.latency_ms / 1000.0)
-        return {"tool_run": {"name": spec.name, "version": spec.version,
-                             "status": str(status), "error_category": result.error_category,
-                             "latency_ms": result.latency_ms},
-                "status": FINAL, "bubbles": [_tool_failure_bubble(result.error_category)],
-                "route": "fixed"}
+        summary = {"name": spec.name, "version": spec.version,
+                   "status": str(status), "error_category": result.error_category,
+                   "latency_ms": result.latency_ms}
+        if str(state.get("compound_phase") or "") == "date":
+            return {**compound_nodes.compound_date_failure(state, result.error_category),
+                    "tool_run": summary}
+        return {"tool_run": summary, "status": FINAL,
+                "bubbles": [_tool_failure_bubble(result.error_category)], "route": "fixed"}
     agent_tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
                             latency_ms=result.latency_ms, queue_ms=queue_ms,
                             result_tokens=result.result_tokens)
@@ -526,19 +547,26 @@ def run_tool(state: dict) -> dict:
     metrics.BOT_TOOL_SECONDS.labels(tool=spec.name, result="ok").observe(
         result.latency_ms / 1000.0)
     metrics.BOT_TOOL_QUEUE_SECONDS.labels(tool=spec.name).observe(queue_ms / 1000.0)
-    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments,
-                                            result.value)
     stats = dict(state.get("stats") or {})
     stats["tool_result_tokens"] = int(result.result_tokens or 0)
+    summary = {"name": spec.name, "version": spec.version,
+               "status": str(BotToolRun.Status.SUCCEEDED), "error_category": "",
+               "latency_ms": result.latency_ms}
+    if str(state.get("compound_phase") or "") == "date":
+        # 复合日期子任务:工具成功即转汇合准备,跳过原图第二次日期生成(不回填 ToolMessage)。
+        compound = dict(state.get("compound") or {})
+        compound["date"] = compound_rules.date_ok_from_tool(arguments, result.value)
+        return {"compound": compound, "tools_closed": True, "tool_defs": [],
+                "stats": stats, "tool_run": summary, "route": "compound_help"}
+    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments,
+                                            result.value)
     return {
         "messages": [*list(state.get("messages") or []), *exchange],
         "tool_exchange": exchange,
         "tools_closed": True,
         "tool_defs": [],
         "stats": stats,
-        "tool_run": {"name": spec.name, "version": spec.version,
-                     "status": str(BotToolRun.Status.SUCCEEDED), "error_category": "",
-                     "latency_ms": result.latency_ms},
+        "tool_run": summary,
         "route": "call_model",
     }
 
@@ -589,15 +617,22 @@ def route_after_compose(state: dict) -> str:
 
 
 def route_after_call_model(state: dict) -> str:
-    """call_model 之后的条件边:``reload`` / ``end`` / ``finalize``。
+    """call_model 之后的条件边:``reload`` / ``end`` / ``finalize`` / 复合子任务出口。
 
     参数说明:
         state: ``TurnState``。
 
     返回参数:
-        目标节点名。
+        目标节点名;复合日期子任务返回文本 → ``compound_date_done``,复合帮助子任务
+        返回文本 → ``compound_merge``(帮助阶段模型硬给工具调用也直接去汇合丢弃正文)。
 
     使用示例:
         ``g.add_conditional_edges("call_model", route_after_call_model, {...})``
     """
-    return str(state.get("route") or "finalize")
+    route = str(state.get("route") or "finalize")
+    phase = str(state.get("compound_phase") or "")
+    if phase == "date" and route == "finalize":
+        return "compound_date_done"
+    if phase == "help" and route in ("finalize", "gate_tool"):
+        return "compound_merge"
+    return route

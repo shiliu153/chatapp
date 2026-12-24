@@ -197,14 +197,17 @@ def _has_forbidden_field(value) -> bool:
     return False
 
 
-def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayResult:
-    """网关校验:登记、场景、禁用字段、Schema 与用户原始意图。
+def validate(name: str, arguments, *, user_text: str, scenario: str,
+             clause_text: str | None = None) -> GatewayResult:
+    """网关校验:登记、场景、禁用字段、Schema、用户原始意图与复合日期子句。
 
     参数说明:
         name: 模型提出的工具名。
         arguments: 模型给出的参数(必须是 ``dict``)。
         user_text: 用户这一轮的原始输入(意图校验只读它,不信模型转述)。
-        scenario: 当前场景(仅 ``chat`` 允许工具)。
+        scenario: 当前场景(``chat`` 或复合日期子任务的 ``date_subtask``)。
+        clause_text: 复合日期子任务已验证的日期子句;非空时参数还必须同时匹配它
+            (防止拿产品子句里的数字 / 日期通过 ``_date_grounded``),有歧义拒绝执行。
 
     返回参数:
         ``GatewayResult``;``ok`` 为 False 时执行器**一次都不会被调用**。
@@ -229,6 +232,12 @@ def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayR
         error = str(spec.intent(str(user_text or ""), arguments) or "")
         if error:
             return GatewayResult(False, error)
+    if clause_text:
+        checker = getattr(spec, "clause_check", None)
+        if checker is not None:
+            error = str(checker(str(clause_text), arguments) or "")
+            if error:
+                return GatewayResult(False, error)
     return GatewayResult(True, "", spec, dict(arguments))
 
 
