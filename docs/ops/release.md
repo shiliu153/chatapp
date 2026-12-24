@@ -200,6 +200,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.26 | 2026-12-23 | `v1.0.26` | [v1.0.26 — 聊天输入框聚焦光晕贴合与消息气泡限宽](https://github.com/shiliu153/chatapp/releases/tag/v1.0.26)(附件 `chatapp-1.0.26.apk`,79,280,824 字节,SHA-1 `ca56e94229716e36b882236243618d44ecacfea3`) | `938fcacc` | `chatapp-1.0.26.apk` |
 | 1.0.27 | 2026-12-23 | `v1.0.27` | [v1.0.27 — App 已读回执实时更新](https://github.com/shiliu153/chatapp/releases/tag/v1.0.27)(附件 `chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`) | `f37e4800` | `chatapp-1.0.27.apk` |
 | 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`) | `a03c405b` | `chatapp-1.0.28.apk` |
+| 1.0.29 | 2026-12-24 | `v1.0.29` | [v1.0.29 — App 走查修复与系统通知红点修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.29)(附件 `chatapp-1.0.29.apk`) | — | `chatapp-1.0.29.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
