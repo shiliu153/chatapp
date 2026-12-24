@@ -67,6 +67,7 @@ class PromptIsolationTests(TestCase):
             self.assertNotIn(value, system.content)
         self.assertIn("资料边界", system.content)
         self.assertIn("引用纪律", system.content)
+        self.assertNotIn("【本轮】", system.content)
         data_messages = [item for item in messages[1:] if isinstance(item, HumanMessage)]
         joined = _text(data_messages)
         for value in ("小满", "杭州", "乌龙茶", "工作压力", user_text, "关闭后不再记新的事"):
@@ -102,6 +103,46 @@ class PromptIsolationTests(TestCase):
         self.assertTrue(any(isinstance(item, HumanMessage) and "a&lt;b" in item.content
                             for item in middle))
         self.assertIn("c&gt;d", _text(middle))
+
+    def test_dialogue_scene_uses_only_last_direct_cue(self):
+        for text, key in (
+                ("就听我说，不要提建议", "listen"),
+                ("我不需要你给我建议", "listen"),
+                ("你就听我说说就好", "listen"),
+                ("别告诉我该怎么办", "listen"),
+                ("我只想吐槽，还是帮我回一句吧", "suggest"),
+                ("我不想听建议", "listen"),
+                ("终于考上了", "celebrate"),
+                ("我没拿到offer", "chat"),
+                ("别人问我该怎么办，我也不知道", "chat"),
+                ("他说“帮我想一句”，我有点烦", "chat"),
+                ("她终于拿到 offer 了，但我好难过", "chat"),
+                ("先别给我任何建议", "listen"),
+                ("我收拾了一下午。他说改天，先别给建议", "listen"),
+                ("我只想吐槽\n还是帮我回一句", "suggest"),
+                ("帮我想想……算了，听我说", "listen"),
+                ("面试过啦！", "celebrate"),
+                ("我拿到 offer 啦", "celebrate"),
+                ("没有拿到offer", "chat"),
+                ("她问「怎么回」，我也不知道", "chat"),
+                ("朋友说帮我写一句", "chat"),
+                ("不要帮我写信", "chat"),
+                ("他肯定不喜欢我吧", "chat")):
+            with self.subTest(text=text):
+                messages, _ = prompts.build_messages(self.binding, text, tools=True)
+                system = messages[0].content
+                self.assertEqual(system.count("【本轮】"), 1)
+                self.assertIn(prompts.SCENES[key], system)
+                self.assertIn("【工具】", system)
+                self.assertTrue(system.endswith(prompts.identity_anchor(self.binding)))
+                self.assertNotIn(text, system)
+
+    def test_scene_can_be_disabled_and_does_not_drive_proactive(self):
+        with self.settings(BOT_CHAT_SCENES=False):
+            messages, _ = prompts.build_messages(self.binding, "帮我回一句")
+            self.assertNotIn("【本轮】", messages[0].content)
+        proactive, _ = prompts.build_proactive_messages(self.binding)
+        self.assertNotIn("【本轮】", proactive[0].content)
 
     def test_proactive_messages_also_isolate(self):
         """主动消息的 system 同样不含画像 / 记忆 / 摘要,末条是指令。"""

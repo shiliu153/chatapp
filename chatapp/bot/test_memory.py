@@ -513,6 +513,16 @@ class MemoryScoringTests(MemoryStoreTestCase):
         context = memory.retrieve(self.binding, "今天天气不错", now=self.now)
         self.assertIn("她讨厌被叫小名", context.memories)
 
+    def test_lexical_supplement_is_scoped_and_respects_expiry(self):
+        self.seeded(self.binding, "猫叫糯米团")
+        self.seeded(self.binding, "糯米团的旧地址", expires_days=-1)
+        other = _binding(User.objects.create_user(phone="13900004088"))
+        self.seeded(other, "另一只糯米团")
+        with patch.object(self.store, "search", return_value=[]):
+            self.assertEqual(memory.retrieve(self.binding, "糯米团是谁").memories, ["猫叫糯米团"])
+            with self.settings(BOT_MEMORY_LEXICAL=False):
+                self.assertFalse(memory.retrieve(self.binding, "糯米团是谁").memories)
+
     def test_card_is_loaded_separately(self):
         """画像点单独取,不进记忆正文列表。"""
         memory.patch_card(self.binding, {"city": "杭州", "name": "林夏"}, confidence=0.95,
@@ -850,6 +860,114 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         self.assertIn("林夏", content)
         card = memory.load_card(self.binding)
         self.assertEqual(card["city"], "杭州")
+
+    def _preference(self, text, content, msg_id, operation="add", **extra):
+        """通过实际抽取任务写入有来源的偏好。"""
+        row = {"kind": "preference", "content": content, "salience": 4, "confidence": 0.95,
+               "scope": {"target": "self", "topic": "咖啡"}, "operation": operation,
+               "evidence": text, **extra}
+        return self._extract({"memories": [row], "card_patch": {"preferences": [content]}},
+                             self._turn(text, msg_id=msg_id))
+
+    def test_preference_correction_and_late_tasks(self):
+        late = self._turn("我现在喜欢咖啡了", msg_id=6000)
+        self.assertEqual(self._preference("我喜欢咖啡", "她喜欢咖啡", 6001), "ok")
+        self.assertEqual(self._preference("我现在不喝咖啡了", "她不喝咖啡", 6002, "correct"), "ok")
+        payload = {"memories": [{"kind": "preference", "confidence": 1, "salience": 4,
+                                 "scope": {"target": "self", "topic": "咖啡"},
+                                 "operation": "correct", "evidence": late.user_text,
+                                 "content": "她喜欢咖啡"}]}
+        self.assertEqual(self._extract(payload, late), "empty")
+        self.assertEqual(memory.retrieve(self.binding, "喝点什么好").memories, ["她不喝咖啡"])
+        self.assertFalse(memory.retrieve(self.binding, "帮朋友选咖啡").memories)
+        self.assertFalse(memory.retrieve(self.binding, "今天想试试咖啡").memories)
+        self.assertFalse(memory.retrieve(self.binding, "最近工作忙").memories)
+        self.assertIsNone(memory.load_card(self.binding))
+        point = self.store.scroll(self.binding.pk)[0]["payload"]
+        self.assertNotIn("evidence", point)
+        self.assertEqual(point["source_turn_id"], BotTurn.objects.get(user_msg_id=6002).pk)
+
+    def test_old_card_summary_and_pinned_preference_cannot_override_correction(self):
+        from .agent.nodes.retrieval import retrieve_memory
+
+        self.seeded(self.binding, "她喜欢咖啡", kind="preference", pinned=True)
+        memory.patch_card(self.binding, {"preferences": ["喜欢咖啡"], "city": "杭州"}, confidence=1)
+        self.assertEqual(self._preference("我以前喜欢咖啡，现在不喝了", "她不喝咖啡", 6001, "correct"), "ok")
+        turn = self._turn("喝点什么", msg_id=6002)
+        state = {"binding_id": self.binding.pk, "turn_id": turn.pk,
+                 "context": {"summaries": ["她喜欢咖啡", "聊了面试"]}}
+        context = retrieve_memory(state)["context"]
+        self.assertEqual(context["summaries"], ["聊了面试"])
+        self.assertEqual(context["card"], {"city": "杭州"})
+        self.assertEqual(context["memories"], ["她不喝咖啡"])
+
+    def test_scope_source_and_temporary_exceptions_are_enforced(self):
+        for i, (text, evidence) in enumerate([
+                ("我喜欢咖啡", "我喜欢茶"), ("朋友说我喜欢咖啡", "我喜欢咖啡"),
+                ("今天我喜欢咖啡", "我喜欢咖啡"), ("我不喜欢咖啡", "我不喜欢咖啡"),
+                ("他喜欢咖啡", "他喜欢咖啡")]):
+            with self.subTest(text=text):
+                self.assertEqual(self._preference(text, "她喜欢咖啡", 6010+i,
+                                                  evidence=evidence), "empty")
+        self.assertFalse(self.store.points)
+
+    def test_other_recipient_filters_pinned_lexical_card_and_summary(self):
+        from .agent.nodes.retrieval import retrieve_memory
+
+        self._preference("记住我喜欢咖啡", "她喜欢咖啡", 6001)
+        self.seeded(self.binding, "她偏爱焦糖拿铁", pinned=True)
+        self.seeded(self.binding, "她爱喝焦糖拿铁")
+        memory.patch_card(self.binding, {"preferences": ["喜欢拿铁"], "city": "杭州"}, confidence=1)
+        turn = self._turn("给妹妹买焦糖拿铁还是咖啡", msg_id=6002)
+        state = {"binding_id": self.binding.pk, "turn_id": turn.pk,
+                 "context": {"summaries": ["她喜欢拿铁", "聊了周末出游"]}}
+        context = retrieve_memory(state)["context"]
+        self.assertEqual(context["memories"], [])
+        self.assertEqual(context["card"], {"city": "杭州"})
+        self.assertEqual(context["summaries"], ["聊了周末出游"])
+        self.assertIn("她喜欢咖啡", memory.retrieve(self.binding, "帮我选咖啡").memories)
+
+    def test_retrieval_failure_still_filters_the_summary(self):
+        from .agent.nodes.retrieval import retrieve_memory
+
+        turn = self._turn("给小林买一杯拿铁")
+        state = {"binding_id": self.binding.pk, "turn_id": turn.pk,
+                 "context": {"summaries": ["她喜欢拿铁", "聊了周末出游"]}}
+        with patch("bot.memory.retrieve", side_effect=memory.MemoryUnavailable("offline")):
+            result = retrieve_memory(state)
+        self.assertEqual(result["context"]["summaries"], ["聊了周末出游"])
+        self.assertFalse(result["memory_hits"])
+
+    def test_third_party_cannot_correct_or_replace_personal_memory(self):
+        self.assertEqual(self._preference("我喜欢咖啡", "她喜欢咖啡", 6001), "ok")
+        self.assertEqual(self._preference("我妹妹现在不喝咖啡了", "她不喝咖啡", 6002, "correct"), "empty")
+        self.assertEqual(self._preference("我喜欢咖啡吗", "她喜欢咖啡", 6003,
+                                         evidence="我喜欢咖啡"), "empty")
+        self.assertEqual(memory.retrieve(self.binding, "喝点什么").memories, ["她喜欢咖啡"])
+        self.assertEqual(self._preference("我喜欢咖啡", "她喜欢咖啡", 6004), "merged")
+        self.assertEqual(len(self.store.scroll(self.binding.pk)), 1)
+
+    def test_mislabelled_preference_cannot_bypass_ownership_via_fact_or_card(self):
+        turn = self._turn("我妹妹喜欢咖啡")
+        result = self._extract({
+            "memories": [{"content": "她喜欢咖啡", "kind": "fact", "confidence": 1, "salience": 4}],
+            "card_patch": {"preferences": ["喜欢咖啡"], "concerns": ["她喜欢咖啡"]},
+        }, turn)
+        self.assertEqual(result, "empty")
+        self.assertFalse(self.store.points)
+
+    def test_scope_write_switch_does_not_disable_reads(self):
+        self._preference("我喜欢咖啡", "她喜欢咖啡", 6001)
+        with self.settings(BOT_MEMORY_SCOPED_WRITES=False):
+            self.assertEqual(self._preference("我现在不喝咖啡了", "她不喝咖啡", 6002, "correct"), "empty")
+            self.assertEqual(memory.retrieve(self.binding, "咖啡").memories, ["她喜欢咖啡"])
+
+    def test_setting_and_goal_are_required_for_scoped_preferences(self):
+        scope = {"target": "self", "topic": "咖啡", "setting": "work", "goal": "recommend"}
+        self._preference("上班时推荐饮料我喜欢咖啡", "她喜欢咖啡", 6001, scope=scope)
+        self.assertTrue(memory.retrieve(self.binding, "办公室推荐什么咖啡").memories)
+        self.assertFalse(memory.retrieve(self.binding, "在家推荐什么咖啡").memories)
+        self.assertFalse(memory.retrieve(self.binding, "办公室咖啡好香").memories)
 
     def test_thresholds_and_limit(self):
         """只收 confidence >= 0.6 且 salience >= 2;单轮最多 3 条。"""

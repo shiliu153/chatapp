@@ -2097,6 +2097,56 @@ class BotProactiveTests(TestCase):
         self.assertEqual(outcome, "skipped:too-recent")
         sent.assert_not_called()
 
+    def test_proactive_stops_if_queue_or_lock_cannot_be_verified(self):
+        key = services.lock_key(self.binding.pk)
+        cache.set(key, "owner")
+        self.assertFalse(services.proactive_idle(self.binding.pk, "expired"))
+        with patch("bot.services._redis_client", return_value=None):
+            self.assertFalse(services.proactive_idle(self.binding.pk, "owner"))
+        with patch("bot.services._redis_client") as redis:
+            redis.return_value.llen.side_effect = OSError("queue offline")
+            self.assertFalse(services.proactive_idle(self.binding.pk, "owner"))
+            redis.return_value.close.assert_called_once()
+        with patch("bot.services.cache.get", side_effect=OSError("cache offline")):
+            self.assertFalse(services.proactive_idle(self.binding.pk, "owner"))
+
+    def test_cancelled_topic_never_prompts(self):
+        self._mark_model_ok()
+        self._seen(hours=7)
+        session = BotSession.objects.create(binding=self.binding, seq=1)
+        BotTurn.objects.create(binding=self.binding, session=session, status=BotTurn.Status.SENT,
+                               user_msg_id=9998, user_text="计划取消了，先别联系")
+        outcome, sent, model = self._run()
+        self.assertEqual(outcome, "skipped:no-topic")
+        model.assert_not_called()
+        sent.assert_not_called()
+
+    def test_new_inbound_during_generation_cancels_proactive(self):
+        self._mark_model_ok()
+        self._seen(hours=7)
+
+        def inbound(*args, **kwargs):
+            services.push_pending(self.binding.pk, {"msg_id": "9988", "text": "计划取消了"})
+            return self._result()
+
+        outcome, sent, _ = self._run(side_effect=inbound)
+        self.assertEqual(outcome, "skipped:stale")
+        sent.assert_not_called()
+        self.assertEqual(services.pending_count(self.binding.pk), 1)
+        self.assertFalse(BotTurn.objects.filter(binding=self.binding).exists())
+
+    def test_revision_changes_while_typing_cancel_delivery(self):
+        self._mark_model_ok()
+        self._seen(hours=7)
+        with _frozen(self.now), patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()), \
+                patch("bot.tasks._sleep", side_effect=lambda _: BotBinding.objects.filter(
+                    pk=self.binding.pk).update(memory_revision=10)), \
+                patch("im.tasks.send_text_to_user_now_with_id") as sent:
+            self.assertEqual(tasks.proactive_checkin(self.binding.pk), "skipped:stale")
+        sent.assert_not_called()
+        self.assertEqual(services.proactive_count_today(self.binding.pk), 0)
+        self.assertEqual(BotTurn.objects.get(binding=self.binding).bot_text, "")
+
     def test_past_threshold_sends_exactly_one_bubble(self):
         """6 小时 1 分发一条;落一轮 user_msg_id 为空的轮次,并进下一次的上下文。"""
         self._mark_model_ok()

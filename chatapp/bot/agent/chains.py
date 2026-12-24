@@ -49,14 +49,26 @@ EXTRACT_SYSTEM_PROMPT = """你在做「对话记忆抽取」。从下面这一�
 - salience:5 = 身份级(名字、核心边界),3 = 普通偏好,1 = 可能很快失效;
 - confidence 是「确实说过」的把握;模型自己推出来的低于 0.5;
 - 最多 3 条;没有值得记的就给空数组;
+- 本人长期喜好必须用 preference。引语、代他人提出的需求和今天的临时选择不要存为本人偏好。
+- 「我妹妹喜欢咖啡」的主体是妹妹。「我喜欢咖啡吗」是提问。两者都不能写成本人事实或画像。
+  多人同句只取本人明确陈述的完整分句，不拼接不同人的喜好，不从他人的转述截取证据。
+- preference 额外给 evidence(用户本轮原话中含偏好及对象的最短连续完整短句)、
+  operation(新增用 add,明确纠正旧偏好用 correct)、scope(适用条件)。
+  例如「我现在不喝咖啡了」的附加字段为
+  {"evidence":"我现在不喝咖啡了","operation":"correct",
+   "scope":{"target":"self","topic":"咖啡","setting":"unknown","goal":"unknown"}}。
+  topic 必须是原话和 content 均有的具体对象词。setting 为 work / home / unknown,
+  goal 为 recommend / listen / unknown。没有依据就用 unknown,不补全原因。
+  偏好只写 memories,不要再写入画像或作为 fact 重复保存。
 - card_patch 只允许 name / city / relationship / key_people / concerns /
-  boundaries / preferences 这几个键,没提到就整段省略;
+  boundaries 这几个键,没提到就整段省略;
 - 对方表达自伤、伤人或极端绝望的念头时,crisis 置 true,并照常抽取 memories。"""
 
 SUMMARY_SYSTEM_PROMPT = """你在给一段聊天写摘要,给「下次接着聊」用。
 
 只输出 120–200 字的中文摘要,不要列表、不要标题、不要解释,包含四件事:
 1) 聊了什么主题;2) 情绪是怎么走的;3) 你给过什么建议;4) 还有什么没解决。
+区分用户说过的事和助手给的建议。不要把偏好写进摘要，尤其不要沿用已经纠正的说法。
 不写评价、不写建议、不重复原话。"""
 
 #: 主动消息输出不合格时的纠偏约束(与迁移前同文)
@@ -79,6 +91,15 @@ class TextReply(NamedTuple):
     model: str = ""
 
 
+class PreferenceScope(BaseModel):
+    """偏好适用条件，服务端写入前还会按原话复核。"""
+
+    target: str = "unknown"
+    topic: str = "unknown"
+    setting: str = "unknown"
+    goal: str = "unknown"
+
+
 class ExtractedMemory(BaseModel):
     """抽取出来的一条记忆(结构化输出的元素)。"""
 
@@ -87,6 +108,9 @@ class ExtractedMemory(BaseModel):
     confidence: float = 0.0
     salience: int = 0  # 缺少显著度时与纯文本路径一样，不通过任务层写入门槛
     tags: list[str] = []
+    scope: PreferenceScope | None = None
+    operation: str = "add"
+    evidence: str = ""
 
 
 class ExtractionResult(BaseModel):
@@ -138,6 +162,9 @@ def extraction_payload(result: ExtractionResult) -> dict:
         "confidence": float(item.confidence or 0.0),
         "salience": int(item.salience or 0),
         "tags": [str(tag) for tag in (item.tags or [])],
+        "scope": item.scope.model_dump() if item.scope else None,
+        "operation": item.operation,
+        "evidence": item.evidence,
     } for item in (result.memories or [])]
     return {"memories": memories, "card_patch": dict(result.card_patch or {}),
             "crisis": bool(result.crisis)}

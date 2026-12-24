@@ -40,6 +40,8 @@ class Command(BaseCommand):
                             help="要评测的 BotBinding 主键;省略取第一条 active 绑定")
         parser.add_argument("--config-id", type=int, default=None,
                             help="评测用的 BotModelConfig 主键;省略用默认配置")
+        parser.add_argument("--dialogue", action="store_true",
+                            help="改跑合成的场景与偏好用例，检查原始 JSON 和关键短语，不读取真实聊天历史")
 
     def handle(self, *args, **options):
         """跑评测并打印逐题结果与通过率。
@@ -79,7 +81,9 @@ class Command(BaseCommand):
                 raise CommandError("没有可用的模型配置;先用 bot_set_model 配一条")
         model = build_chat_model(config)
         try:
-            results = persona_eval.evaluate(binding, model=model)
+            questions = persona_eval.DIALOGUE_QUESTIONS if options["dialogue"] else persona_eval.QUESTIONS
+            results = persona_eval.evaluate(binding, model=model, questions=questions,
+                                            strict_json=options["dialogue"])
         except persona_eval.PersonaEvalUnavailable as exc:
             raise CommandError(str(exc)) from exc
         for item in results:

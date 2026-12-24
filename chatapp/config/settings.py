@@ -933,6 +933,9 @@ BOT_QDRANT_ALLOWED_HOSTS = frozenset(
     h.strip().lower() for h in os.getenv("BOT_QDRANT_ALLOWED_HOSTS", "").split(",") if h.strip())
 BOT_QDRANT_TIMEOUT = float(os.getenv("BOT_QDRANT_TIMEOUT", "10"))
 BOT_MEMORY_ENABLED = os.getenv("BOT_MEMORY_ENABLED", "1") == "1"
+BOT_CHAT_SCENES = os.getenv("BOT_CHAT_SCENES", "1") == "1"
+BOT_MEMORY_LEXICAL = os.getenv("BOT_MEMORY_LEXICAL", "1") == "1"
+BOT_MEMORY_SCOPED_WRITES = os.getenv("BOT_MEMORY_SCOPED_WRITES", "1") == "1"
 BOT_MEMORY_TOP_K = int(os.getenv("BOT_MEMORY_TOP_K", "8"))
 BOT_MEMORY_MAX_PER_USER = int(os.getenv("BOT_MEMORY_MAX_PER_USER", "2000"))
 BOT_MEMORY_TTL_DAYS = int(os.getenv("BOT_MEMORY_TTL_DAYS", "365"))

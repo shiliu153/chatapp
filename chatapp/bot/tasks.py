@@ -44,7 +44,7 @@ from django.utils import timezone
 from config import metrics
 from im import tasks as im_tasks
 
-from . import knowledge, memory, purge, revisions, safety, selection, services
+from . import knowledge, memory, preferences, purge, revisions, safety, selection, services
 from .agent import chains
 from .agent import prompts as agent_prompts
 from .agent import tools as agent_tools
@@ -390,12 +390,13 @@ def _last_msg_id(msg_ids: list[int]) -> int | None:
     return msg_ids[-1] if msg_ids else None
 
 
-def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str, list[int]]:
+def _send_bubbles(binding, bubbles: list[str], *, can_send=None) -> tuple[bool, str, list[int]]:
     """按打字节奏把气泡一条条发出去,失败在任务内重试,顺带收集每条的消息 id。
 
     参数说明:
         binding: ``BotBinding`` 实例(取两端账号 id)。
         bubbles: 要发的气泡列表(已过滤、已截断)。
+        can_send: 主动问候在打字等待及每次重试后复核，失效返回 stale。
 
     返回参数:
         ``(是否全部发出, 失败原因, 消息 id 列表)``;原因是 ``unbound``(已解除绑定)/
@@ -418,6 +419,8 @@ def _send_bubbles(binding, bubbles: list[str]) -> tuple[bool, str, list[int]]:
     for index, bubble in enumerate(bubbles):
         _sleep(_typing_delay(bubble) if index == 0 else _bubble_gap(index - 1))
         for attempt in range(1, SEND_ATTEMPTS + 1):
+            if can_send is not None and not can_send():
+                return False, "stale", []
             ok, msg_id = im_tasks.send_text_to_user_now_with_id(
                 bot_user_id, binding.user_id, bubble)
             if ok:
@@ -1126,6 +1129,15 @@ def _apply_extraction_locked(binding, turn: BotTurn, payload: dict) -> str:
             # 「忘掉……」:只把对应的既有记忆标过期(设计稿 §6.3),不新增、不真删
             memory.forget(binding, item["content"], now=now)
             continue
+        if item["kind"] == "preference":
+            if not settings.BOT_MEMORY_SCOPED_WRITES:
+                continue
+            scope = preferences.validated_scope(raw_item, turn.user_text, item["content"])
+            if scope is None:
+                continue
+            item.update(scope=scope, source_turn_id=turn.pk, operation=raw_item.get("operation", "add"))
+        elif not preferences.unscoped_allowed(turn.user_text, item["content"]):
+            continue
         if remember:
             item["pinned"] = True
             item["salience"] = EXTRACT_MIN_PINNED_SALIENCE
@@ -1136,7 +1148,9 @@ def _apply_extraction_locked(binding, turn: BotTurn, payload: dict) -> str:
             merged += 1
 
     patch = payload.get("card_patch")
-    if isinstance(patch, dict) and patch:
+    if isinstance(patch, dict) and patch and not forget:
+        patch = {key: value for key, value in patch.items()
+                 if key != "preferences" and preferences.unscoped_allowed(turn.user_text, str(value))}
         confidence = 0.0
         for raw_item in (payload.get("memories") or []):
             try:
@@ -1305,6 +1319,7 @@ PROACTIVE_REASONS = {
     "daily-cap": "今天已经发到上限",
     "quiet": "静默时段",
     "model-down": "模型不可用",
+    "no-topic": "上一轮用户明确取消话题或要求先不打扰",
 }
 # 只有这几种跳过值得打指标(与 issue 约定的标签域一致);其余原因只记日志
 PROACTIVE_SKIP_LABELS = {
@@ -1390,6 +1405,10 @@ def evaluate_proactive(binding, *, config=None, now=None) -> tuple[str, str]:
         resume = services.quiet_resume_at(current)
         stamp = f",{resume:%H:%M} 之后可发" if resume is not None else ""
         return "quiet", f"静默时段{stamp}"
+    latest = (BotTurn.objects.filter(binding=binding, user_msg_id__isnull=False)
+              .order_by("-pk").values_list("user_text", flat=True).first() or "")
+    if any(cue in latest for cue in ("别打扰", "不要打扰", "别再提", "别主动找我", "计划取消了", "先别联系")):
+        return "no-topic", PROACTIVE_REASONS["no-topic"]
     if config is None:
         config = services.default_config()
     if not services.llm_available(config):
@@ -1424,13 +1443,14 @@ def _generate_proactive(binding, config, *, now=None) -> dict:
     """
     current = now or timezone.now()
     # retrieve 内部也判开关,这里先判一层:关掉记忆的用户连一次函数调用都不该付。
-    card, memories = None, []
+    card, memories, topics = None, [], ()
     if memory.memory_enabled(binding):
         context = memory.retrieve(binding, "", now=current)
         card, memories = context.card, context.memories
+        topics = context.scoped_topics
     messages, stats = agent_prompts.build_proactive_messages(
         binding, card=card, memories=memories,
-        summaries=_recent_summaries(binding), now=current)
+        summaries=preferences.filter_background("", _recent_summaries(binding), topics), now=current)
     usage = {"text": "", "prompt_tokens": 0, "completion_tokens": 0, "model": "", "error": ""}
     started = time.monotonic()
     reply = chains.proactive_message(config, messages)
@@ -1443,14 +1463,19 @@ def _generate_proactive(binding, config, *, now=None) -> dict:
     usage["model"] = reply.model
     bubbles, _mood, meta_hit = _parse_bubbles(reply.text)
     joined = " ".join(bubbles)
-    if meta_hit or not bubbles or safety.proactive_template_in(joined):
+
+    def invalid():
+        """首答与重试共用主动气泡边界。"""
+        return meta_hit or len(bubbles) != 1 or len(joined) > 25 or safety.proactive_template_in(joined)
+
+    if invalid():
         retry = chains.proactive_retry(config, messages)
         if retry is not None:
             usage["prompt_tokens"] += retry.prompt_tokens
             usage["completion_tokens"] += retry.completion_tokens
             bubbles, _mood, meta_hit = _parse_bubbles(retry.text)
             joined = " ".join(bubbles)
-    if meta_hit or not bubbles or safety.proactive_template_in(joined):
+    if invalid():
         # 重生成一次仍不合格:这次不发 —— 宁可这次沉默,也不要发一句「在吗」
         reason = "meta" if meta_hit else ("template" if joined else "empty")
         logger.info("主动消息放弃:输出不合格(%s) binding=%s", reason, binding.pk)
@@ -1462,19 +1487,33 @@ def _generate_proactive(binding, config, *, now=None) -> dict:
     return usage
 
 
-def _send_proactive(binding, text: str, usage: dict) -> str:
+def _proactive_current(binding, token: str) -> bool:
+    """复查用户发言、开关、静默时段和生成时依赖的绑定快照。"""
+    fresh = BotBinding.objects.filter(pk=binding.pk).first()
+    if fresh is None or not services.globally_enabled():
+        return False
+    for field in ("last_user_msg_at", "last_bot_msg_at", "last_proactive_at",
+                  "memory_revision", "memory_opt_out", "instance_id"):
+        if getattr(binding, field) != getattr(fresh, field):
+            return False
+    reason, _ = evaluate_proactive(fresh, now=timezone.now())
+    return not reason and not revisions.pending_clear(fresh.pk) and services.proactive_idle(fresh.pk, token)
+
+
+def _send_proactive(binding, text: str, usage: dict, *, token: str) -> str:
     """把一条主动消息发出去,并落一轮 ``BotTurn``(``user_msg_id`` 为空)。
 
     参数说明:
         binding: ``BotBinding`` 实例。
         text: 要发的那一条气泡。
+        token: 生成前获得的绑定轮次锁令牌。
         usage: ``_generate_proactive`` 的返回值(带 token 与模型名)。
 
     返回参数:
         ``sent`` / ``failed``。
 
     使用示例:
-        ``outcome = _send_proactive(binding, usage["text"], usage)``
+        ``outcome = _send_proactive(binding, usage["text"], usage, token=token)``
 
     备注信息:
         为什么要落轮次:``agent.prompts.history_messages`` 只读 ``status=sent`` 的轮次,
@@ -1498,7 +1537,11 @@ def _send_proactive(binding, text: str, usage: dict) -> str:
         session.turn_count = session.turn_count + 1
         session.save(update_fields=["turn_count"])
 
-    ok, reason, msg_ids = _send_bubbles(binding, [text])
+    ok, reason, msg_ids = _send_bubbles(
+        binding, [text], can_send=lambda: _proactive_current(binding, token))
+    if reason == "stale":
+        _finish(turn, BotTurn.Status.SKIPPED, bot_text="", skip_reason="stale")
+        return "skipped:stale"
     if not ok:
         _finish(turn, BotTurn.Status.FAILED, bot_text=text, error=reason,
                 skip_reason="unbound" if reason == "unbound" else "")
@@ -1561,21 +1604,25 @@ def proactive_checkin(binding_id: int | None = None) -> str:
                 metrics.BOT_PROACTIVE.labels(result=label).inc()
             logger.info("主动消息跳过 binding=%s 原因=%s(%s)", binding.pk, reason, detail)
             return f"skipped:{reason}"
+        if not services.proactive_idle(binding.pk, token) or revisions.pending_clear(binding.pk):
+            return "skipped:busy"
         usage = _generate_proactive(binding, config, now=now)
         if not str(usage.get("text") or "").strip():
             metrics.BOT_PROACTIVE.labels(result="failed").inc()
             return "skipped:generate"
-        outcome = _send_proactive(binding, usage["text"], usage)
+        if not _proactive_current(binding, token):
+            return "skipped:stale"
+        outcome = _send_proactive(binding, usage["text"], usage, token=token)
         if outcome != "sent":
             metrics.BOT_PROACTIVE.labels(result="failed").inc()
             return outcome
+        now = timezone.now()
         binding.last_proactive_at = now
         binding.last_bot_msg_at = now
         binding.save(update_fields=["last_proactive_at", "last_bot_msg_at", "updated_at"])
         sent_today = services.bump_proactive_count(binding.pk)
         metrics.BOT_PROACTIVE.labels(result="sent").inc()
-        logger.info("主动消息已发出 binding=%s 今天第 %s 条:%.40s",
-                    binding.pk, sent_today, usage["text"])
+        logger.info("主动消息已发出 binding=%s 今天第 %s 条", binding.pk, sent_today)
         return "sent"
     finally:
         services.release_lock(binding.pk, token)

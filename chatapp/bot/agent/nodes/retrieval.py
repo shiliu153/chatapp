@@ -15,6 +15,7 @@ from django.conf import settings
 from config import metrics
 
 from .context import fresh_binding
+from ... import preferences
 from ...models import BotTurn
 
 logger = logging.getLogger(__name__)
@@ -43,14 +44,18 @@ def retrieve_memory(state: dict, *, memory_fn=None) -> dict:
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     query = str(getattr(turn, "user_text", "") or "")
     context = dict(state.get("context") or {})
+    topics = ()
     try:
         result = memory_fn(binding, query)
         card = getattr(result, "card", None)
         memories = list(getattr(result, "memories", None) or [])
+        topics = getattr(result, "scoped_topics", ())
     except Exception:  # noqa: BLE001  记忆故障不能把正常聊天打挂
         logger.warning("记忆检索失败,按空上下文继续 binding=%s", binding.pk, exc_info=True)
         card, memories = None, []
         metrics.BOT_MEMORY.labels(op="degraded").inc()
+    # 向量检索失败时摘要仍在，不能让摘要绕过受益人检查。
+    context["summaries"] = preferences.filter_background(query, context.get("summaries") or [], topics)
     context["card"] = card
     context["memories"] = memories
     return {"context": context, "memory_hits": memories}
