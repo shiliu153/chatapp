@@ -227,7 +227,7 @@
 | `radius.md` | 16 | 输入框、按钮、次级容器 |
 | `radius.lg` | 20 | 卡片、大图 |
 | `radius.xl` | 24 | 底部弹层上圆角、全屏大卡 |
-| `radius.pill` | 999 | 头像、角标、导航胶囊 |
+| `radius.pill` | 999 | 头像、角标；**导航选中胶囊与外框同心**（`radius.xl` − 上下内距 12 = `radius.sm` 12），不再用 pill（2026-12-23 走查） |
 
 ### 5.2 间距
 
@@ -347,11 +347,11 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | 危险按钮 | `status.danger` 描边；确认后实底 + `status.onDanger` |
 | 禁用态 | 底 `surface.sunken`、字 `text.tertiary`、无光晕、无按压反馈 |
 | 输入框 | `surface.card` 底 + 1px `border.divider`；聚焦 2px `brand.default` + 2px 外扩；`radius.md`；高 52 |
-| 卡片 | `surface.card` + `radius.lg` + `elev.1`；内边距 20；可点卡片按压 `scale .98` |
+| 卡片 | `surface.card` + `radius.lg` + `elev.1`；内边距 20；动态卡按内容密度收紧到 16/16/16/8（2026-12-23 走查）；可点卡片按压 `scale .98` |
 | 头像 | 一律圆形；尺寸 28/32/40/48/56/96；在线点直径 11（小场景 8）+ `status.success` + 呼吸；「新配对」用 `emberGlow` 环 2.5px（**不画渐变，画光晕**） |
-| 底栏 | 悬浮胶囊：`surface.card` + `radius.xl`，高 64，左右外距 12、底距 10；四 tab；选中 = 朱砂胶囊（`brand.default`，高 40）+ 白图标 20 + 白字 10/w700 |
-| 消息气泡 | 自己：`brand.default` 实底 + `brand.on` 字，`radius.md` + 靠头像侧上角 6，最大宽 72%，内边距 12/16；对方：`surface.card` + `text.primary`，圆角镜像；头像 48，气泡顶边与头像顶边持平，单行气泡高 48（== 头像直径） |
-| 时间条 | 12 / `text.tertiary` 居中，上下边距 12；间隔 >5 分钟插入 |
+| 底栏 | 悬浮胶囊：`surface.card` + `radius.xl`，高 64，左右外距 12、底距 10；四 tab；选中 = 朱砂胶囊（`brand.default`，高 40，圆角与外框同心 = 12）+ 白图标 20 + 白字 10/w700 |
+| 消息气泡 | 自己：`brand.default` 实底 + `brand.on` 字，`radius.md` + 靠头像侧上角 6，最宽 = 消息区 − 两侧头像列（头像 40 + 间距 8），内边距 8/16；对方：`surface.card` + `text.primary`，圆角镜像；头像 40，气泡顶边与头像顶边持平，单行气泡高 40（== 头像直径）；消息行上下内边距 6（相邻气泡间距 12） |
+| 时间条 | 12 / `text.tertiary` 居中，上下边距 24；间隔 >5 分钟插入 |
 | Toast | `overlay.scrim` 底 + `overlay.on` 字 13 + `radius.md`；底栏上方 12；淡入 + 上移 8；2s 自动消失 |
 | 底部弹层 | `surface.card`；上圆角 24；顶部拖把 36×4 `border.divider` |
 | 空态 | 插画 72–96 + 标题 17/w600 + 说明 13/`text.secondary` + 可选主按钮 |
@@ -399,8 +399,8 @@ CSS 里没有 spring：**纯 `transition` 无法表达 damping / stiffness**。W
 | Chip | default / selected | 高 32 + `radius.sm`；未选中 `surface.sunken` + `text.secondary`；选中 `brand.default` + `brand.on` |
 | Chip | disabled | `surface.sunken` + `text.tertiary` |
 | 底栏 | default | `surface.card` 胶囊（高 64，左右外距 12、底距 10）；未选中图标 24 `text.tertiary` + 标签 10 |
-| 底栏 | selected | `brand.default` 胶囊高 40 + 白图标 20 + 白字 10/w700；切换用 `spring.fast` 弹跳 + 胶囊位移 |
-| 气泡 | 自己 / 对方 | 自己 `brand.default` + `brand.on`；对方 `surface.card` + `text.primary`；`radius.md`，靠头像侧上角 6，最大宽 72%，内边距 12/16；头像 48，气泡顶边与头像顶边持平，单行气泡高 48 |
+| 底栏 | selected | `brand.default` 胶囊高 40（圆角与外框同心 = 12）+ 白图标 20 + 白字 10/w700；切换用 `spring.fast` 弹跳 + 胶囊位移 |
+| 气泡 | 自己 / 对方 | 自己 `brand.default` + `brand.on`；对方 `surface.card` + `text.primary`；`radius.md`，靠头像侧上角 6，最宽 = 消息区 − 两侧头像列，内边距 8/16；头像 40，气泡顶边与头像顶边持平，单行气泡高 40；消息行上下内边距 6 |
 | 气泡 | loading(发送中) | 气泡保持，右下角 12 转圈；不显示时间 |
 | 气泡 | error(发送失败) | 气泡左侧 `status.danger` 感叹号 + 点按重发（**不静默丢弃**） |
 | Sheet | default | `surface.card` + 上圆角 24 + 拖把 36×4 `border.divider`；进入 `spring.gentle`；scrim `overlay.scrim` |

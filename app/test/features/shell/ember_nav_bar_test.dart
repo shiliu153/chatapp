@@ -129,13 +129,18 @@ void main() {
   });
 
   group('底栏 · 选中态(§8.3 底栏 selected)', () {
-    testWidgets('选中胶囊是 brand.default 实色、高 40、radius.pill,且不叠光晕', (tester) async {
+    testWidgets('选中胶囊是 brand.default 实色、高 40、与外框同心圆角,且不叠光晕', (tester) async {
       await tester.pumpWidget(wrap(EmberNavBar(currentIndex: 0, onTap: (_) {})));
 
       final decoration = capsuleDecoration(tester);
       expect(decoration.color, EmberColors.light.brandDefault);
       expect(decoration.gradient, isNull); // 旧渐变胶囊不再出现
-      expect(decoration.borderRadius, BorderRadius.circular(tokens.radiusPill));
+      // 内外同心:内圆角 = 外框 radius.xl − 上下内距((64 − 40) / 2 = 12)。
+      expect(
+        EmberNavBar.capsuleRadius,
+        tokens.radiusXl - (tokens.sizeNavHeight - EmberComponentSizes.navCapsuleHeight) / 2,
+      );
+      expect(decoration.borderRadius, BorderRadius.circular(EmberNavBar.capsuleRadius));
       expect(decoration.boxShadow, isNull); // 一屏最多一处高音,底栏不是
 
       final size = tester.getSize(find.byKey(EmberNavBar.capsuleKey));

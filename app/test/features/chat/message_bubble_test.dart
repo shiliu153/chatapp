@@ -8,6 +8,7 @@ import 'package:chatapp_app/im/voice_transcode.dart';
 import '../../support/heart_theme.dart';
 
 ChatMessage _m({
+  String msgId = 'm1',
   bool isSelf = false,
   ChatMessageKind kind = ChatMessageKind.text,
   String text = '你好',
@@ -20,7 +21,7 @@ ChatMessage _m({
   bool isRevoked = false,
 }) =>
     ChatMessage(
-      msgId: 'm1',
+      msgId: msgId,
       peerId: 'u9',
       isSelf: isSelf,
       timestamp: 1,
@@ -153,8 +154,23 @@ void main() {
     expectAvatarTopAligned(tester);
     final avatarSize = tester.getSize(find.byType(EmberAvatar));
     final bubbleSize = tester.getSize(find.byKey(const Key('chat.bubble:m1')));
-    expect(avatarSize.height, EmberComponentSizes.avatarLg); // 48
+    expect(avatarSize.height, EmberComponentSizes.avatarMd); // 40
     expect(bubbleSize.height, avatarSize.height);
+  });
+
+  testWidgets('消息间距:相邻两条气泡边缘相距 12(微信口径)', (tester) async {
+    await _pump(
+      tester,
+      Column(
+        children: [
+          MessageBubble(message: _m(msgId: 'm1')),
+          MessageBubble(message: _m(msgId: 'm2')),
+        ],
+      ),
+    );
+    final first = tester.getRect(find.byKey(const Key('chat.bubble:m1')));
+    final second = tester.getRect(find.byKey(const Key('chat.bubble:m2')));
+    expect(second.top - first.bottom, tokens.space12);
   });
 
   testWidgets('对齐:单行自己文本消息,头像顶边 == 气泡顶边且头像直径 == 气泡高', (tester) async {
@@ -162,7 +178,7 @@ void main() {
     expectAvatarTopAligned(tester);
     final avatarSize = tester.getSize(find.byType(EmberAvatar));
     final bubbleSize = tester.getSize(find.byKey(const Key('chat.bubble:m1')));
-    expect(avatarSize.height, EmberComponentSizes.avatarLg); // 48
+    expect(avatarSize.height, EmberComponentSizes.avatarMd); // 40
     expect(bubbleSize.height, avatarSize.height);
   });
 
@@ -195,13 +211,13 @@ void main() {
     expectAvatarTopAligned(tester);
   });
 
-  // 2026-12-23 主人反馈:对方的长消息气泡一直伸到「我」那侧头像列的下方。
-  // 72% 是整行(头像 + 状态 + 气泡)相对消息区的上限(与 Web 同口径),不是整屏气泡宽。
+  // 2026-12-23 主人走查:按微信聊天布局,气泡最宽 = 消息区 − 两侧头像列
+  // (头像 40 + 间距 8)。长消息可以越过中线,但到对侧头像列前停住。
   const viewportWidth = 360.0;
-  double rowMaxWidth() =>
-      (viewportWidth - tokens.space12 * 2) * EmberComponentSizes.chatBubbleMaxRatio;
+  double side() => EmberComponentSizes.avatarMd + tokens.space8;
+  double rowMaxWidth() => viewportWidth - tokens.space12 * 2 - side();
 
-  testWidgets('限宽:对方长消息整行 ≤ 消息区 72%,气泡不伸到「我」头像列下方', (tester) async {
+  testWidgets('限宽:对方长消息气泡停在「我」头像列前(微信口径)', (tester) async {
     tester.view.physicalSize = const Size(viewportWidth, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -211,16 +227,19 @@ void main() {
     expect(
       bubbleRect.right,
       moreOrLessEquals(tokens.space12 + rowMaxWidth(), epsilon: 0.5),
-      reason: '长消息应恰好撑到「消息区 72%」的行上限',
+      reason: '长消息应恰好撑到「消息区 − 两侧头像列」的行上限',
     );
-    // 「我」那侧头像列从屏幕右边往里 12 + 48 开始;对方气泡不得越过它。
+    // 「我」那侧头像列从屏幕右边往里 12 + 40 开始;对方气泡还需留 8 的气口。
     expect(
       bubbleRect.right,
-      lessThanOrEqualTo(viewportWidth - tokens.space12 - EmberComponentSizes.avatarLg),
+      moreOrLessEquals(
+        viewportWidth - tokens.space12 - EmberComponentSizes.avatarMd - tokens.space8,
+        epsilon: 0.5,
+      ),
     );
   });
 
-  testWidgets('限宽:自己长消息整行 ≤ 消息区 72%,气泡不伸到对方头像列下方', (tester) async {
+  testWidgets('限宽:自己长消息气泡停在对方头像列前(微信口径)', (tester) async {
     tester.view.physicalSize = const Size(viewportWidth, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -233,11 +252,14 @@ void main() {
     expect(
       bubbleRect.left,
       moreOrLessEquals(viewportWidth - tokens.space12 - rowMaxWidth(), epsilon: 0.5),
-      reason: '长消息应恰好撑到「消息区 72%」的行上限',
+      reason: '长消息应恰好撑到「消息区 − 两侧头像列」的行上限',
     );
     expect(
       bubbleRect.left,
-      greaterThanOrEqualTo(tokens.space12 + EmberComponentSizes.avatarLg),
+      moreOrLessEquals(
+        tokens.space12 + EmberComponentSizes.avatarMd + tokens.space8,
+        epsilon: 0.5,
+      ),
     );
   });
 
@@ -250,7 +272,7 @@ void main() {
     final bubbleRect = tester.getRect(find.byKey(const Key('chat.bubble:m1')));
     expect(
       bubbleRect.left,
-      tokens.space12 + EmberComponentSizes.avatarLg + tokens.space8,
+      tokens.space12 + EmberComponentSizes.avatarMd + tokens.space8,
       reason: '短消息仍紧跟头像、保持内容宽度',
     );
     expect(bubbleRect.width, lessThan(rowMaxWidth()));

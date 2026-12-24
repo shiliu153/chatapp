@@ -65,6 +65,22 @@ void main() {
       expect(semanticsOf(tester, find.byType(EmberBadge)).label, contains('7 条未读'));
       handle.dispose();
     });
+
+    testWidgets('放进定高 Row 不会被撑成竖长条(2026-12-23 遇见页计数回归)', (tester) async {
+      // 遇见页「喜欢我的人 / 谁看过我」的天花板:条目是 48 高的 SizedBox + Row,
+      // Row 会给非 flex 子节点有界的 maxHeight —— Center 不写 heightFactor 就会
+      // 撑满 48,角标变成 18×48 的竖条。
+      await pumpEmber(
+        tester,
+        const SizedBox(
+          height: tokens.sizeTouchApp,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [EmberBadge(count: 3)]),
+        ),
+      );
+      final size = tester.getSize(find.byType(EmberBadge));
+      expect(size.height, 18);
+      expect(size.width, lessThan(tokens.sizeTouchApp));
+    });
   });
 
   group('EmberBadge · 无 pressed / disabled / loading(§8.1 明确没有)', () {

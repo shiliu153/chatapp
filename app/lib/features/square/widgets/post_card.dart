@@ -17,7 +17,7 @@ import 'post_reaction_buttons.dart';
 ///
 /// | 元素 | 取值 |
 /// |---|---|
-/// | 卡 | [`EmberCard`]:`surface.card` + `radius.lg` + `elev.1` + 内边距 20;深色 `border.divider` 无阴影 |
+/// | 卡 | [`EmberCard`]:`surface.card` + `radius.lg` + `elev.1` + 内边距 16/16/16/8;深色 `border.divider` 无阴影 |
 /// | 作者行 | [`EmberAvatar`] 40 + 昵称 `subtitle` 17/w600 + 时间 `caption` 13 `text.tertiary` |
 /// | 正文 | `body` 15 / 行高 1.55 |
 /// | 图片 | [`PostImages`]:`radius.sm` 12、间距 4、最多 9 宫格 |
@@ -104,12 +104,19 @@ class PostCard extends StatelessWidget {
     final colors = context.ember;
     final semantics = _semanticsLabel;
 
-    Widget card = EmberCard(
-      key: Key('post.card.${post.id}'),
-      onTap: onTap,
-      // 可点卡由 EmberCard 自己包（语义容器 + 按压 .98）；静态卡（详情页顶卡）
-      // 走下面的手包 Semantics，两处都保证读屏能念出这张卡。
-      semanticsLabel: onTap == null ? null : semantics,
+    // 内边距按卡片口径的 20 收到 16(上/左/右)与 8(下):`EmberCard` 默认 20 是
+    // 通用卡片取值,而动态卡里还有 48 的菜单/操作行自带留白,20 叠上去整张卡
+    // 比旧版胖一圈(2026-12-23 主人反馈「动态卡片大了一点,留白太多了」)。
+    // 下面 8 是给 48 操作行的内部留白补位(图标下沿到底 14 + 8 = 22,与顶部对称)。
+    // 菜单改为浮层(48 热区不缩)后,标题行不再被 48 高的菜单撑高 —— 这一格
+    // 曾让昵称与时间之间多出约 20dp 的空白。
+    Widget content = Padding(
+      padding: EdgeInsets.fromLTRB(
+        tokens.space16,
+        tokens.space16,
+        tokens.space16,
+        tokens.space8,
+      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -126,27 +133,50 @@ class PostCard extends StatelessWidget {
                   style: AppText.caption.copyWith(color: colors.textTertiary),
                 ),
                 if (post.text.isNotEmpty) ...[
-                  SizedBox(height: tokens.space8),
+                  SizedBox(height: tokens.space4),
                   Text(
                     post.text,
                     style: AppText.body.copyWith(color: colors.textPrimary),
                   ),
                 ],
                 if (post.images.isNotEmpty) ...[
-                  SizedBox(height: tokens.space12),
+                  SizedBox(height: tokens.space8),
                   PostImages(
                     urls: post.images,
                     onTap: onOpenImage,
                     heroTag: imageHeroTag,
                   ),
                 ],
-                SizedBox(height: tokens.space4),
                 _actionRow(),
               ],
             ),
           ),
         ],
       ),
+    );
+    if (menuAction != null) {
+      // 菜单浮在卡片右上角:热区仍是 48×48(§8.4),但不占标题行的布局高度。
+      // `top: space4` 让图标中心与昵称行中心齐平(昵称上沿 = space16 + 23/2)。
+      content = Stack(
+        children: [
+          content,
+          Positioned(
+            top: tokens.space4,
+            right: 0,
+            child: _MoreMenu(post: post, isMine: isMine, onAction: menuAction!),
+          ),
+        ],
+      );
+    }
+
+    Widget card = EmberCard(
+      key: Key('post.card.${post.id}'),
+      onTap: onTap,
+      padding: EdgeInsets.zero,
+      // 可点卡由 EmberCard 自己包（语义容器 + 按压 .98）；静态卡（详情页顶卡）
+      // 走下面的手包 Semantics，两处都保证读屏能念出这张卡。
+      semanticsLabel: onTap == null ? null : semantics,
+      child: content,
     );
 
     if (onTap == null) {
@@ -180,7 +210,7 @@ class PostCard extends StatelessWidget {
         ),
       );
 
-  /// 昵称 + `···` 菜单。
+  /// 昵称 + 给右上角浮层菜单让位的槽(不占高度)。
   Widget _titleRow(EmberColors colors) => Row(
         children: [
           Expanded(
@@ -199,7 +229,8 @@ class PostCard extends StatelessWidget {
               ),
             ),
           ),
-          if (menuAction != null) _MoreMenu(post: post, isMine: isMine, onAction: menuAction!),
+          // 浮层菜单宽 48、从卡片右缘向左量,内边距 16 之外还占内容区 32。
+          if (menuAction != null) SizedBox(width: tokens.space32),
         ],
       );
 

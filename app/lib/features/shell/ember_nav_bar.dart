@@ -135,6 +135,14 @@ class EmberNavBar extends StatelessWidget {
 
   /// 选中胶囊的 [Key](golden 与几何断言按它定位;本身不参与交互)。
   static const Key capsuleKey = ValueKey<String>('nav.capsule');
+
+  /// 选中胶囊的圆角:与底栏外框**同心**(`radius.xl` 24 − 上下内距 12 = 12)。
+  ///
+  /// 原来取 `radius.pill`(高 40 的胶囊 → 生效 20):外框 24、内框 20 不是同心圆角,
+  /// 四角处粉色胶囊比白底「更圆」,看着像两个形状叠在一起 —— 2026-12-23 主人反馈。
+  /// 内框比外框小多少(上下内距),圆角就收多少,才是同一套圆角。
+  static const double capsuleRadius =
+      tokens.radiusXl - (tokens.sizeNavHeight - EmberComponentSizes.navCapsuleHeight) / 2;
 }
 
 /// 一个 tab 的静态描述:名称 + 未选中图标 + 选中图标。
@@ -247,7 +255,7 @@ class _SelectedCapsuleState extends State<_SelectedCapsule>
               decoration: BoxDecoration(
                 // 纯容器,不叠 `emberGlow`:一屏最多一处高音,底栏不是(page spec §3)。
                 color: colors.brandDefault,
-                borderRadius: BorderRadius.circular(tokens.radiusPill),
+                borderRadius: BorderRadius.circular(EmberNavBar.capsuleRadius),
               ),
             ),
           ),
