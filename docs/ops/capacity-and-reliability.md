@@ -338,3 +338,10 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 > 见 [4c8g-full-api-2026-12-19.md](../reports/4c8g-full-api-2026-12-19.md)。其中
 > `candidates` / `daily` 在 60 并发下 p99 ~9.3s 是 [read-baseline-2026-11-04.md](../reports/read-baseline-2026-11-04.md) §4
 > 已归因的老瓶颈;`auth/token/refresh` 并发复用同一 refresh 时 2/4438 次 500(黑名单竞态)是新发现(报告 §3.1)。
+
+> 2026-12-19 → 2026-12-21 又跑了一轮**全接口并发长稳**(60 job / 66 个接口操作同时并发,原计划 72h,
+> **实际 31.54h** 后 04:30 护栏 STOP):前 31.1h 7,367.7 万请求仅 6 个非 2xx(5×429 + 1×400),均 ~654 rps、
+> 无重启 / 无 OOM,但吞吐首小时→末小时 −17%、p99 抬 20–40%;04:09 起 Redis 达到 `maxmemory 256mb`
+> (noeviction;根因是 compose 形态 worker 缺 `-Q` → 4 个 Celery 队列积压 224,023 条 ≈ 220MB)导致
+> 500 扩散 22.4 分钟(1.12%)、worker 重启 26 次。**不是 72h 结论,也不能当容量读数**;
+> 详见 [4c8g-fullapi-soak-2026-12-21.md](../reports/4c8g-fullapi-soak-2026-12-21.md)。
