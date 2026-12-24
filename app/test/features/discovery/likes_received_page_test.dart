@@ -165,6 +165,28 @@ void main() {
     expect(find.byType(LikesReceivedPage), findsOneWidget);
   });
 
+  testWidgets('最后一行回喜欢 → 点「去聊天」进聊天页(列表换空态也不抛 deactivated)', (tester) async {
+    adapter.routes['GET /discovery/likes'] = (options) => ok(pageJson([
+          likeReceivedJson(userId: 9, nickname: '小红'),
+        ]));
+    adapter.routes['GET /users/me'] = (options) => ok(profileJson());
+    adapter.routes['POST /discovery/swipe'] = (options) => ok({'matched': true});
+    await pumpPage(tester, router: routed());
+
+    await tester.tap(find.byKey(const Key('likes.accept.9')));
+    await pumpFrames(tester, frames: 40);
+    // 接受的是唯一一行 → 列表整体换成空态(`itemBuilder` 那个 context 到此已 deactivate)
+    expect(find.byKey(const Key('likes.empty')), findsOneWidget);
+    expect(find.byKey(const Key('match.goChat')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('match.goChat')));
+    await pumpFrames(tester, frames: 40);
+
+    // 2026-12-24:这里曾抛 Looking up a deactivated widget's ancestor is unsafe
+    // (「去聊天」回调里用了 itemBuilder 的 context,点下去时它已经随列表一起没了)
+    expect(find.text('CHAT:u9'), findsOneWidget);
+  });
+
   testWidgets('点某一行 → 打开该用户的公开资料页', (tester) async {
     adapter.routes['GET /discovery/likes'] = (options) => ok(pageJson([
           likeReceivedJson(userId: 9, nickname: '小红'),
