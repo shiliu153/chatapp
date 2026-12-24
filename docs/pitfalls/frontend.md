@@ -31,6 +31,7 @@
 - 行为:拖过屏宽 25% 判滑出(不到弹回);`decide` 先移卡(乐观),失败放回队首 + SnackBar;剩 ≤3 张且非整批拉取时自动续拉;拉空 → 空态 +「刷新」。手势动画全自绘,没引第三方卡组包。
 - ⚠️ **续拉必须按 `userId` 去重**:`/discovery/candidates` 只排除「已划过」,**卡组里还没划的人会被再发回来**;直接追加会出现同一人的重复卡(后端幂等不报错,极难发现——2026-09-10 手测揪出)。
 - ⚠️ **顶层卡拖拽手势必须 `behavior: HitTestBehavior.opaque`**:`GestureDetector` 默认 `deferToChild`,照片区没有命中目标,按在照片上拖不动。
+- ⚠️ **别把 `itemBuilder` 的 context 存进「稍后才触发」的回调**(2026-12-24):「喜欢我的人 / 谁看过我」回喜欢成功后会把那一行移出列表,**最后一行时列表整体换成空态**,`itemBuilder` 给的那个 context(ListView 的 sliver 元素)随之 deactivate;而配对动效的「去聊天」是弹层关闭时才跳转 —— 拿它 `context.push` 就抛 `Looking up a deactivated widget's ancestor is unsafe`(debug;release 会退成 `No GoRouter found in context`,同样跳不过去)。两条规矩:延迟回调里的跳转用**页面自己的 build context**(两页已改成 `itemBuilder: (_, index)`),`showMatchOverlay` 改收 `goChatLocation`、在弹层出现前就把 `GoRouter` 取好(不再收 `onGoChat` 回调);回归用例见 `likes_received_page_test.dart` / `visits_page_test.dart` 的「最后一行回喜欢 → 点「去聊天」进聊天页」。
 - 手测配对动效需要两个资料完善且有已过审照片的账号互滑(单账号只能看到「卡片飞出」)。
 
 ## 广场(`features/square/`)

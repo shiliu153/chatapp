@@ -482,7 +482,7 @@ class _DeckView extends ConsumerWidget {
           myAvatarUrl: me?.avatar?.url,
           sharedTags: result.sharedTags,
           myCity: me?.city ?? '',
-          onGoChat: () => context.push('/chat/u${candidate.userId}'),
+          goChatLocation: '/chat/u${candidate.userId}',
         );
       }
       return result.matched;

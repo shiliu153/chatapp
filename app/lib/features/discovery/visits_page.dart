@@ -25,6 +25,12 @@ import 'widgets/match_overlay.dart';
 class VisitsPage extends ConsumerWidget {
   const VisitsPage({super.key});
 
+  /// 回喜欢;配上就弹配对动效(「去聊天」推到对应会话)。
+  ///
+  /// [context] 必须是**页面自己的** build context,不能用 `itemBuilder` 给的那个:
+  /// 接受成功后这一行会被移出列表,最后一行时列表整体换成空态,`itemBuilder` 的
+  /// context 随之 deactivate —— 而配对动效的「去聊天」要到弹层关闭时才拿它跳转,
+  /// 那时 `context.push` 会抛「Looking up a deactivated widget's ancestor is unsafe」。
   Future<void> _accept(BuildContext context, WidgetRef ref, Visit item) async {
     try {
       final matched = await ref.read(visitsProvider.notifier).accept(item);
@@ -40,7 +46,7 @@ class VisitsPage extends ConsumerWidget {
         myAvatarUrl: me?.avatar?.url,
         sharedTags: matched.sharedTags,
         myCity: me?.city ?? '',
-        onGoChat: () => context.push('/chat/u${matched.candidate.userId}'),
+        goChatLocation: '/chat/u${matched.candidate.userId}',
       );
     } on ApiException catch (error) {
       if (context.mounted) AppToast.show(context, error.message);
@@ -100,7 +106,9 @@ class VisitsPage extends ConsumerWidget {
                               indent: 72,
                               color: colors.divider,
                             ),
-                            itemBuilder: (context, index) {
+                            // 这里刻意不接 `itemBuilder` 的 context:它随列表存亡,
+                            // 用页面自己的 `context` 才扛得住「最后一行回喜欢 → 列表换空态」。
+                            itemBuilder: (_, index) {
                               final item = data.items[index];
                               return AppListRow(
                                 key: Key('visits.row.${item.candidate.userId}'),

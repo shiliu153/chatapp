@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mingcute_icons/mingcute_icons.dart';
 
 import '../../../core/theme/app_typography.dart';
@@ -293,16 +294,22 @@ class _MatchOverlayState extends State<MatchOverlay> with SingleTickerProviderSt
 /// - [candidate] 刚配上的人。
 /// - [myAvatarUrl] 我的头像;`null` 时两边头像都走首字占位。
 /// - [sharedTags] / [myCity] 只用于「配对那一刻」的破冰文案,拿不到就都不传。
-/// - [onGoChat] 有值才出现「去聊天」。
+/// - [goChatLocation] 有值(且当前上下文里有 GoRouter)才出现「去聊天」:点它先关弹层,
+///   再由**这里**提前取好的 GoRouter 推到该地址。
 Future<void> showMatchOverlay(
   BuildContext context, {
   required Candidate candidate,
   String? myAvatarUrl,
   List<Tag> sharedTags = const [],
   String myCity = '',
-  VoidCallback? onGoChat,
+  String? goChatLocation,
 }) {
   final colors = context.ember;
+  // GoRouter 必须现在取:调用方的 context 常常来自列表(或列表项)的回调,而配对成功后
+  // 被喜欢的那一行会被移出列表 —— 若是最后一行,列表整体换成空态,那个 context 当场
+  // deactivate;等用户点「去聊天」再 `context.push`,`GoRouter.of(context)` 会抛
+  // 「Looking up a deactivated widget's ancestor is unsafe」。
+  final goChatRouter = goChatLocation == null ? null : GoRouter.maybeOf(context);
   return showGeneralDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -320,12 +327,12 @@ Future<void> showMatchOverlay(
       sharedTags: sharedTags,
       myCity: myCity,
       onClose: () => Navigator.of(dialogContext).pop(),
-      // 先关弹层再跳,不然路由推在弹层下面
-      onGoChat: onGoChat == null
+      // 先关弹层再跳,不然路由推在弹层下面。
+      onGoChat: goChatLocation == null || goChatRouter == null
           ? null
           : () {
               Navigator.of(dialogContext).pop();
-              onGoChat();
+              goChatRouter.push(goChatLocation);
             },
     ),
     transitionBuilder: (context, animation, secondary, child) =>
