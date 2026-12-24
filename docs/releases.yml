@@ -343,11 +343,22 @@
 
 - version: "1.0.29"
   date: "2026-12-24"
-  tag: "v1.0.29"
-  title: "v1.0.29 — App 走查修复与系统通知红点修复"
-  release: "https://github.com/shiliu153/chatapp/releases/tag/v1.0.29"
+  tag: ""
+  title: ""
+  release: ""
+  note: "未发布:版本号已合(#1002),但 tag / Release / APK 未建,改动并入 1.0.30 一起上线"
+  asset: ""
+  asset_bytes: 0
+  asset_sha1: ""
+  deploy_sha: ""
+
+- version: "1.0.30"
+  date: "2026-12-24"
+  tag: "v1.0.30"
+  title: "v1.0.30 — 配对动效去聊天修复"
+  release: "https://github.com/shiliu153/chatapp/releases/tag/v1.0.30"
   note: ""
-  asset: "chatapp-1.0.29.apk"
+  asset: "chatapp-1.0.30.apk"
   asset_bytes: 0
   asset_sha1: ""
   deploy_sha: ""
