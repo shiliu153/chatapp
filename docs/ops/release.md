@@ -201,7 +201,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.27 | 2026-12-23 | `v1.0.27` | [v1.0.27 — App 已读回执实时更新](https://github.com/shiliu153/chatapp/releases/tag/v1.0.27)(附件 `chatapp-1.0.27.apk`,79,280,824 字节,SHA-1 `504fc29f294caa0500fba8949beb9699b7f930a4`) | `f37e4800` | `chatapp-1.0.27.apk` |
 | 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`) | `a03c405b` | `chatapp-1.0.28.apk` |
 | 1.0.29 | 2026-12-24 | — | 未发布:版本号已合(#1002),但 tag / Release / APK 未建,改动并入 1.0.30 一起上线 | — | — |
-| 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`) | — | `chatapp-1.0.30.apk` |
+| 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`) | `2221082a` | `chatapp-1.0.30.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1751,6 +1751,35 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 | 日志 | `app.log` 最近 300 行 0 个 5xx / ERROR |
 
 **留给人验**:模拟器 / 真机安装 1.0.28 后确认启动页、登录页、关于页品牌标识均为好巧透明底图形（不再是朱砂底白爱心）。
+
+## 6.31 v1.0.30 上线实况(2026-12-24,配对动效去聊天修复)
+
+> 说明:1.0.29 的版本号已随 #1002 合入 `main`,但 tag / Release / APK / 部署都没做;按主人拍板改为 **另升 1.0.30 一起发**,
+> `docs/releases.yml` 里 1.0.29 那一行标成「未发布:并入 1.0.30」。因此本版包含 1.0.29 未发的 #1001 / #1000,以及本版的 #1006 / #1007。
+
+**目标**:`origin/main` `2221082a`(修复 PR #1006 合并 `4ac23544`,中间还合了 #1007 `e52bc5b7`;版本号 PR #1008 合并 `2221082a`)。`deploy_gate.py`(WSL 母体运行)→「改动面 7 个文件;必跑:contract、backend、web;必跑轨全绿 ✓ 可以部署」。
+
+- **回滚点(先记录后动手)**:后端 `a03c405b`;imserver 镜像 `imserver:8e038ae6`;`.env` 备份 `/www/backup/chatapp-env-pre-1.0.30-20261224-163634.bak`;imserver `.env` 备份 `/www/server/imserver/.env.bak.20261224-1640`;旧 APK `chatapp-1.0.28.apk` 仍在站点根;记录文件 `/www/backup/chatapp-rollback-pre-1.0.30.txt`。
+- **后端**:`git fetch origin --prune` → `git reset --hard 2221082a` → `manage.py check` 0 issues → `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`(pid 1256281)。**`chatapp-celery:*` 也重启了**(pid 1256932):相对线上 `a03c405b` 有 `chatapp/bot/tasks.py` / `agent/prompts.py` / `memory.py` / 新增 `preferences.py` / `config/settings.py` 改动(#1007,新增 `BOT_CHAT_SCENES` / `BOT_MEMORY_LEXICAL` / `BOT_MEMORY_SCOPED_WRITES` 三个默认开的环境变量,现网 `.env` 未改);无新增 `@shared_task`。
+- **imserver**:有运行时改动(`ws_server.cpp`:系统通知 `read` / `delete` 帧接受 `system_notice`,#1000)→ 本地 `docker build -t imserver:2221082a --build-arg APT_MIRROR=mirrors.aliyun.com imserver` → `docker save | gzip -1`(109,792,689 字节,SHA-256 `9b4563e0…`)→ scp → 服务器 `docker load` → `/www/server/imserver/.env` 的 `IMSERVER_IMAGE` 改为 `imserver:2221082a` → `docker compose up -d`;启动日志 10 条迁移全部 `skipped`(无新迁移),`internal/readyz` / `internal/healthz` 200。
+- **Web**:只改了 `web/package.json`(版本号)与生成物 `schema.d.ts`,`npm run build` 未重跑、`dist` 未覆盖(与 1.0.28 一致:线上 bundle 无变化)。
+- **APK**:`chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`;`--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;`check_release_apk.py` → 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **`.env`**:`LATEST_APP_VERSION=1.0.30`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.30.apk`;`MIN_APP_VERSION` 保持 `1.0.1`。
+- **tag / Release**:`v1.0.30` → `2221082a`(附注 tag);Release 由 `scripts/create_release.py` 创建,附件 `chatapp-1.0.30.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.30","download_url":"https://chat.shiliu153.cn/chatapp-1.0.30.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200 |
+| 站点根 | 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,1024 字节 |
+| imserver | `imserver:2221082a` Up;`internal/readyz` / `internal/healthz` 200 |
+| 未认证探针 | `/api/v1/devices`、`/api/v1/stats/me`、`/im/api/conversations` 均 **401** |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1256281);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1256932) |
+| 日志 | nginx 最近 1000 行 0 个 5xx;`app.log` 最近 300 行 0 个 ERROR |
+
+**留给人验**:① 模拟器 / 真机安装 1.0.30:「喜欢我的人 / 谁看过我」只剩 1 行时回喜欢 → 配对动效 →「去聊天」应进对应会话;② 系统通知会话已读(#1000)与 bot 对话场景 / 记忆过滤(#1007)为线上观测项。
 
 ## 7. 为什么这条约束值得存在
 
