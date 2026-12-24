@@ -121,4 +121,57 @@ void main() {
     expect(nicknameReasonText('brand_new_reason'), '这个昵称暂时不能用');
     expect(nicknameReasonText(null), '这个昵称暂时不能用');
   });
+
+  test('retry:空值回 idle 且不发请求;非空立即查,不等防抖', () async {
+    final sent = <String>[];
+    final controller = NicknameCheckController(
+      check: (value) async {
+        sent.add(value);
+        return const NicknameAvailability(available: false, reason: 'taken');
+      },
+      // 防抖设成 10s:如果 retry 走了防抖,这条用例会直接挂
+      debounce: const Duration(seconds: 10),
+    );
+    addTearDown(controller.dispose);
+
+    controller.retry('   ');
+    expect(controller.state.kind, NicknameCheckKind.idle);
+    expect(sent, isEmpty);
+
+    controller.retry(' 小明 ');
+    expect(controller.state.kind, NicknameCheckKind.checking);
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+
+    expect(sent, ['小明']);
+    expect(controller.state.kind, NicknameCheckKind.unavailable);
+    expect(controller.state.reason, 'taken');
+  });
+
+  test('retry 会作废旧请求:旧响应晚回来不覆盖新结果', () async {
+    final pending = <Completer<NicknameAvailability>>[];
+    final controller = NicknameCheckController(
+      check: (value) {
+        final completer = Completer<NicknameAvailability>();
+        pending.add(completer);
+        return completer.future;
+      },
+    );
+    addTearDown(controller.dispose);
+
+    controller.retry('小明');
+    expect(pending, hasLength(1));
+
+    controller.retry('小明啊');
+    expect(pending, hasLength(2));
+
+    // 新请求先回:不可用
+    pending[1].complete(const NicknameAvailability(available: false, reason: 'taken'));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(controller.state.kind, NicknameCheckKind.unavailable);
+
+    // 旧请求后回:必须被丢弃
+    pending[0].complete(const NicknameAvailability(available: true));
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(controller.state.kind, NicknameCheckKind.unavailable);
+  });
 }

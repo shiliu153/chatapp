@@ -2,6 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:chatapp_app/core/app_info.dart';
+import 'package:chatapp_app/features/bot/bot_card_controller.dart';
+import 'package:chatapp_app/features/bot/memories_page.dart';
+import 'package:chatapp_app/features/bot/models.dart';
+import 'package:chatapp_app/features/legal/legal_page.dart';
+import 'package:chatapp_app/features/settings/about_page.dart';
+import 'package:chatapp_app/features/settings/blocked_users_page.dart';
+import 'package:chatapp_app/features/settings/feedback_page.dart';
+import 'package:chatapp_app/features/settings/notification_settings_page.dart';
+
 import '../../support/harness.dart';
 import '../../support/sample_data.dart';
 import '../../support/scripted_adapter.dart';
@@ -240,5 +250,181 @@ void main() {
     expect(find.byKey(const Key('stats.card.matches')), findsOneWidget);
     final request = adapter.log.lastWhere((item) => item.path == '/stats/me');
     expect(request.queryParameters['period'], 'week');
+  });
+
+  testWidgets('未绑定感情 bot:设置页不出现「感情 bot」那组入口', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+    });
+    await pumpApp(tester, adapter,
+        prefs: _loggedIn,
+        overrides: [botBindingProvider.overrideWith((ref) => null)]);
+    await tester.pumpAndSettle();
+
+    await _openSettings(tester);
+
+    expect(find.byKey(const Key('settings.row.bot')), findsNothing);
+    expect(find.byKey(const Key('settings.row.botEnd')), findsNothing);
+  });
+
+  testWidgets('已绑定感情 bot:出现两行,点「感情 bot」进记忆页', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'GET /bots/memories': (options) => ok(botMemoriesJson()),
+    });
+    await pumpApp(tester, adapter,
+        prefs: _loggedIn,
+        overrides: [
+          botBindingProvider.overrideWith(
+              (ref) => BotInstance.fromJson(botInstanceJson()),
+          ),
+        ]);
+    await tester.pumpAndSettle();
+
+    await _openSettings(tester);
+    await _scrollSettingsTo(tester, const Key('settings.row.botEnd'));
+
+    expect(find.byKey(const Key('settings.row.bot')), findsOneWidget);
+    expect(find.byKey(const Key('settings.row.botEnd')), findsOneWidget);
+
+    await _scrollSettingsTo(tester, const Key('settings.row.bot'));
+    await tester.tap(find.byKey(const Key('settings.row.bot')));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BotMemoriesPage), findsOneWidget);
+  });
+
+  testWidgets('结束会话:勾选「同时清空 Ta 的记忆」→ DELETE /bots/bind?purge=1', (tester) async {
+    var bound = true;
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'DELETE /bots/bind': (options) => ok({}, status: 204),
+    });
+    await pumpApp(tester, adapter,
+        prefs: _loggedIn,
+        overrides: [
+          botBindingProvider.overrideWith(
+              (ref) => bound ? BotInstance.fromJson(botInstanceJson()) : null,
+          ),
+        ]);
+    await tester.pumpAndSettle();
+
+    await _openSettings(tester);
+    await _scrollSettingsTo(tester, const Key('settings.row.botEnd'));
+    await tester.tap(find.byKey(const Key('settings.row.botEnd')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('结束这段会话?'), findsOneWidget);
+    // 对话框里的勾选项默认关;点它打开「同时清空 Ta 的记忆」
+    await tester.tap(find.byKey(const Key('settings.bot.purge')));
+    await tester.pumpAndSettle();
+    bound = false;
+    await tester.tap(find.text('结束会话').last);
+    await tester.pumpAndSettle();
+
+    final request =
+        adapter.log.lastWhere((item) => item.method == 'DELETE' && item.path == '/bots/bind');
+    expect(request.queryParameters, {'purge': '1'});
+    expect(find.text('已结束这段会话'), findsOneWidget);
+    // 绑定缓存被放掉 → 入口两行消失
+    expect(find.byKey(const Key('settings.row.botEnd')), findsNothing);
+    await drainToast(tester);
+  });
+
+  testWidgets('结束会话不勾清空 → DELETE 不带 purge;取消则一个请求都不发', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'DELETE /bots/bind': (options) => ok({}, status: 204),
+    });
+    await pumpApp(tester, adapter,
+        prefs: _loggedIn,
+        overrides: [
+          botBindingProvider.overrideWith(
+              (ref) => BotInstance.fromJson(botInstanceJson()),
+          ),
+        ]);
+    await tester.pumpAndSettle();
+
+    await _openSettings(tester);
+    await _scrollSettingsTo(tester, const Key('settings.row.botEnd'));
+
+    await tester.tap(find.byKey(const Key('settings.row.botEnd')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(adapter.log.where((r) => r.method == 'DELETE' && r.path == '/bots/bind'), isEmpty);
+
+    await tester.tap(find.byKey(const Key('settings.row.botEnd')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('结束会话').last);
+    await tester.pumpAndSettle();
+
+    final request =
+        adapter.log.lastWhere((item) => item.method == 'DELETE' && item.path == '/bots/bind');
+    expect(request.queryParameters, isEmpty);
+    await drainToast(tester);
+  });
+
+  testWidgets('结束会话失败:Toast 提示后端文案,入口还在', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'DELETE /bots/bind': (options) => jsonError(500, '服务器开小差了'),
+    });
+    await pumpApp(tester, adapter,
+        prefs: _loggedIn,
+        overrides: [
+          botBindingProvider.overrideWith(
+              (ref) => BotInstance.fromJson(botInstanceJson()),
+          ),
+        ]);
+    await tester.pumpAndSettle();
+
+    await _openSettings(tester);
+    await _scrollSettingsTo(tester, const Key('settings.row.botEnd'));
+    await tester.tap(find.byKey(const Key('settings.row.botEnd')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('结束会话').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('服务器开小差了'), findsOneWidget);
+    expect(find.byKey(const Key('settings.row.botEnd')), findsOneWidget);
+    await drainToast(tester);
+  });
+
+  testWidgets('各入口行分别跳到对应二级页', (tester) async {
+    final adapter = ScriptedAdapter({
+      'POST /auth/token/refresh': (options) => ok({'access': 'a2', 'refresh': 'r2'}),
+      'GET /users/me': (options) => ok(profileJson()),
+      'GET /blocks': (options) => ok(pageJson([])),
+      'GET /app/config': (options) => ok({
+            'min_app_version': '0.0.1',
+            'latest_version': appVersion,
+            'download_url': '',
+          }),
+    });
+    await pumpApp(tester, adapter, prefs: _loggedIn);
+    await tester.pumpAndSettle();
+    await _openSettings(tester);
+
+    Future<void> visit(String rowKey, Finder pageFinder) async {
+      await _scrollSettingsTo(tester, Key(rowKey));
+      await tester.tap(find.byKey(Key(rowKey)));
+      await tester.pumpAndSettle();
+      expect(pageFinder, findsOneWidget);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+    }
+
+    await visit('settings.row.blocks', find.byType(BlockedUsersPage));
+    await visit('settings.row.notifications', find.byType(NotificationSettingsPage));
+    await visit('settings.row.feedback', find.byType(FeedbackPage));
+    await visit('settings.row.about', find.byType(AboutPage));
+    await visit('settings.row.agreement', find.byType(LegalPage));
+    await visit('settings.row.privacy', find.byType(LegalPage));
   });
 }
