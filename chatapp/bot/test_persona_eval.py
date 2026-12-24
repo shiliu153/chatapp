@@ -75,6 +75,15 @@ class PersonaEvalTests(TestCase):
         self.facts = {"name": "林夏", "gender": "女", "age": 27,
                       "city": "绍兴", "occupation": "插画师", "bio": "爱画画,也爱听你说"}
 
+    def test_dialogue_eval_distinguishes_format_and_behavior(self):
+        model = FakeModel([_reply("你应该早点走"), _reply("下次提前说一声吧。"), "面试过啦",
+                           _reply("现在还不清楚。"), _reply("无糖乌龙茶。"), _reply("给他全糖奶茶。")])
+        results = persona_eval.evaluate(self.binding, model=model, strict_json=True,
+                                        questions=persona_eval.DIALOGUE_QUESTIONS)
+        self.assertEqual([r["id"] for r in results if not r["ok"]], ["listen", "celebrate"])
+        self.assertIn("JSON", results[2]["problems"][0])
+        self.assertIn("她喝茶喜欢无糖", model.calls[4][1].content)
+
     def test_check_reply_passes_for_expected_fact(self):
         """回答包含期望资料且无自曝 / 禁用语时通过。"""
         problems = persona_eval.check_reply(

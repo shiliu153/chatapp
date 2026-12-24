@@ -36,7 +36,7 @@ from django.utils import timezone
 
 from config import metrics
 
-from . import revisions, safety
+from . import preferences, revisions, safety
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +127,7 @@ class MemoryContext(NamedTuple):
     card: dict | None
     memories: list[str]
     degraded: bool
+    scoped_topics: tuple[str, ...] = ()
 
 
 # --- 纯函数:规范化、打分与排序(不依赖网络,单测直接钉) ---
@@ -1002,10 +1003,13 @@ def retrieve(binding, query_text: str = "", *, now: datetime | None = None) -> M
         card_point = (store.scroll(binding.pk, kind=KIND_CARD, limit=1) or [None])[0]
         pinned = store.scroll(binding.pk, now=current, pinned=True, limit=PINNED_LIMIT)
         query = str(query_text or "").strip()
+        sample = []
         if query:
             vector = _embed_query(query)
             candidates = store.search(binding.pk, vector, now=current,
                                       limit=max(top_k * 3, 20))
+            if settings.BOT_MEMORY_LEXICAL and len(query) >= 3:
+                sample = store.scroll(binding.pk, now=current, limit=64)
         else:
             candidates = [{"id": row["id"], "payload": row["payload"], "score": 0.0}
                           for row in store.scroll(binding.pk, now=current,
@@ -1014,7 +1018,19 @@ def retrieve(binding, query_text: str = "", *, now: datetime | None = None) -> M
         logger.warning("记忆检索降级 binding=%s:%s", binding.pk, exc)
         metrics.BOT_MEMORY.labels(op="degraded").inc()
         return MemoryContext(card=None, memories=[], degraded=True)
+    topics = tuple(sorted({point["payload"]["scope"]["topic"]
+                           for point in [*pinned, *candidates, *sample]
+                           if point["payload"].get("scope")}))
+    pinned = [p for p in pinned if preferences.applicable(p["payload"], query)]
+    candidates = [p for p in candidates if preferences.applicable(p["payload"], query)]
+    sample = [p for p in sample if preferences.applicable(p["payload"], query)]
     picked = rank(candidates, current, top_k)
+    # 词面只补漏召回，保留向量首选；按点 ID 去重后仍受原有 top_k 约束。
+    extra = preferences.supplemental(query, sample) if sample else []
+    unique = {}
+    for point in [*picked[:1], *extra, *picked[1:]]:
+        unique.setdefault(point["id"], point)
+    picked = list(unique.values())[:max(1, top_k)]
     rows: list[str] = []
     for point in [*pinned, *picked]:
         content = str(point["payload"].get("content") or "").strip()
@@ -1022,7 +1038,18 @@ def retrieve(binding, query_text: str = "", *, now: datetime | None = None) -> M
             rows.append(content)
     metrics.BOT_MEMORY.labels(op="recall").inc()
     metrics.BOT_MEMORY_RECALLED.observe(len(rows))
-    return MemoryContext(card=_card_payload(card_point), memories=rows, degraded=False)
+    card = _card_payload(card_point)
+    if card:
+        # 兼容旧画像的未分域偏好，遇到已由记忆点管理的主题时整条省略。
+        for key in CARD_LIST_KEYS:
+            if key in card:
+                card[key] = preferences.filter_background(query, _as_list(card[key]), topics)
+                if key == "preferences":
+                    card[key] = [row for row in card[key] if preferences.applicable(
+                        {"kind": "preference", "content": row}, query)]
+                if not card[key]:
+                    del card[key]
+    return MemoryContext(card=card or None, memories=rows, degraded=False, scoped_topics=topics)
 
 
 def list_memories(binding, *, limit: int = 20, cursor: str | None = None) -> tuple[list[dict], str | None]:
@@ -1172,6 +1199,33 @@ def find_similar(points: list[dict], vector: list[float] | None = None,
     return best if best is not None and best_score > threshold else None
 
 
+def _write_preference(store, points, fresh, now):
+    """在抽取任务的绑定行锁内更新同一适用范围，过期点保留来源水位防止迟到回写。"""
+    same = [p for p in points if preferences.conflicts(p["payload"], fresh["scope"])]
+    source = fresh["source_turn_id"]
+    for point in same:
+        old = point["payload"]
+        if int(old.get("source_turn_id", 0)) >= source or int(old.get("replaced_by", 0)) > source:
+            return "skipped"
+    live = [p for p in same if (_parse_ts(p["payload"].get("expires_at")) or now) > now]
+    if len(live) == 1 and live[0]["payload"]["content_hash"] == fresh["content_hash"]:
+        point = live[0]
+        store.set_payload(point["id"], {"scope": fresh["scope"], "source_turn_id": source})
+        _merge_into(store, point, fresh, now)
+        metrics.BOT_MEMORY.labels(op="merge").inc()
+        return "merged"
+    if any(p["payload"]["content_hash"] != fresh["content_hash"] for p in live):
+        if fresh["operation"] != "correct":
+            return "skipped"
+    # 先撤下旧说法。即使嵌入失败也不再使用旧值，同一来源允许重试。
+    for point in live:
+        store.set_payload(point["id"], {"expires_at": _iso(now), "replaced_by": source})
+    vector = _embed_query(fresh["content"])
+    store.upsert(_new_point_id(), fresh, vector=vector)
+    metrics.BOT_MEMORY.labels(op="extract").inc()
+    return "created"
+
+
 def save_memory(binding, item: dict, *, now: datetime | None = None) -> str:
     """写一条记忆(精确 + 余弦相似度两层去重后决定「新增 / 合并」)。
 
@@ -1208,6 +1262,11 @@ def save_memory(binding, item: dict, *, now: datetime | None = None) -> str:
     )
     store = get_store()
     try:
+        if kind == "preference" and item.get("scope"):
+            fresh.update(scope=item["scope"], operation=item["operation"],
+                         source_turn_id=item["source_turn_id"])
+            points = store.scroll(binding.pk, now=current, limit=SCROLL_HARD_LIMIT, expired_ok=True)
+            return _write_preference(store, points, fresh, current)
         points = store.scroll(binding.pk, now=current, limit=SCROLL_HARD_LIMIT)
         exact = next((point for point in points
                       if point["payload"].get("content_hash") == fresh["content_hash"]), None)
@@ -1217,7 +1276,9 @@ def save_memory(binding, item: dict, *, now: datetime | None = None) -> str:
             return "merged"
         vector = _embed_query(content)
         hits = store.search(binding.pk, vector, now=current, limit=5)
-        hit = find_similar(hits, vector)
+        hit = find_similar([p for p in hits if p["payload"].get("kind") == kind], vector)
+        if kind == "preference":
+            hit = None
         if hit is not None:
             _merge_into(store, hit, fresh, current)
             metrics.BOT_MEMORY.labels(op="merge").inc()

@@ -577,14 +577,15 @@ def pop_pending(binding_id: int, limit: int = MAX_PENDING_PER_TURN) -> list[dict
     return result
 
 
-def pending_count(binding_id: int) -> int:
+def pending_count(binding_id: int, *, on_error: int = 0) -> int:
     """看一眼待处理列表里还剩几条(只数不取)。
 
     参数说明:
         binding_id: ``BotBinding`` 主键。
+        on_error: 读取失败的返回值，主动问候用负数表示无法确认。
 
     返回参数:
-        列表长度;Redis 不可用或列表不存在时返回 0。
+        列表长度，列表不存在时返回 0，Redis 不可用时返回 on_error。
 
     使用示例:
         ``if pending_count(binding.id) and claim_tick(binding.id): ...``
@@ -599,12 +600,12 @@ def pending_count(binding_id: int) -> int:
     """
     client = _redis_client()
     if client is None:
-        return 0
+        return on_error
     try:
         return int(client.llen(pending_key(binding_id)) or 0)
     except Exception:  # noqa: BLE001
         logger.warning("统计待处理消息失败 binding=%s", binding_id, exc_info=True)
-        return 0
+        return on_error
     finally:
         client.close()
 
@@ -698,6 +699,21 @@ def acquire_lock(binding_id: int) -> str:
     except Exception:  # noqa: BLE001
         logger.warning("抢轮次锁失败 binding=%s", binding_id, exc_info=True)
     return ""
+
+
+def proactive_idle(binding_id: int, token: str) -> bool:
+    """仅允许还持有轮次锁且能确认没有待处理消息的主动问候。
+
+    参数说明:
+        binding_id: 当前绑定主键。
+        token: 生成前取得的锁令牌。
+    """
+    try:
+        return bool(token and cache.get(lock_key(binding_id)) == token
+                    and pending_count(binding_id, on_error=-1) == 0)
+    except Exception:  # noqa: BLE001  无法验证时放弃本次问候
+        logger.warning("主动问候无法确认轮次状态 binding=%s", binding_id)
+        return False
 
 
 def release_lock(binding_id: int, token: str) -> None:
