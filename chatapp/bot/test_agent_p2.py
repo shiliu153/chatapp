@@ -88,7 +88,7 @@ def _ai_tool_message(tool_calls):
 
 
 def _counted(result=None, error=None):
-    """返回一个记录调用次数的假执行器与它的调用记录列表。"""
+    """返回一个记录调用次数的假执行器与它的调用记录列表(输出带解析后的 start / end)。"""
     calls = []
 
     def executor(arguments):
@@ -96,7 +96,9 @@ def _counted(result=None, error=None):
         calls.append(dict(arguments))
         if error is not None:
             raise error
-        return dict(result if result is not None else {"days": 19})
+        value = {"days": 19, "start": "2027-05-01", "end": "2027-05-20"}
+        value.update(result or {})
+        return value
 
     return executor, calls
 

@@ -29,7 +29,7 @@ class ExecutionResult:
 
     Attributes:
         ok: 是否成功。
-        value: 成功时的输出字典(对 date_diff 是 ``{"days": N}``)。
+        value: 成功时的输出字典(对 date_diff 是 ``{"days": N, "start": ..., "end": ...}``)。
         error_category: 失败类别。
         latency_ms: 执行耗时(毫秒)。
         result_tokens: 结果的估算 token 数。
