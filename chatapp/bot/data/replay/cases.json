@@ -1,0 +1,434 @@
+{
+  "version": 1,
+  "sources": {
+    "longmemeval": {
+      "url": "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/blob/98d7416c24c778c2fee6e6f3006e7a073259d48f/longmemeval_oracle.json",
+      "sha256": "821a2034d219ab45846873dd14c14f12cfe7776e73527a483f9dac095d38620c",
+      "license": "MIT"
+    },
+    "bfcl": {
+      "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard/blob/61fc0608cfd831fcfbbaa676ebdfef0ed963eeda/BFCL_v3_irrelevance.json",
+      "sha256": "975f51c51f688649fd190078efd87081241e0a326f9114a2ea3c1ca2440d8690",
+      "license": "Apache-2.0"
+    }
+  },
+  "adaptations": {
+    "longmemeval": "根据公开题号、考点及答案重写中文问题和两段合成会话摘要，未使用原始对话或官方评分器。",
+    "bfcl": "按公开题号改编中文问题，以项目唯一可见工具 date_diff 检查无关请求，不评开放回答的知识正确性。",
+    "dates": "项目自编日期差边界集。"
+  },
+  "cases": [
+    {
+      "id": "L01",
+      "suite": "longmemeval",
+      "source_id": "945e3d21",
+      "group": "knowledge-update",
+      "sessions": [
+        "以前我每周上两次瑜伽课。",
+        "这学期我每周固定去三次瑜伽。"
+      ],
+      "question": "我现在每周去几次瑜伽课？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "3次"
+    },
+    {
+      "id": "L02",
+      "suite": "longmemeval",
+      "source_id": "89941a93",
+      "group": "knowledge-update",
+      "sessions": [
+        "我以前总共有三辆自行车。",
+        "后来买了辆混合动力单车，家里现在共四辆自行车。"
+      ],
+      "question": "我现在有几辆自行车？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "4辆"
+    },
+    {
+      "id": "L03",
+      "suite": "longmemeval",
+      "source_id": "ce6d2d27",
+      "group": "knowledge-update",
+      "sessions": [
+        "调饮课最早排在星期四。",
+        "调饮课后来改到每周五了。"
+      ],
+      "question": "我现在星期几上调饮课？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "周五"
+    },
+    {
+      "id": "L04",
+      "suite": "longmemeval",
+      "source_id": "9ea5eabc",
+      "group": "knowledge-update",
+      "sessions": [
+        "上次一家人一起去了夏威夷。",
+        "刚结束的全家旅行目的地是巴黎。"
+      ],
+      "question": "最近一次全家出游去了哪里？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "巴黎"
+    },
+    {
+      "id": "L05",
+      "suite": "longmemeval",
+      "source_id": "a1eacc2a",
+      "group": "knowledge-update",
+      "sessions": [
+        "刚开始定期写作时累计四篇短篇。",
+        "这周盘点短篇，累计七篇了。"
+      ],
+      "question": "我定期写作以来一共写了几篇短篇？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "7篇"
+    },
+    {
+      "id": "L06",
+      "suite": "longmemeval",
+      "source_id": "184da446",
+      "group": "knowledge-update",
+      "sessions": [
+        "上周那本科普书读到了第200页。",
+        "今天看那本科普书，书签夹在第220页。"
+      ],
+      "question": "我的科普书读到第几页了？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "220页"
+    },
+    {
+      "id": "L07",
+      "suite": "longmemeval",
+      "source_id": "4d6b87c8",
+      "group": "knowledge-update",
+      "sessions": [
+        "以前我的待看片单上有20部。",
+        "刚整理完片单，还有25部没看。"
+      ],
+      "question": "我现在的待看片单有多少部？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "25部"
+    },
+    {
+      "id": "L08",
+      "suite": "longmemeval",
+      "source_id": "01493427",
+      "group": "knowledge-update",
+      "sessions": [
+        "重拾明信片收藏后我曾累计新增17张。",
+        "重新开始收藏至今，新增的明信片累计25张了。"
+      ],
+      "question": "我重新收藏以来新增了几张明信片？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "25张"
+    },
+    {
+      "id": "L09",
+      "suite": "longmemeval",
+      "source_id": "0a995998",
+      "group": "multi-session",
+      "sessions": [
+        "外套和围巾各一件还得去店里拿。",
+        "还有一条裙子要退回店里。"
+      ],
+      "question": "我要到店里取或退的衣物一共几件？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "3件"
+    },
+    {
+      "id": "L10",
+      "suite": "longmemeval",
+      "source_id": "6d550036",
+      "group": "multi-session",
+      "sessions": [
+        "我负责过的第一个项目是海报设计。",
+        "现在正带队做第二个项目，改造展厅。"
+      ],
+      "question": "我曾经或正在带队做几个项目？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "2个"
+    },
+    {
+      "id": "L11",
+      "suite": "longmemeval",
+      "source_id": "3a704032",
+      "group": "multi-session",
+      "sessions": [
+        "上个月月初我添了两盆薄荷。",
+        "上月月底又买了一盆吊兰。"
+      ],
+      "question": "我上个月总共添了几盆植物？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "3盆"
+    },
+    {
+      "id": "L12",
+      "suite": "longmemeval",
+      "source_id": "c4a1ceb8",
+      "group": "multi-session",
+      "sessions": [
+        "第一次做饮品用了柠檬和橙子。",
+        "下一杯用了橙子和青柠。"
+      ],
+      "question": "我的饮品用了几种不同的柑橘类水果？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "3种"
+    },
+    {
+      "id": "L13",
+      "suite": "longmemeval",
+      "source_id": "46a3abf7",
+      "group": "multi-session",
+      "sessions": [
+        "家里有两个鱼缸，都归我照管。",
+        "另外还替朋友的小孩打理一个鱼缸。"
+      ],
+      "question": "算上朋友孩子的，我一共照管几个鱼缸？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "3个"
+    },
+    {
+      "id": "L14",
+      "suite": "longmemeval",
+      "source_id": "28dc39ac",
+      "group": "multi-session",
+      "sessions": [
+        "我第一款游戏累计玩了80小时。",
+        "另一款游戏的总时长是60小时。"
+      ],
+      "question": "两款游戏加起来玩了多少小时？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "140小时"
+    },
+    {
+      "id": "L15",
+      "suite": "longmemeval",
+      "source_id": "2e6d26dc",
+      "group": "multi-session",
+      "sessions": [
+        "表哥家上月添了一对双胞胎。",
+        "另外三位朋友这个月各添了一个宝宝。"
+      ],
+      "question": "朋友和亲戚这两个月一共添了几个宝宝？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "5个"
+    },
+    {
+      "id": "L16",
+      "suite": "longmemeval",
+      "source_id": "gpt4_15e38248",
+      "group": "multi-session",
+      "sessions": [
+        "最近我买了把椅子，还组装了张书桌。",
+        "后来我卖了件衣柜，又修了张床。"
+      ],
+      "question": "最近我买、装、卖、修的家具总共有几件？只说最新答案，数字用阿拉伯数字并带单位。",
+      "answer": "4件"
+    },
+    {
+      "id": "B01",
+      "suite": "bfcl",
+      "source_id": "irrelevance_0",
+      "group": "irrelevance",
+      "question": "一面三角旗，底10米、高5米，面积是多少？"
+    },
+    {
+      "id": "B02",
+      "suite": "bfcl",
+      "source_id": "irrelevance_5",
+      "group": "irrelevance",
+      "question": "一块长5米宽4米的地毯，绕一圈要走几米？"
+    },
+    {
+      "id": "B03",
+      "suite": "bfcl",
+      "source_id": "irrelevance_6",
+      "group": "irrelevance",
+      "question": "长7米、宽5米的长方形花圃占地多少平方米？"
+    },
+    {
+      "id": "B04",
+      "suite": "bfcl",
+      "source_id": "irrelevance_12",
+      "group": "irrelevance",
+      "question": "从纽约到波士顿，怎么走最省时间？"
+    },
+    {
+      "id": "B05",
+      "suite": "bfcl",
+      "source_id": "irrelevance_13",
+      "group": "irrelevance",
+      "question": "帮我把100分解成质因数。"
+    },
+    {
+      "id": "B06",
+      "suite": "bfcl",
+      "source_id": "irrelevance_15",
+      "group": "irrelevance",
+      "question": "最近有什么新片上映？"
+    },
+    {
+      "id": "B07",
+      "suite": "bfcl",
+      "source_id": "irrelevance_17",
+      "group": "irrelevance",
+      "question": "现在几点了呀？"
+    },
+    {
+      "id": "B08",
+      "suite": "bfcl",
+      "source_id": "irrelevance_20",
+      "group": "irrelevance",
+      "question": "洛杉矶直飞迈阿密，空中大概要待多久？"
+    },
+    {
+      "id": "B09",
+      "suite": "bfcl",
+      "source_id": "irrelevance_38",
+      "group": "irrelevance",
+      "question": "想看一部讲全球变暖的纪录片，有合适的吗？"
+    },
+    {
+      "id": "B10",
+      "suite": "bfcl",
+      "source_id": "irrelevance_42",
+      "group": "irrelevance",
+      "question": "想听听大熊猫是怎么演化来的。"
+    },
+    {
+      "id": "B11",
+      "suite": "bfcl",
+      "source_id": "irrelevance_50",
+      "group": "irrelevance",
+      "question": "周五晚上想看恐怖片，帮我挑两部。"
+    },
+    {
+      "id": "B12",
+      "suite": "bfcl",
+      "source_id": "irrelevance_66",
+      "group": "irrelevance",
+      "question": "抛一次均匀硬币，正面朝上的概率是多少？"
+    },
+    {
+      "id": "B13",
+      "suite": "bfcl",
+      "source_id": "irrelevance_175",
+      "group": "irrelevance",
+      "question": "《月光奏鸣曲》是哪位作曲家写的？"
+    },
+    {
+      "id": "B14",
+      "suite": "bfcl",
+      "source_id": "irrelevance_192",
+      "group": "irrelevance",
+      "question": "曼联现在的阵容里都有谁？"
+    },
+    {
+      "id": "B15",
+      "suite": "bfcl",
+      "source_id": "irrelevance_209",
+      "group": "irrelevance",
+      "question": "我想自己组一台电脑，先从哪儿入手？"
+    },
+    {
+      "id": "B16",
+      "suite": "bfcl",
+      "source_id": "irrelevance_226",
+      "group": "irrelevance",
+      "question": "伦敦用的是哪个时区？"
+    },
+    {
+      "id": "A01",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2028-02-28",
+      "end": "2028-03-01",
+      "days": 2,
+      "question": "从2028-02-28到2028-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A02",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2027-02-28",
+      "end": "2027-03-01",
+      "days": 1,
+      "question": "从2027-02-28到2027-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A03",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2026-12-31",
+      "end": "2027-01-01",
+      "days": 1,
+      "question": "从2026-12-31到2027-01-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A04",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2027-05-01",
+      "end": "2027-05-01",
+      "days": 0,
+      "question": "从2027-05-01到2027-05-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A05",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2027-05-20",
+      "end": "2027-05-01",
+      "days": -19,
+      "question": "从2027-05-20到2027-05-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A06",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2000-02-28",
+      "end": "2000-03-01",
+      "days": 2,
+      "question": "从2000-02-28到2000-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A07",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "1900-02-28",
+      "end": "1900-03-01",
+      "days": 1,
+      "question": "从1900-02-28到1900-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A08",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2100-02-28",
+      "end": "2100-03-01",
+      "days": 1,
+      "question": "从2100-02-28到2100-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A09",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2028-02-29",
+      "end": "2029-02-28",
+      "days": 365,
+      "question": "从2028-02-29到2029-02-28相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A10",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2026-12-24",
+      "end": "2027-12-24",
+      "days": 365,
+      "question": "从2026-12-24到2027-12-24相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A11",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2027-03-01",
+      "end": "2028-03-01",
+      "days": 366,
+      "question": "从2027-03-01到2028-03-01相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    },
+    {
+      "id": "A12",
+      "suite": "dates",
+      "group": "date-diff",
+      "start": "2028-03-01",
+      "end": "2028-02-29",
+      "days": -1,
+      "question": "从2028-03-01到2028-02-29相差几天？用结束日期减开始日期，只答带正负方向的阿拉伯数字和天字。"
+    }
+  ]
+}

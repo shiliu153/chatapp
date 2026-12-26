@@ -1,4 +1,4 @@
-"""``bot_agent_replay``:整轮对话回放执行器命令(首期 8 个核心用例 + 匿名记录)。
+"""``bot_agent_replay``:整轮对话回放执行器命令，支持核心集与完整试评表。
 
 命令只在评测 / 运维时执行:脚本模式用假模型、假嵌入与内存 Qdrant(不出网),
 真实模式用默认模型配置(``--model real``,单测不跑)。所有夹具在事务内建并回滚,
@@ -31,7 +31,7 @@ from bot.agent import replay
 class Command(BaseCommand):
     """跑整轮对话回放用例,输出匿名逐轮记录(``--json`` 导出结构化文档)。"""
 
-    help = "跑 AI 搭子整轮对话回放(首期 8 个核心用例;脚本模式不出网、事务内回滚)"
+    help = "跑 AI 搭子整轮对话回放，默认核心集，--all 覆盖完整试评表"
 
     def add_arguments(self, parser):
         """声明命令行参数。
@@ -49,8 +49,13 @@ class Command(BaseCommand):
             ``--case`` 可重复也可逗号分隔;``--repeat`` 只用于观察稳定性,不挑最好一次;
             ``--model real`` 需要库里已有默认模型配置,单测一律用默认 ``scripted``。
         """
-        parser.add_argument("--case", action="append", default=None,
-                            help="用例编号(可重复或逗号分隔,如 D01,T01);省略跑全部 8 个")
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--case", action="append", default=None,
+                           help="用例编号及其全部变体，可重复或逗号分隔，如 D01,T01")
+        group.add_argument("--all", action="store_true",
+                           help="全部本地与改编题，含独立变体，K03 和 T03 强制请求使用受控脚本")
+        group.add_argument("--suite", choices=tuple(replay.SUITES),
+                           help="local 原试评表，public 两个公开改编集，或单选 longmemeval、bfcl、dates")
         parser.add_argument("--json", action="store_true",
                             help="按匿名 JSON 文档输出(默认输出逐轮摘要文本)")
         parser.add_argument("--repeat", type=int, default=1,
@@ -82,9 +87,13 @@ class Command(BaseCommand):
         if repeat < 1:
             raise CommandError("--repeat 必须 >= 1")
         model_mode = str(options.get("model") or "scripted")
+        case_ids = options.get("case")
+        if options.get("all"):
+            case_ids = replay.ALL_CASE_IDS
+        elif options.get("suite"):
+            case_ids = replay.SUITES[options["suite"]]
         try:
-            doc = replay.replay_cases(
-                options.get("case"), repeat=repeat, model_mode=model_mode)
+            doc = replay.replay_cases(case_ids, repeat=repeat, model_mode=model_mode)
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         except replay.ReplayUnavailable as exc:
