@@ -87,6 +87,15 @@ class PersonaEvalTests(TestCase):
         self.assertIn("【建议归属】", model.calls[5][0].content)
         self.assertNotIn("她喝茶喜欢无糖", model.calls[5][0].content)
 
+    def test_dialogue_prompt_carries_json_output_contract(self):
+        """--dialogue 送给模型的 system 带 JSON 输出硬约束(失败点在输出契约,不在行为)。"""
+        model = FakeModel([_reply("无糖的绿茶。")])
+        persona_eval.evaluate(self.binding, model=model, strict_json=True,
+                              questions=(persona_eval.DIALOGUE_QUESTIONS[4],))
+        system = model.calls[0][0].content
+        for keyword in ("【输出】", "只能是一个 JSON 对象", "```", "自查"):
+            self.assertIn(keyword, system)
+
     def test_check_reply_passes_for_expected_fact(self):
         """回答包含期望资料且无自曝 / 禁用语时通过。"""
         problems = persona_eval.check_reply(

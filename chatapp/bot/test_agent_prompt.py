@@ -494,3 +494,43 @@ class IdentityAnchorTests(TestCase):
         self.assertIn("旧回答", _text(with_history))
         self.assertNotIn("旧回答", _text(without_history))
         self.assertEqual(without_history[0].content, with_history[0].content)
+
+
+class OutputContractPromptTests(TestCase):
+    """输出契约:system 的【输出】段把「只回一个合法 JSON 对象」写硬,防被改回去。"""
+
+    def setUp(self):
+        """建一个绑定。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900004008")
+        self.binding = _binding(self.user, tag="json")
+
+    def _system(self, proactive=False):
+        """用正常轮次或主动消息拼出 system 文本。"""
+        if proactive:
+            messages, _ = prompts.build_proactive_messages(self.binding)
+        else:
+            messages, _ = prompts.build_messages(self.binding, "他临时取消约会,帮我回一句")
+        return messages[0].content
+
+    def _output_block(self, system):
+        """取出 system 里以「【输出】」开头的那一行。"""
+        return next(line for line in system.splitlines() if line.startswith("【输出】"))
+
+    def test_output_block_states_json_discipline(self):
+        """正常轮次的 system 带硬约束:单对象、不要代码块、双引号成对、无尾逗号、发出前自查。"""
+        block = self._output_block(self._system())
+        for keyword in ("只能是一个 JSON 对象", "以 { 开头", "以 } 结尾",
+                        "不要任何解释文字", "```", "英文双引号", "成对",
+                        "不要尾逗号", "字符串数组", "0–10 的整数", "自查", "括号"):
+            self.assertIn(keyword, block)
+
+    def test_proactive_system_states_same_json_discipline(self):
+        """主动消息共用 persona_block,system 里同样带这套 JSON 输出硬约束。"""
+        self.assertEqual(self._output_block(self._system(proactive=True)),
+                         self._output_block(self._system()))
+
+    def test_output_block_stays_short(self):
+        """【输出】段每轮都进 system(永不裁剪),不要写成一大段。"""
+        # 旧版约 105 字;加上 JSON 输出硬约束后约 226 字,留出余量但不许堆长
+        self.assertLessEqual(len(self._output_block(self._system())), 300)
