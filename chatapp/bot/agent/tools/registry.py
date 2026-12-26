@@ -14,7 +14,7 @@ SCENARIO_CHAT = "chat"
 #: 复合任务的独立日期子任务场景(只暴露给隔离的日期子任务,不能拿 chat 绕过)
 SCENARIO_DATE_SUBTASK = "date_subtask"
 #: 工具策略版本:写进 ``BotToolRun.policy_version``,策略一改就跟着升
-POLICY_VERSION = "p2.1"
+POLICY_VERSION = "p2.2"
 #: 固定兜底文案:只告诉用户「没算出」,绝不把参数或内部错误当气泡发出去
 FALLBACK_NOT_COMPUTED = "这个我这边没算出来,换个说法再问我一次吧。"
 FALLBACK_AMBIGUOUS = "这个日子没说是哪一年的,你告诉我具体年份我再算。"
@@ -92,6 +92,9 @@ class ToolSpec:
         intent: ``intent(user_text: str, arguments: dict) -> str``;返回空串表示意图校验通过。
         clause_check: ``clause_check(clause: str, arguments: dict) -> str``;复合日期子任务
             额外校验(参数还必须匹配已验证的日期子句,有歧义就拒绝)。
+        normalize: ``normalize(arguments: dict, text: str) -> dict``;网关在意图 / 子句校验
+            通过后调用,把参数归一成执行器能直接用的形式(如缺年份月日解析成完整日期);
+            抛 ``ToolError`` 时按该错误类别拒绝,不执行。
         tool: 暴露给模型的 LangChain ``StructuredTool``。
     """
 
@@ -108,6 +111,7 @@ class ToolSpec:
     executor: object
     intent: object = None
     clause_check: object = None
+    normalize: object = None
     tool: object = field(default=None)
 
 

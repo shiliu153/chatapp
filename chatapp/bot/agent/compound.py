@@ -7,8 +7,8 @@
     2. **两个意图各自成立**:帮助子句走 ``knowledge.is_product_question`` 的现有词面口径,
        日期子句沿用 ``date_diff`` 的现有词面口径(差多少 / 相差 / 还有几天 + 日期线索)
        并要求至少两个日期表达;依赖句、缺必要信息、单项请求一律不拆,留在原图;
-    3. **日期答案只由服务端渲染**:从成功的工具结果(``days`` 与已校验的两个日期)确定性
-       拼出「从 X 到 Y,相差 N 天。」,正负方向照实写;不采信模型正文;
+    3. **日期答案只由服务端渲染**:从成功的工具结果(``days`` 与解析后的 ``start`` / ``end``)
+       确定性拼出「从 X 到 Y,相差 N 天。」,正负方向照实写;不采信模型正文;
     4. **按原问题顺序汇合**:帮助项与帮助引用同组,日期项不附帮助出处。
 
 关联文档:
@@ -47,8 +47,6 @@ _DATE_TOKEN_RE = re.compile(
     r"|\d{1,2}\s*月\s*\d{1,2}\s*[日号]?"
     r"|(?<!\d)\d{1,2}\s*[-/]\s*\d{1,2}(?!\d)"
     r"|今天|今日|明天|昨天|后天|现在")
-#: 明确年份(缺年份 = 端点日期有歧义,只追问不猜)
-_YEAR_RE = re.compile(r"(?:19|20|21)\d{2}")
 #: 端点顺序线索:两个日期之间要有明确的起止关系
 _ORDER_CUE_RE = re.compile(r"到|至|之间")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -276,7 +274,7 @@ def route(user_text: str) -> dict | None:
 
 
 def date_clause_needs_clarification(date_clause: str) -> bool:
-    """判断日期子句是否缺少可安全计算的信息(缺年份 / 缺顺序线索 / 日期不足两个)。
+    """判断日期子句是否缺少可安全计算的信息(缺顺序线索 / 日期不足两个)。
 
     参数说明:
         date_clause: 已验证的日期子句原文。
@@ -286,10 +284,12 @@ def date_clause_needs_clarification(date_clause: str) -> bool:
 
     使用示例:
         ``if date_clause_needs_clarification(clause): item = date_clarify()``
+
+    备注信息:
+        缺年份不再是澄清理由:缺年份的月日由 ``date_diff`` 按原话里的 4 位年份或今天之后
+        最近的该月日确定性解析(原话带「去年 / 明年」等相对年份词时由网关拒绝)。
     """
     compact = _compact(date_clause)
-    if not _YEAR_RE.search(compact):
-        return True
     if not _ORDER_CUE_RE.search(compact):
         return True
     return len(_date_tokens(compact)) < 2
@@ -317,8 +317,8 @@ def date_ok_from_tool(arguments: dict, value: dict) -> dict:
     """把一次成功的 ``date_diff`` 结果转成日期分项(先说清两个日期,再渲染)。
 
     参数说明:
-        arguments: 网关校验通过的参数 ``{"start", "end"}``(可能是 ``today``)。
-        value: 执行器输出 ``{"days": N}``。
+        arguments: 网关校验通过的参数 ``{"start", "end"}``(可能是 ``today`` 或缺年份月日)。
+        value: 执行器输出 ``{"days": N, "start": ..., "end": ...}``(解析后的两个日期)。
 
     返回参数:
         与 ``date_ok`` 相同形状的日期分项。
@@ -327,17 +327,18 @@ def date_ok_from_tool(arguments: dict, value: dict) -> dict:
         ``compound["date"] = date_ok_from_tool(arguments, {"days": 8})``
 
     备注信息:
-        ``today`` 在这里按 ``date_diff`` 的工具口径解析(同一时区 / 同一时钟);
+        优先用工具结果里解析后的 ``start`` / ``end``;缺这两个字段时退回按 ``arguments``
+        复原(``today`` 与缺年份月日走 ``date_diff.resolve_date``,同一时区 / 同一时钟)。
         这里还原出具体日期只为渲染,不改变工具的计算结果。
     """
-    start = date_diff.resolve_date(str(arguments.get("start") or ""))
-    end = date_diff.resolve_date(str(arguments.get("end") or ""))
+    start = date_diff.resolve_date(str(value.get("start") or arguments.get("start") or ""))
+    end = date_diff.resolve_date(str(value.get("end") or arguments.get("end") or ""))
     days = int(value.get("days") or 0)
     return date_ok(days, start.isoformat(), end.isoformat())
 
 
 def date_clarify() -> dict:
-    """构造日期子任务的澄清分项(缺年份 / 端点不明,不猜值)。
+    """构造日期子任务的澄清分项(端点不明 / 相对年份词 / 猜年份等仍歧义的情况,不猜值)。
 
     返回参数:
         ``{"status": "clarify", "bubbles": [固定追问文案]}``。

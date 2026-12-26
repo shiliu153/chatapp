@@ -77,7 +77,7 @@ def _tool_call(name="date_diff", arguments=None, call_id="call_1"):
 
 
 def _counted(result=None, error=None, delay=0.0):
-    """返回一个记录调用次数的假执行器与它的调用记录列表。"""
+    """返回一个记录调用次数的假执行器与它的调用记录列表(输出带解析后的 start / end)。"""
     calls = []
 
     def executor(arguments):
@@ -87,7 +87,9 @@ def _counted(result=None, error=None, delay=0.0):
             time.sleep(delay)
         if error is not None:
             raise error
-        return dict(result if result is not None else {"days": 19})
+        value = {"days": 19, "start": "2027-05-01", "end": "2027-05-20"}
+        value.update(result or {})
+        return value
 
     return executor, calls
 
@@ -161,11 +163,11 @@ class DateDiffTests(TestCase):
     def test_leap_year_and_cross_year_boundaries(self):
         """闰年 2 月 29 日合法;跨年 12-31 到 01-01 差 1 天;非法日期被执行器拒绝。"""
         self.assertEqual(date_diff_module._date_diff_tool("2028-02-28", "2028-03-01"),
-                         {"days": 2})
+                         {"days": 2, "start": "2028-02-28", "end": "2028-03-01"})
         self.assertEqual(date_diff_module._date_diff_tool("2028-02-29", "2028-03-01"),
-                         {"days": 1})
+                         {"days": 1, "start": "2028-02-29", "end": "2028-03-01"})
         self.assertEqual(date_diff_module._date_diff_tool("2026-12-31", "2027-01-01"),
-                         {"days": 1})
+                         {"days": 1, "start": "2026-12-31", "end": "2027-01-01"})
         spec = agent_tools.get_tool("date_diff")
         bad = agent_tools.execute(spec, {"start": "2027-02-29", "end": "2027-03-01"})
         self.assertFalse(bad.ok)
@@ -179,7 +181,8 @@ class DateDiffTests(TestCase):
             self.assertEqual(date_diff_module.today("UTC"), date(2026, 12, 21))
             expected = (date(2027, 5, 20) - date(2026, 12, 22)).days
             self.assertEqual(date_diff_module._date_diff_tool("today", "2027-05-20"),
-                             {"days": expected})
+                             {"days": expected, "start": "2026-12-22",
+                              "end": "2027-05-20"})
 
     def test_no_expression_is_accepted(self):
         """不接受表达式:``today+1`` / 缺零填充 / 斜杠格式都被网关判非法格式。"""
@@ -191,11 +194,12 @@ class DateDiffTests(TestCase):
             self.assertEqual(checked.error_category, agent_tools.ERR_INVALID_FORMAT, bad)
 
     def test_output_shape(self):
-        """成功输出就是 ``{"days": N}``,并把 N 算对。"""
+        """成功输出含 ``days`` 与实际解析的 ``start`` / ``end``,并把 N 算对。"""
         result = agent_tools.execute(agent_tools.get_tool("date_diff"),
                                      {"start": "2027-05-01", "end": "2027-05-20"})
         self.assertTrue(result.ok)
-        self.assertEqual(result.value, {"days": 19})
+        self.assertEqual(result.value, {"days": 19, "start": "2027-05-01",
+                                        "end": "2027-05-20"})
         self.assertGreater(result.result_tokens, 0)
 
     def test_result_too_large_is_rejected(self):
@@ -266,9 +270,51 @@ class GatewayTests(TestCase):
                                  user_text="今天好累啊,差点迟到")
         self.assertEqual(checked.error_category, agent_tools.ERR_INTENT_MISMATCH)
 
-    def test_ambiguous_date_without_year_is_rejected(self):
-        """「今天到 5 月 20 日」没给年份:拒绝(ambiguous_date),不猜。"""
-        checked = self._validate({"start": "today", "end": "2027-05-20"},
+    def test_missing_year_month_day_is_resolved_after_today(self):
+        """「今天到 5 月 20 日」传缺年份的 05-20:通过,按今天之后最近的该月日解析。"""
+        fixed = datetime(2026, 12, 26, 4, 0, tzinfo=dt_timezone.utc)
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            checked = self._validate({"start": "today", "end": "05-20"},
+                                     user_text="今天到5月20日还差几天")
+        self.assertTrue(checked.ok)
+        self.assertEqual(checked.arguments, {"start": "today", "end": "2027-05-20"})
+
+    def test_missing_year_month_day_inherits_year_from_user_text(self):
+        """「2027年5月1日到5月20日」:缺年份的 05-20 沿用原话里的年份 2027。"""
+        checked = self._validate({"start": "2027-05-01", "end": "05-20"})
+        self.assertTrue(checked.ok)
+        self.assertEqual(checked.arguments, {"start": "2027-05-01", "end": "2027-05-20"})
+
+    def test_missing_year_today_counts_as_today_when_month_day_matches(self):
+        """原话没年份、今天正是该月日:按今天算(天数可为 0)。"""
+        fixed = datetime(2026, 5, 20, 4, 0, tzinfo=dt_timezone.utc)
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            checked = self._validate({"start": "today", "end": "05-20"},
+                                     user_text="今天到5月20日还差几天")
+        self.assertEqual(checked.arguments, {"start": "today", "end": "2026-05-20"})
+
+    def test_missing_year_with_relative_year_word_is_rejected(self):
+        """原话有「去年 / 明年」等相对年份词而参数没给年份:保持拒绝。"""
+        for word in ("去年", "今年", "明年", "前年", "后年"):
+            checked = self._validate({"start": "today", "end": "05-20"},
+                                     user_text=f"{word}5月20日到今天还差几天")
+            self.assertEqual(checked.error_category, agent_tools.ERR_AMBIGUOUS_DATE, word)
+
+    def test_missing_year_month_day_must_be_grounded_in_user_text(self):
+        """原话只说 5 月 20 日、模型给 06-20:缺年份参数也要有月日依据。"""
+        checked = self._validate({"start": "today", "end": "06-20"},
+                                 user_text="今天到5月20日还差几天")
+        self.assertEqual(checked.error_category, agent_tools.ERR_AMBIGUOUS_DATE)
+
+    def test_invalid_month_day_is_invalid_value(self):
+        """非法月日(02-30):invalid_value,不执行。"""
+        checked = self._validate({"start": "today", "end": "02-30"},
+                                 user_text="今天到2月30日还差几天")
+        self.assertEqual(checked.error_category, agent_tools.ERR_INVALID_VALUE)
+
+    def test_guessed_year_for_missing_year_question_is_rejected(self):
+        """原话没年份、模型自己填 2023-05-20:仍然拒绝(防猜年份的闸门不放开)。"""
+        checked = self._validate({"start": "today", "end": "2023-05-20"},
                                  user_text="今天到5月20日还差几天")
         self.assertEqual(checked.error_category, agent_tools.ERR_AMBIGUOUS_DATE)
 
@@ -291,7 +337,8 @@ class RegistryTests(TestCase):
     def test_date_diff_spec_has_every_required_field(self):
         """登记项带版本、说明、输入输出 Schema、场景、范围、授权、超时与限额。"""
         spec = agent_tools.get_tool("date_diff")
-        self.assertEqual(spec.version, "1")
+        self.assertEqual(spec.version, "2")
+        self.assertEqual(set(spec.output_schema["required"]), {"days", "start", "end"})
         self.assertTrue(spec.description)
         self.assertEqual(spec.scenarios, (agent_tools.SCENARIO_CHAT,
                                           agent_tools.SCENARIO_DATE_SUBTASK))
@@ -432,7 +479,7 @@ class ToolFlowTests(TestCase):
         row = BotToolRun.objects.get(turn=self.turn, step=1)
         self.assertEqual(row.status, BotToolRun.Status.SUCCEEDED)
         self.assertEqual(row.tool_name, "date_diff")
-        self.assertEqual(row.tool_version, "1")
+        self.assertEqual(row.tool_version, "2")
         self.assertEqual(row.policy_version, agent_tools.POLICY_VERSION)
         self.assertGreaterEqual(row.latency_ms, 0)
         self.assertGreater(row.definition_tokens, 0)
@@ -470,16 +517,64 @@ class ToolFlowTests(TestCase):
         self.assertEqual(BotToolRun.objects.get(turn=self.turn, step=1).error_category,
                          agent_tools.ERR_MISSING_FIELD)
 
-    def test_ambiguous_date_asks_first_without_executing(self):
-        """「今天到 5 月 20 日」缺年份:先追问,执行次数 0。"""
+    def test_missing_year_is_resolved_and_answered(self):
+        """「今天到 5 月 20 日」缺年份:不追问,工具按今天解析执行一次并给出天数。"""
         turn = self._turn("今天到5月20日还差几天", 96002)
+        fixed = datetime(2026, 12, 26, 4, 0, tzinfo=dt_timezone.utc)
+        model = FakeToolChatModel(
+            _ai_tool_message([_tool_call(arguments={"start": "today", "end": "05-20"})]),
+            '{"bubbles": ["从 2026 年 12 月 26 日到 2027 年 5 月 20 日，相差 145 天。"], "mood": 4}')
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            result = self._run(model, turn=turn)
+        self.assertEqual(result.status, "final")
+        self.assertEqual(
+            result.bubbles, ["从 2026 年 12 月 26 日到 2027 年 5 月 20 日，相差 145 天。"])
+        row = BotToolRun.objects.get(turn=turn, step=1)
+        self.assertEqual(row.status, BotToolRun.Status.SUCCEEDED)
+        self.assertEqual(row.tool_version, "2")
+        tool_messages = [item for item in model.messages[1] if isinstance(item, ToolMessage)]
+        self.assertEqual(len(tool_messages), 1)
+        self.assertIn('"days": 145', tool_messages[0].content)
+        self.assertIn('"end": "2027-05-20"', tool_messages[0].content)
+
+    def test_missing_year_model_guess_is_rejected_without_executing(self):
+        """模型自己猜一个原话里没有的年份:仍然拒绝(ambiguous_date),执行次数 0。"""
+        turn = self._turn("今天到5月20日还差几天", 96006)
         executor, calls = _counted({"days": 19})
         model = FakeToolChatModel(_ai_tool_message([
-            _tool_call(arguments={"start": "today", "end": "2027-05-20"})]))
+            _tool_call(arguments={"start": "today", "end": "2023-05-20"})]))
         with _replace_spec(executor=executor):
             result = self._run(model, turn=turn)
         self.assertEqual(result.bubbles, [agent_tools.FALLBACK_AMBIGUOUS])
         self.assertEqual(len(calls), 0)
+        row = BotToolRun.objects.get(turn=turn, step=1)
+        self.assertEqual(row.status, BotToolRun.Status.REJECTED)
+        self.assertEqual(row.error_category, agent_tools.ERR_AMBIGUOUS_DATE)
+
+    def test_invalid_month_day_is_rejected_with_zero_executions(self):
+        """非法月日(02-30):网关判 invalid_value,执行次数 0,只回固定兜底。"""
+        turn = self._turn("今天到2月30日还差几天", 96007)
+        executor, calls = _counted({"days": 19})
+        model = FakeToolChatModel(_ai_tool_message([
+            _tool_call(arguments={"start": "today", "end": "02-30"})]))
+        with _replace_spec(executor=executor):
+            result = self._run(model, turn=turn)
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(result.bubbles, [agent_tools.FALLBACK_NOT_COMPUTED])
+        row = BotToolRun.objects.get(turn=turn, step=1)
+        self.assertEqual(row.status, BotToolRun.Status.REJECTED)
+        self.assertEqual(row.error_category, agent_tools.ERR_INVALID_VALUE)
+
+    def test_relative_year_word_with_missing_year_is_rejected_without_executing(self):
+        """原话有「去年」等相对年份词、参数又没给年份:仍拒(ambiguous_date),执行次数 0。"""
+        turn = self._turn("去年5月20日到今天还差几天", 96008)
+        executor, calls = _counted({"days": 19})
+        model = FakeToolChatModel(_ai_tool_message([
+            _tool_call(arguments={"start": "05-20", "end": "today"})]))
+        with _replace_spec(executor=executor):
+            result = self._run(model, turn=turn)
+        self.assertEqual(len(calls), 0)
+        self.assertEqual(result.bubbles, [agent_tools.FALLBACK_AMBIGUOUS])
         row = BotToolRun.objects.get(turn=turn, step=1)
         self.assertEqual(row.status, BotToolRun.Status.REJECTED)
         self.assertEqual(row.error_category, agent_tools.ERR_AMBIGUOUS_DATE)

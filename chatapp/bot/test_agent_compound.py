@@ -233,7 +233,7 @@ class FakeKnowledge:
 
 
 def _counted(result=None, error=None, delay=0.0):
-    """返回一个记录调用次数的假执行器与它的调用记录列表。"""
+    """返回一个记录调用次数的假执行器与它的调用记录列表(输出带解析后的 start / end)。"""
     calls = []
 
     def executor(arguments):
@@ -243,7 +243,9 @@ def _counted(result=None, error=None, delay=0.0):
             time.sleep(delay)
         if error is not None:
             raise error
-        return dict(result if result is not None else {"days": 8})
+        value = {"days": 8, "start": "2026-12-24", "end": "2027-01-01"}
+        value.update(result or {})
+        return value
 
     return executor, calls
 
@@ -360,6 +362,34 @@ class DateRenderTests(TestCase):
             item["bubbles"],
             ["从 2026 年 12 月 24 日到 2026 年 12 月 25 日，相差 1 天。"])
 
+    def test_render_missing_year_uses_tool_resolution(self):
+        """缺年份参数(结果里没有 start / end 时):按同一口径解析后再渲染。"""
+        fixed = datetime(2026, 12, 26, 4, 0, tzinfo=dt_timezone.utc)
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            item = compound_rules.date_ok_from_tool(
+                {"start": "today", "end": "05-20"}, {"days": 145})
+        self.assertEqual(item["start"], "2026-12-26")
+        self.assertEqual(item["end"], "2027-05-20")
+        self.assertEqual(
+            item["bubbles"],
+            ["从 2026 年 12 月 26 日到 2027 年 5 月 20 日，相差 145 天。"])
+
+
+class DateClauseRuleTests(TestCase):
+    """日期子句澄清判据:缺年份不再澄清,缺顺序线索 / 日期不足两个仍澄清。"""
+
+    def test_missing_year_is_not_a_clarification_reason(self):
+        """「今天到 5 月 20 日还差几天」缺年份:不澄清(交给 date_diff 按今天解析)。"""
+        self.assertFalse(compound_rules.date_clause_needs_clarification("今天到5月20日还差几天"))
+
+    def test_missing_order_cue_still_clarifies(self):
+        """缺「到 / 至」顺序线索:仍要求澄清。"""
+        self.assertTrue(compound_rules.date_clause_needs_clarification("5月20日和今天差几天"))
+
+    def test_fewer_than_two_dates_still_clarifies(self):
+        """日期不足两个:仍要求澄清。"""
+        self.assertTrue(compound_rules.date_clause_needs_clarification("到今天差几天"))
+
 
 class CompoundGatewayTests(TestCase):
     """日期子任务专用场景与「整句 + 日期子句」双重网关校验。"""
@@ -402,6 +432,16 @@ class CompoundGatewayTests(TestCase):
         clause = "2026-12-24 和 2027-01-01 差几天"
         checked = agent_tools.validate(
             "date_diff", {"start": "2026-12-24", "end": "2027-01-01"},
+            user_text=f"{HELP_Q}？{clause}", scenario=agent_tools.SCENARIO_DATE_SUBTASK,
+            clause_text=clause)
+        self.assertFalse(checked.ok)
+        self.assertEqual(checked.error_category, agent_tools.ERR_AMBIGUOUS_DATE)
+
+    def test_clause_check_rejects_missing_year_without_order_cue(self):
+        """无年份 + 缺「到 / 至」顺序线索:仍判 ambiguous_date,不执行(缺年份本身不再是理由)。"""
+        clause = "5月20日 和 今天 差几天"
+        checked = agent_tools.validate(
+            "date_diff", {"start": "05-20", "end": "today"},
             user_text=f"{HELP_Q}？{clause}", scenario=agent_tools.SCENARIO_DATE_SUBTASK,
             clause_text=clause)
         self.assertFalse(checked.ok)
@@ -535,20 +575,32 @@ class CompoundFlowTests(TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn(DATE_ANSWER, result.bubbles)
 
-    def test_date_missing_year_asks_clarification_with_zero_executions(self):
-        """日期缺年份 + 帮助有效:帮助照答,再问哪一年,工具执行 0 次。"""
-        text = "关闭记忆会删聊天记录吗？顺便算下 5月20日到今天差几天。"
-        executor, calls = _counted({"days": 8})
+    def test_date_missing_year_is_resolved_by_tool_and_executed(self):
+        """日期缺年份 + 帮助有效:不再追问,按今天解析后执行 1 次,帮助照答。"""
+        text = "关闭记忆会删聊天记录吗？顺便算下今天到5月20日还差几天。"
+        fixed = datetime(2026, 12, 26, 4, 0, tzinfo=dt_timezone.utc)
         model = FakeToolChatModel(
-            '{"bubbles": ["还需要确认一下日期。"], "mood": 4}', HELP_ANSWER)
-        with _replace_spec(executor=executor):
+            _ai_tool_message([_tool_call({"start": "today", "end": "05-20"})]), HELP_ANSWER)
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
             result = self._run(model, text=text)
-        self.assertEqual(len(calls), 0)
-        self.assertEqual(BotToolRun.objects.count(), 0)
         self.assertEqual(model.calls, 2)
+        row = BotToolRun.objects.get(turn=self.turn, step=1)
+        self.assertEqual(row.status, BotToolRun.Status.SUCCEEDED)
+        self.assertEqual(row.tool_version, "2")
         self.assertEqual(result.bubbles[0], "关闭记忆不会删除聊天记录。")
-        self.assertIn(agent_tools.FALLBACK_AMBIGUOUS, result.bubbles)
-        self.assertNotIn(DATE_ANSWER, "\n".join(result.bubbles))
+        self.assertIn("从 2026 年 12 月 26 日到 2027 年 5 月 20 日，相差 145 天。", result.bubbles)
+        self.assertNotIn(agent_tools.FALLBACK_AMBIGUOUS, result.bubbles)
+
+    def test_date_missing_year_inherits_year_from_clause(self):
+        """日期子句里有 4 位年份:缺年份的 05-20 沿用该年(2027),不按今天推。"""
+        text = "关闭记忆会删聊天记录吗？顺便算下 2027年5月1日到5月20日差几天。"
+        model = FakeToolChatModel(
+            _ai_tool_message([_tool_call({"start": "2027-05-01", "end": "05-20"})]),
+            HELP_ANSWER)
+        result = self._run(model, text=text)
+        row = BotToolRun.objects.get(turn=self.turn, step=1)
+        self.assertEqual(row.status, BotToolRun.Status.SUCCEEDED)
+        self.assertIn("从 2027 年 5 月 1 日到 2027 年 5 月 20 日，相差 19 天。", result.bubbles)
 
     def test_date_missing_year_model_guess_is_rejected_by_gateway(self):
         """模型硬猜年份:网关判 ambiguous_date,执行 0 次,帮助回答保留。"""

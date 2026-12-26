@@ -18,7 +18,11 @@ from .registry import (ERR_AMBIGUOUS_DATE, ERR_FORBIDDEN_FIELD, ERR_INTENT_MISMA
                        ERR_INVALID_ARGUMENTS, ERR_INVALID_FORMAT, ERR_INVALID_TYPE,
                        ERR_INVALID_VALUE, ERR_MISSING_FIELD, ERR_SCENARIO_DENIED,
                        ERR_UNKNOWN_FIELD, ERR_UNKNOWN_TOOL, FORBIDDEN_FIELDS, MAX_TOOL_DATE,
-                       MIN_TOOL_DATE, get_tool)
+                       MIN_TOOL_DATE, ToolError, get_tool)
+
+#: ``format`` 取这两种值的字符串按日期校验;``date_or_month_day`` 还接受缺年份的 ``MM-DD``
+_DATE_FORMATS = ("date", "date_or_month_day")
+_MONTH_DAY_RE = re.compile(r"^(\d{2})-(\d{2})$")
 
 #: 协议错误短码:并行 / 多个调用、嵌套调用、参数不是合法 JSON 对象、结构不合法 / 缺 id / 缺 name
 PROTOCOL_PARALLEL = "parallel_tool_calls"
@@ -88,6 +92,36 @@ def _type_ok(expected: str, value) -> bool:
     return False
 
 
+def _check_date_value(value: str, *, allow_month_day: bool = False) -> str:
+    """校验日期字符串:完整日期查合法性与范围,缺年份月日只查月日是否合法。
+
+    参数说明:
+        value: 待校验的字符串(已过 ``pattern`` 的字面形状检查)。
+        allow_month_day: True 时额外接受 ``MM-DD``(月日不合法算 ``invalid_value``)。
+
+    返回参数:
+        错误类别短码或空串。
+
+    使用示例:
+        ``error = _check_date_value("05-20", allow_month_day=True)``
+    """
+    if allow_month_day:
+        match = _MONTH_DAY_RE.fullmatch(value)
+        if match:
+            try:
+                date(2000, int(match.group(1)), int(match.group(2)))
+            except ValueError:
+                return ERR_INVALID_VALUE
+            return ""
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return ERR_INVALID_FORMAT
+    if not (MIN_TOOL_DATE <= parsed <= MAX_TOOL_DATE):
+        return ERR_INVALID_VALUE
+    return ""
+
+
 def _check_value(schema: dict, value) -> str:
     """按一个属性 Schema 校验取值;通过返回空串,否则返回错误类别。
 
@@ -111,13 +145,12 @@ def _check_value(schema: dict, value) -> str:
         pattern = schema.get("pattern")
         if pattern and not re.fullmatch(str(pattern), value):
             return ERR_INVALID_FORMAT
-        if schema.get("format") == "date" and value != "today":
-            try:
-                parsed = date.fromisoformat(value)
-            except ValueError:
-                return ERR_INVALID_FORMAT
-            if not (MIN_TOOL_DATE <= parsed <= MAX_TOOL_DATE):
-                return ERR_INVALID_VALUE
+        date_format = str(schema.get("format") or "")
+        if date_format in _DATE_FORMATS and value != "today":
+            error = _check_date_value(value,
+                                      allow_month_day=date_format == "date_or_month_day")
+            if error:
+                return error
         if "minLength" in schema and len(value) < int(schema["minLength"]):
             return ERR_INVALID_VALUE
         if "maxLength" in schema and len(value) > int(schema["maxLength"]):
@@ -215,6 +248,10 @@ def validate(name: str, arguments, *, user_text: str, scenario: str,
     使用示例:
         ``checked = validate("date_diff", {"start": "today", "end": "2027-05-20"},
         user_text=turn.user_text, scenario="chat")``
+
+    备注信息:
+        意图 / 子句校验都通过后,登记了 ``normalize`` 的工具还会把参数归一(例如把缺年份
+        月日解析成完整日期);归一抛 ``ToolError`` 时按该错误类别拒绝,同样不执行。
     """
     spec = get_tool(str(name or ""))
     if spec is None:
@@ -238,6 +275,15 @@ def validate(name: str, arguments, *, user_text: str, scenario: str,
             error = str(checker(str(clause_text), arguments) or "")
             if error:
                 return GatewayResult(False, error)
+    normalize = getattr(spec, "normalize", None)
+    if normalize is not None:
+        try:
+            normalized = normalize(dict(arguments), str(clause_text or user_text or ""))
+        except ToolError as exc:
+            return GatewayResult(False, str(exc.category or ERR_INVALID_VALUE))
+        if not isinstance(normalized, dict):
+            return GatewayResult(False, ERR_INVALID_ARGUMENTS)
+        arguments = normalized
     return GatewayResult(True, "", spec, dict(arguments))
 
 
