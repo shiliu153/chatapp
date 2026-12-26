@@ -1945,6 +1945,46 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 **留给人验**：`#1024` 修复合入 + 部署后，在生产跑 `python manage.py bot_agent_replay --model real`
 （8 例 1 次）与 `--repeat 3`，得到真实模型整轮基线；再按评估设计做盲评。
 
+## 6.37 2026-12-26 生产部署 `origin/main`（`d9bdd658`，后端：整轮回放真实模式 `BOT_SECRET_KEY` 修复 + 真实模型基线，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1026（`d9bdd658`，`Closes #1024`）
+——`chatapp/bot/agent/replay.py::_fixed_settings(model_mode=…)` 只在 scripted 模式把 `BOT_SECRET_KEY` 换成
+`SCRIPTED_SECRET`，真实模式保留 `settings.BOT_SECRET_KEY`（否则 `build_chat_model` 的
+`decrypt_secret(config.chat_api_key_cipher)` 解不开 → `BotSecretKeyMissing` → `graph=failed`、`model=0`）；
+新增 `ReplayRealModeTests` 2 条（真实模式不动密钥；底层 `ChatOpenAI` 换假替身端到端跑通）。
+
+- **目标**：`origin/main` `d9bdd658`（#1026 squash；父 `55224e12` 是 §6.36 的 docs 回填）。
+  `python3 scripts/deploy_gate.py --sha d9bdd658…` →「属于 origin/main ✓ / 改动面 2 个文件；必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `55224e12571a873fa4d1cebe658d44a24a8073af`；`.env` 备份
+  `/www/backup/chatapp-env-pre-replay-secret-20261226-223151.bak`；记录
+  `/www/backup/chatapp-rollback-pre-replay-secret-20261226-223151.txt`；无迁移 / 依赖 / Web dist / APK /
+  imserver 变更；`.env` 未改。回退：`cd /www/wwwroot/chatapp && git reset --hard 55224e12 &&
+  /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
+- **部署过程**（22:31 CST）：`git fetch origin --prune` → `git reset --hard d9bdd658` → `manage.py check`
+  0 issues → `migrate --check` rc=0 → `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`
+  （pid 1625188）与 `chatapp-celery:*`（pid 1625192）；supervisor RUNNING。
+
+**部署后真实模型整轮基线（22:32 CST，`bot_agent_replay --model real`，config #2 `glm-4-flash`）**：
+
+| 用例 | 结果 | 观测 |
+|---|---|---|
+| D01（两轮改口） | ✅ 两轮 pass | 首轮无建议词；次轮「下次能提前通知一声吗？…」、历史含上一轮回复 |
+| M01（本人偏好） | ✅ | 无糖进模型输入；气泡「无糖的咖啡…」 |
+| M02（第三人偏好） | ✅ | 本人无糖偏好不进输入；气泡「甜的咖啡选了卡布奇诺怎么样？」 |
+| K01（引用） | ❌ 1/3 pass | 首轮 FAIL（气泡是固定兜底「这个我拿不准…」）；`--repeat 3` 1/3 pass → 模型有时不守引用契约 |
+| K02（拒答） | ✅ | `no_evidence` 短路、模型 0 次、固定拒答 |
+| T01（日期差 19 天） | ✅ | 请求 1 次、参数对、执行 1 次、答 19 天 |
+| T02（缺年份） | ❌ 0/3 pass | 1 次 `ambiguous_date`（模型仍猜年份，网关拒绝、执行 0）；1 次执行成功答 147 天但气泡写「从今天到5月20日」没写具体日期 → `final_bubble_days_and_dates` fail |
+| R01（发送重试） | ✅ | 重试复用正文：model 0、tool 0、send 2/1 |
+
+- 首次全量 `--model real`：`cases=8 turns=9 passed=7 failed=2 all_passed=False`（K01、T02）。
+- `--repeat 3 --case K01,T02 --model real`：`cases=6 turns=6 passed=1 failed=5`。
+- 结论：**真实模式已可用**；真实模型下 D01 / M01 / M02 / K02 / T01 / R01 过，K01（引用契约）与
+  T02（缺年份猜年份 / 气泡没写日期）不稳定，留给下一步评估。
+
+**留给人验**：① K01 的引用契约（glm-4-flash 1/3 不守 `source_ids`）与 T02 的缺年份行为（仍猜年份）——
+是模型服从性问题，需主人决定换模型 / 结构化输出 / 收紧提示；② 盲评（`manual.task` / `manual.expression` 留空）。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
