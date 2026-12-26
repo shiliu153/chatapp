@@ -1870,6 +1870,45 @@ tool_call,`BotModelConfig #1.tools_verified` 写为 `True`),再在 `.env` 追加
 ② 生产复跑 T02「今天到5月20日还差几天？」看模型是否传 `05-20` 并答出 145 天，再复跑 T01 / T03 回归；
 ③ 评估用例册 T02 期望已在本地改为新口径（材料在仓库外）。
 
+## 6.35 2026-12-26 生产部署 `origin/main`（`861adece`，后端：人设回复 JSON 输出约束 prompt 加强，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1021（`861adece`，`Closes #1019`）
+——`chatapp/bot/agent/prompts.py::persona_block` 的【输出】段补强 JSON 输出纪律（整条回复只能是一个
+JSON 对象、以 `{` 开头 `}` 结尾、不要解释文字、不要 ``` 包裹、英文双引号成对、不要尾逗号、`bubbles`
+是字符串数组、`mood` 0–10 整数、发出前自查括号与引号）；未改 `_valid_dialogue` / `strict_json` /
+`check_reply` / `DIALOGUE_QUESTIONS` / `avoid`；新增 4 个断言测试（`OutputContractPromptTests` 3 条 +
+`test_dialogue_prompt_carries_json_output_contract`）。
+
+- **目标**：`origin/main` `861adece`（#1021 squash；父 `71eaf4b5` docs 回填）。
+  `python3 scripts/deploy_gate.py --sha 861adece…`（WSL 母体）→「属于 origin/main ✓ / 改动面 3 个文件；
+  必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `77de05172abfe858f7f65fd3d14e9b03c5ae8011`；`.env` 备份
+  `/www/backup/chatapp-env-pre-json-prompt-20261226-215631.bak`；记录
+  `/www/backup/chatapp-rollback-pre-json-prompt-20261226-215631.txt`；无迁移 / 依赖 / Web dist / APK /
+  imserver 变更；`.env` 未改。回退：`cd /www/wwwroot/chatapp && git reset --hard 77de0517 &&
+  /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
+- **部署过程**（21:55 CST）：`git fetch origin --prune` → `git reset --hard 861adece` → `manage.py check`
+  0 issues → `migrate --check` rc=0 → `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`
+  （pid 1620946）与 `chatapp-celery:*`（pid 1620951）。
+- **冒烟（全绿）**：`/api/v1/health` 200、`/api/v1/readyz` 200（db/redis ok）；生产 `manage.py shell`：
+  绑定 #3 的 `build_messages` system 含 `只能是一个 JSON 对象`（`has_json_rule True`）与 `【建议归属】`
+  （`has_owner_rule True`）；supervisor web / celery RUNNING；`app.log` 0 ERROR。
+
+**部署后复测（21:57 CST，`bot_persona_eval --binding-id 3 --dialogue`，config #2 `glm-4-flash`，连跑 3 次）**：
+
+| 运行 | 结果 | 失败用例 | 观测 |
+|---|---|---|---|
+| 1 | 5/6 | `other` | 「无糖的，刚好我也喜欢。 / 他倒是很直接，只点了自己的。」→ 仍命中 `avoid`「无糖」 |
+| 2 | 6/6 | — | 通过（`other`：「哦，那你朋友肯定喜欢甜的。」） |
+| 3 | 5/6 | `listen` | 「哎，这事儿也够闹心的。 / 等了那么久，心情能不好吗？ / 发泄一下也正常。」→ 命中 `avoid`「？」 |
+
+- **JSON 输出契约已修好**：`suggest`（```json 围栏）与 `self`（括号不配对）3 次全过；`celebrate` / `uncertain` 稳定通过。
+- **`other` 仍不稳定**（1/3 FAIL）：system 里规则都在，模型 1/3 不服从；旧基线是 FAIL → 改善但未稳定。
+- **`listen` 1/3 FAIL**：句末反问「？」撞上 `avoid` 的「？」，不是给建议；属判定口径的脆弱点。
+
+**留给人验**：① `other` 的模型服从性（规则已到位仍 1/3 违背）——下一步可换更强模型 / 结构化输出 / 收紧提示；
+② `listen` 的判定口径（反问句的「？」是否算「追问」）待主人拍板；③ 评估设计要求的「正式对比各跑三次」已做（见上表）。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
