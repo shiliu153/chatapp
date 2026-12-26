@@ -166,3 +166,24 @@ grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   #
 - 嵌入失败时检查探针、主机白名单、模型名和 TEI 批量限制。知识问答会返回固定提示，聊天仍可使用近轮和摘要。
 
 部署参数、迁移与回滚见[向量服务手册](bot-vector-deploy.md)，知识库评测见[帮助知识库手册](bot-knowledge.md)。
+
+## 9. 整轮对话回放评测(`bot_agent_replay`)
+
+`bot/agent/replay.py` 与管理命令 `bot_agent_replay` 首期覆盖 8 个核心用例（D01 / M01 / M02 / K01 / K02 / T01 / T02 / R01），
+逐轮走生产路径（图 `run_turn` → 任务层 `tasks._respond` → 模拟 IM 发送器），产出匿名逐轮记录。
+
+```bash
+# 全部 8 个核心用例（默认脚本模式：假模型 / 假嵌入 / 内存 Qdrant，不出网，事务内回滚）
+python manage.py bot_agent_replay
+# 单用例 + 结构化匿名 JSON（字段稳定，供下一轮版本对比）
+python manage.py bot_agent_replay --case K01 --json
+# 重复 3 次只观察稳定性（不挑最好一次）
+python manage.py bot_agent_replay --repeat 3
+# 真实模型模式：用默认模型配置（单测不跑）
+python manage.py bot_agent_replay --model real --case D01
+```
+
+- 每轮记录一行：运行 / 用例 / 轮次 / 终态 / 模型请求 / 工具请求与执行 / 发送尝试与成功 / 逐项断言（`pass` / `fail` / `未测`）/ 人评留空 / 失败位置与原因；未观测的值写 `null`，不填 0。
+- 匿名红线：导出不含提示全文、原始模型返回、记忆原文、检索原文、工具参数与凭据。
+- 断言复用 `persona_eval.DIALOGUE_QUESTIONS` 与 `knowledge_eval.load_eval_set` 的口径；M01 / M02 关闭增强灰度（原话含「推荐」会被产品知识门短路），开关取值写进用例记录。
+- 三种注入错误（错数字 T01 / 错引用 K01 / 重复执行 R01）与判定实现见 `bot/agent/replay.py`；不接入 CI 门禁。
