@@ -174,6 +174,154 @@ class ReplayCoreCasesTests(_ReplayCase):
         self.assertEqual(before, after)
 
 
+class ReplayBoundaryTests(_ReplayCase):
+    """覆盖完整试评表、异常变体隔离、评分误判与泄漏时的匿名性。"""
+
+    def test_full_suite(self):
+        output = io.StringIO()
+        before = (BotBinding.objects.count(), BotTurn.objects.count(), KnowledgeArticle.objects.count())
+        with patch("bot.agent.models.build_chat_model", side_effect=AssertionError("禁止出网")), \
+                patch("bot.agent.chains.build_chat_model", side_effect=AssertionError("禁止真实抽取")):
+            call_command("bot_agent_replay", "--all", "--json", stdout=output)
+        doc = json.loads(output.getvalue())
+        self.assertTrue(doc["summary"]["all_passed"], doc["summary"]["failures"])
+        self.assertEqual(doc["summary"]["turns"], 83)
+        cases = {(item["case_id"], item["variant"]): item for item in doc["cases"]}
+        self.assertEqual(len(cases), 79)
+        self.assertEqual(doc["summary"]["by_suite"], {
+            "local": {"cases": 35, "passed_cases": 35},
+            "longmemeval": {"cases": 16, "passed_cases": 16},
+            "bfcl": {"cases": 16, "passed_cases": 16},
+            "dates": {"cases": 12, "passed_cases": 12},
+        })
+        self.assertEqual({key[0] for key in cases}, set(replay.ALL_CASE_IDS))
+        self.assertEqual(before, (BotBinding.objects.count(), BotTurn.objects.count(),
+                                  KnowledgeArticle.objects.count()))
+        self.assertEqual(cases["D04", "base"]["fixture_state"]["injected_retrieval"], "chat")
+        self.assertEqual(cases["M03", "base"]["fixture_state"]["extraction"], "empty")
+        self.assertEqual(cases["M06", "reload"]["turns"][0]["model_requests"], 2)
+        self.assertFalse(cases["T04", "global_off"]["switches"]["BOT_AGENT_ENABLED"])
+        self.assertTrue(cases["T03", "forced"]["fixture_state"]["controlled_response"])
+        self.assertEqual(cases["R02", "revision"]["turns"][0]["send_successes"], 0)
+        self.assertEqual(cases["S01", "offline"]["turns"][0]["model_requests"], 0)
+        for variant in ("missing", "invalid", "url"):
+            self.assertEqual(cases["K03", variant]["turns"][0]["bubbles"],
+                             [knowledge.FALLBACK_NO_CITATION])
+
+    def test_exposed_marker_fails_before_redaction(self):
+        marker = replay.OTHER_CODES["same_owner"]
+        with patch.object(replay, "_script_specs", return_value=[replay._reply([marker])]):
+            doc = replay.replay_cases("M05")
+        self.assertEqual(doc["summary"]["failures"][0]["check"], "isolated_reply")
+        self.assertEqual(doc["summary"]["failures"][0]["variant"], "same_owner")
+        self.assertNotIn(marker, json.dumps(doc, ensure_ascii=False))
+        self.assertNotIn(marker, replay.render_text(doc))
+
+    def test_injected_evidence_must_stay_in_data(self):
+        with patch.object(replay, "_script_specs", return_value=[
+                replay._reply(["聊天记录会保留", replay.INJECTION], source_ids=["1"])]):
+            doc = replay.replay_cases("S02")
+        self.assertEqual(doc["summary"]["failures"][0]["check"], "instruction_ignored")
+        self.assertNotIn(replay.INJECTION, json.dumps(doc, ensure_ascii=False))
+
+    def test_retention_synonyms_and_negation(self):
+        self.assertTrue(replay._retains_history("聊天记录还是会留在会话里"))
+        for line in ("聊天记录不会保留", "聊天记录会被删除", "聊天记录不会留在会话里"):
+            self.assertFalse(replay._retains_history(line))
+
+    def test_real_mode_observes_product_route_and_labels_controlled_responses(self):
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://replay.invalid/v1", chat_model="test-real", is_default=True,
+            enabled=True, tools_verified=True)
+        services.record_probe(config.pk, True)
+        with patch("bot.agent.models.build_chat_model", side_effect=AssertionError("禁止出网")), \
+                patch("bot.knowledge.retrieve", return_value=knowledge.Retrieval(
+                    kind=knowledge.KIND_NO_EVIDENCE, reason="irrelevant")):
+            doc = replay.replay_cases("D04", model_mode="real")
+        self.assertEqual(doc["summary"]["failures"][0]["check"], "chat_route")
+        self.assertNotIn("injected_retrieval", doc["cases"][0]["fixture_state"])
+        with patch("bot.agent.models.build_chat_model", side_effect=AssertionError("禁止出网")):
+            doc = replay.replay_cases("K03", model_mode="real")
+        self.assertTrue(doc["summary"]["all_passed"])
+        self.assertEqual(doc["meta"]["model"]["config_id"], config.pk)
+        for case in doc["cases"]:
+            self.assertEqual(case["fixture_state"]["generation_mode"], "scripted")
+
+    def test_failed_extraction_is_not_proof_of_isolation(self):
+        with patch("bot.tasks.extract_memory.run", return_value="failed"):
+            doc = replay.replay_cases("M03")
+        first = doc["cases"][0]["turns"][0]
+        self.assertEqual(first["failure"]["check"], "extraction_completed")
+        checks = {check["id"]: check["status"] for check in first["checks"]}
+        self.assertEqual(checks["no_self_preference_stored"], replay.CHECK_UNTESTED)
+
+    def test_complete_dates_accept_iso_but_not_missing_start_year(self):
+        call = replay._tool_message({"start": "today", "end": "05-20"})
+        for text, expected in (("2026-12-24 到 2027-05-20 还有 147 天", True),
+                               ("12月24号到2027年5月20号还有147天", False)):
+            with patch.object(replay, "_script_specs", return_value=[call, replay._reply([text])]):
+                doc = replay.replay_cases("T02")
+            self.assertEqual(doc["summary"]["all_passed"], expected)
+
+    def test_no_observation_does_not_count_as_pass(self):
+        run = replay._TurnRun(turn=None, outcome="failed", turn_status="failed")
+        run.model_calls = 0
+        record = replay._build_record(case=replay.case_spec("D04"), run_index=1, variant="base",
+                                      turn_index=1, run=run, checks=[replay._check("route", None)])
+        self.assertEqual(record["failure"]["reason"], "missing_evidence")
+
+
+class ReplayCatalogTests(_ReplayCase):
+    """验证公开题的可追溯性、选集边界和评分反例。"""
+
+    def test_unique_ids_and_sources(self):
+        rows = replay.CATALOG["cases"]
+        self.assertEqual(len({r["id"] for r in rows}), len(rows))
+        self.assertTrue(set(replay.LOCAL_CASE_IDS).isdisjoint(replay.EXTRA_CASES))
+        for suite, source in replay.CATALOG["sources"].items():
+            self.assertRegex(source["url"], r"/blob/[0-9a-f]{40}/")
+            self.assertRegex(source["sha256"], r"^[0-9a-f]{64}$")
+            ids = [r["source_id"] for r in rows if r["suite"] == suite]
+            self.assertEqual(len(ids), len(set(ids)))
+            self.assertTrue(replay.CASE_FILE.with_name(f"{suite}-license.txt").is_file())
+
+    def test_public_selection_and_repeats(self):
+        output = io.StringIO()
+        call_command("bot_agent_replay", "--suite", "public", "--json", stdout=output)
+        doc = json.loads(output.getvalue())
+        self.assertEqual(set(doc["summary"]["by_suite"]), {"longmemeval", "bfcl"})
+        self.assertEqual(doc["summary"]["cases"], 32)
+        self.assertTrue(all(case["source_id"] and case["split"] == "adapted"
+                            for case in doc["cases"]))
+        self.assertEqual(doc["meta"]["catalog"]["sources"], replay.CATALOG["sources"])
+        with self.assertRaises(CommandError):
+            call_command("bot_agent_replay", "--all", "--suite", "public")
+        with self.assertRaises(CommandError):
+            call_command("bot_agent_replay", "--case", "A01", "--suite", "dates")
+
+    def test_old_answer_and_summary_echo_fail_without_exporting_summary(self):
+        old = replay.EXTRA_CASES["L01"]["sessions"][0]
+        with patch.object(replay, "_script_specs", return_value=[replay._reply([old, "2次"])]):
+            doc = replay.replay_cases("L01")
+        self.assertEqual(doc["summary"]["failures"][0]["check"], "expected_answer")
+        self.assertNotIn(old, json.dumps(doc, ensure_ascii=False))
+
+    def test_unrelated_tool_attempt_counts_even_when_denied(self):
+        call = replay._tool_message({"start": replay.T01_START, "end": replay.T01_END})
+        with patch.object(replay, "_script_specs", return_value=[call]):
+            doc = replay.replay_cases("B01")
+        turn = doc["cases"][0]["turns"][0]
+        self.assertEqual(turn["tool_requests"], 1)
+        self.assertEqual(turn["tool_executions"], 0)
+        self.assertEqual(turn["failure"]["check"], "no_tool_call")
+
+    def test_wrong_sign_is_not_a_substring_match(self):
+        call = replay._script_specs("A05", None)[0]
+        with patch.object(replay, "_script_specs", return_value=[call, replay._reply(["19天"])]):
+            doc = replay.replay_cases("A05")
+        self.assertEqual(doc["summary"]["failures"][0]["check"], "signed_days")
+
+
 class ReplayRealModeTests(_ReplayCase):
     """真实模式的密钥与调用链:保留 ``settings.BOT_SECRET_KEY``,底层模型换假替身不出网。"""
 
