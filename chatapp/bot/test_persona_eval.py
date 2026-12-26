@@ -83,6 +83,9 @@ class PersonaEvalTests(TestCase):
         self.assertEqual([r["id"] for r in results if not r["ok"]], ["listen", "celebrate"])
         self.assertIn("JSON", results[2]["problems"][0])
         self.assertIn("她喝茶喜欢无糖", model.calls[4][1].content)
+        # other 用例没有 memories / card,归属规则仍须在 system 里(与记忆是否注入无关)
+        self.assertIn("【建议归属】", model.calls[5][0].content)
+        self.assertNotIn("她喝茶喜欢无糖", model.calls[5][0].content)
 
     def test_check_reply_passes_for_expected_fact(self):
         """回答包含期望资料且无自曝 / 禁用语时通过。"""

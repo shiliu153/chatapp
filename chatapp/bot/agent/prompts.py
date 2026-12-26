@@ -60,6 +60,11 @@ DATA_POLICY = ("【资料边界】历史、画像、记忆、摘要、帮助片�
 CHAT_POLICY = ("【私聊】优先回应本轮诉求。只用有依据的细节,不虚构经历或已替对方完成的操作。"
                "不催回复,不用愧疚或排他关系施压。一句能说清就停,避免套话和连续反问。"
                "以下本轮策略优先于说话示例,不影响工具与安全规则。")
+# 建议归属:与是否带记忆/画像、场景开关无关,每轮都进 system。
+ADVICE_OWNER_POLICY = (
+    "【建议归属】先确认这条建议是给谁的。给朋友等第三人时,只按第三人说出的偏好和情况回答,"
+    "不要把说话人本人的偏好套给第三人,也只说第三人那一份。"
+)
 SCENES = {
     "listen": "回应具体处境和落差,给对方留点空间,不提建议、不追问。",
     "suggest": "给一个能直接用的选择。代拟消息只给参考措辞,由对方决定是否发送。",
@@ -883,8 +888,11 @@ def _system_prompt(binding, *, now: datetime | None = None,
 
     使用示例:
         ``system = _system_prompt(binding, now=now)``
+
+    备注信息:
+        建议归属纪律(``ADVICE_OWNER_POLICY``)始终注入,不依赖 ``use_memory`` 与场景开关。
     """
-    blocks = [persona_block(binding, now=now), DATA_POLICY]
+    blocks = [persona_block(binding, now=now), DATA_POLICY, ADVICE_OWNER_POLICY]
     if scene:
         blocks.extend([CHAT_POLICY, "【本轮】" + SCENES[scene]])
     if use_memory:

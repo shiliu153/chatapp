@@ -178,6 +178,56 @@ class PromptIsolationTests(TestCase):
         self.assertIn('"days": 12', exchange[1].content)
 
 
+class AdviceOwnerPolicyTests(TestCase):
+    """建议归属纪律:第三人偏好优先,不依赖记忆 / 画像注入与场景开关。"""
+
+    def setUp(self):
+        """建一个绑定。"""
+        cache.clear()
+        self.user = User.objects.create_user(phone="13900004007")
+        self.binding = _binding(self.user, tag="owner")
+
+    def _system(self, **kwargs):
+        """用「替朋友点奶茶」那句拼一次消息并取 system 文本。"""
+        messages, _ = prompts.build_messages(
+            self.binding, "我喝无糖，给朋友点奶茶，他爱甜的，只说他的那杯。",
+            history_limit=0, **kwargs)
+        return messages[0].content
+
+    def test_attribution_rule_in_system_without_memory_or_card(self):
+        """无 memories / card / history 时 system 也带归属规则,且不含用户原话与记忆段。"""
+        system = self._system()
+        for keyword in ("【建议归属】", "第三人", "本人", "偏好"):
+            self.assertIn(keyword, system)
+        self.assertNotIn("【记忆使用】", system)
+        self.assertNotIn("无糖", system)
+
+    def test_attribution_rule_present_with_memory_and_card(self):
+        """带 memories / card 时归属规则仍在,记忆正文与画像只在数据消息里。"""
+        for kwargs in ({"memories": ["她喝茶喜欢无糖"]},
+                       {"card": {"city": "杭州"}},
+                       {"memories": ["她喝茶喜欢无糖"], "card": {"city": "杭州"}}):
+            with self.subTest(kwargs=kwargs):
+                system = self._system(**kwargs)
+                for keyword in ("【建议归属】", "第三人", "偏好"):
+                    self.assertIn(keyword, system)
+                self.assertNotIn("无糖", system)
+                self.assertNotIn("杭州", system)
+
+    def test_attribution_rule_survives_scene_switch_off(self):
+        """BOT_CHAT_SCENES=False 时场景块与私聊策略不进 system,归属规则仍进。"""
+        with self.settings(BOT_CHAT_SCENES=False):
+            system = self._system()
+        self.assertIn("【建议归属】", system)
+        self.assertNotIn("【本轮】", system)
+        self.assertNotIn("【私聊】", system)
+
+    def test_proactive_system_also_has_attribution_rule(self):
+        """主动消息的 system 同样带归属规则。"""
+        messages, _ = prompts.build_proactive_messages(self.binding)
+        self.assertIn("【建议归属】", messages[0].content)
+
+
 class PromptBudgetTests(TestCase):
     """超预算裁剪顺序:先近轮历史,再记忆,再摘要;人设与护栏不裁。"""
 
