@@ -1827,6 +1827,49 @@ tool_call,`BotModelConfig #1.tools_verified` 写为 `True`),再在 `.env` 追加
 看是否命中 `help_and_date`、日期是否由服务端渲染、帮助引用是否带对;若工具调用不稳定,看日志里的
 `原生工具能力验证` / 网关拒绝 reason,必要时另开单把 `bot_tools verify` 探针 token 预算调大。
 
+## 6.34 2026-12-26 生产部署 `origin/main`（`77de0517`，后端：AI 搭子对话评测修复——第三人偏好规则始终注入 + `date_diff` 缺年份改由工具按今天解析，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：
+- PR #1016（`fcceaac8`，`Closes #1014`）：`chatapp/bot/agent/prompts.py` 新增始终注入的
+  `ADVICE_OWNER_POLICY`（【建议归属】先确认建议给谁；给朋友等第三人时只按第三人说出的偏好和情况回答，
+  不把本人偏好套给第三人、只说第三人那一份），放进 `_system_prompt` 的无条件块，不再依赖
+  `use_memory` 与 `BOT_CHAT_SCENES`；【记忆使用】段原样保留；新增 `AdviceOwnerPolicyTests` 4 条 +
+  `test_persona_eval` 断言；未改评测定义 / `avoid` / 判分。
+- PR #1017（`77de0517`，`Closes #1015`）：`date_diff` 口径变更（主人 2026-12-26 拍板）：输入允许缺年份的
+  `MM-DD`（如 `05-20`），网关在意图 / 子句校验通过后 `normalize` 成完整日期（原话有 4 位年份沿用该年，
+  否则取今天之后最近的该月日；`02-30` → `invalid_value`；猜年份 / 去年明年等相对年份词 / 年份不唯一 →
+  `ambiguous_date`）；输出改为 `{"days": N, "start", "end"}`；`ToolSpec.version` 1→2、`POLICY_VERSION`
+  p2.1→p2.2；`TOOL_POLICY_TEMPLATE` / `DATE_SUBTASK_POLICY_TEMPLATE`、`compound.date_clause_needs_clarification`
+  （缺年份不再澄清）、`date_ok_from_tool` 同步；`docs/ops/bot-tools.md` §3/§4/§9 与 `README.md` 同步。
+
+- **目标**：`origin/main` `77de0517`（#1017 squash；父 `fcceaac8` #1016，再父 `d0f4084c` docs）。
+  `python3 scripts/deploy_gate.py --sha 77de0517…`（WSL 母体）→「属于 origin/main ✓ / 改动面 11 个文件；
+  必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `6bbda1b87e7a0bb1416524684dbfebf0f46c18da`；`.env` 备份
+  `/www/backup/chatapp-env-pre-agent-eval-fix-20261226-212827.bak`；记录
+  `/www/backup/chatapp-rollback-pre-agent-eval-fix-20261226-212827.txt`；无迁移 / 依赖 / Web dist / APK /
+  imserver 变更；`.env` 未改。回退：`cd /www/wwwroot/chatapp && git reset --hard 6bbda1b8 &&
+  /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
+- **部署过程**（21:28 CST）：`git fetch origin --prune` → `git reset --hard 77de0517` → `manage.py check`
+  0 issues → `migrate --check` rc=0（无待执行；仅既有 W036 warning）→ `collectstatic` 0 copied / 160
+  unmodified → 重启 `chatapp-web:*`（pid 1617614）与 `chatapp-celery:*`（pid 1617619）；worker 启动日志
+  `[queues]` 含 `bot` / `bulk` / `critical` / `default` / `notify`，任务列表含 `bot.tasks.handle_turn`
+  （本轮改了 prompts / agent 代码，celery 必须重启）。
+- **冒烟（全绿）**：
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/health` / `/api/v1/readyz` | 200 `{"status":"ok"}` / 200 `checks.db=ok, checks.redis=ok` |
+| `/api/v1/app/config` | 200，`latest_version=1.0.30`（未变） |
+| 未认证探针 | `/api/v1/devices`、`/api/v1/stats/me`、`/im/api/conversations` 均 **401** |
+| 生产 `manage.py shell` | `date_diff.version=2`；`validate("date_diff", {"start":"today","end":"05-20"}, user_text="今天到5月20日还差几天", scenario="chat")` → `ok=True`、`end=2027-05-20`；`execute(...)` → `{"days": 145, "start": "2026-12-26", "end": "2027-05-20"}`；`prompts.ADVICE_OWNER_POLICY` 存在 |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1617614)；`chatapp-celery:chatapp-celery_00` RUNNING(pid 1617619) |
+| 日志 | nginx 最近 1000 行 0 个 5xx；`app.log` 最近 300 行 0 ERROR / Traceback；celery 重启后 `ready.` 后无新 ERROR |
+
+**留给人验**：① 生产跑 `bot_persona_eval --binding-id 3 --dialogue` 看 `other` 是否不再出现「无糖」，并复跑三次；
+② 生产复跑 T02「今天到5月20日还差几天？」看模型是否传 `05-20` 并答出 145 天，再复跑 T01 / T03 回归；
+③ 评估用例册 T02 期望已在本地改为新口径（材料在仓库外）。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
