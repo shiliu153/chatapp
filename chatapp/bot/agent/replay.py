@@ -689,17 +689,33 @@ def _check_reason(check_id: str) -> str:
 
 
 @contextmanager
-def _fixed_settings():
-    """脚本模式固定输入开关与时钟时区(只在本回放上下文生效)。"""
-    with override_settings(
-            BOT_AGENT_ENABLED=True,
-            BOT_ENABLED=True,
-            BOT_SECRET_KEY=SCRIPTED_SECRET,
-            BOT_MEMORY_ENABLED=True,
-            BOT_COMPOUND_TASKS=False,
-            BOT_CHAT_SCENES=True,
-            BOT_KNOWLEDGE_MIN_SIMILARITY=REPLAY_MIN_SIMILARITY,
-            BOT_TOOL_TODAY_TIMEZONE=DEFAULT_CLOCK_ZONE):
+def _fixed_settings(model_mode: str = "scripted"):
+    """回放固定输入开关与时钟时区(只在本回放上下文生效)。
+
+    参数说明:
+        model_mode: ``scripted`` 或 ``real``;只有脚本模式把 ``BOT_SECRET_KEY`` 换成
+            合成占位,真实模式保留 ``settings.BOT_SECRET_KEY``(库里的模型密钥密文靠它解密)。
+
+    返回参数:
+        上下文管理器;退出时恢复全部被覆盖的设置。
+
+    备注信息:
+        真实模式 ``build_chat_model`` 要 ``decrypt_secret(config.chat_api_key_cipher)``,
+        密文由生产 ``BOT_SECRET_KEY`` 加密:换成占位串就解不开 → 记「模型密钥不可用」→
+        ``graph=failed``。其余开关是两种模式共用的固定输入,不是脚本占位。
+    """
+    overrides = {
+        "BOT_AGENT_ENABLED": True,
+        "BOT_ENABLED": True,
+        "BOT_MEMORY_ENABLED": True,
+        "BOT_COMPOUND_TASKS": False,
+        "BOT_CHAT_SCENES": True,
+        "BOT_KNOWLEDGE_MIN_SIMILARITY": REPLAY_MIN_SIMILARITY,
+        "BOT_TOOL_TODAY_TIMEZONE": DEFAULT_CLOCK_ZONE,
+    }
+    if model_mode == "scripted":
+        overrides["BOT_SECRET_KEY"] = SCRIPTED_SECRET
+    with override_settings(**overrides):
         yield
 
 
@@ -1237,7 +1253,7 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
     writes: dict = {}
 
     with ExitStack() as stack:
-        stack.enter_context(_fixed_settings())
+        stack.enter_context(_fixed_settings(model_mode=model_mode))
         stack.enter_context(patch.object(date_diff_module, "_utcnow",
                                         return_value=DEFAULT_CLOCK_UTC))
         stack.enter_context(patch("im.tasks.send_text_to_user_now_with_id",
