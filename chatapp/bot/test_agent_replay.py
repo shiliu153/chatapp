@@ -24,14 +24,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
-from . import knowledge, knowledge_eval, persona_eval
+from . import crypto, knowledge, knowledge_eval, persona_eval, services
 from .agent import replay
-from .models import BotBinding, BotTurn, KnowledgeArticle
+from .agent.fakes import ScriptedChatModel
+from .models import BotBinding, BotModelConfig, BotTurn, KnowledgeArticle
 
 EVAL_SET = Path(__file__).resolve().parent / "data" / "knowledge" / "eval_set.json"
 
@@ -170,6 +172,53 @@ class ReplayCoreCasesTests(_ReplayCase):
         after = (BotBinding.objects.count(), BotTurn.objects.count(),
                  KnowledgeArticle.objects.count())
         self.assertEqual(before, after)
+
+
+class ReplayRealModeTests(_ReplayCase):
+    """真实模式的密钥与调用链:保留 ``settings.BOT_SECRET_KEY``,底层模型换假替身不出网。"""
+
+    REAL_SECRET = "unit-test-replay-real-secret-0123456789abcdef"
+
+    def test_fixed_settings_keeps_secret_only_in_real_mode(self):
+        """真实模式不覆盖 BOT_SECRET_KEY;脚本模式仍为占位;其它固定开关两模式一致。"""
+        with override_settings(BOT_SECRET_KEY=self.REAL_SECRET):
+            with replay._fixed_settings(model_mode="real"):
+                self.assertEqual(settings.BOT_SECRET_KEY, self.REAL_SECRET)
+                self.assertTrue(settings.BOT_AGENT_ENABLED)
+                self.assertFalse(settings.BOT_COMPOUND_TASKS)
+                self.assertEqual(settings.BOT_TOOL_TODAY_TIMEZONE,
+                                 replay.DEFAULT_CLOCK_ZONE)
+            with replay._fixed_settings(model_mode="scripted"):
+                self.assertEqual(settings.BOT_SECRET_KEY, replay.SCRIPTED_SECRET)
+            self.assertEqual(settings.BOT_SECRET_KEY, self.REAL_SECRET)
+
+    def test_real_mode_decrypts_real_key_and_runs_fake_bottom_model(self):
+        """真实模式端到端:真 build_chat_model 解真密钥,底层 ChatOpenAI 换假替身(不出网)。"""
+        built: list = []
+        script = ScriptedChatModel(*replay._script_specs("T01", None))
+
+        def _fake_chat_openai(**kwargs):
+            """替身:记下构造参数并返回共享的脚本模型(不联网)。"""
+            built.append(kwargs)
+            return script
+
+        with override_settings(BOT_SECRET_KEY=self.REAL_SECRET):
+            config = BotModelConfig.objects.create(
+                chat_base_url="https://replay.invalid/v1", chat_model="fake-real-model",
+                chat_api_key_cipher=crypto.encrypt_secret("sk-replay-unit"),
+                enabled=True, is_default=True, tools_verified=True)
+            services.record_probe(config.pk, True)
+            with patch("bot.agent.models.ChatOpenAI", new=_fake_chat_openai):
+                doc = replay.replay_cases(["T01"], model_mode="real")
+
+        self.assertTrue(doc["summary"]["all_passed"])
+        self.assertEqual(doc["meta"]["model"]["mode"], "real")
+        self.assertEqual(doc["meta"]["model"]["name"], "fake-real-model")
+        record = doc["cases"][0]["turns"][0]
+        self.assertEqual(record["graph_status"], "final")
+        self.assertEqual(record["model_requests"], 2)
+        self.assertEqual(len(built), 2)
+        self.assertEqual([item["api_key"] for item in built], ["sk-replay-unit"] * 2)
 
 
 class ReplaySemanticsTests(_ReplayCase):
