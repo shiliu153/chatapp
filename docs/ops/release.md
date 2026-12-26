@@ -1909,6 +1909,42 @@ JSON 对象、以 `{` 开头 `}` 结尾、不要解释文字、不要 ``` 包裹
 **留给人验**：① `other` 的模型服从性（规则已到位仍 1/3 违背）——下一步可换更强模型 / 结构化输出 / 收紧提示；
 ② `listen` 的判定口径（反问句的「？」是否算「追问」）待主人拍板；③ 评估设计要求的「正式对比各跑三次」已做（见上表）。
 
+## 6.36 2026-12-26 生产部署 `origin/main`（`251ff8fa`，后端：AI 搭子整轮对话回放执行器，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1023（`251ff8fa`，`Closes #1020`）
+——新增 `chatapp/bot/agent/replay.py`（整轮回放执行器：8 个核心用例 D01 / M01 / M02 / K01 / K02 /
+T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--case` / `--json` / `--repeat` /
+`--model scripted|real` / `--out`）、`chatapp/bot/test_agent_replay.py`（26 条）、`docs/ops/bot-model.md` §9；
+**不改生产路径**（`graph.py` / `tasks.py` / `prompts.py` 零改动）。
+
+- **目标**：`origin/main` `251ff8fa`（#1023 squash；父 `6e3cf6be` 是 §6.35 的 docs 回填）。
+  `python3 scripts/deploy_gate.py --sha 251ff8fa…`（WSL 母体）→「属于 origin/main ✓ / 改动面 4 个文件；
+  必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `6e3cf6bef836885621d851db93cfd87f2d8b7f05`；`.env` 备份
+  `/www/backup/chatapp-env-pre-replay-20261226-220648.bak`；记录
+  `/www/backup/chatapp-rollback-pre-replay-20261226-220648.txt`；无迁移 / 依赖 / Web dist / APK /
+  imserver 变更；`.env` 未改。回退：`cd /www/wwwroot/chatapp && git reset --hard 6e3cf6be &&
+  /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
+- **部署过程**（22:06 CST）：`git fetch origin --prune` → `git reset --hard 251ff8fa` → `manage.py check`
+  0 issues → `migrate --check` rc=0 → `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`
+  （pid 1622317）与 `chatapp-celery:*`（pid 1622323）。
+- **冒烟**：`/api/v1/health` 200、`/api/v1/readyz` 200（db/redis ok）；supervisor web / celery RUNNING。
+
+**部署后测试（22:07 CST，生产 `chatapp/`）**：
+
+| 命令 | 结果 |
+|---|---|
+| `manage.py bot_agent_replay`（scripted，默认） | **8 用例 9/9 turn 全 PASS**（`all_passed=True`） |
+| `manage.py bot_agent_replay --model real` | **8 用例 8/9 turn FAIL**：全部 `graph=failed`、`model=0`（模型一次都没调）；日志 `bot.agent.nodes.generation 模型密钥不可用` |
+
+- **真实模式根因（已定位，另开 #1024）**：`replay.py::_fixed_settings` 无条件
+  `override_settings(BOT_SECRET_KEY=SCRIPTED_SECRET)`，真实模式 `build_chat_model` 的
+  `decrypt_secret(config.chat_api_key_cipher)` 用生产 `BOT_SECRET_KEY` 加密的密文解不开 → `BotSecretKeyMissing`。
+  修法：只在 scripted 模式覆盖 `BOT_SECRET_KEY`。**修复合入前 `--model real` 不能用**。
+
+**留给人验**：`#1024` 修复合入 + 部署后，在生产跑 `python manage.py bot_agent_replay --model real`
+（8 例 1 次）与 `--repeat 3`，得到真实模型整轮基线；再按评估设计做盲评。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
