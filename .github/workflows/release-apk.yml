@@ -41,7 +41,7 @@ jobs:
 
       # 与 app.yml / app-ui.yml 钉同一个 Flutter 版本:三条轨若不一致,「本轨绿」就证明不了
       # 「发出去的那个包」是怎么构建的。
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
         with:
           flutter-version: '3.47.2'
           channel: stable
