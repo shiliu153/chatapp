@@ -52,7 +52,7 @@
 
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 
 class BotPersona(models.Model):
@@ -347,6 +347,8 @@ class BotTurn(models.Model):
 class BotMcpServer(models.Model):
     """管理员审核的远端服务，出站还须匹配独立部署白名单。"""
 
+    STATUS_CHOICES = (("draft", "未审核"), ("active", "已审核启用"), ("disabled", "已停用"))
+
     key = models.SlugField(unique=True)
     name = models.CharField(max_length=80)
     endpoint = models.URLField()
@@ -355,10 +357,95 @@ class BotMcpServer(models.Model):
     definition_hash = models.CharField(max_length=64)
     last_verified_at = models.DateTimeField(null=True, blank=True)
     enabled = models.BooleanField(default=False)
+    status = models.CharField("审核状态", max_length=12, choices=STATUS_CHOICES, default="draft")
+    candidate_digest = models.CharField("候选目录摘要", max_length=64, blank=True)
     timeout_ms = models.PositiveIntegerField(default=3000)
     max_concurrency = models.PositiveSmallIntegerField(default=2)
     candidate = models.JSONField(default=dict, blank=True)
     health = models.CharField(max_length=40, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class BotToolRegistryState(models.Model):
+    """工具注册表单行版本号；任何工具或服务写入都在同一事务里递增它。"""
+
+    revision = models.BigIntegerField("注册表版本", default=0)
+
+    @classmethod
+    def current_revision(cls) -> int:
+        """返回当前注册表版本号；没有行时创建 pk=1 的 0 版本。"""
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return int(obj.revision)
+
+    @classmethod
+    def bump(cls) -> int:
+        """原子递增版本号并返回新值；调用方必须在自己的事务里调用。"""
+        cls.objects.get_or_create(pk=1)
+        cls.objects.filter(pk=1).update(revision=F("revision") + 1)
+        return int(cls.objects.filter(pk=1).values_list("revision", flat=True).first())
+
+
+class BotTool(models.Model):
+    """一条工具定义：本地纯函数处理器或已审核的 MCP 远端工具。"""
+
+    class Status(models.TextChoices):
+        """工具配置状态。"""
+
+        DRAFT = "draft", "草稿"
+        ACTIVE = "active", "已启用"
+        DISABLED = "disabled", "已停用"
+
+    class Executor(models.TextChoices):
+        """工具执行类型。"""
+
+        LOCAL = "local", "本地"
+        MCP = "mcp", "MCP"
+
+    name = models.CharField("工具名", max_length=64, unique=True)
+    display_name = models.CharField("显示名", max_length=80, blank=True)
+    version = models.PositiveIntegerField("版本", default=1)
+    description = models.TextField("给模型的说明")
+    input_schema = models.JSONField("输入 Schema", default=dict)
+    output_schema = models.JSONField("输出 Schema", default=dict)
+    scenarios = models.JSONField("允许场景", default=list)
+    data_scope = models.CharField("数据范围", max_length=80)
+    guidance = models.TextField("使用纪律", blank=True)
+    executor_type = models.CharField("执行类型", max_length=8, choices=Executor.choices,
+                                     default="local")
+    handler_key = models.CharField("处理器 key", max_length=64, blank=True)
+    server = models.ForeignKey("bot.BotMcpServer", null=True, blank=True,
+                               on_delete=models.CASCADE, related_name="tools")
+    remote_tool = models.CharField("远端工具名", max_length=64, blank=True)
+    timeout_seconds = models.FloatField("超时秒", default=5.0)
+    max_result_tokens = models.PositiveIntegerField("结果 token 上限", default=600)
+    cache_ttl = models.PositiveIntegerField("缓存新鲜期(秒)", default=0)
+    stale_seconds = models.PositiveIntegerField("旧缓存可用期(秒)", default=0)
+    status = models.CharField("状态", max_length=12, choices=Status.choices,
+                              default=Status.DRAFT)
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                    on_delete=models.SET_NULL, related_name="+")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(fields=["server", "remote_tool"],
+                                    name="uniq_bot_tool_server_remote"),
+        ]
+
+    def __str__(self):
+        """后台可读表示：名称、类型与状态。"""
+        return f"{self.name}({self.executor_type},{self.status})"
 
 
 class BotMcpGrant(models.Model):
