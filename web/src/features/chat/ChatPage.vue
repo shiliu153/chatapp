@@ -24,8 +24,6 @@ import EmberTextarea from '@/components/ember/EmberTextarea.vue'
 import { PhArrowLeft, PhDotsThree, PhImage, PhMicrophone, PhSmiley } from '@phosphor-icons/vue'
 import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
-import { useMcpStore } from '@/stores/mcp'
-import McpPanel from './McpPanel.vue'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { parseApiError } from '@/api/error'
 import ChatMoreMenu from './ChatMoreMenu.vue'
@@ -63,7 +61,6 @@ const discovery = useDiscoveryStore()
  * (发现页进过来时已经有缓存),失败按「不是 bot」处理,不弹任何东西。
  */
 const bot = useBotStore()
-const mcp = useMcpStore()
 const router = useRouter()
 const route = useRoute()
 /** 搜索命中带过来的定位目标(见 SearchPage) */
@@ -742,9 +739,7 @@ async function onSend() {
   if (!text || sending.value) return
   sending.value = true
   try {
-    const botId = botPeer.value ? bot.botUserId : null
-    const sent = await store.sendText(props.peerId, text)
-    if (botId && sent?.msgId) void mcp.register(botId, sent.msgId)
+    await store.sendText(props.peerId, text)
     draft.value = ''
     // 发出去了就不该再有草稿(批次 T):先撤掉排期中的落盘,再清键
     cancelDraftTimer()
@@ -840,7 +835,6 @@ async function onPickImage(event: Event) {
         </button>
       </template>
     </header>
-    <McpPanel v-if="botPeer" :key="peerId" :peer-id="peerId" />
 
     <!-- 已解除配对:内联提示条(status.warning + 文字,不靠颜色单独表达 §8.4) -->
     <p v-if="unmatched" class="chat__unmatched">你们已解除配对</p>
