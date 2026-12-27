@@ -206,19 +206,15 @@ class McpRegistryRefactorTests(TestCase):
                                      credential_ref="PLAIN_TOKEN", protocol_version="2025-11-25",
                                      timeout_ms=3000, max_concurrency=2)
 
-    def test_compat_mcp_api_returns_empty_state(self):
-        """旧授权接口保留兼容空状态。"""
+    def test_old_mcp_authorization_routes_removed(self):
+        """v1.0.32 发版后旧 MCP 用户授权兼容层已删除。"""
         from rest_framework.test import APIClient
 
         api = APIClient()
         api.force_authenticate(self.binding.user)
-        response = api.get("/api/v1/bots/mcp")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["requests"], [])
-        self.assertEqual(response.json()["grants"], [])
-        self.assertFalse(response.json()["enabled"])
+        self.assertEqual(api.get("/api/v1/bots/mcp").status_code, 404)
         self.assertEqual(api.post("/api/v1/bots/mcp/requests", {"msg_id": "1"},
-                                  format="json").status_code, 204)
+                                  format="json").status_code, 404)
         self.assertEqual(api.post("/api/v1/bots/mcp/requests/1/decision", {"choice": "once"},
                                   format="json").status_code, 404)
         self.assertEqual(api.delete("/api/v1/bots/mcp/grants/1").status_code, 404)
