@@ -28,7 +28,7 @@ from qdrant_client import QdrantClient, models
 
 from accounts.models import User
 
-from . import knowledge, knowledge_eval
+from . import evaluation, knowledge
 from .agent import retrievers
 from .agent.graph import run_turn
 from .agent.state import TurnBudget
@@ -37,7 +37,7 @@ from .models import (BotBinding, BotInstance, BotModelConfig, BotPersona, BotSes
 
 SECRET = "unit-test-secret-key-0123456789abcdef"
 CORPUS = Path(settings.BASE_DIR) / "bot" / "data" / "knowledge" / "corpus"
-EVAL_SET = Path(settings.BASE_DIR) / "bot" / "data" / "knowledge" / "eval_set.json"
+EVAL_SET = Path(settings.BASE_DIR) / "bot" / "data" / "eval" / "knowledge.json"
 MEMORY_QUESTION = "关闭记忆后,以前聊过的内容还在吗?"
 NO_EVIDENCE_QUESTION = "会员到期会自动续费吗?"
 EMBED_DIM = 256
@@ -716,7 +716,8 @@ class EvalFixtureTests(_NoPublishFixture, TestCase):
 
     def test_eval_set_sizes_and_groups(self):
         """按原问题分组分调参与留出;留出集规模够用,分组不跨 split。"""
-        doc = knowledge_eval.load_eval_set(str(EVAL_SET))
+        suite, _ = evaluation.eval_data.load_cases(str(EVAL_SET))
+        doc = evaluation._validate_knowledge(suite)
         tune = [item for item in doc["items"] if item["split"] == "tune"]
         holdout = [item for item in doc["items"] if item["split"] == "holdout"]
         self.assertGreaterEqual(len(holdout), 20)
@@ -724,34 +725,37 @@ class EvalFixtureTests(_NoPublishFixture, TestCase):
         self.assertGreaterEqual(sum(1 for item in holdout if not item["should_refuse"]), 10)
         self.assertGreaterEqual(sum(1 for item in holdout if item["should_refuse"]), 10)
         for group, split in doc["groups"].items():
-            self.assertIn(split, knowledge_eval.SPLITS)
+            self.assertIn(split, evaluation.KNOWLEDGE_SPLITS)
         self.assertTrue(all(item["facts"] for item in doc["items"]
                             if not item["should_refuse"]))
 
     def test_eval_passes_with_injected_retriever(self):
         """自动指标口径:Recall@3 ≥ 90%、无依据拒答率 ≥ 95% 才放行。"""
-        doc = knowledge_eval.load_eval_set(str(EVAL_SET))
-        metrics = knowledge_eval.run(doc, retriever=_EvalRetriever(doc))
-        self.assertTrue(knowledge_eval.passes(metrics, "holdout"))
+        suite, _ = evaluation.eval_data.load_cases(str(EVAL_SET))
+        doc = evaluation._validate_knowledge(suite)
+        result = evaluation.evaluate(str(EVAL_SET), retriever=_EvalRetriever(doc))
+        metrics = result["data"]
+        self.assertTrue(result["passed"])
         self.assertGreaterEqual(metrics["holdout"]["recall_at_3"], 0.90)
         self.assertGreaterEqual(metrics["holdout"]["refusal_accuracy"], 0.95)
-        self.assertIn("放行判定", knowledge_eval.render(metrics))
+        self.assertIn("放行判定", result["text"])
 
     def test_candidate_can_be_evaluated_before_publishing(self):
         """候选版本可以先评后切:没发布时检索无证据,传版本表评候选能过线。"""
         versions = knowledge.import_source(str(CORPUS))
         self.assertEqual(knowledge.retrieve(MEMORY_QUESTION).kind,
                          knowledge.KIND_NO_EVIDENCE)
-        doc = knowledge_eval.load_eval_set(str(EVAL_SET))
-        metrics = knowledge_eval.run(doc, version_map=versions,
+        suite, _ = evaluation.eval_data.load_cases(str(EVAL_SET))
+        doc = evaluation._validate_knowledge(suite)
+        result = evaluation.evaluate(str(EVAL_SET), version_map=versions,
                                      retriever=_EvalRetriever(doc))
-        self.assertTrue(knowledge_eval.passes(metrics, "holdout"))
+        self.assertTrue(result["passed"])
 
     def test_eval_set_rejects_group_leak_and_missing_fields(self):
         """同一原问题组跨 split、缺 should_refuse 都要拒绝。"""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "leak.json"
-            path.write_text(json.dumps({"items": [
+            path.write_text(json.dumps({"type": "knowledge", "items": [
                 {"id": "a1", "split": "tune", "group": "g", "question": "记忆怎么关",
                  "should_refuse": False, "expected": [{"article": "x", "section": "y"}]},
                 {"id": "a2", "split": "holdout", "group": "g", "question": "记忆怎么关掉",
@@ -759,14 +763,14 @@ class EvalFixtureTests(_NoPublishFixture, TestCase):
                 {"id": "r1", "split": "tune", "question": "会员多少钱", "should_refuse": True},
                 {"id": "r2", "split": "holdout", "question": "会员续费吗", "should_refuse": True},
             ]}), encoding="utf-8")
-            with self.assertRaises(knowledge_eval.EvalSetError):
-                knowledge_eval.load_eval_set(str(path))
+            with self.assertRaises(evaluation.EvaluationError):
+                evaluation.evaluate(str(path))
             bad = Path(tmp) / "bad.json"
-            bad.write_text(json.dumps({"items": [
+            bad.write_text(json.dumps({"type": "knowledge", "items": [
                 {"id": "a1", "split": "tune", "question": "记忆", "expected": []},
             ]}), encoding="utf-8")
-            with self.assertRaises(knowledge_eval.EvalSetError):
-                knowledge_eval.load_eval_set(str(bad))
+            with self.assertRaises(evaluation.EvaluationError):
+                evaluation.evaluate(str(bad))
 
 
 def _passing_metrics():
@@ -786,8 +790,8 @@ class CommandTests(_NoPublishFixture, TestCase):
     def test_publish_imports_evaluates_and_switches(self):
         """publish 导入候选 → 跑评测 → 达标后原子切换;list 能看到状态。"""
         out = []
-        with patch("bot.management.commands.bot_knowledge.knowledge_eval.run",
-                   return_value=_passing_metrics()):
+        with patch("bot.management.commands.bot_knowledge.evaluation.evaluate",
+                   return_value={"passed": True, "text": "放行判定(holdout):通过", "data": _passing_metrics()}):
             call_command("bot_knowledge", "publish", "--source", str(CORPUS),
                          "--eval-set", str(EVAL_SET), stdout=_Writer(out))
         article = KnowledgeArticle.objects.get(slug="memory-settings")
@@ -802,7 +806,7 @@ class CommandTests(_NoPublishFixture, TestCase):
         """评测不达标就不切换:候选版本留在库里但文章仍是草稿。"""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "fail.json"
-            path.write_text(json.dumps({"items": [
+            path.write_text(json.dumps({"type": "knowledge", "items": [
                 {"id": "a1", "split": "tune", "group": "t", "question": "关闭记忆后聊天记录还在吗",
                  "should_refuse": False,
                  "expected": [{"article": "no-such", "section": "不存在"}]},
@@ -824,8 +828,8 @@ class CommandTests(_NoPublishFixture, TestCase):
 
     def test_withdraw_and_rollback_commands(self):
         """withdraw 立即撤回;rollback 切回上一份有效版本。"""
-        with patch("bot.management.commands.bot_knowledge.knowledge_eval.run",
-                   return_value=_passing_metrics()):
+        with patch("bot.management.commands.bot_knowledge.evaluation.evaluate",
+                   return_value={"passed": True, "text": "放行判定(holdout):通过", "data": _passing_metrics()}):
             call_command("bot_knowledge", "publish", "--source", str(CORPUS),
                          "--eval-set", str(EVAL_SET), stdout=_Writer([]))
         call_command("bot_knowledge", "withdraw", "--slug", "memory-settings",
@@ -853,8 +857,8 @@ class CommandTests(_NoPublishFixture, TestCase):
 
     def test_index_command_builds_vector_index(self):
         """index 为当前发布版本建向量索引(幂等)。"""
-        with patch("bot.management.commands.bot_knowledge.knowledge_eval.run",
-                   return_value=_passing_metrics()):
+        with patch("bot.management.commands.bot_knowledge.evaluation.evaluate",
+                   return_value={"passed": True, "text": "放行判定(holdout):通过", "data": _passing_metrics()}):
             call_command("bot_knowledge", "publish", "--source", str(CORPUS),
                          "--eval-set", str(EVAL_SET), stdout=_Writer([]))
         out = []

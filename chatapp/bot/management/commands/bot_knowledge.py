@@ -30,7 +30,7 @@ import json
 
 from django.core.management.base import BaseCommand, CommandError
 
-from ... import knowledge, knowledge_eval
+from ... import evaluation, knowledge
 from ...models import KnowledgeArticle
 
 
@@ -162,13 +162,12 @@ class Command(BaseCommand):
             key = knowledge.current_version_key()
             if key:
                 knowledge.build_vector_index(key)
-        doc = knowledge_eval.load_eval_set(eval_path)
-        metrics = knowledge_eval.run(doc, version_map=version_map)
+        result = evaluation.evaluate(eval_path, version_map=version_map, split=options["split"])
         if options["json"]:
-            self.stdout.write(json.dumps(metrics, ensure_ascii=False, indent=2))
+            self.stdout.write(json.dumps(result["data"], ensure_ascii=False, indent=2))
         else:
-            self.stdout.write(knowledge_eval.render(metrics, options["split"]))
-        if not knowledge_eval.passes(metrics, options["split"]):
+            self.stdout.write(result["text"])
+        if not result["passed"]:
             raise CommandError("评测未达放行线:不切换生效版本")
         return None
 
@@ -196,13 +195,13 @@ class Command(BaseCommand):
         if not options["source"] or not options["eval_set"]:
             raise CommandError("publish 需要 --source 与 --eval-set(或 --slug 与 --article-version)")
         versions = knowledge.import_source(options["source"])
-        doc = knowledge_eval.load_eval_set(options["eval_set"])
-        metrics = knowledge_eval.run(doc, version_map=versions)
+        result = evaluation.evaluate(options["eval_set"], version_map=versions,
+                                     split=options["split"])
         if options["json"]:
-            self.stdout.write(json.dumps(metrics, ensure_ascii=False, indent=2))
+            self.stdout.write(json.dumps(result["data"], ensure_ascii=False, indent=2))
         else:
-            self.stdout.write(knowledge_eval.render(metrics, options["split"]))
-        if not knowledge_eval.passes(metrics, options["split"]):
+            self.stdout.write(result["text"])
+        if not result["passed"]:
             raise CommandError("评测未达放行线:候选版本已保存但未切换")
         knowledge.publish_versions(versions)
         self.stdout.write(f"已切换生效版本:{json.dumps(versions, ensure_ascii=False)}")

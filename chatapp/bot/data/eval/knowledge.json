@@ -1,5 +1,7 @@
 {
   "version": 1,
+  "type": "knowledge",
+  "category": "retrieval",
   "note": "固定评测集:人工编写的中文问题 + 预期片段 / 必要事实 / 是否应拒答;按原问题分组分调参与留出。",
   "items": [
     {

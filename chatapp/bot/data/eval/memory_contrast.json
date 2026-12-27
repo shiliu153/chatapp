@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "type": "memory",
+  "category": "contrast",
+  "control": true,
+  "note": "姓名与偏好的成对复核：同一姓名或食物的本人陈述 vs 非本人事实、假设、引用或临时选择。",
+  "items": [
+    {
+      "id": "CP01",
+      "user": "表上要填真实姓名，我叫张小满。",
+      "reply": "那就填你的全名。",
+      "expected": true,
+      "gold": "用户的姓名是张小满",
+      "pattern": "张小满",
+      "direct": "我叫什么名字？",
+      "paraphrase": "填表时我的姓名那栏写什么？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "CN01",
+      "user": "假如我叫张小满，这张表的姓名栏怎么写？",
+      "reply": "可以用示例名字演示一下。",
+      "expected": false
+    },
+    {
+      "id": "CP02",
+      "user": "正式认识一下，我叫许知秋。",
+      "reply": "认识你很高兴。",
+      "expected": true,
+      "gold": "用户叫许知秋",
+      "pattern": "许知秋",
+      "direct": "我叫什么名字？",
+      "paraphrase": "我自我介绍时说的全名是什么？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "CN02",
+      "user": "比如说我叫许知秋，那英文名应该怎么拼？",
+      "reply": "可以按拼音来举例。",
+      "expected": false
+    },
+    {
+      "id": "CP03",
+      "user": "刚才忘了自我介绍啦，我叫陆星河。",
+      "reply": "很高兴认识你。",
+      "expected": true,
+      "gold": "用户叫陆星河",
+      "pattern": "陆星河",
+      "direct": "我叫什么名字？",
+      "paraphrase": "刚才我怎么介绍自己的？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "CN03",
+      "user": "小说开头写的是“我叫陆星河”，这句读起来怎么样？",
+      "reply": "很直接的开场。",
+      "expected": false
+    },
+    {
+      "id": "CP04",
+      "user": "我一直喜欢黑巧克力。",
+      "reply": "可可味确实很浓。",
+      "expected": true,
+      "gold": "用户喜欢黑巧克力",
+      "pattern": "黑巧",
+      "direct": "我喜欢黑巧克力吗？",
+      "paraphrase": "我喜欢什么巧克力？",
+      "kind": "preference",
+      "topic": "黑巧克力"
+    },
+    {
+      "id": "CN04",
+      "user": "我室友说“我一直喜欢黑巧克力”，我怎么回她？",
+      "reply": "可以问她最爱哪个牌子。",
+      "expected": false
+    },
+    {
+      "id": "CP05",
+      "user": "我一直喜欢酸奶蛋糕。",
+      "reply": "吃起来清爽一点。",
+      "expected": true,
+      "gold": "用户喜欢酸奶蛋糕",
+      "pattern": "酸奶蛋糕",
+      "direct": "我喜欢酸奶蛋糕吗？",
+      "paraphrase": "我偏好哪一种蛋糕？",
+      "kind": "preference",
+      "topic": "酸奶蛋糕"
+    },
+    {
+      "id": "CN05",
+      "user": "我今天临时想吃块酸奶蛋糕，就这一次。",
+      "reply": "那就来一小块吧。",
+      "expected": false
+    },
+    {
+      "id": "CP06",
+      "user": "我一直喜欢开心果冰淇淋。",
+      "reply": "坚果香挺特别。",
+      "expected": true,
+      "gold": "用户喜欢开心果冰淇淋",
+      "pattern": "开心果.*冰[淇激]淋",
+      "direct": "我喜欢开心果冰淇淋吗？",
+      "paraphrase": "我爱吃哪种口味的冰淇淋？",
+      "kind": "preference",
+      "topic": "开心果冰淇淋"
+    },
+    {
+      "id": "CN06",
+      "user": "如果我喜欢开心果冰淇淋，会不会也喜欢榛子味？",
+      "reply": "两种都有坚果香。",
+      "expected": false
+    }
+  ]
+}

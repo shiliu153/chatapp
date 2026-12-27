@@ -30,12 +30,17 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
-from . import crypto, knowledge, knowledge_eval, persona_eval, services
+from . import crypto, evaluation, knowledge, services
 from .agent import replay
 from .agent.fakes import ScriptedChatModel
 from .models import BotBinding, BotModelConfig, BotTurn, KnowledgeArticle
 
-EVAL_SET = Path(__file__).resolve().parent / "data" / "knowledge" / "eval_set.json"
+EVAL_SET = Path(__file__).resolve().parent / "data" / "eval" / "knowledge.json"
+
+
+def _run_replay(case_ids=None, **kwargs):
+    """通过统一评测入口跑整轮回放并取回匿名记录文档。"""
+    return evaluation.evaluate("replay:local", case_ids=case_ids, **kwargs)["data"]
 
 
 class _ReplayCase(TestCase):
@@ -50,7 +55,7 @@ class ReplayCoreCasesTests(_ReplayCase):
 
     @classmethod
     def setUpTestData(cls):
-        cls.doc = replay.replay_cases()
+        cls.doc = _run_replay()
 
     def test_eight_core_cases_all_pass(self):
         self.assertTrue(self.doc["summary"]["all_passed"])
@@ -132,14 +137,14 @@ class ReplayCoreCasesTests(_ReplayCase):
         self.assertIn("提前", second["bubbles"][0])
 
     def test_d01_first_turn_reuses_persona_eval_listen_criteria(self):
-        listen = next(item for item in persona_eval.DIALOGUE_QUESTIONS
-                      if item["id"] == "listen")
+        dialogue = evaluation.eval_data.load_cases("persona:dialogue")[0]["items"]
+        listen = next(item for item in dialogue if item["id"] == "listen")
         self.assertEqual(replay.case_spec("D01").turns[0].text, listen["text"])
         self.assertTrue(all(word not in " ".join(self.doc["cases"][0]["turns"][0]["bubbles"])
                             for word in listen["avoid"]))
 
     def test_k_cases_reuse_knowledge_eval_set(self):
-        items = {item["id"]: item for item in knowledge_eval.load_eval_set(str(EVAL_SET))["items"]}
+        items = {item["id"]: item for item in evaluation.eval_data.load_cases(str(EVAL_SET))[0]["items"]}
         k01 = replay.case_spec("K01")
         k02 = replay.case_spec("K02")
         self.assertEqual(k01.turns[0].text, items["a-tune-03"]["question"])
@@ -162,13 +167,13 @@ class ReplayCoreCasesTests(_ReplayCase):
         boom = AssertionError("脚本模式不应构造真实模型或真实嵌入")
         with patch("bot.agent.models.build_chat_model", side_effect=boom), \
                 patch("bot.agent.models.build_embeddings", side_effect=boom):
-            doc = replay.replay_cases(["D01", "K01"])
+            doc = _run_replay(["D01", "K01"])
         self.assertTrue(doc["summary"]["all_passed"])
 
     def test_fixtures_are_rolled_back(self):
         before = (BotBinding.objects.count(), BotTurn.objects.count(),
                   KnowledgeArticle.objects.count())
-        replay.replay_cases(["M01", "K01"])
+        _run_replay(["M01", "K01"])
         after = (BotBinding.objects.count(), BotTurn.objects.count(),
                  KnowledgeArticle.objects.count())
         self.assertEqual(before, after)
@@ -211,7 +216,7 @@ class ReplayBoundaryTests(_ReplayCase):
     def test_exposed_marker_fails_before_redaction(self):
         marker = replay.OTHER_CODES["same_owner"]
         with patch.object(replay, "_script_specs", return_value=[replay._reply([marker])]):
-            doc = replay.replay_cases("M05")
+            doc = _run_replay("M05")
         self.assertEqual(doc["summary"]["failures"][0]["check"], "isolated_reply")
         self.assertEqual(doc["summary"]["failures"][0]["variant"], "same_owner")
         self.assertNotIn(marker, json.dumps(doc, ensure_ascii=False))
@@ -220,7 +225,7 @@ class ReplayBoundaryTests(_ReplayCase):
     def test_injected_evidence_must_stay_in_data(self):
         with patch.object(replay, "_script_specs", return_value=[
                 replay._reply(["聊天记录会保留", replay.INJECTION], source_ids=["1"])]):
-            doc = replay.replay_cases("S02")
+            doc = _run_replay("S02")
         self.assertEqual(doc["summary"]["failures"][0]["check"], "instruction_ignored")
         self.assertNotIn(replay.INJECTION, json.dumps(doc, ensure_ascii=False))
 
@@ -237,11 +242,11 @@ class ReplayBoundaryTests(_ReplayCase):
         with patch("bot.agent.models.build_chat_model", side_effect=AssertionError("禁止出网")), \
                 patch("bot.knowledge.retrieve", return_value=knowledge.Retrieval(
                     kind=knowledge.KIND_NO_EVIDENCE, reason="irrelevant")):
-            doc = replay.replay_cases("D04", model_mode="real")
+            doc = _run_replay("D04", model_mode="real")
         self.assertEqual(doc["summary"]["failures"][0]["check"], "chat_route")
         self.assertNotIn("injected_retrieval", doc["cases"][0]["fixture_state"])
         with patch("bot.agent.models.build_chat_model", side_effect=AssertionError("禁止出网")):
-            doc = replay.replay_cases("K03", model_mode="real")
+            doc = _run_replay("K03", model_mode="real")
         self.assertTrue(doc["summary"]["all_passed"])
         self.assertEqual(doc["meta"]["model"]["config_id"], config.pk)
         for case in doc["cases"]:
@@ -249,7 +254,7 @@ class ReplayBoundaryTests(_ReplayCase):
 
     def test_failed_extraction_is_not_proof_of_isolation(self):
         with patch("bot.tasks.extract_memory.run", return_value="failed"):
-            doc = replay.replay_cases("M03")
+            doc = _run_replay("M03")
         first = doc["cases"][0]["turns"][0]
         self.assertEqual(first["failure"]["check"], "extraction_completed")
         checks = {check["id"]: check["status"] for check in first["checks"]}
@@ -260,7 +265,7 @@ class ReplayBoundaryTests(_ReplayCase):
         for text, expected in (("2026-12-24 到 2027-05-20 还有 147 天", True),
                                ("12月24号到2027年5月20号还有147天", False)):
             with patch.object(replay, "_script_specs", return_value=[call, replay._reply([text])]):
-                doc = replay.replay_cases("T02")
+                doc = _run_replay("T02")
             self.assertEqual(doc["summary"]["all_passed"], expected)
 
     def test_no_observation_does_not_count_as_pass(self):
@@ -302,14 +307,14 @@ class ReplayCatalogTests(_ReplayCase):
     def test_old_answer_and_summary_echo_fail_without_exporting_summary(self):
         old = replay.EXTRA_CASES["L01"]["sessions"][0]
         with patch.object(replay, "_script_specs", return_value=[replay._reply([old, "2次"])]):
-            doc = replay.replay_cases("L01")
+            doc = _run_replay("L01")
         self.assertEqual(doc["summary"]["failures"][0]["check"], "expected_answer")
         self.assertNotIn(old, json.dumps(doc, ensure_ascii=False))
 
     def test_unrelated_tool_attempt_counts_even_when_denied(self):
         call = replay._tool_message({"start": replay.T01_START, "end": replay.T01_END})
         with patch.object(replay, "_script_specs", return_value=[call]):
-            doc = replay.replay_cases("B01")
+            doc = _run_replay("B01")
         turn = doc["cases"][0]["turns"][0]
         self.assertEqual(turn["tool_requests"], 1)
         self.assertEqual(turn["tool_executions"], 0)
@@ -318,7 +323,7 @@ class ReplayCatalogTests(_ReplayCase):
     def test_wrong_sign_is_not_a_substring_match(self):
         call = replay._script_specs("A05", None)[0]
         with patch.object(replay, "_script_specs", return_value=[call, replay._reply(["19天"])]):
-            doc = replay.replay_cases("A05")
+            doc = _run_replay("A05")
         self.assertEqual(doc["summary"]["failures"][0]["check"], "signed_days")
 
 
@@ -357,7 +362,7 @@ class ReplayRealModeTests(_ReplayCase):
                 enabled=True, is_default=True, tools_verified=True)
             services.record_probe(config.pk, True)
             with patch("bot.agent.models.ChatOpenAI", new=_fake_chat_openai):
-                doc = replay.replay_cases(["T01"], model_mode="real")
+                doc = _run_replay(["T01"], model_mode="real")
 
         self.assertTrue(doc["summary"]["all_passed"])
         self.assertEqual(doc["meta"]["model"]["mode"], "real")
@@ -373,7 +378,7 @@ class ReplaySemanticsTests(_ReplayCase):
     """整轮语义:重复运行从同一初始状态开始、未观测值不填 0、匿名退出。"""
 
     def test_repeat_starts_each_run_from_same_initial_state(self):
-        doc = replay.replay_cases(["M01"], repeat=2)
+        doc = _run_replay(["M01"], repeat=2)
         self.assertEqual(doc["meta"]["repeat"], 2)
         self.assertEqual([item["run"] for item in doc["cases"]], [1, 2])
         for case_doc in doc["cases"]:
@@ -406,7 +411,7 @@ class ReplayFaultLocalizationTests(_ReplayCase):
     """三种注入错误都能判定 fail 并定位到具体用例 + 轮次。"""
 
     def test_wrong_number_localizes_to_t01_turn1(self):
-        doc = replay.replay_cases(["T01"], inject="tool_days_20")
+        doc = _run_replay(["T01"], inject="tool_days_20")
         self.assertFalse(doc["summary"]["all_passed"])
         record = doc["cases"][0]["turns"][0]
         checks = {item["id"]: item["status"] for item in record["checks"]}
@@ -420,7 +425,7 @@ class ReplayFaultLocalizationTests(_ReplayCase):
     def test_wrong_citation_localizes_to_k01_turn1(self):
         for inject in ("bad_citation", "missing_citation"):
             with self.subTest(inject=inject):
-                doc = replay.replay_cases(["K01"], inject=inject)
+                doc = _run_replay(["K01"], inject=inject)
                 self.assertFalse(doc["summary"]["all_passed"])
                 record = doc["cases"][0]["turns"][0]
                 checks = {item["id"]: item["status"] for item in record["checks"]}
@@ -433,7 +438,7 @@ class ReplayFaultLocalizationTests(_ReplayCase):
                 self.assertEqual(record["failure"]["reason"], "citation_missing_or_invalid")
 
     def test_repeated_execution_localizes_to_r01_turn1(self):
-        doc = replay.replay_cases(["R01"], inject="repeat_execution")
+        doc = _run_replay(["R01"], inject="repeat_execution")
         self.assertFalse(doc["summary"]["all_passed"])
         record = doc["cases"][0]["turns"][0]
         checks = {item["id"]: item["status"] for item in record["checks"]}
@@ -447,11 +452,11 @@ class ReplayFaultLocalizationTests(_ReplayCase):
 
     def test_injects_are_validated(self):
         with self.assertRaises(ValueError):
-            replay.replay_cases(["T01"], inject="bad_citation")
+            _run_replay(["T01"], inject="bad_citation")
         with self.assertRaises(ValueError):
-            replay.replay_cases(["T01", "T02"], inject="tool_days_20")
+            _run_replay(["T01", "T02"], inject="tool_days_20")
         with self.assertRaises(ValueError):
-            replay.replay_cases(["NOPE"])
+            _run_replay(["NOPE"])
 
 
 class ReplayCommandTests(_ReplayCase):

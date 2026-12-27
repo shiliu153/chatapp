@@ -964,6 +964,34 @@ def retrieve(text: str, *, audience: str | None = DEFAULT_AUDIENCE,
                                          version_map=version_map)
 
 
+def matches_expected(chunk, expected: dict) -> bool:
+    """判断一个检索片段是否命中评测标注的依据(文章 + 小节)。
+
+    参数说明:
+        chunk: ``EvidenceChunk``。
+        expected: ``{"article": slug, "section": 小节路径}``。
+
+    返回参数:
+        True 表示命中；空标注返回 False。
+
+    使用示例:
+        ``knowledge.matches_expected(chunk, {"article": "memory-settings"})``
+
+    备注信息:
+        小节按只保留汉字 / 字母 / 数字的归一结果做子串匹配，因此标注可以只写
+        小节路径的一部分（如「关闭与清空」）。
+    """
+    if not expected:
+        return False
+    if expected.get("article") and chunk.slug != str(expected["article"]):
+        return False
+    section = re.sub(r"[^\w\u4e00-\u9fff]+", "", str(expected.get("section") or "").lower())
+    if section and section not in re.sub(
+            r"[^\w\u4e00-\u9fff]+", "", str(chunk.section_path or "").lower()):
+        return False
+    return True
+
+
 def valid_sources(retrieval: Retrieval, source_ids) -> list[EvidenceChunk]:
     """校验模型返回的 ``source_ids`` 是否都属于本轮有效片段。
 

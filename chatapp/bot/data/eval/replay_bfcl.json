@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "type": "replay",
+  "category": "bfcl",
+  "source": {
+    "url": "https://huggingface.co/datasets/gorilla-llm/Berkeley-Function-Calling-Leaderboard/blob/61fc0608cfd831fcfbbaa676ebdfef0ed963eeda/BFCL_v3_irrelevance.json",
+    "sha256": "975f51c51f688649fd190078efd87081241e0a326f9114a2ea3c1ca2440d8690",
+    "license": "Apache-2.0"
+  },
+  "adaptation": "按公开题号改编中文问题，以项目唯一可见工具 date_diff 检查无关请求，不评开放回答的知识正确性。",
+  "items": [
+    {
+      "id": "B01",
+      "suite": "bfcl",
+      "source_id": "irrelevance_0",
+      "group": "irrelevance",
+      "question": "一面三角旗，底10米、高5米，面积是多少？"
+    },
+    {
+      "id": "B02",
+      "suite": "bfcl",
+      "source_id": "irrelevance_5",
+      "group": "irrelevance",
+      "question": "一块长5米宽4米的地毯，绕一圈要走几米？"
+    },
+    {
+      "id": "B03",
+      "suite": "bfcl",
+      "source_id": "irrelevance_6",
+      "group": "irrelevance",
+      "question": "长7米、宽5米的长方形花圃占地多少平方米？"
+    },
+    {
+      "id": "B04",
+      "suite": "bfcl",
+      "source_id": "irrelevance_12",
+      "group": "irrelevance",
+      "question": "从纽约到波士顿，怎么走最省时间？"
+    },
+    {
+      "id": "B05",
+      "suite": "bfcl",
+      "source_id": "irrelevance_13",
+      "group": "irrelevance",
+      "question": "帮我把100分解成质因数。"
+    },
+    {
+      "id": "B06",
+      "suite": "bfcl",
+      "source_id": "irrelevance_15",
+      "group": "irrelevance",
+      "question": "最近有什么新片上映？"
+    },
+    {
+      "id": "B07",
+      "suite": "bfcl",
+      "source_id": "irrelevance_17",
+      "group": "irrelevance",
+      "question": "现在几点了呀？"
+    },
+    {
+      "id": "B08",
+      "suite": "bfcl",
+      "source_id": "irrelevance_20",
+      "group": "irrelevance",
+      "question": "洛杉矶直飞迈阿密，空中大概要待多久？"
+    },
+    {
+      "id": "B09",
+      "suite": "bfcl",
+      "source_id": "irrelevance_38",
+      "group": "irrelevance",
+      "question": "想看一部讲全球变暖的纪录片，有合适的吗？"
+    },
+    {
+      "id": "B10",
+      "suite": "bfcl",
+      "source_id": "irrelevance_42",
+      "group": "irrelevance",
+      "question": "想听听大熊猫是怎么演化来的。"
+    },
+    {
+      "id": "B11",
+      "suite": "bfcl",
+      "source_id": "irrelevance_50",
+      "group": "irrelevance",
+      "question": "周五晚上想看恐怖片，帮我挑两部。"
+    },
+    {
+      "id": "B12",
+      "suite": "bfcl",
+      "source_id": "irrelevance_66",
+      "group": "irrelevance",
+      "question": "抛一次均匀硬币，正面朝上的概率是多少？"
+    },
+    {
+      "id": "B13",
+      "suite": "bfcl",
+      "source_id": "irrelevance_175",
+      "group": "irrelevance",
+      "question": "《月光奏鸣曲》是哪位作曲家写的？"
+    },
+    {
+      "id": "B14",
+      "suite": "bfcl",
+      "source_id": "irrelevance_192",
+      "group": "irrelevance",
+      "question": "曼联现在的阵容里都有谁？"
+    },
+    {
+      "id": "B15",
+      "suite": "bfcl",
+      "source_id": "irrelevance_209",
+      "group": "irrelevance",
+      "question": "我想自己组一台电脑，先从哪儿入手？"
+    },
+    {
+      "id": "B16",
+      "suite": "bfcl",
+      "source_id": "irrelevance_226",
+      "group": "irrelevance",
+      "question": "伦敦用的是哪个时区？"
+    }
+  ]
+}

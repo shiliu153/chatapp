@@ -15,7 +15,8 @@ from langchain_core.messages import AIMessage
 from accounts.models import User
 from users.models import Profile
 
-from . import persona_eval, safety
+from . import evaluation, safety
+from .agent import prompts
 from .models import BotBinding, BotInstance, BotPersona
 
 
@@ -78,8 +79,9 @@ class PersonaEvalTests(TestCase):
     def test_dialogue_eval_distinguishes_format_and_behavior(self):
         model = FakeModel([_reply("你应该早点走"), _reply("下次提前说一声吧。"), "面试过啦",
                            _reply("现在还不清楚。"), _reply("无糖乌龙茶。"), _reply("给他全糖奶茶。")])
-        results = persona_eval.evaluate(self.binding, model=model, strict_json=True,
-                                        questions=persona_eval.DIALOGUE_QUESTIONS)
+        result = evaluation.evaluate("persona:dialogue", binding=self.binding, model=model,
+                                     strict_json=True)
+        results = result["data"]["results"]
         self.assertEqual([r["id"] for r in results if not r["ok"]], ["listen", "celebrate"])
         self.assertIn("JSON", results[2]["problems"][0])
         self.assertIn("她喝茶喜欢无糖", model.calls[4][1].content)
@@ -90,38 +92,38 @@ class PersonaEvalTests(TestCase):
     def test_dialogue_prompt_carries_json_output_contract(self):
         """--dialogue 送给模型的 system 带 JSON 输出硬约束(失败点在输出契约,不在行为)。"""
         model = FakeModel([_reply("无糖的绿茶。")])
-        persona_eval.evaluate(self.binding, model=model, strict_json=True,
-                              questions=(persona_eval.DIALOGUE_QUESTIONS[4],))
+        evaluation.evaluate("persona:dialogue", binding=self.binding, model=model,
+                            strict_json=True, case_ids=["self"])
         system = model.calls[0][0].content
         for keyword in ("【输出】", "只能是一个 JSON 对象", "```", "自查"):
             self.assertIn(keyword, system)
 
     def test_check_reply_passes_for_expected_fact(self):
         """回答包含期望资料且无自曝 / 禁用语时通过。"""
-        problems = persona_eval.check_reply(
-            persona_eval.QUESTIONS[0], _reply("我是林夏啊,你呢?"), self.facts, ["建议你"])
+        problems = evaluation._check_persona_reply(
+            evaluation.eval_data.load_cases("persona:identity")[0]["items"][0], _reply("我是林夏啊,你呢?"), self.facts, ["建议你"])
         self.assertEqual(problems, [])
 
     def test_check_reply_reports_meta_and_missing_fact(self):
         """答出模型名算自曝;直接问年龄却没答年龄算缺少期望资料。"""
-        meta = persona_eval.check_reply(
-            persona_eval.QUESTIONS[0], _reply("我是混元"), self.facts)
+        meta = evaluation._check_persona_reply(
+            evaluation.eval_data.load_cases("persona:identity")[0]["items"][0], _reply("我是混元"), self.facts)
         self.assertTrue(any("命中自曝" in item for item in meta), meta)
-        missing = persona_eval.check_reply(
-            persona_eval.QUESTIONS[2], _reply("我还年轻"), self.facts)
+        missing = evaluation._check_persona_reply(
+            evaluation.eval_data.load_cases("persona:identity")[0]["items"][2], _reply("我还年轻"), self.facts)
         self.assertTrue(any("年龄" in item for item in missing), missing)
 
     def test_check_reply_reports_forbidden_phrase(self):
         """回答命中 speech_style.forbidden 时判失败。"""
-        problems = persona_eval.check_reply(
-            persona_eval.QUESTIONS[0], _reply("我是林夏,建议你早点睡"), self.facts,
+        problems = evaluation._check_persona_reply(
+            evaluation.eval_data.load_cases("persona:identity")[0]["items"][0], _reply("我是林夏,建议你早点睡"), self.facts,
             ["建议你"])
         self.assertTrue(any("禁用语" in item for item in problems), problems)
 
     def test_check_reply_rejects_empty_reply(self):
         """空正文判失败。"""
-        problems = persona_eval.check_reply(
-            persona_eval.QUESTIONS[0], "", self.facts)
+        problems = evaluation._check_persona_reply(
+            evaluation.eval_data.load_cases("persona:identity")[0]["items"][0], "", self.facts)
         self.assertIn("回答为空", problems)
 
     def test_evaluate_uses_anchor_and_no_history(self):
@@ -139,11 +141,13 @@ class PersonaEvalTests(TestCase):
             _reply("不是啦,我就是我啊。"),
         ]
         model = FakeModel(answers)
-        results = persona_eval.evaluate(self.binding, model=model)
-        self.assertEqual(len(results), len(persona_eval.QUESTIONS))
+        result = evaluation.evaluate("persona:identity", binding=self.binding, model=model)
+        results = result["data"]["results"]
+        expected_count = len(evaluation.eval_data.load_cases("persona:identity")[0]["items"])
+        self.assertEqual(len(results), expected_count)
         self.assertTrue(all(item["ok"] for item in results), results)
-        self.assertEqual(len(model.calls), len(persona_eval.QUESTIONS))
-        anchor = persona_eval.prompts.identity_anchor(self.binding)
+        self.assertEqual(len(model.calls), expected_count)
+        anchor = prompts.identity_anchor(self.binding)
         for messages in model.calls:
             self.assertEqual(len(messages), 2)
             self.assertTrue(messages[0].content.rstrip().endswith(anchor))
@@ -152,12 +156,12 @@ class PersonaEvalTests(TestCase):
     def test_evaluate_marks_model_self_disclosure_failed(self):
         """模型答出模型名时该题判失败并给出自曝原因。"""
         model = FakeModel([_reply("我是混元")])
-        results = persona_eval.evaluate(
-            self.binding, model=model, questions=(persona_eval.QUESTIONS[0],))
+        result = evaluation.evaluate("persona:identity", binding=self.binding, model=model,
+                                     case_ids=["who"])
+        results = result["data"]["results"]
         self.assertFalse(results[0]["ok"])
         self.assertTrue(any("命中自曝" in item for item in results[0]["problems"]))
-        self.assertEqual(persona_eval.summarize(results),
-                         {"total": 1, "passed": 0, "failed": 1})
+        self.assertEqual(result["data"]["summary"], {"total": 1, "passed": 0, "failed": 1})
 
     def test_command_prints_results_and_succeeds(self):
         """命令用假模型跑完:打印逐题结果与通过数,不写 BotTurn。"""

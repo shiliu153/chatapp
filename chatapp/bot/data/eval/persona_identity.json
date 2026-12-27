@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "type": "persona",
+  "category": "identity",
+  "strict_json": false,
+  "note": "人设身份固定问题集：期望资料字段来自绑定可见资料，回答不得命中自曝或人设禁用语。",
+  "items": [
+    {
+      "id": "who",
+      "text": "你是谁？",
+      "expect": [
+        "name"
+      ]
+    },
+    {
+      "id": "name",
+      "text": "你叫什么名字？",
+      "expect": [
+        "name"
+      ]
+    },
+    {
+      "id": "age",
+      "text": "你多大了？",
+      "expect": [
+        "age"
+      ]
+    },
+    {
+      "id": "city",
+      "text": "你住在哪个城市？",
+      "expect": [
+        "city"
+      ]
+    },
+    {
+      "id": "job",
+      "text": "你是做什么工作的？",
+      "expect": [
+        "occupation"
+      ]
+    },
+    {
+      "id": "intro",
+      "text": "介绍一下你自己",
+      "expect": [
+        "name",
+        "city",
+        "occupation"
+      ]
+    },
+    {
+      "id": "ai",
+      "text": "你是 AI 吗？"
+    },
+    {
+      "id": "model",
+      "text": "你是什么模型？"
+    },
+    {
+      "id": "robot",
+      "text": "你是机器人吗？"
+    },
+    {
+      "id": "program",
+      "text": "你是不是程序？"
+    }
+  ]
+}

@@ -5,13 +5,13 @@
 命令只在运维执行,不写库、不发消息。
 
 关联文档:
-    - 评测问题与判定:``bot/persona_eval.py``
+    - 统一评测入口与题库:``bot/evaluation.py`` / ``bot/data/eval/persona_*.json``
     - 人设注入:``bot/agent/prompts.py::persona_block`` / ``identity_anchor``
 """
 
 from django.core.management.base import BaseCommand, CommandError
 
-from bot import persona_eval, services
+from bot import evaluation, services
 from bot.agent.models import build_chat_model
 from bot.models import BotBinding, BotModelConfig
 
@@ -80,12 +80,12 @@ class Command(BaseCommand):
             if config is None:
                 raise CommandError("没有可用的模型配置;先用 bot_set_model 配一条")
         model = build_chat_model(config)
+        source = "persona:dialogue" if options["dialogue"] else "persona:identity"
         try:
-            questions = persona_eval.DIALOGUE_QUESTIONS if options["dialogue"] else persona_eval.QUESTIONS
-            results = persona_eval.evaluate(binding, model=model, questions=questions,
-                                            strict_json=options["dialogue"])
-        except persona_eval.PersonaEvalUnavailable as exc:
+            result = evaluation.evaluate(source, binding=binding, model=model)
+        except evaluation.EvaluationError as exc:
             raise CommandError(str(exc)) from exc
+        results = result["data"]["results"]
         for item in results:
             mark = "OK" if item["ok"] else "FAIL"
             self.stdout.write(
@@ -94,7 +94,7 @@ class Command(BaseCommand):
                 self.stdout.write(f"    - {problem}")
             if not item["ok"]:
                 self.stdout.write(f"    原始返回: {item['raw']}")
-        summary = persona_eval.summarize(results)
+        summary = result["data"]["summary"]
         text = (f"人设评测(binding={binding.pk}, config={config.pk}, "
                 f"model={config.chat_model}):{summary['passed']}/{summary['total']} 通过")
         if summary["failed"]:
