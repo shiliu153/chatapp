@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **81** paths / **98** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **77** paths / **94** operations。
 
-下表 **98** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **94** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -132,10 +132,6 @@
 | DELETE | `/api/v1/bots/memories` | 清空长期记忆与跨会话摘要 | [bot](bot.md) |
 | POST | `/api/v1/bots/feedback` | 对某一轮 bot 回复点赞 / 点踩(幂等,重复提交是更新) | [bot](bot.md) |
 | GET | `/api/v1/bots/turns` | 可评价轮次列表(bot 消息 id → 轮次 id,游标分页) | [bot](bot.md) |
-| GET | `/api/v1/bots/mcp` | 查询当前绑定的日历授权状态(待确认申请 / 有效授权 / 最近调用反馈) | [bot](bot.md) |
-| POST | `/api/v1/bots/mcp/requests` | 登记支持授权的新版客户端消息(仅消息编号与搭子账号) | [bot](bot.md) |
-| POST | `/api/v1/bots/mcp/requests/{request_id}/decision` | 提交日历授权决定(仅本次 / 持续 / 拒绝) | [bot](bot.md) |
-| DELETE | `/api/v1/bots/mcp/grants/{grant_id}` | 撤销一项日历授权(幂等,撤权递增版本) | [bot](bot.md) |
 | GET | `/api/v1/health` | 存活探针 | [health](health.md) |
 | GET | `/api/v1/readyz` | 就绪探针(DB/Redis) | [health](health.md) |
 

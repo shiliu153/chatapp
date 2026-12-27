@@ -203,7 +203,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.29 | 2026-12-24 | — | 未发布:版本号已合(#1002),但 tag / Release / APK 未建,改动并入 1.0.30 一起上线 | — | — |
 | 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`) | `2221082a` | `chatapp-1.0.30.apk` |
 | 1.0.31 | 2026-12-27 | `v1.0.31` | [v1.0.31 — AI 搭子 MCP 授权与统一评测题库](https://github.com/shiliu153/chatapp/releases/tag/v1.0.31)(附件 `chatapp-1.0.31.apk`,79,412,745 字节,SHA-1 `7347c461fafd86682f1e74c58fe44f147613d12d`) | `4e18cc25` | `chatapp-1.0.31.apk` |
-| 1.0.32 | 2026-12-28 | `v1.0.32` | [v1.0.32 — 搭子工具注册表与 MCP 去授权](https://github.com/shiliu153/chatapp/releases/tag/v1.0.32)(附件 `chatapp-1.0.32.apk`) | — | `chatapp-1.0.32.apk` |
+| 1.0.32 | 2026-12-28 | `v1.0.32` | [v1.0.32 — 搭子工具注册表与 MCP 去授权](https://github.com/shiliu153/chatapp/releases/tag/v1.0.32)(附件 `chatapp-1.0.32.apk`,79,330,825 字节,SHA-1 `94f1468c6bf67ece3c53d80674d1b7307967c906`) | `ec37f081` | `chatapp-1.0.32.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -2012,6 +2012,47 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 
 **留给人验**:① MCP 授权卡片在安卓模拟器 / 真机逐页手测(本版默认关闭,需先配置供应商并打开开关);
 ② 真实 MCP 供应商与真实模型工具调用未接(P3.7 / P3.8 后续);③ 线上观察一轮真实聊天与记忆链路。
+
+## 6.39 v1.0.32 上线实况(2026-12-28,搭子工具注册表与 MCP 去授权)
+
+**目标**:`origin/main` `ec37f0814cb1c46ee295adc1584226c0b97aedad`(#1038 版本号 squash;
+业务改动为 #1037 `095a9465`,包含工具注册表上数据库、MCP 去授权、App/Web 移除旧授权面板)。
+`python scripts/deploy_gate.py` →「属于 origin/main ✓ / 改动面 7 个文件;必跑:contract、backend、web / 必跑轨全绿 ✓ 可以部署」。
+
+- **回滚点(先记录后动手)**:旧 SHA `4e18cc25372c3b1fb5e812c9bddc4f7633c44a64`;`.env` 备份
+  `/www/backup/chatapp-env-pre-bottool-20261228-024954.bak` 与 `/www/backup/chatapp-env-pre-1.0.32-20261228-031247.bak`;
+  记录文件 `/www/backup/chatapp-rollback-pre-bottool-20261228-024954.txt`;旧 Web `index.html` 备份
+  `/www/backup/chatapp-web-index-pre-bottool-20261228-024954.html` 与 `/www/backup/chatapp-web-index-pre-1.0.32-20261228-031317.html`。
+  回退:`cd /www/wwwroot/chatapp && git reset --hard 4e18cc25372c3b1fb5e812c9bddc4f7633c44a64 && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`
+  (回滚代码不撤销已应用的迁移 `bot.0014`–`0016`;回滚依赖需 `pip install -r chatapp/requirements.lock` 还原)。
+- **后端**:`git fetch origin --prune` → `git reset --hard 095a9465` → `pip install -r chatapp/requirements.lock`
+  (新增 `lunar-python==1.5.1` / `tzdata`)→ `manage.py check` 0 issues → `migrate --noinput`
+  (应用 `bot.0014_bot_tool_registry`、`bot.0015_seed_bot_tools`、`bot.0016_remove_mcp_consent_models`)→
+  `migrate --check` 通过 → `collectstatic --noinput` 0 copied / 160 unmodified。
+- **APK**:`chatapp-1.0.32.apk`,79,330,825 字节,SHA-1 `94f1468c6bf67ece3c53d80674d1b7307967c906`;
+  `--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `scripts/check_release_apk.py` 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **Web**:`npm run build`(Node 22)→ dist 打包上传,旧 `assets` / `fonts` / `illustrations` / `stickers`
+  改名 `*.old.20261228-025034` / `*.old.20261228-031317`,覆盖站点根并保留 APK。
+- **`.env`**:`LATEST_APP_VERSION=1.0.32`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.32.apk`;
+  `MIN_APP_VERSION` 保持 `1.0.1`;`BOT_MCP_ENABLED` 保持默认关闭。
+- **重启**:`supervisorctl restart "chatapp-web:*" "chatapp-celery:*"` → `chatapp-web` pid 1818519、
+  `chatapp-celery` pid 1818524 均 RUNNING。
+- **tag / Release**:`v1.0.32` → `ec37f081`(附注 tag);Release 由 `scripts/create_release.py` 创建,
+  附件 `chatapp-1.0.32.apk`;`docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.32","download_url":"https://chat.shiliu153.cn/chatapp-1.0.32.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200 |
+| 站点根 | 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Length: 1024`,`Content-Range: bytes 0-1023/79330825` |
+| 工具种子 | `manage.py bot_tools list` → `date_diff v2 active`、`holiday_lookup v1 draft`(策略版本 `p4.0`) |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1818519);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1818524) |
+
+**留给人验**:① 新版 APK 在安卓模拟器/真机逐页手测;② 真实 MCP 供应商接入与 4 个新本地处理器在运营台录入启用;
+③ 旧客户端 `/api/v1/bots/mcp*` 兼容层在本版 APK 推送后删除(后续 PR)。
 
 ## 7. 为什么这条约束值得存在
 

@@ -189,7 +189,7 @@ python manage.py bot_mcp delete --server calendar
 - 旧缓存降级：仅 `public_` 数据范围可缓存；新鲜期 `cache_ttl` + 旧缓存期 `stale_seconds`，
   降级使用通用固定模板「暂时查不到最新信息。按 {UTC 时间} 的缓存结果为准，请以最新公告为准。」，
   不拼接远端自由文本。
-- 用户侧 MCP 授权接口已废弃（保留一个发版周期的空状态兼容层，见 [API 分册 §6](../api/bot.md)）；
+- 用户侧 MCP 授权接口与空状态兼容层已在 v1.0.32 发版后删除（`/api/v1/bots/mcp*` 不再存在）；
   `BotMcpGrant` / `BotMcpRequest` 表与授权字段已由迁移 0016 删除。
 
 ## 9. 故障隔离、缓存与指标
