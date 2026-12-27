@@ -1,12 +1,13 @@
 """BotTool / BotToolRegistryState / bot.manage_tools 的模型与种子测试。"""
 
 from django.db import IntegrityError
+from django.apps import apps
 from django.test import Client, TestCase
 from django.urls import reverse
 
 from accounts.models import User
 
-from .models import BotMcpServer, BotTool, BotToolRegistryState
+from .models import BotMcpServer, BotTool, BotToolRegistryState, BotTurn
 from .agent.tools import handlers
 from .agent.tools.registry import ToolRegistry
 
@@ -137,3 +138,15 @@ class ToolOpsTests(TestCase):
         resp = self.client.post(reverse("ops:bot_tools_save"), payload)
         self.assertEqual(resp.status_code, 400)
         self.assertFalse(BotTool.objects.filter(name="bad_schema").exists())
+
+
+class CleanupTests(TestCase):
+    """授权表与字段已移除；admin 只读登记存在。"""
+
+    def test_consent_models_removed(self):
+        """BotMcpGrant/BotMcpRequest 不再存在。"""
+        names = {model.__name__ for model in apps.get_app_config("bot").get_models()}
+        self.assertNotIn("BotMcpGrant", names)
+        self.assertNotIn("BotMcpRequest", names)
+        self.assertNotIn("mcp_capable", {field.name for field in BotTurn._meta.fields})
+        self.assertNotIn("enabled", {field.name for field in BotMcpServer._meta.fields})

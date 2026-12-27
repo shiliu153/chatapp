@@ -317,9 +317,6 @@ class BotTurn(models.Model):
     # 本轮回答依据的帮助知识版本指纹(spec §3.1、§7.1):空串 = 这一轮没用知识库。
     # 取回片段时写下,发送前与重试前都要跟当前发布版本比对 —— 撤回后旧正文不许再发。
     knowledge_version = models.CharField("知识版本快照", max_length=64, blank=True)
-    # 工具审计比轮次更早过期。清理审计后仍不允许执行旧轮次或重发无授权依据的正文。
-    mcp_claimed = models.BooleanField(default=False)
-    mcp_capable = models.BooleanField(default=False)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 
@@ -356,7 +353,6 @@ class BotMcpServer(models.Model):
     protocol_version = models.CharField(max_length=16, default="2025-11-25")
     definition_hash = models.CharField(max_length=64)
     last_verified_at = models.DateTimeField(null=True, blank=True)
-    enabled = models.BooleanField(default=False)
     status = models.CharField("审核状态", max_length=12, choices=STATUS_CHOICES, default="draft")
     candidate_digest = models.CharField("候选目录摘要", max_length=64, blank=True)
     timeout_ms = models.PositiveIntegerField(default=3000)
@@ -448,40 +444,6 @@ class BotTool(models.Model):
         return f"{self.name}({self.executor_type},{self.status})"
 
 
-class BotMcpGrant(models.Model):
-    """只读授权。turn 为空表示持续授权，否则仅允许该轮消费已确认参数一次。"""
-
-    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE)
-    server = models.ForeignKey(BotMcpServer, on_delete=models.CASCADE)
-    tool_name = models.CharField(max_length=64)
-    scope = models.CharField(max_length=80)
-    turn = models.ForeignKey(BotTurn, null=True, blank=True, on_delete=models.CASCADE)
-    arguments_hash = models.CharField(max_length=64, blank=True)
-    provider_hash = models.CharField(max_length=64, blank=True)
-    revision = models.PositiveIntegerField(default=1)
-    expires_at = models.DateTimeField(null=True, blank=True)
-    revoked_at = models.DateTimeField(null=True, blank=True)
-    consumed_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        indexes = [models.Index(fields=["binding", "server", "tool_name"],
-                                name="bot_mcp_grant_lookup")]
-
-
-class BotMcpRequest(models.Model):
-    """每轮至多一张授权卡，参数从原轮次重建，授权决定和恢复认领分别持久化。"""
-
-    turn = models.OneToOneField(BotTurn, on_delete=models.CASCADE, related_name="mcp_request")
-    server = models.ForeignKey(BotMcpServer, on_delete=models.CASCADE)
-    provider_hash = models.CharField(max_length=64)
-    arguments_hash = models.CharField(max_length=64)
-    expires_at = models.DateTimeField(db_index=True)
-    decision = models.CharField(max_length=12, default="pending")
-    grant = models.ForeignKey(BotMcpGrant, null=True, on_delete=models.SET_NULL)
-    resumed_at = models.DateTimeField(null=True)
-
-
 class BotToolRun(models.Model):
     """一次工具调用的执行记录(搭子扩展 P2,spec §7.1)。
 
@@ -517,8 +479,6 @@ class BotToolRun(models.Model):
     policy_version = models.CharField("策略版本", max_length=32)
     executor_type = models.CharField(max_length=12, default="local")
     server_key = models.CharField(max_length=50, blank=True)
-    grant = models.ForeignKey(BotMcpGrant, null=True, on_delete=models.SET_NULL)
-    grant_revision = models.PositiveIntegerField(null=True)
     cache_hit = models.BooleanField(default=False)
     fallback_type = models.CharField(max_length=24, blank=True)
     status = models.CharField("状态", max_length=16, choices=Status.choices,
