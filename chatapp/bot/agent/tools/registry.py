@@ -354,7 +354,7 @@ class ToolRegistry:
             "executor_type", "handler_key", "input_schema", "output_schema", "scenarios",
             "data_scope", "timeout_seconds", "max_result_tokens", "server", "remote_tool")}
         merged.update({key: value for key, value in changed.items() if key in merged})
-        cls._validate(**merged, require_handler=False)
+        cls._validate(**merged, require_handler=True)
         bump = bool({"description", "input_schema", "output_schema", "guidance",
                      "scenarios", "data_scope"} & set(changed))
         for key, value in changed.items():
