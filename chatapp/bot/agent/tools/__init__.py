@@ -2,7 +2,7 @@
 
 设计要点:
     1. **先登记后暴露**:每个工具都有名称、版本、说明、输入 / 输出 Schema、允许场景、
-       数据范围、授权方式、超时、大小限制与执行器(``ToolSpec``),并用 LangChain
+       数据范围、执行器类型、超时、大小限制与执行器(``ToolSpec``),并用 LangChain
        ``StructuredTool`` 暴露给模型(``visible_tools(scenario)`` 返回 ``StructuredTool`` 列表);
     2. **模型只看到 name / description / 参数 Schema**:执行器、数据范围、超时等内部字段不进定义;
     3. **网关独立校验**:类型、枚举、范围、未知字段、禁用字段与用户原始意图都在 ``validate`` 里判,
@@ -27,7 +27,8 @@ from .registry import (ERR_AMBIGUOUS_DATE, ERR_EXECUTION_FAILED, ERR_FORBIDDEN_F
                        FALLBACK_NOT_COMPUTED, FORBIDDEN_FIELDS, POLICY_VERSION, SCENARIO_CHAT,
                        SCENARIO_DATE_SUBTASK,
                        TOOLS, ToolError, ToolSpec, all_tools, definition_tokens, get_tool,
-                       model_definitions, register, result_text, visible_specs, visible_tools)
+                       model_definitions, register, result_text, scenario_for, visible_specs,
+                       visible_tools)
 from .runner import (ExecutionResult, claim_step, execute, finish_step, looks_like_tool_call_text,
                      prune)
 
@@ -35,7 +36,8 @@ __all__ = [
     "DATE_DIFF", "DateDiffArgs", "GatewayResult", "ToolCall", "parse_tool_calls", "validate",
     "ExecutionResult", "claim_step", "execute", "finish_step", "looks_like_tool_call_text",
     "prune", "ToolError", "ToolSpec", "TOOLS", "all_tools", "definition_tokens", "get_tool",
-    "model_definitions", "register", "result_text", "visible_specs", "visible_tools",
+    "model_definitions", "register", "result_text", "scenario_for", "visible_specs",
+    "visible_tools",
     "SCENARIO_CHAT", "SCENARIO_DATE_SUBTASK", "POLICY_VERSION", "FALLBACK_NOT_COMPUTED", "FALLBACK_AMBIGUOUS",
     "FORBIDDEN_FIELDS", "ERR_UNKNOWN_TOOL", "ERR_SCENARIO_DENIED", "ERR_INVALID_ARGUMENTS",
     "ERR_FORBIDDEN_FIELD", "ERR_UNKNOWN_FIELD", "ERR_MISSING_FIELD", "ERR_INVALID_TYPE",

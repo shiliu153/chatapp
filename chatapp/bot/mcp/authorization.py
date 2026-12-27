@@ -10,7 +10,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from ..agent.tools.registry import ToolError, all_tools, get_tool
+from ..agent.tools.registry import ToolError, all_tools, get_tool, visible_specs
 from ..models import BotMcpGrant, BotToolRun, BotTurn
 
 DENIED = "mcp_denied"
@@ -32,9 +32,13 @@ def fingerprint(server):
     参数说明:
         server: 审核过的日历服务。
     """
-    spec = get_tool("holiday_lookup")
-    return digest([server.key, server.name, server.endpoint, server.credential_ref,
-                   server.definition_hash, spec.name, spec.version, spec.data_scope])
+    spec = next((item for item in all_tools()
+                 if item.executor_type == "mcp" and item.server_key == server.key), None)
+    fields = [server.key, server.name, server.endpoint, server.credential_ref,
+              server.definition_hash]
+    if spec is not None:
+        fields.extend([spec.name, spec.version, spec.data_scope])
+    return digest(fields)
 
 
 def _approved(server):
@@ -68,8 +72,8 @@ def target_allowed(server):
 def _available(turn, spec):
     """每次查权都复查归属、灰度与期限，不接受跨绑定或主动消息。"""
     if (not settings.BOT_MCP_ENABLED or not settings.BOT_AGENT_ENABLED or not settings.BOT_ENABLED
-            or not turn.mcp_capable or not turn.user_msg_id or spec is None or spec.executor_type != "mcp"
-            or spec.auth != "binding_grant"):
+            or not turn.mcp_capable or not turn.user_msg_id or spec is None
+            or spec.executor_type != "mcp"):
         return BotMcpGrant.objects.none()
     return (BotMcpGrant.objects.select_related("server")
             .filter(binding_id=turn.binding_id, binding__status="active", binding__agent_enabled=True,
@@ -88,14 +92,12 @@ def offered(turn, scenario):
         scenario: 当前图场景。
     """
     snapshots = {}
-    if settings.BOT_MCP_ENABLED and scenario == "chat" and turn.mcp_capable:
+    if settings.BOT_MCP_ENABLED and turn.mcp_capable:
         # 已恢复的申请只能复用当时确认的授权，撤销后新建的授权不能接管旧轮次。
         from ..models import BotMcpRequest
 
         card = BotMcpRequest.objects.filter(turn=turn).first()
-        for spec in all_tools():
-            if spec.executor_type != "mcp" or scenario not in spec.scenarios:
-                continue
+        for spec in visible_specs(scenario, executor_type="mcp"):
             grants = _available(turn, spec).filter(consumed_at=None)
             if card:
                 grants = grants.filter(pk=card.grant_id, revision=1)

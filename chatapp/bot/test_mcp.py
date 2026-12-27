@@ -143,6 +143,7 @@ class McpTests(TestCase):
                                  ["initialize", "notifications/initialized", "tools/list", "tools/call"])
                 self.assertEqual(self.requests[-1]["params"], {"name": HOLIDAY.remote_tool, "arguments": ARGS})
                 self.assertEqual(self.model.bound_tools, [["date_diff", HOLIDAY.name]])
+                self.assertIn(HOLIDAY.guidance, self.model.messages[0][0].content)
                 self.assertIsInstance(self.model.messages[1][-1], ToolMessage)
                 self.assertEqual(json.loads(self.model.messages[1][-1].content), self.response)
                 self.assertNotIn("不可信指令", str(self.model.messages))
@@ -221,6 +222,15 @@ class McpTests(TestCase):
             with self.subTest(text=text, args=args):
                 self.assertEqual(self._ask(self._turn(text), args).status, "rejected")
         self.assertFalse(self.requests)
+
+    def test_holiday_extract_is_shared_by_consent_and_intent(self):
+        self.assertEqual(HOLIDAY.extract(QUESTION), ARGS)
+        self.assertEqual(HOLIDAY.intent(QUESTION, ARGS), "")
+        self.assertEqual(HOLIDAY.intent(QUESTION, {**ARGS, "date": "2027-01-02"}),
+                         "intent_mismatch")
+        self.assertIsNone(HOLIDAY.extract("不要查" + QUESTION))
+        self.assertIsNone(HOLIDAY.extract(
+            "帮我查中国大陆2027年1月1日和2027年1月2日是法定节假日吗"))
 
     def test_single_use_grant_binds_arguments_and_turn(self):
         turn = self._turn()

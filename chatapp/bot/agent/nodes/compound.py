@@ -146,7 +146,8 @@ def compound_retrieve(state: dict, *, retriever=None, knowledge_module=None) -> 
         config = _config_for(state)
         tools_ready = (bool(state.get("enhanced")) and config is not None
                        and bool(getattr(config, "tools_verified", False))
-                       and bool(agent_tools.visible_tools(agent_tools.SCENARIO_DATE_SUBTASK)))
+                       and bool(agent_tools.visible_tools(agent_tools.scenario_for(
+                           None, compound_phase="date"))))
         budget_ready = budget is not None and budget.can_call_model()
         if tools_ready and budget_ready:
             date_item = {"status": "pending", "bubbles": []}
@@ -190,15 +191,16 @@ def date_compose(state: dict) -> dict:
     if turn is None:
         return {"status": STALE, "skip_reason": "memory_changed", "route": "end"}
     compound = state.get("compound") or {}
+    scenario = agent_tools.scenario_for(None, compound_phase="date")
     messages, stats = prompts.build_date_subtask_messages(
         str(compound.get("date_clause") or ""))
-    tool_defs = list(agent_tools.visible_tools(agent_tools.SCENARIO_DATE_SUBTASK))
+    tool_defs = list(agent_tools.visible_tools(scenario))
     stats["tool_definition_tokens"] = agent_tools.definition_tokens(tool_defs)
     if not revision_matches(turn):
         logger.info("日期子任务拼装期间记忆版本变化 binding=%s", state.get("binding_id"))
         return {"route": "reload"}
     return {"messages": messages, "tool_defs": tool_defs,
-            "scenario": agent_tools.SCENARIO_DATE_SUBTASK,
+            "scenario": scenario,
             "compound_phase": "date", "stats": stats, "route": "call_model"}
 
 

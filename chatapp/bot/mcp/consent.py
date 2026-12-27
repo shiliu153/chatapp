@@ -12,7 +12,6 @@
     2026-12-27        新增日历授权流程
 """
 
-import re
 from datetime import timedelta
 
 from django.conf import settings
@@ -22,7 +21,8 @@ from django.db.models import F
 from django.utils import timezone
 
 from ..agent.tools.gateway import validate
-from ..agent.tools.holiday import HOLIDAY
+from ..agent.tools.registry import (SCENARIO_CHAT, all_tools,
+                                    visible_specs)
 from ..models import BotBinding, BotMcpGrant, BotMcpRequest, BotMcpServer, BotTurn
 from . import authorization
 
@@ -50,44 +50,87 @@ def capable(binding, items):
                                and cache.get(marker(binding, item["msg_id"])) for item in items)
 
 
-def arguments(turn):
-    """从原文重建唯一的日历参数并经过与模型同一套网关校验。
+def _validate_arguments(spec, turn, scenario):
+    """按工具登记项的解析口径从原话重建参数，再过一遍与模型相同的网关校验。"""
+    extract = getattr(spec, "extract", None)
+    if extract is None:
+        return None
+    args = extract(str(turn.user_text or ""))
+    if not isinstance(args, dict):
+        return None
+    checked = validate(spec.name, args, user_text=turn.user_text, scenario=scenario)
+    return dict(checked.arguments) if checked.ok else None
+
+
+def _candidate(turn, scenario):
+    """找出当前场景下可由原话唯一确定参数的 MCP 工具与参数。"""
+    for spec in visible_specs(scenario, executor_type="mcp"):
+        args = _validate_arguments(spec, turn, scenario)
+        if args is not None:
+            return spec, args
+    return None, None
+
+
+def _spec_for_server(server):
+    """按服务 key 找对应的 MCP 工具登记项。"""
+    for spec in all_tools():
+        if spec.executor_type == "mcp" and spec.server_key == server.key:
+            return spec
+    return None
+
+
+def _scenario_arguments(spec, turn):
+    """按登记项允许的场景逐个尝试重建参数。"""
+    for scenario in spec.scenarios:
+        args = _validate_arguments(spec, turn, scenario)
+        if args is not None:
+            return scenario, args
+    return "", None
+
+
+def arguments(turn, scenario=None):
+    """从原文重建唯一的工具参数并经过与模型同一套网关校验。
 
     参数说明:
         turn: 需要展示或恢复的轮次。
+        scenario: 当前工具场景;为空时按登记项允许的场景依次尝试。
     """
-    match = re.search(r"([0-9]{4})[-年]([0-9]{1,2})[-月]([0-9]{1,2})", turn.user_text)
-    if match:
-        year, month, day = match.groups()
-        args = {"region": "CN", "date": f"{year}-{month:0>2}-{day:0>2}"}
-        if validate(HOLIDAY.name, args, user_text=turn.user_text, scenario="chat").ok:
+    if scenario is not None:
+        return _candidate(turn, scenario)[1]
+    for spec in all_tools():
+        if spec.executor_type != "mcp":
+            continue
+        _scenario, args = _scenario_arguments(spec, turn)
+        if args is not None:
             return args
     return None
 
 
-def _eligible(turn, server):
+def _eligible(turn, server, spec):
     """审核、绑定与记忆版本变化时，旧卡片失效。"""
     return (settings.BOT_ENABLED and settings.BOT_AGENT_ENABLED and settings.BOT_MCP_ENABLED
             and turn.user_msg_id and turn.mcp_capable and not turn.mcp_claimed
             and turn.binding.status == "active" and turn.binding.agent_enabled
             and turn.binding.memory_revision == turn.memory_revision
-            and server and server.key == HOLIDAY.server_key and authorization._approved(server))
+            and spec is not None and spec.executor_type == "mcp"
+            and server and server.key == spec.server_key and authorization._approved(server))
 
 
 @transaction.atomic
-def pause(turn):
+def pause(turn, scenario=SCENARIO_CHAT):
     """仅在生成图首次处理明确查询时创建卡片，提交即释放工作进程。
 
     参数说明:
         turn: 通过安全检查且没有可用授权的用户轮次。
+        scenario: 当前工具场景。
     """
     if turn.status != BotTurn.Status.GENERATING or not settings.BOT_MCP_ENABLED:
         return False
-    args = arguments(turn)
-    if not args:
+    spec, args = _candidate(turn, scenario)
+    if spec is None:
         return False
-    server = BotMcpServer.objects.filter(key=HOLIDAY.server_key).first()
-    if not _eligible(turn, server) or BotMcpRequest.objects.filter(turn=turn).exists():
+    server = BotMcpServer.objects.filter(key=spec.server_key).first()
+    if not _eligible(turn, server, spec) or BotMcpRequest.objects.filter(turn=turn).exists():
         return False
     if not BotTurn.objects.filter(pk=turn.pk, status="generating").update(status="consent"):
         return False
@@ -103,10 +146,15 @@ def valid(card):
     参数说明:
         card: 附带绑定及原轮次的申请。
     """
-    return (card.expires_at > timezone.now() and card.turn.status == "consent"
-            and _eligible(card.turn, card.server)
-            and authorization.fingerprint(card.server) == card.provider_hash
-            and authorization.digest(arguments(card.turn)) == card.arguments_hash)
+    if not (card.expires_at > timezone.now() and card.turn.status == "consent"):
+        return False
+    spec = _spec_for_server(card.server)
+    if spec is None or not _eligible(card.turn, card.server, spec):
+        return False
+    if authorization.fingerprint(card.server) != card.provider_hash:
+        return False
+    _scenario, args = _scenario_arguments(spec, card.turn)
+    return args is not None and authorization.digest(args) == card.arguments_hash
 
 
 def _close(card, reason):
@@ -141,9 +189,10 @@ def decide(binding, card_id, choice):
     if choice == "deny":
         _close(card, "denied")
         return 204
+    spec = _spec_for_server(card.server)
     single = choice == "once"
-    fields = dict(binding=binding, server=card.server, tool_name=HOLIDAY.name,
-                  scope=HOLIDAY.data_scope, provider_hash=card.provider_hash)
+    fields = dict(binding=binding, server=card.server, tool_name=spec.name,
+                  scope=spec.data_scope, provider_hash=card.provider_hash)
     grant = None
     if not single:
         grant = BotMcpGrant.objects.filter(**fields, turn=None, revoked_at=None, expires_at=None).first()
@@ -194,7 +243,13 @@ def claim(card_id):
         return None
     if card.decision not in ("once", "always"):
         return None
-    if authorization.offered(card.turn, "chat").get(HOLIDAY.name) != (card.grant_id, 1):
+    spec = _spec_for_server(card.server)
+    snapshot = None
+    for scenario in (spec.scenarios if spec is not None else ()):
+        snapshot = authorization.offered(card.turn, scenario).get(spec.name)
+        if snapshot:
+            break
+    if snapshot != (card.grant_id, 1):
         _close(card, "revoked")
         return None
     card.resumed_at = timezone.now()
