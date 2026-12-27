@@ -1,4 +1,4 @@
-"""日历服务发现与审核，禁止从远端自动注册工具。
+"""MCP 服务后台管理：新增/修改/删除、探测目录、审核启用、停用与导入远端工具。
 
 文件信息:
     文件名称          bot/mcp/operations.py
@@ -10,9 +10,12 @@
     仓库地址          https://github.com/shiliu153/chatapp
     修改记录
     2026-12-27        新增 MCP 授权与运维
+    2026-12-28        改为后台服务管理与工具导入，去掉日历硬编码
 """
 
 import json
+import re
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import anyio
@@ -22,29 +25,16 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from ..agent.tools.holiday import HOLIDAY
-from ..agent.tools.registry import ToolError
-from ..models import BotMcpServer
+from ..agent.tools.registry import (ERR_INVALID_ARGUMENTS, ERR_UNKNOWN_TOOL, ToolError,
+                                    ToolRegistry, validate_schema)
+from ..models import BotMcpServer, BotTool, BotToolRegistryState
 from . import authorization, client
 
 
-def configured():
-    """仅按部署白名单获取或初始化禁用状态的服务。"""
-    endpoint, credential = settings.BOT_MCP_ENDPOINTS.get(HOLIDAY.server_key, ("", ""))
-    target = BotMcpServer(key=HOLIDAY.server_key, endpoint=endpoint, credential_ref=credential)
-    if not authorization.target_allowed(target):
-        raise ToolError(client.BLOCKED)
-    with transaction.atomic():
-        server, _ = BotMcpServer.objects.select_for_update().get_or_create(
-            key=target.key, defaults={"endpoint": endpoint, "credential_ref": credential,
-                                      "name": urlsplit(endpoint).hostname})
-        if not authorization.target_allowed(server):
-            server.endpoint, server.credential_ref = endpoint, credential
-            server.name, server.enabled = urlsplit(endpoint).hostname, False
-            server.candidate, server.definition_hash, server.last_verified_at = {}, "", None
-            server.health = ""
-            server.save()
-        return server
+def _bump_registry() -> None:
+    """递增注册表版本并清空进程内快照。"""
+    BotToolRegistryState.bump()
+    ToolRegistry.reset_cache()
 
 
 async def _inspect(server):
@@ -55,18 +45,108 @@ async def _inspect(server):
             return await client._discover(session, server)
 
 
-def _compatible(catalog):
-    """仅接受本地契约覆盖的只读日历。"""
-    tool = catalog.get(HOLIDAY.remote_tool, {})
-    return (tool.get("inputSchema") == HOLIDAY.input_schema
-            and tool.get("outputSchema") == HOLIDAY.output_schema)
+@transaction.atomic
+def create_server(actor, *, key, name, endpoint, credential_ref="", protocol_version="2025-11-25",
+                  timeout_ms=3000, max_concurrency=2):
+    """新增 MCP 服务（初始 draft）；保存前校验目标与凭据引用。
+
+    参数说明:
+        actor: 操作人（超级管理员账号）。
+        key: 服务 slug，创建后不可改。
+        name: 人类可读服务名。
+        endpoint: HTTPS 公网地址。
+        credential_ref: 可空的 ``BOT_MCP_TOKEN_*`` 环境变量名。
+        protocol_version: 协议版本（固定 2025-11-25）。
+        timeout_ms: 单次调用超时毫秒。
+        max_concurrency: 最大并发数。
+    """
+    key = str(key or "").strip()
+    name = str(name or "").strip()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,49}", key) or not name:
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    if BotMcpServer.objects.filter(key=key).exists():
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    server = BotMcpServer(key=key, name=name, endpoint=str(endpoint or ""),
+                          credential_ref=str(credential_ref or ""),
+                          protocol_version=str(protocol_version or "2025-11-25"),
+                          timeout_ms=int(timeout_ms or 0),
+                          max_concurrency=int(max_concurrency or 0),
+                          status="draft", created_by=actor, updated_by=actor)
+    if not authorization.target_allowed(server):
+        raise ToolError(client.BLOCKED)
+    server.definition_hash = ""
+    server.save()
+    _bump_registry()
+    return server
+
+
+@transaction.atomic
+def update_server(server_id, actor, **fields):
+    """更新服务配置；改 endpoint/credential_ref/protocol_version 会退回 draft 并要求重新审核。
+
+    参数说明:
+        server_id: 服务主键。
+        actor: 操作人。
+        fields: 要更新的字段（name / endpoint / credential_ref / protocol_version /
+            timeout_ms / max_concurrency）。
+    """
+    server = BotMcpServer.objects.select_for_update().get(pk=server_id)
+    allowed = {"name", "endpoint", "credential_ref", "protocol_version", "timeout_ms",
+               "max_concurrency"}
+    if "key" in fields:
+        if str(fields.pop("key") or "") != server.key:
+            raise ToolError(ERR_INVALID_ARGUMENTS)
+    if set(fields) - allowed:
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    changed = {key: value for key, value in fields.items()
+               if hasattr(server, key) and getattr(server, key) != value}
+    if not changed:
+        return server
+    candidate = SimpleNamespace(
+        key=server.key,
+        endpoint=changed.get("endpoint", server.endpoint),
+        credential_ref=changed.get("credential_ref", server.credential_ref),
+        protocol_version=changed.get("protocol_version", server.protocol_version),
+        timeout_ms=changed.get("timeout_ms", server.timeout_ms),
+        max_concurrency=changed.get("max_concurrency", server.max_concurrency),
+    )
+    if not authorization.target_allowed(candidate):
+        raise ToolError(client.BLOCKED)
+    security = {"endpoint", "credential_ref", "protocol_version"} & set(changed)
+    for key, value in changed.items():
+        setattr(server, key, value)
+    if security:
+        server.status = "draft"
+        server.definition_hash = ""
+        server.last_verified_at = None
+        server.health = "unknown"
+        server.candidate = {}
+        server.candidate_digest = ""
+    server.updated_by = actor
+    server.save()
+    _bump_registry()
+    return server
+
+
+@transaction.atomic
+def delete_server(server_id, actor):
+    """物理删除服务并级联删除绑定工具，递增注册表版本。
+
+    参数说明:
+        server_id: 服务主键。
+        actor: 操作人。
+    """
+    server = BotMcpServer.objects.select_for_update().get(pk=server_id)
+    BotTool.objects.filter(server_id=server.pk).delete()
+    server.delete()
+    _bump_registry()
 
 
 def probe(server_id):
-    """发现候选工具并检查已审核版本，健康检查绝不自动启用服务。
+    """探测 MCP 服务目录并复核已审核版本，不自动启用服务。
 
     参数说明:
-        server_id: 运营台或命令行指定的服务主键。
+        server_id: 服务主键。
     """
     server = BotMcpServer.objects.get(pk=server_id)
     if not authorization.target_allowed(server):
@@ -76,53 +156,122 @@ def probe(server_id):
                                        definition_hash=server.definition_hash)
     try:
         catalog = async_to_sync(_inspect)(server)
-        if not _compatible(catalog):
-            raise ToolError(client.DRIFT)
         checksum = authorization.digest(catalog)
     except (ValueError, RecursionError, OSError, TimeoutError, httpx.HTTPError, ToolError) as exc:
         reason = exc.category if isinstance(exc, ToolError) else client.TRANSIENT
-        fields = {"health": reason, "candidate": {}}
+        fields = {"health": reason, "candidate": {}, "candidate_digest": ""}
         if reason in (client.DRIFT, client.BLOCKED, client.CREDENTIAL):
-            fields["enabled"] = False
+            fields["status"] = "disabled"
         rows.update(**fields)
+        _bump_registry()
         return reason
-    fields = {"candidate": catalog, "health": "ok"}
+    fields = {"candidate": catalog, "candidate_digest": checksum, "health": "ok",
+              "last_verified_at": timezone.now()}
     if server.definition_hash and checksum != server.definition_hash:
-        fields.update(enabled=False, health=client.DRIFT)
+        fields.update(status="disabled", health=client.DRIFT)
     rows.update(**fields)
+    _bump_registry()
     return fields["health"]
 
 
 @transaction.atomic
-def review(action, checksum=""):
-    """停用立即生效，只有运营确认看到的目录摘要才启用。
+def approve(server_id, checksum, actor):
+    """审核启用：提交的摘要必须与最近一次探测目录一致，且目录 Schema 可被网关解析。
 
     参数说明:
-        action: approve 或 disable。
+        server_id: 服务主键。
         checksum: 审核页面展示的候选摘要。
+        actor: 操作人。
     """
-    server = BotMcpServer.objects.select_for_update().filter(key=HOLIDAY.server_key).first()
-    if not server:
-        raise ToolError("mcp_missing")
-    if action == "disable":
-        server.enabled = False
-        server.candidate = {}
-    elif (action == "approve" and authorization.target_allowed(server)
-          and _compatible(server.candidate) and checksum == authorization.digest(server.candidate)):
-        server.enabled = True
-        server.definition_hash = checksum
-        server.last_verified_at = timezone.now()
-    else:
+    server = BotMcpServer.objects.select_for_update().get(pk=server_id)
+    if not authorization.target_allowed(server):
+        raise ToolError(client.BLOCKED)
+    if server.status == "active":
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    candidate = server.candidate or {}
+    if (not candidate or not server.candidate_digest or checksum != server.candidate_digest
+            or checksum != authorization.digest(candidate)):
         raise ToolError(client.DRIFT)
+    for raw in candidate.values():
+        if not isinstance(raw, dict):
+            raise ToolError(client.DRIFT)
+        validate_schema(raw.get("inputSchema"))
+        validate_schema(raw.get("outputSchema"))
+    server.definition_hash = checksum
+    server.last_verified_at = timezone.now()
+    server.status = "active"
+    server.health = "ok"
+    server.updated_by = actor
     server.save()
+    _bump_registry()
     return server
+
+
+@transaction.atomic
+def disable(server_id, actor):
+    """停用服务，立即生效（下一个轮次不可见）。
+
+    参数说明:
+        server_id: 服务主键。
+        actor: 操作人。
+    """
+    server = BotMcpServer.objects.select_for_update().get(pk=server_id)
+    server.status = "disabled"
+    server.updated_by = actor
+    server.save()
+    _bump_registry()
+    return server
+
+
+@transaction.atomic
+def import_tool(server_id, remote_tool_name, actor):
+    """从已审核服务的候选目录导入一个远端工具为 draft 的 ``BotTool``。
+
+    参数说明:
+        server_id: 服务主键。
+        remote_tool_name: 远端工具名。
+        actor: 操作人。
+    """
+    server = BotMcpServer.objects.select_for_update().get(pk=server_id)
+    if not authorization.approved(server):
+        raise ToolError(client.BLOCKED)
+    remote_tool_name = str(remote_tool_name or "")
+    raw = (server.candidate or {}).get(remote_tool_name)
+    if not isinstance(raw, dict):
+        raise ToolError(ERR_UNKNOWN_TOOL)
+    if BotTool.objects.filter(server=server, remote_tool=remote_tool_name).exists():
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    existing = BotTool.objects.filter(name=remote_tool_name).first()
+    if existing is not None:
+        if (existing.server_id is None and existing.executor_type == "mcp"
+                and existing.remote_tool == remote_tool_name and existing.status == "draft"):
+            existing.server = server
+            existing.description = str(raw.get("description") or existing.description or "")
+            existing.input_schema = raw.get("inputSchema") or {}
+            existing.output_schema = raw.get("outputSchema") or {}
+            existing.timeout_seconds = min(5.0, server.timeout_ms / 1000)
+            existing.updated_by = actor
+            existing.save()
+            _bump_registry()
+            return existing
+        raise ToolError(ERR_INVALID_ARGUMENTS)
+    return ToolRegistry.create(
+        actor, name=remote_tool_name, display_name=remote_tool_name,
+        description=str(raw.get("description") or ""),
+        input_schema=raw.get("inputSchema") or {}, output_schema=raw.get("outputSchema") or {},
+        scenarios=[], data_scope="", executor_type="mcp", server=server,
+        remote_tool=remote_tool_name,
+        timeout_seconds=min(5.0, server.timeout_ms / 1000), max_result_tokens=128)
 
 
 def summary(server):
     """展示审核原文与摘要，模板对远端文本执行自动转义。
 
     参数说明:
-        server: 当前服务。
+        server: 当前服务（可为 None）。
     """
-    return {"server": server, "checksum": authorization.digest(server.candidate) if server.candidate else "",
-            "catalog": json.dumps(server.candidate, ensure_ascii=False, indent=2, sort_keys=True)}
+    if server is None:
+        return {"server": None, "checksum": "", "catalog": "{}"}
+    return {"server": server, "checksum": server.candidate_digest or "",
+            "catalog": json.dumps(server.candidate or {}, ensure_ascii=False, indent=2,
+                                  sort_keys=True)}

@@ -109,9 +109,6 @@ async function mountChat(options: MountOptions = {}) {
             { status: 403 },
           ),
     ),
-    mswHttp.get('/api/v1/bots/mcp', () => HttpResponse.json({
-      bot_user_id: 8, enabled: false, requests: [], grants: [], last_call: '',
-    })),
     mswHttp.get('/api/v1/bots/turns', () => {
       turnCalls += 1
       if (turnsStatus) {

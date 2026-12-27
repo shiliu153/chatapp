@@ -75,7 +75,8 @@ class Command(BaseCommand):
         if action == "list":
             for spec in tools.all_tools():
                 self.stdout.write(
-                    f"{spec.name} v{spec.version} scenarios={','.join(spec.scenarios)} "
+                    f"{spec.name} v{spec.version} status={spec.status} type={spec.executor_type} "
+                    f"scenarios={','.join(spec.scenarios)} "
                     f"timeout={spec.timeout_seconds}s max_result_tokens={spec.max_result_tokens} "
                     f"scope={spec.data_scope}")
                 self.stdout.write(f"  {spec.description}")

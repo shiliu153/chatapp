@@ -2,6 +2,7 @@
 
 import dataclasses
 import time
+from contextlib import contextmanager
 from datetime import date, datetime
 from datetime import timezone as dt_timezone
 from types import SimpleNamespace
@@ -17,10 +18,11 @@ from . import knowledge
 from .agent import tools as agent_tools
 from .agent.graph import build_graph, run_turn
 from .agent.state import TurnBudget
-from .agent.tools import date_diff as date_diff_module
-from .agent.tools.date_diff import DATE_DIFF, DateDiffArgs
+from .agent.tools import handlers
+from .agent.tools.handlers import date_diff as date_diff_module
+from .agent.tools.registry import ToolRegistry
 from .models import (BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession,
-                     BotToolRun, BotTurn)
+                     BotTool, BotToolRun, BotTurn)
 
 SECRET = "unit-test-secret-key-0123456789abcdef"
 DATE_QUESTION = "2027年5月1日到5月20日相差几天"
@@ -94,10 +96,24 @@ def _counted(result=None, error=None, delay=0.0):
     return executor, calls
 
 
-def _replace_spec(name="date_diff", **changes):
-    """把登记表里某个工具替换成替身(只在本测试内生效)。"""
-    spec = agent_tools.get_tool(name)
-    return patch.dict(agent_tools.TOOLS, {name: dataclasses.replace(spec, **changes)})
+@contextmanager
+def _replace_spec(name="date_diff", executor=None, **changes):
+    """在测试内替换工具执行器或更新数据库字段，退出时恢复处理器并清缓存。"""
+    row = BotTool.objects.get(name=name)
+    model_fields = {key: value for key, value in changes.items() if hasattr(row, key)}
+    if model_fields:
+        ToolRegistry.update(row.pk, None, **model_fields)
+    handler = handlers.get(row.handler_key) if row.executor_type == "local" else None
+    old_handler = handler
+    if executor is not None and handler is not None:
+        handlers._HANDLERS[handler.key] = dataclasses.replace(handler, executor=executor)
+    ToolRegistry.reset_cache()
+    try:
+        yield
+    finally:
+        if executor is not None and old_handler is not None:
+            handlers._HANDLERS[old_handler.key] = old_handler
+        ToolRegistry.reset_cache()
 
 
 class FakeToolChatModel:
@@ -379,12 +395,12 @@ class RegistryTests(TestCase):
         self.assertEqual(agent_tools.scenario_for(SimpleNamespace(kind="unknown"), module), "")
         self.assertEqual(agent_tools.visible_specs(agent_tools.SCENARIO_EVIDENCE, executor_type="mcp"), [])
 
-    def test_pydantic_args_schema_is_exposed(self):
-        """date_diff 的 Pydantic 参数模型与 StructuredTool 的 args_schema 一致。"""
-        self.assertIs(date_diff_module.args_schema, DateDiffArgs)
-        self.assertIs(DATE_DIFF.args_schema, DateDiffArgs)
-        self.assertEqual(DATE_DIFF.name, "date_diff")
-        schema = DateDiffArgs.model_json_schema()
+    def test_structured_tool_uses_db_schema(self):
+        """StructuredTool 的名称与 args_schema 来自数据库里的工具定义。"""
+        spec = agent_tools.get_tool("date_diff")
+        self.assertEqual(spec.tool.name, "date_diff")
+        self.assertEqual(spec.tool.args_schema, spec.input_schema)
+        schema = spec.tool.args_schema
         self.assertEqual(set(schema["properties"]), {"start", "end"})
         self.assertEqual(schema["additionalProperties"], False)
 
@@ -575,12 +591,10 @@ class ToolFlowTests(TestCase):
             citation="依据《记忆》· 设置")
         evidence = knowledge.Retrieval(kind=knowledge.KIND_EVIDENCE, chunks=[chunk])
         with patch.object(knowledge, "retrieve", return_value=evidence) as retrieve, \
-                patch.object(knowledge, "evidence_still_valid", return_value=True), \
-                patch("bot.agent.nodes.generation.authorization.offered") as offered:
+                patch.object(knowledge, "evidence_still_valid", return_value=True):
             result = run_turn(self.binding, turn, config=self.config, model=model,
                               memory_fn=lambda b, q: None)
         retrieve.assert_called_once_with(text)
-        offered.assert_not_called()
         self.assertIn(text, model.messages[0][-1].content)
         self.assertIn("【引用纪律】", model.messages[0][0].content)
         self.assertEqual(model.bound_tools, [["date_diff"]] * model.calls)

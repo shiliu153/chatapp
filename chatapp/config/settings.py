@@ -283,7 +283,6 @@ IM_NOTICE_RATE_PER_SEC = int(os.getenv("IM_NOTICE_RATE_PER_SEC", "50"))
 # (见 docs/ops/runbook.md)。所以这张表只有在起了 beat 进程时才生效;没起 beat 时用
 # ``manage.py bot_probe_llm`` 挂 cron —— 两者调的是同一个函数,不会出现两套口径。
 CELERY_BEAT_SCHEDULE = {
-    "bot-mcp-recover": {"task": "bot.tasks.recover_mcp", "schedule": 60.0},
     # 模型健康探针:写 bot:llm:ok:{id},并刷新 bot:online(bot 的在线状态来源)
     "bot-probe-llm": {
         "task": "bot.tasks.probe_llm",
@@ -921,8 +920,6 @@ BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 
 # MCP 仅在 worker 中按本地固定契约调用。服务标识、完整 URL 与专用凭据引用需同时匹配。
 BOT_MCP_ENABLED = os.getenv("BOT_MCP_ENABLED", "0") == "1"
-BOT_MCP_ENDPOINTS = {"calendar": (os.getenv("BOT_MCP_CALENDAR_ENDPOINT", ""),
-                                  os.getenv("BOT_MCP_CALENDAR_CREDENTIAL_REF", ""))}
 BOT_MCP_PROXY = os.getenv("BOT_MCP_PROXY", "")
 BOT_MCP_TIMEOUT_SECONDS = float(os.getenv("BOT_MCP_TIMEOUT_SECONDS", "3"))
 BOT_MCP_MAX_RESPONSE_BYTES = 65536

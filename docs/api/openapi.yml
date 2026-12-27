@@ -599,7 +599,7 @@ paths:
     get:
       operationId: bots_mcp_retrieve
       description: |-
-        查询待确认的申请、有效授权及最近调用（GET /api/v1/bots/mcp）。
+        返回空状态，旧客户端不再展示授权卡。
 
         参数说明:
             request: 已认证的用户请求。
@@ -618,11 +618,11 @@ paths:
     delete:
       operationId: bots_mcp_grants_destroy
       description: |-
-        撤销绑定下的一项授权（DELETE /api/v1/bots/mcp/grants/{grant_id}）。
+        旧撤销入口已失效。
 
         参数说明:
-            request: 当前用户请求。
-            grant_id: 授权编号。
+            request: 旧客户端请求。
+            grant_id: 旧授权编号。
       parameters:
       - in: path
         name: grant_id
@@ -634,30 +634,18 @@ paths:
       security:
       - bearerAuth: []
       responses:
-        '204':
+        '404':
           description: No response body
   /api/v1/bots/mcp/requests:
     post:
       operationId: bots_mcp_requests_create
       description: |-
-        登记支持授权的消息（POST /api/v1/bots/mcp/requests）。
+        空操作：丢弃旧客户端的消息能力登记。
 
         参数说明:
-            request: 当前用户发送成功的消息编号及搭子账号。
+            request: 旧客户端请求（请求体不再校验）。
       tags:
       - bots
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/McpMessageRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/McpMessageRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/McpMessageRequest'
-        required: true
       security:
       - bearerAuth: []
       responses:
@@ -667,11 +655,11 @@ paths:
     post:
       operationId: bots_mcp_requests_decision_create
       description: |-
-        确认或拒绝并异步恢复原轮次（POST /api/v1/bots/mcp/requests/{request_id}/decision）。
+        旧授权决定入口已失效。
 
         参数说明:
-            request: 当前用户的选择。
-            request_id: 申请编号。
+            request: 旧客户端请求。
+            request_id: 旧申请编号。
       parameters:
       - in: path
         name: request_id
@@ -695,7 +683,7 @@ paths:
       security:
       - bearerAuth: []
       responses:
-        '204':
+        '404':
           description: No response body
   /api/v1/bots/memories:
     get:
@@ -5016,67 +5004,17 @@ components:
       - has_more
       - next_cursor
       - results
-    McpCard:
-      type: object
-      description: 等待确认的出站字段。
-      properties:
-        id:
-          type: integer
-        provider:
-          type: string
-        date:
-          type: string
-          format: date
-        region:
-          type: string
-        expires_at:
-          type: string
-          format: date-time
-      required:
-      - date
-      - expires_at
-      - id
-      - provider
-      - region
     McpDecisionRequest:
       type: object
-      description: 每张卡只接受一次选择。
+      description: 旧授权决定请求体（已废弃，仅保留契约形状）。
       properties:
         choice:
           $ref: '#/components/schemas/ChoiceEnum'
       required:
       - choice
-    McpGrant:
-      type: object
-      description: 可撤销的服务和范围。
-      properties:
-        id:
-          type: integer
-        provider:
-          type: string
-        once:
-          type: boolean
-      required:
-      - id
-      - once
-      - provider
-    McpMessageRequest:
-      type: object
-      description: 仅登记消息编号和收件搭子，不传聊天内容。
-      properties:
-        msg_id:
-          type: string
-          minLength: 1
-          pattern: ^[1-9][0-9]{0,18}$
-        bot_user_id:
-          type: integer
-          minimum: 1
-      required:
-      - bot_user_id
-      - msg_id
     McpState:
       type: object
-      description: 当前绑定的授权面板。
+      description: 旧授权面板的空状态响应。
       properties:
         bot_user_id:
           type: integer
@@ -5085,11 +5023,13 @@ components:
         requests:
           type: array
           items:
-            $ref: '#/components/schemas/McpCard'
+            type: object
+            additionalProperties: {}
         grants:
           type: array
           items:
-            $ref: '#/components/schemas/McpGrant'
+            type: object
+            additionalProperties: {}
         last_call:
           type: string
       required:

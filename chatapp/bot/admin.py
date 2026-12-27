@@ -28,9 +28,10 @@
 
 from django.contrib import admin
 
-from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotMemorySwitchEvent,
-                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotToolRun, BotTurn,
-                     BotUsageDaily, KnowledgeArticle, KnowledgeChunk)
+from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotMcpServer,
+                     BotMemorySwitchEvent, BotModelConfig, BotPersona, BotProbeEvent, BotSession,
+                     BotTool, BotToolRun, BotTurn, BotUsageDaily, KnowledgeArticle,
+                     KnowledgeChunk)
 
 
 @admin.register(BotPersona)
@@ -229,3 +230,74 @@ class KnowledgeChunkAdmin(admin.ModelAdmin):
     list_filter = ("version",)
     search_fields = ("article__slug", "section_path")
     readonly_fields = ("created_at",)
+
+
+@admin.register(BotTool)
+class BotToolAdmin(admin.ModelAdmin):
+    """工具定义只读浏览：写入走 /ops/bots/tools/。"""
+
+    list_display = ("name", "display_name", "version", "executor_type", "status", "updated_at")
+    list_filter = ("executor_type", "status")
+    search_fields = ("name", "display_name")
+    readonly_fields = tuple(field.name for field in BotTool._meta.fields)
+
+    def has_add_permission(self, request):
+        """禁止 Django admin 新增。
+
+        参数说明:
+            request: Django admin 请求。
+        """
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        """禁止 Django admin 修改。
+
+        参数说明:
+            request: Django admin 请求。
+            obj: 待操作对象（可为 None）。
+        """
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        """禁止 Django admin 删除。
+
+        参数说明:
+            request: Django admin 请求。
+            obj: 待操作对象（可为 None）。
+        """
+        return False
+
+
+@admin.register(BotMcpServer)
+class BotMcpServerAdmin(admin.ModelAdmin):
+    """MCP 服务只读浏览：写入走 /ops/bots/mcp/。"""
+
+    list_display = ("key", "name", "status", "health", "last_verified_at")
+    list_filter = ("status", "health")
+    readonly_fields = tuple(field.name for field in BotMcpServer._meta.fields)
+
+    def has_add_permission(self, request):
+        """禁止 Django admin 新增。
+
+        参数说明:
+            request: Django admin 请求。
+        """
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        """禁止 Django admin 修改。
+
+        参数说明:
+            request: Django admin 请求。
+            obj: 待操作对象（可为 None）。
+        """
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        """禁止 Django admin 删除。
+
+        参数说明:
+            request: Django admin 请求。
+            obj: 待操作对象（可为 None）。
+        """
+        return False

@@ -5,8 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../im/im_client.dart';
 import '../../im/im_manager.dart';
 import '../../im/voice_transcode.dart';
-import '../bot/bot_card_controller.dart';
-import '../bot/mcp_controller.dart';
 import 'conversations_controller.dart';
 
 /// 单个会话的消息流:历史 + 实时,外加乐观发送。
@@ -236,12 +234,6 @@ class ChatController extends AsyncNotifier<List<ChatMessage>> {
       _replace(pendingMessage.msgId, sent.copyWith(ref: pendingMessage.ref));
       // 发出去就清掉引用条:下一条消息默认不带引用。
       ref.read(chatQuoteTargetProvider(peerId).notifier).clear();
-      if (pendingMessage.kind == ChatMessageKind.text && ref.exists(mcpProvider(peerId))) {
-        final bot = ref.read(botBindingProvider).value;
-        if (bot != null && bot.peerId == peerId) {
-          unawaited(ref.read(mcpProvider(peerId).notifier).register(bot.userId, sent.msgId));
-        }
-      }
     } catch (_) {
       // 转码失败 / 发送失败都落这里:音频文件留在本地,重试就是重新上传同一段。
       _replace(pendingMessage.msgId,

@@ -14,7 +14,7 @@ from django.conf import settings
 from mcp import types
 
 from ..agent.tools.registry import ToolError
-from .authorization import digest, ensure_current
+from .authorization import digest, ensure_server_current
 
 DRIFT = "mcp_definition_changed"
 PROTOCOL = "mcp_protocol"
@@ -150,7 +150,7 @@ async def _session(run, server, spec, arguments, timeout):
                     or remote.get("inputSchema") != spec.input_schema
                     or remote.get("outputSchema") != spec.output_schema):
                 raise ToolError(DRIFT)
-            current = await sync_to_async(ensure_current)(run)
+            current = await sync_to_async(ensure_server_current)(run)
             if (current.endpoint, current.credential_ref, current.definition_hash) != (
                     server.endpoint, server.credential_ref, server.definition_hash):
                 raise ToolError(DRIFT)

@@ -46,7 +46,8 @@ class TurnState(TypedDict, total=False):
         messages: 发往模型的 LangChain 消息数组。
         tool_step: 当前网关已批准的请求。
         tool_history: 已执行步骤的调用 ID、名称和归一参数，仅在本次生成内用于去重。
-        mcp_step: 已用远程授权的步骤号，用于后续回填和发送复核。
+        mcp_step: 已用远程工具的步骤号，用于后续回填和服务状态复核。
+        tool_registry: 本轮开始时取到的工具注册表快照（同一轮内不切换）。
         bubbles / mood / meta_hit: 解析后的候选输出与自曝命中标记。
         status / reason: 终态与原因。
         usage: ``prompt_tokens`` / ``completion_tokens`` / ``model`` / ``latency_ms``。
@@ -73,7 +74,7 @@ class TurnState(TypedDict, total=False):
     messages: list
     tool_step: dict
     tool_defs: list
-    mcp_grants: dict[str, tuple[int, int]]
+    tool_registry: object
     tool_exchange: list
     tool_calls_raw: list
     tool_history: list[tuple[str, str, dict]]

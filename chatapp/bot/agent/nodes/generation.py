@@ -213,7 +213,7 @@ def _tool_failure_bubble(error_category: str) -> str:
     if error_category == "mcp_rate":
         return "刚才查询得有点频繁，稍等一下再试吧。"
     if error_category == authorization.DENIED:
-        return "这次没有查询权限，我没有使用外部查询结果。"
+        return "这个查询现在用不了，稍后再试试吧。"
     if error_category.startswith("mcp_"):
         return "这次没能查到可靠的信息，稍后再试试吧。"
     return agent_tools.FALLBACK_NOT_COMPUTED
@@ -285,21 +285,13 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     budget = state.get("budget")
     config = _config_for(state)
     tool_defs = []
-    snapshots = {}
+    registry = agent_tools.ToolRegistry.snapshot()
     if (not state.get("tool_exchange") and budget is not None
             and budget.model_calls + 1 < budget.max_model_calls
             and _tools_allowed(budget, config, scenario)):
-        tool_defs = list(agent_tools.visible_tools(scenario))
-        # 远程工具及授权请求是否可见只由场景与工具登记项决定。
-        if agent_tools.visible_specs(scenario, executor_type="mcp"):
-            snapshots = authorization.offered(turn, scenario)
-            if not snapshots and turn.mcp_capable:
-                from ...mcp.consent import pause
-                if pause(turn, scenario):
-                    return {"status": BotTurn.Status.CONSENT, "route": "end"}
-            tool_defs.extend(agent_tools.get_tool(name).tool for name in snapshots)
+        tool_defs = list(registry.visible_tools(scenario))
     guidance = [spec.guidance for spec in
-                (agent_tools.get_tool(getattr(tool, "name", "")) for tool in tool_defs)
+                (registry.get_tool(getattr(tool, "name", "")) for tool in tool_defs)
                 if spec is not None and spec.guidance]
     messages, stats = prompts.build_messages(
         binding, turn.user_text, card=context.get("card"),
@@ -314,7 +306,7 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
         logger.info("拼装期间记忆版本变化,重读上下文 binding=%s", binding.pk)
         return {"route": "reload"}
     return {"messages": messages, "stats": stats, "scenario": scenario,
-            "tool_defs": tool_defs, "mcp_grants": snapshots, "route": "call_model"}
+            "tool_defs": tool_defs, "tool_registry": registry, "route": "call_model"}
 
 
 def _mcp_current(state: dict) -> bool:
@@ -327,7 +319,7 @@ def _mcp_current(state: dict) -> bool:
     if run is None:
         return False
     try:
-        authorization.ensure_current(run)
+        authorization.ensure_server_current(run)
     except agent_tools.ToolError:
         return False
     return True
@@ -498,22 +490,24 @@ def gate_tool(state: dict) -> dict:
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     call = calls[0]
-    spec = agent_tools.get_tool(call.name)
+    registry = state.get("tool_registry") or agent_tools.ToolRegistry.snapshot()
+    spec = registry.get_tool(call.name)
     label = spec.name if spec is not None else "unknown"
     user_text = str(getattr(turn, "user_text", "") or "")
     checked = agent_tools.validate(call.name, call.arguments, user_text=user_text,
-                                   scenario=str(state.get("scenario") or ""))
+                                   scenario=str(state.get("scenario") or ""), spec=spec)
     if checked.ok and call.name not in {tool.name for tool in state["tool_defs"]}:
         checked = agent_tools.GatewayResult(False, agent_tools.ERR_TOOLS_UNAVAILABLE)
     if checked.ok and any(call.call_id == prior_id or (call.name == name and checked.arguments == args)
                           for prior_id, name, args in history):
         checked = agent_tools.GatewayResult(False, "duplicate")
     if checked.ok and spec.executor_type == "mcp":
-        try:
-            authorization.verify(turn, spec, (state.get("mcp_grants") or {}).get(call.name),
-                                 checked.arguments)
-        except agent_tools.ToolError as exc:
-            checked = agent_tools.GatewayResult(False, exc.category)
+        from ...models import BotMcpServer
+
+        current = BotMcpServer.objects.filter(key=spec.server_key).first()
+        if (spec.server is None or current is None or spec.server.pk != current.pk
+                or not authorization.approved(current)):
+            checked = agent_tools.GatewayResult(False, authorization.DENIED)
     if not checked.ok:
         summary = _record_rejection(
             turn, step, tool_name=call.name, error_category=checked.error_category,
@@ -521,8 +515,6 @@ def gate_tool(state: dict) -> dict:
             definition_tokens=definition_tokens)
         metrics.BOT_TOOL.labels(tool=label, result="rejected").inc()
         bubble = _tool_failure_bubble(checked.error_category)
-        if spec and spec.executor_type == "mcp" and checked.error_category != authorization.DENIED:
-            bubble = "这次没有查询。请说清要查的地区和完整日期，并确认查询权限。"
         return {"tool_run": summary, "status": FINAL, "bubbles": [bubble], "route": "fixed"}
     return {"tool_step": {"call": call, "spec": checked.spec,
                           "arguments": dict(checked.arguments)}, "route": "run_tool"}
@@ -578,8 +570,7 @@ def run_tool(state: dict) -> dict:
         timeout = min(timeout, remaining)
     claimed.executor_type = spec.executor_type
     claimed.server_key = spec.server_key
-    result = agent_tools.execute(spec, arguments, timeout_seconds=timeout, run=claimed,
-                                 snapshot=(state.get("mcp_grants") or {}).get(spec.name))
+    result = agent_tools.execute(spec, arguments, timeout_seconds=timeout, run=claimed)
     if not result.ok:
         status = BotToolRun.Status.TIMEOUT if result.timeout else BotToolRun.Status.FAILED
         label_result = "timeout" if result.timeout else "failed"
@@ -630,8 +621,14 @@ def run_tool(state: dict) -> dict:
                     "bubbles": [bubble], "route": "fixed"}
     mcp_step = step if spec.executor_type == "mcp" else state.get("mcp_step", 0)
     # 远程授权只消费一次，后续仍可使用本地纯函数。
-    definitions = [tool for tool in state["tool_defs"]
-                   if not mcp_step or agent_tools.get_tool(tool.name).executor_type == "local"]
+    registry = state.get("tool_registry") or agent_tools.ToolRegistry.snapshot()
+    definitions = []
+    for tool in state["tool_defs"]:
+        if mcp_step:
+            tool_spec = registry.get_tool(tool.name)
+            if tool_spec is None or tool_spec.executor_type != "local":
+                continue
+        definitions.append(tool)
     exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments, result.value)
     return {
         "messages": [*list(state.get("messages") or []), *exchange],

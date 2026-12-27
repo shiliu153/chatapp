@@ -21,7 +21,6 @@ import '../../im/im_repository.dart';
 import '../../im/voice_recorder.dart';
 import '../bot/bot_card_controller.dart';
 import '../bot/bot_feedback_controller.dart';
-import '../bot/mcp_panel.dart';
 import '../bot/models.dart';
 import '../presence/models.dart';
 import '../presence/presence_controller.dart';
@@ -826,7 +825,6 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 onMore: botPeer ? null : _unmatch,
                 onMemories: botPeer ? () => context.push('/bot/memories') : null,
               ),
-            if (botPeer) McpPanel(peerId: widget.peerId),
             if (unmatched)
               Container(
                 key: const Key('chat.unmatchedBanner'),
