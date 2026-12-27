@@ -25,6 +25,7 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 
+from bot import evaluation
 from bot.agent import replay
 
 
@@ -93,7 +94,9 @@ class Command(BaseCommand):
         elif options.get("suite"):
             case_ids = replay.SUITES[options["suite"]]
         try:
-            doc = replay.replay_cases(case_ids, repeat=repeat, model_mode=model_mode)
+            result = evaluation.evaluate("replay:local", case_ids=case_ids,
+                                         repeat=repeat, model_mode=model_mode)
+            doc = result["data"]
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         except replay.ReplayUnavailable as exc:
@@ -104,4 +107,4 @@ class Command(BaseCommand):
         if options.get("json"):
             self.stdout.write(json.dumps(doc, ensure_ascii=False, indent=2))
         else:
-            self.stdout.write(replay.render_text(doc))
+            self.stdout.write(result["text"])

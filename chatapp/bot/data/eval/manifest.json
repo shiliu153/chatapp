@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "note": "AI 搭子统一题库：按职责分文件，evaluation.evaluate() 根据文件 type/category 自动分派。",
+  "categories": {
+    "persona": {
+      "identity": "persona_identity.json",
+      "dialogue": "persona_dialogue.json"
+    },
+    "knowledge": {
+      "retrieval": "knowledge.json"
+    },
+    "memory": {
+      "extract": "memory_extract.json",
+      "contrast": "memory_contrast.json",
+      "recall": "memory_recall.json"
+    },
+    "replay": {
+      "local": "replay_local.json",
+      "longmemeval": "replay_longmemeval.json",
+      "bfcl": "replay_bfcl.json",
+      "dates": "replay_dates.json"
+    }
+  },
+  "defaults": {
+    "persona": "persona_identity.json",
+    "knowledge": "knowledge.json",
+    "memory": "memory_extract.json",
+    "replay": "replay_local.json"
+  },
+  "licenses": {
+    "longmemeval": "longmemeval-license.txt",
+    "bfcl": "bfcl-license.txt"
+  }
+}

@@ -35,7 +35,7 @@ python manage.py bot_knowledge list
 python manage.py bot_knowledge import --source bot/data/knowledge/corpus
 
 # 评当前发布版本(或 --candidate 评最新候选版本);不达标返回非 0
-python manage.py bot_knowledge eval --eval-set bot/data/knowledge/eval_set.json
+python manage.py bot_knowledge eval --eval-set bot/data/eval/knowledge.json
 
 # 导入 → 跑固定评测集 → 达标才原子切换生效版本(评测不过就只留候选)
 python manage.py bot_knowledge publish \
@@ -86,14 +86,14 @@ python manage.py bot_knowledge rollback --slug memory-settings --article-version
 
 ## 6. 固定评测集与放行线
 
-评测集:`chatapp/bot/data/knowledge/eval_set.json`(人工编写的中文问题 + 预期片段 /
+评测集:`chatapp/bot/data/eval/knowledge.json`(人工编写的中文问题 + 预期片段 /
 必要事实 / 是否应拒答),按原问题分组分 `tune`(调参)与 `holdout`(留出),同组不跨 split。
 夹具规模:共 46 题(可回答 24:调参 12 + 留出 12;应拒答 22:调参 10 + 留出 12)。
 
 ```bash
 python manage.py bot_knowledge eval \
     --source bot/data/knowledge/corpus \
-    --eval-set bot/data/knowledge/eval_set.json
+    --eval-set bot/data/eval/knowledge.json
 ```
 
 自动指标(spec §8 P1 放行线,只看留出集):
@@ -115,7 +115,8 @@ python manage.py bot_knowledge eval \
 - 内存 Qdrant 和假 embedding 仍只用于单测版本切换 / 过滤 / 引用逻辑，不能用于评估线上召回率。
 
 > 阈值随语料变化:换真实帮助文章后必须用 `bot_knowledge eval` 在**调参集**上重新校准,
-> 留出集只看不调。指标口径与实现见 `bot/knowledge_eval.py`。
+> 留出集只看不调。统一题库在 `bot/data/eval/`（清单 `manifest.json`），
+> 唯一评测入口与指标口径见 `bot/evaluation.py::evaluate()`。
 
 ### 留给人验(不写成自动验收)
 

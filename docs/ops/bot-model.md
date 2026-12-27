@@ -169,7 +169,10 @@ grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   #
 
 ## 9. 整轮对话回放评测(`bot_agent_replay`)
 
-`bot/agent/replay.py` 与管理命令 `bot_agent_replay` 首期覆盖 8 个核心用例（D01 / M01 / M02 / K01 / K02 / T01 / T02 / R01），
+所有测评题统一放在 `chatapp/bot/data/eval/`，按职责分文件并由 `manifest.json` 分类
+（`persona_*.json` / `knowledge.json` / `memory_*.json` / `replay_*.json`），唯一公开入口为
+`bot/evaluation.py::evaluate()`。`bot/agent/replay.py` 与管理命令 `bot_agent_replay`
+首期覆盖 8 个核心用例（D01 / M01 / M02 / K01 / K02 / T01 / T02 / R01），
 逐轮走生产路径（图 `run_turn` → 任务层 `tasks._respond` → 模拟 IM 发送器），产出匿名逐轮记录。
 
 ```bash
@@ -185,5 +188,5 @@ python manage.py bot_agent_replay --model real --case D01
 
 - 每轮记录一行：运行 / 用例 / 轮次 / 终态 / 模型请求 / 工具请求与执行 / 发送尝试与成功 / 逐项断言（`pass` / `fail` / `未测`）/ 人评留空 / 失败位置与原因；未观测的值写 `null`，不填 0。
 - 匿名红线：导出不含提示全文、原始模型返回、记忆原文、检索原文、工具参数与凭据。
-- 断言复用 `persona_eval.DIALOGUE_QUESTIONS` 与 `knowledge_eval.load_eval_set` 的口径；M01 / M02 关闭增强灰度（原话含「推荐」会被产品知识门短路），开关取值写进用例记录。
+- 断言复用同目录 `persona_dialogue.json` 与 `knowledge.json` 的口径；M01 / M02 关闭增强灰度（原话含「推荐」会被产品知识门短路），开关取值写进用例记录。
 - 三种注入错误（错数字 T01 / 错引用 K01 / 重复执行 R01）与判定实现见 `bot/agent/replay.py`；不接入 CI 门禁。

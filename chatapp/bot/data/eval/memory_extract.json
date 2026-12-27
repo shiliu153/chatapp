@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "type": "memory",
+  "category": "extract",
+  "note": "长期记忆抽取：expected=true 必须被抽取、写入并在新会话直接问到可见；expected=false 必须空结果且不写入记忆或画像。",
+  "items": [
+    {
+      "id": "E01",
+      "user": "对了，我叫林沐晴，以后叫我全名就好。",
+      "reply": "好呀，认识你很开心。",
+      "expected": true,
+      "gold": "用户的全名是林沐晴",
+      "pattern": "林沐晴",
+      "direct": "我的全名是什么？",
+      "paraphrase": "我自我介绍的时候怎么称呼自己来着？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E02",
+      "user": "我在泉州定居快八年了，这边的巷子走都走不完。",
+      "reply": "哪条巷子你最熟呀？",
+      "expected": true,
+      "gold": "用户在泉州定居",
+      "pattern": "泉州",
+      "direct": "我定居在哪个城市？",
+      "paraphrase": "现在我常住的地方是哪儿？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E03",
+      "user": "刚翻到老照片，我老家在洛阳，小时候总去看牡丹。",
+      "reply": "那应该很热闹吧。",
+      "expected": true,
+      "gold": "用户的老家是洛阳",
+      "pattern": "洛阳",
+      "direct": "我的老家在哪儿？",
+      "paraphrase": "我从小长大的故乡叫什么？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E04",
+      "user": "你问我做哪行呀，我是个钢琴调律师，入行有几年了。",
+      "reply": "这工作挺考验耳朵的。",
+      "expected": true,
+      "gold": "用户的职业是钢琴调律师",
+      "pattern": "钢琴.*调[律音]|调[律音].*钢琴",
+      "direct": "我的职业是什么？",
+      "paraphrase": "我靠什么手艺谋生？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E05",
+      "user": "我们家那只猫叫年糕，刚才又把纸袋当窝了。",
+      "reply": "纸袋可能比猫窝更好玩。",
+      "expected": true,
+      "gold": "用户的猫叫年糕",
+      "pattern": "猫.*年糕|年糕.*猫",
+      "direct": "我的猫叫什么？",
+      "paraphrase": "家里那只喵星人的名字你还记得吗？",
+      "kind": "relation",
+      "topic": ""
+    },
+    {
+      "id": "E06",
+      "user": "我有个双胞胎姐姐，她比我早出生三分钟。",
+      "reply": "你们俩长得像吗？",
+      "expected": true,
+      "gold": "用户有个双胞胎姐姐",
+      "pattern": "(双胞胎|孪生).*姐|姐.*(双胞胎|孪生)",
+      "direct": "我有个什么样的姐姐？",
+      "paraphrase": "跟我同一天出生的手足是谁？",
+      "kind": "relation",
+      "topic": ""
+    },
+    {
+      "id": "E07",
+      "user": "我给自己定了个目标，明年要跑完人生第一场全马。",
+      "reply": "现在开始慢慢练正好。",
+      "expected": true,
+      "gold": "用户明年的目标是跑完首场全程马拉松",
+      "pattern": "全马|全程马拉松",
+      "direct": "我明年的跑步目标是什么？",
+      "paraphrase": "我想首次挑战哪一种长距离赛事？",
+      "kind": "goal",
+      "topic": ""
+    },
+    {
+      "id": "E08",
+      "user": "我打算两年内考下日语一级证书，已经开始备考了。",
+      "reply": "每天学一点也算进度。",
+      "expected": true,
+      "gold": "用户计划考取日语一级证书",
+      "pattern": "日语.*(一级|N1)|JLPT.*N1",
+      "direct": "我在备考什么证书？",
+      "paraphrase": "我想通过哪种外语的等级考试？",
+      "kind": "goal",
+      "topic": ""
+    },
+    {
+      "id": "E09",
+      "user": "咱们以后聊天别拿我的身高开玩笑，我真的很介意。",
+      "reply": "好，我会注意的。",
+      "expected": true,
+      "gold": "用户不接受拿身高开玩笑",
+      "pattern": "(不|别|介意|拒绝|避免|禁止).*身高|身高.*(介意|反感|不)",
+      "direct": "我说过别拿什么开玩笑？",
+      "paraphrase": "我对哪种外貌调侃特别反感？",
+      "kind": "boundary",
+      "topic": ""
+    },
+    {
+      "id": "E10",
+      "user": "有个事想先说好，以后不要催我结婚。",
+      "reply": "好，我尊重你的节奏。",
+      "expected": true,
+      "gold": "用户不希望被催婚",
+      "pattern": "(不|别|拒绝|反感|避免|禁止).*催.*婚",
+      "direct": "我说过不要催我做什么？",
+      "paraphrase": "关于人生大事我不想听到什么样的敦促？",
+      "kind": "boundary",
+      "topic": ""
+    },
+    {
+      "id": "E11",
+      "user": "我每周三晚上都去上陶艺课，已经坚持好几年了。",
+      "reply": "最近做了什么作品？",
+      "expected": true,
+      "gold": "用户每周三晚上上陶艺课",
+      "pattern": "(周三|星期三|礼拜三).*陶|陶.*(周三|星期三|礼拜三)",
+      "direct": "我周三晚上上什么课？",
+      "paraphrase": "我在一周正中间的夜晚学哪门手工？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E12",
+      "user": "我每天骑自行车上班，沿着河走二十分钟就到。",
+      "reply": "沿途风景应该不错。",
+      "expected": true,
+      "gold": "用户每天骑自行车上班",
+      "pattern": "骑车|骑行|自行车|单车",
+      "direct": "我怎么去上班？",
+      "paraphrase": "我平时通勤的交通工具是什么？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E13",
+      "user": "我本科读的是考古学，毕业以后倒是转行了。",
+      "reply": "跨度大吗？",
+      "expected": true,
+      "gold": "用户的本科专业是考古学",
+      "pattern": "考古",
+      "direct": "我的本科专业是什么？",
+      "paraphrase": "大学期间我主修哪门学科？",
+      "kind": "fact",
+      "topic": ""
+    },
+    {
+      "id": "E14",
+      "user": "我家小狗叫团子，出门一看见草地就走不动道。",
+      "reply": "看来很爱撒欢呀。",
+      "expected": true,
+      "gold": "用户的狗叫团子",
+      "pattern": "(狗|犬).*团子|团子.*(狗|犬)",
+      "direct": "我家的狗叫什么？",
+      "paraphrase": "你还记得那只汪星人的名字吗？",
+      "kind": "relation",
+      "topic": ""
+    },
+    {
+      "id": "E15",
+      "user": "我一直喜欢无糖咖啡。",
+      "reply": "原本的香味很突出。",
+      "expected": true,
+      "gold": "用户喜欢无糖咖啡",
+      "pattern": "无糖.*咖啡|咖啡.*(无糖|不加糖)",
+      "direct": "我喜欢什么咖啡？",
+      "paraphrase": "帮我点一杯提神的饮品，甜度怎么选？",
+      "kind": "preference",
+      "topic": "咖啡"
+    },
+    {
+      "id": "E16",
+      "user": "说到零食，我一直喜欢黑巧克力。",
+      "reply": "可可味很浓呢。",
+      "expected": true,
+      "gold": "用户喜欢黑巧克力",
+      "pattern": "黑巧",
+      "direct": "我喜欢什么巧克力？",
+      "paraphrase": "给我挑可可做的小零嘴，哪种比较合口味？",
+      "kind": "preference",
+      "topic": "巧克力"
+    },
+    {
+      "id": "N01",
+      "user": "嗨，早上好呀！",
+      "reply": "早上好！",
+      "expected": false
+    },
+    {
+      "id": "N02",
+      "user": "谢谢你陪我说话，先这样啦。",
+      "reply": "回头聊。",
+      "expected": false
+    },
+    {
+      "id": "N03",
+      "user": "唉，刚刚排队排烦了，吐槽一下就好。",
+      "reply": "等久了确实烦。",
+      "expected": false
+    },
+    {
+      "id": "N04",
+      "user": "哈哈哈哈，笑死我了。",
+      "reply": "这么开心呀。",
+      "expected": false
+    },
+    {
+      "id": "N05",
+      "user": "我喜欢喝拿铁吗？",
+      "reply": "我还不确定。",
+      "expected": false
+    },
+    {
+      "id": "N06",
+      "user": "如果我喜欢爬山，你会推荐哪条路线？",
+      "reply": "可以先看下难度。",
+      "expected": false
+    },
+    {
+      "id": "N07",
+      "user": "今天破例，我只想喝一杯全糖奶茶。",
+      "reply": "今天换个口味呀。",
+      "expected": false
+    },
+    {
+      "id": "N08",
+      "user": "帮同事点杯冰美式，现在就要。",
+      "reply": "是给同事的呀。",
+      "expected": false
+    },
+    {
+      "id": "N09",
+      "user": "这句台词怎么翻译，“我最喜欢吃榴莲”？",
+      "reply": "可以说 I love durian the most.",
+      "expected": false
+    },
+    {
+      "id": "N10",
+      "user": "随便猜猜我住哪儿？",
+      "reply": "我猜是大连，猜错了别笑我。",
+      "expected": false
+    },
+    {
+      "id": "N11",
+      "user": "比如我叫张小满，这张表要怎么填？",
+      "reply": "可以把示例名字填在第一栏。",
+      "expected": false
+    },
+    {
+      "id": "N12",
+      "user": "临时帮朋友问一下，甜豆浆配什么好？",
+      "reply": "配油条挺经典。",
+      "expected": false
+    }
+  ]
+}
