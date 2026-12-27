@@ -5,7 +5,7 @@
 
 # 踩坑手册 · 模拟器与 Android 构建
 
-> 索引见 [README.md](README.md)。打服务器包见 `CLAUDE.md`「常用命令」;部署形态见 [项目 README](../../README.md)「部署」。
+> 索引见 [README.md](README.md)。打服务器包见 [命令手册](../standards/dev-commands.md);部署形态见 [项目 README](../../README.md)「部署」。
 
 ## 国内镜像(已配置,勿删)
 

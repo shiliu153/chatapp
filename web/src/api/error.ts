@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-/** 后端统一错误信封解析结果(形状见 CLAUDE.md「错误契约」)。 */
+/** 后端统一错误信封解析结果(形状见 AGENTS.md §一·五「错误契约」)。 */
 export class ApiError extends Error {
   constructor(
     readonly code: number,

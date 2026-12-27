@@ -117,8 +117,8 @@ HEADING_RE = re.compile(r"^#{1,6}\s")
 #: 代码围栏行(``` 或 ~~~ 开头,允许缩进)。
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
 
-#: 判定规则的作用域:根入口三份(与 ``docs_lint`` 的 ``term`` 规则同款)。
-SCOPE_ROOT_FILES = ("README.md", "CLAUDE.md", "AGENTS.md")
+#: 判定规则的作用域:根入口两份(``CLAUDE.md`` 已于 2026-12-26 并入 ``AGENTS.md`` 并删除)。
+SCOPE_ROOT_FILES = ("README.md", "AGENTS.md")
 
 #: 判定规则的作用域:``docs/`` 下这些子目录(即「活文档」)。
 #:

@@ -55,11 +55,12 @@ class FindBrokenLinksTests(unittest.TestCase):
         self.assertEqual(broken[0]["target"], "../../missing.md")
 
     def test_removed_targets_are_exempt(self):
-        """已删除、但历史文档仍引用的那几个确切路径不报(2026-12-15 L2 下线)。"""
+        """已删除、但历史文档仍引用的那几个确切路径不报。"""
         self._write(
             "specs/a.md",
             "[auto-merge](../../.github/workflows/auto-merge.yml)\n"
-            "[token](../../scripts/set_automerge_token.py)\n",
+            "[token](../../scripts/set_automerge_token.py)\n"
+            "[claude](../../CLAUDE.md)\n",
         )
         self.assertEqual(check_docs_links.find_broken_links(self.root), [])
 

@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 搭子（aibot）架构图 · chat_app</title>
+<style>
+  :root{
+    --bg:#f4f1e9; --ink:#1c232b; --muted:#5b6472; --line:#ded8cd; --card:#fffdf9;
+    --amber:#9a7b45; --blue:#3b6fd4; --violet:#7250cf; --green:#2f8660;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .page{max-width:1760px;margin:0 auto;padding:34px 26px 56px}
+  .hero{padding:6px 10px 26px}
+  .eyebrow{font-size:12.5px;letter-spacing:.16em;color:#9a7b45;font-weight:700;text-transform:uppercase}
+  .hero h1{font-size:40px;line-height:1.2;margin:10px 0 12px;letter-spacing:-.02em}
+  .hero p{margin:0;max-width:1050px;font-size:15px;line-height:1.75;color:var(--muted)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+  .chip{font-size:12.5px;color:#4d5561;background:#fff;border:1px solid #e0dbd0;border-radius:999px;padding:5px 12px}
+  .chip b{color:#1c232b}
+  .card{
+    background:var(--card);border:1px solid #e3ddd1;border-radius:24px;
+    padding:22px 24px 18px;margin:0 0 26px;box-shadow:0 10px 30px rgba(44,38,24,.05);
+  }
+  .card-head{display:flex;align-items:baseline;gap:12px;padding:2px 4px 14px;flex-wrap:wrap}
+  .num{
+    font-size:12px;font-weight:800;letter-spacing:.08em;color:#fff;background:#1c232b;
+    border-radius:8px;padding:4px 9px;position:relative;top:-2px
+  }
+  .card-head h2{font-size:23px;margin:0;letter-spacing:-.01em}
+  .hint{font-size:13px;color:#7b8494;margin-left:auto}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;padding:2px 6px 14px;font-size:12.5px;color:#5b6472}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:6px;vertical-align:-1px;border:1px solid transparent}
+  .sw.a{background:#fff4dd;border-color:#e2b25e}
+  .sw.b{background:#eaf2ff;border-color:#9dbbec}
+  .sw.c{background:#f2ecff;border-color:#b6a1ea}
+  .sw.d{background:#eaf7ef;border-color:#92c9a8}
+  .sw.e{background:#ffffff;border-color:#c9b9f0}
+  .foot{font-size:12.5px;color:#7b8494;line-height:1.7;padding:0 8px}
+  .foot code{font-family:Consolas,"Cascadia Mono",monospace;font-size:12px;background:#ece8df;border-radius:5px;padding:1px 5px}
+
+  svg.diagram{display:block;width:100%;height:auto}
+  svg text{fill:#1c232b}
+  svg .t1{font-size:19px;font-weight:700}
+  svg .t2{font-size:16px;font-weight:700}
+  svg .t3{font-size:14.5px;font-weight:700}
+  svg .s{font-size:13.5px;fill:#5b6472}
+  svg .sm{font-size:12.5px;fill:#5b6472}
+  svg .xs{font-size:11.5px;fill:#7b8494}
+  svg .band-tag{font-size:13.5px;font-weight:700;fill:#9a7b45;letter-spacing:1.2px}
+  svg .node{font-family:Consolas,"Cascadia Mono",monospace;font-size:11px;font-weight:700}
+  svg .nm{font-family:Consolas,"Cascadia Mono",monospace;font-size:12.5px;font-weight:700}
+  svg .sub{font-size:10.5px;fill:#7b8494}
+  svg .edge-label{font-size:10.5px;fill:#7b8494}
+  svg .c{text-anchor:middle}
+  svg .e{text-anchor:end}
+  svg .band{fill:#ffffff;fill-opacity:.62;stroke:#e5e0d5;stroke-width:1.2}
+  svg .shell{fill:#fbf9ff;stroke:#c9b9f0;stroke-width:1.5}
+  svg .box{fill:#fff;stroke:#d9d3c8;stroke-width:1.5}
+  svg .b-amber{fill:#fff5e0;stroke:#e2b25e;stroke-width:1.5}
+  svg .b-blue{fill:#eaf2ff;stroke:#9dbbec;stroke-width:1.5}
+  svg .b-violet{fill:#f2ecff;stroke:#b6a1ea;stroke-width:1.5}
+  svg .b-green{fill:#eaf7ef;stroke:#92c9a8;stroke-width:1.5}
+  svg .b-dark{fill:#1c232b;stroke:none}
+  svg .b-soft{fill:#fbfaf7;stroke:#e2ddd3;stroke-width:1.2}
+  svg .a{fill:none;stroke:#8f99a8;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  svg .pilltxt{fill:#fff;font-size:11px;font-weight:700;letter-spacing:.06em}
+  svg .bullet{fill:#9a7b45}
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header class="hero">
+    <div class="eyebrow">chat_app · chatapp/bot · Architecture</div>
+    <h1>AI 搭子（aibot）架构图</h1>
+    <p>一个以普通 IM 账号出现在会话列表里的对话 Agent：消息收发复用 imserver 聊天链路，轮次编排交给 Celery 里的 LangGraph 状态图，知识与长期记忆走 4C8G 上的向量平面（TEI bge-m3 + Qdrant），全部出站经白名单守卫。图 1 是端到端分层架构（含 12-24 方案 A 对话场景、B 记忆适用范围），图 2 是一轮对话的状态图。</p>
+    <div class="chips">
+      <span class="chip"><b>框架</b> Django 5.2 + DRF · Celery</span>
+      <span class="chip"><b>Agent</b> LangGraph StateGraph + LangChain</span>
+      <span class="chip"><b>RAG</b> OpenAIEmbeddings → QdrantVectorStore</span>
+      <span class="chip"><b>存储</b> MySQL chatapp_* · Redis · Qdrant</span>
+      <span class="chip"><b>契约</b> /api/v1/bots/* · /ops/bots/*</span>
+      <span class="chip"><b>12-24 扩展</b> A 对话场景 · B 记忆适用范围（PR #1007）</span>
+    </div>
+  </header>
+
+  <!-- ============ 图 1：端到端分层架构 ============ -->
+  <section class="card">
+    <div class="card-head">
+      <span class="num">图 1</span>
+      <h2>端到端分层架构</h2>
+      <span class="hint">从 App / Web 的一条消息，到 LangGraph 生成，再到发送、存储与外部服务</span>
+    </div>
+    <div class="legend">
+      <span><i class="sw a"></i>安全前置</span>
+      <span><i class="sw b"></i>上下文与检索</span>
+      <span><i class="sw c"></i>生成与工具</span>
+      <span><i class="sw d"></i>输出与复查</span>
+      <span><i class="sw e"></i>状态图容器</span>
+    </div>
+
+    <svg class="diagram" viewBox="0 0 1600 1580" role="img" aria-label="AI 搭子端到端分层架构图">
+      <defs>
+        <marker id="arw1" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 Z" fill="#8f99a8"/>
+        </marker>
+      </defs>
+
+      <!-- ===== Band 1 ===== -->
+      <rect class="band" x="24" y="20" width="1552" height="330" rx="22"/>
+      <text class="band-tag" x="48" y="50">① 客户端与接入</text>
+
+      <rect class="box" x="150" y="72" width="320" height="84" rx="14"/>
+      <text class="t1 c" x="310" y="104">Flutter App（app/）</text>
+      <text class="s c" x="310" y="130">IM WS 聊天 · HTTPS 控制面</text>
+
+      <rect class="box" x="520" y="72" width="320" height="84" rx="14"/>
+      <text class="t1 c" x="680" y="104">Vue 3 SPA（web/）</text>
+      <text class="s c" x="680" y="130">IM WS 聊天 · HTTPS 控制面</text>
+
+      <!-- bus -->
+      <path class="a" d="M 310 156 L 310 188"/>
+      <path class="a" d="M 680 156 L 680 188"/>
+      <path class="a" d="M 310 188 L 800 188"/>
+      <path class="a" d="M 310 188 L 310 210" marker-end="url(#arw1)"/>
+      <path class="a" d="M 800 188 L 800 210" marker-end="url(#arw1)"/>
+      <text class="xs" x="322" y="181">IM WS（聊天唯一通道）</text>
+      <text class="xs" x="812" y="181">HTTPS · /api/v1/bots/*（控制面）</text>
+
+      <rect class="box" x="150" y="214" width="320" height="108" rx="14"/>
+      <text class="t1 c" x="310" y="246">imserver（C++20）</text>
+      <text class="s c" x="310" y="272">WS :9100 · HTTP :9101</text>
+      <text class="s c" x="310" y="296">消息 / 会话 / 已读唯一写者 → chatapp_im</text>
+
+      <rect class="box" x="520" y="214" width="560" height="108" rx="14"/>
+      <text class="t1 c" x="800" y="246">Django 5.2 + DRF · /api/v1/bots/*（控制面）</text>
+      <text class="s c" x="800" y="272">recommended · bind / binding · status · memories · feedback · turns</text>
+      <text class="s c" x="800" y="296">只读写本库，响应路径零第三方调用；跨系统副作用一律投 Celery</text>
+
+      <!-- ===== Band 2 ===== -->
+      <rect class="band" x="24" y="365" width="1552" height="190" rx="22"/>
+      <text class="band-tag" x="48" y="393">② 事件入站与调度（去重 · 去抖 · 入队）</text>
+
+      <path class="a" d="M 310 322 L 310 414" marker-end="url(#arw1)"/>
+      <text class="xs" x="324" y="344">内部事件回调（HMAC 验签）</text>
+
+      <rect class="b-amber" x="150" y="420" width="380" height="100" rx="14"/>
+      <text class="t3" x="170" y="448">imserver → Django 内部事件</text>
+      <text class="sm" x="170" y="474">POST /internal/push/new-message · HMAC 验签</text>
+      <text class="sm" x="170" y="496">300s 时间窗 · msg_id 幂等 · 命中 bot 收件人分支</text>
+
+      <path class="a" d="M 532 470 L 584 470" marker-end="url(#arw1)"/>
+
+      <rect class="b-amber" x="590" y="420" width="380" height="100" rx="14"/>
+      <text class="t3" x="610" y="448">bot/internal.py 入站</text>
+      <text class="sm" x="610" y="474">识别 bot 收件人 → msg_id 去重（24h）</text>
+      <text class="sm" x="610" y="496">入 Redis 待处理列表 → 去抖 1.2s → 排 handle_turn</text>
+
+      <path class="a" d="M 972 470 L 1024 470" marker-end="url(#arw1)"/>
+
+      <rect class="b-amber" x="1030" y="420" width="420" height="100" rx="14"/>
+      <text class="t3" x="1050" y="448">Celery · bot 队列</text>
+      <text class="sm" x="1050" y="474">handle_turn(binding_id)：去抖后触发，按绑定串行</text>
+      <text class="sm" x="1050" y="496">Redis：bot:pending / bot:seen / bot:tick / bot:lock</text>
+
+      <path class="a" d="M 1240 520 L 1240 614" marker-end="url(#arw1)"/>
+      <text class="xs" x="1252" y="560">Celery worker 内执行</text>
+
+      <!-- ===== Band 3 ===== -->
+      <rect class="band" x="24" y="575" width="1552" height="350" rx="22"/>
+      <text class="band-tag" x="48" y="603">③ 任务层与 LangGraph 状态图（每轮执行一次）</text>
+
+      <rect class="shell" x="150" y="618" width="1300" height="292" rx="18"/>
+      <text class="t2" x="172" y="650">handle_turn：抢锁 90s → 聚合连发 → 建 BotTurn 快照 → 标已读 / 正在输入 → run_turn(状态图) → 发送与记账</text>
+      <text class="xs" x="172" y="674">LangGraph StateGraph · 每轮一张图 · 无 checkpointer（跨轮状态以 MySQL BotTurn / BotSession 为唯一事实来源）</text>
+
+      <!-- node chips -->
+      <rect class="b-amber" x="170" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="232" y="716">precheck</text>
+      <text class="sub c" x="232" y="752">安全前置</text>
+      <path class="a" d="M 296 711 L 307 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-blue" x="310" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="372" y="716">load_context</text>
+      <text class="sub c" x="372" y="752">复查 / 读上下文</text>
+      <path class="a" d="M 436 711 L 447 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-blue" x="450" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="512" y="716">retrieve_memory</text>
+      <text class="sub c" x="512" y="752">检索 · 适用性过滤</text>
+      <path class="a" d="M 576 711 L 587 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-blue" x="590" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="652" y="716">retrieve_knowledge</text>
+      <text class="sub c" x="652" y="752">知识检索</text>
+      <path class="a" d="M 716 711 L 727 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-violet" x="730" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="792" y="716">compose</text>
+      <text class="sub c" x="792" y="752">拼装 + 场景(A)</text>
+      <path class="a" d="M 856 711 L 867 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-violet" x="870" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="932" y="716">call_model</text>
+      <text class="sub c" x="932" y="752">调用模型</text>
+      <path class="a" d="M 996 711 L 1007 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-green" x="1010" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="1072" y="716">finalize</text>
+      <text class="sub c" x="1072" y="752">解析输出</text>
+      <path class="a" d="M 1136 711 L 1147 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-green" x="1150" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="1212" y="716">output_filter</text>
+      <text class="sub c" x="1212" y="752">过滤 / 自曝判定</text>
+      <path class="a" d="M 1276 711 L 1287 711" marker-end="url(#arw1)"/>
+
+      <rect class="b-green" x="1290" y="688" width="124" height="46" rx="11"/>
+      <text class="node c" x="1352" y="716">commit_check</text>
+      <text class="sub c" x="1352" y="752">版本复查</text>
+
+      <text class="sm" x="170" y="780">分支边（详见图 2）：crisis / probe → fixed_reply · no_evidence → 固定提示 · tool_calls → gate_tool → run_tool → 回填 ToolMessage → call_model · 自曝 → regenerate → finalize · 版本变化 → load_context</text>
+      <text class="sm" x="170" y="804">预算：增强路径整轮 60s 硬限（最后 15s 留给过滤 / 打字 / 发送）· 单轮默认 4 次模型请求 · 记忆版本复查 3 次 · 知识发布版本检索 / 生成 / 发送前复查 · A/B 扩展见 ④</text>
+      <text class="sm" x="170" y="828">TurnResult：final → 任务层发送 · stale → 丢弃不发 · deferred → 等模型恢复后按绑定合并补发 · failed → 记失败</text>
+
+      <rect class="b-green" x="170" y="846" width="440" height="44" rx="11"/>
+      <text class="sm" x="186" y="873">输出 → _respond：im/tasks.py 分条发送 → BotTurn 终态 / 用量</text>
+
+      <rect class="box" x="625" y="846" width="360" height="44" rx="11"/>
+      <text class="sm" x="641" y="873">异步：extract_memory · summarize_session</text>
+
+      <rect class="box" x="1000" y="846" width="430" height="44" rx="11"/>
+      <text class="sm" x="1016" y="873">定时 / 恢复：proactive_checkin · close_idle_sessions · resume_deferred</text>
+
+      <!-- ===== Band 4: 12-24 方案 A / B ===== -->
+      <rect class="band" x="24" y="945" width="1552" height="250" rx="22"/>
+      <text class="band-tag" x="48" y="973">④ 12-24 扩展（PR #1007 已合入）</text>
+
+      <rect class="b-violet" x="150" y="985" width="470" height="190" rx="14"/>
+      <text class="t3" x="170" y="1014">A · 对话场景提示词（BOT_CHAT_SCENES）</text>
+      <text class="sm" x="170" y="1042">compose 前，仅普通聊天（无知识片段）：_chat_scene()</text>
+      <text class="sm" x="170" y="1064">按本人明确表达选 listen / suggest / celebrate / chat</text>
+      <text class="sm" x="170" y="1086">→ system 注入对应受控场景段；无分类模型、不增模型请求</text>
+      <text class="sm" x="170" y="1108">危机 / 试探预检优先级不变；知识问答不注入场景段</text>
+      <text class="sm" x="170" y="1130">携带记忆时另加「记忆使用」纪律；跨轮只靠近轮历史</text>
+
+      <rect class="b-blue" x="640" y="985" width="520" height="190" rx="14"/>
+      <text class="t3" x="660" y="1014">B · 记忆适用范围（preferences.py）</text>
+      <text class="sm" x="660" y="1042">检索：applicable 按对象 / 场合 / 主题 / 目标过滤候选、画像、摘要</text>
+      <text class="sm" x="660" y="1064">词面补召：3-gram 命中补 ≤2 条（BOT_MEMORY_LEXICAL，仅补漏召回）</text>
+      <text class="sm" x="660" y="1086">抽取：新增 scope / operation / evidence；validated_scope 原话复核</text>
+      <text class="sm" x="660" y="1108">纠正：旧偏好置过期 + replaced_by；无 scope 偏好须原话复核</text>
+      <text class="sm" x="660" y="1130">开关：BOT_MEMORY_LEXICAL · BOT_MEMORY_SCOPED_WRITES（默认开）</text>
+
+      <rect class="b-amber" x="1180" y="985" width="370" height="190" rx="14"/>
+      <text class="t3" x="1200" y="1014">主动问候复核</text>
+      <text class="sm" x="1200" y="1042">生成前：proactive_idle 查锁与待处理队列</text>
+      <text class="sm" x="1200" y="1064">no-topic：上一轮明确取消 / 别打扰 → 跳过</text>
+      <text class="sm" x="1200" y="1086">发送前 / 每气泡：_proactive_current 复查</text>
+      <text class="sm" x="1200" y="1108">新入站 / 版本变 / 队列不可确认 → stale 不发</text>
+      <text class="sm" x="1200" y="1130">复核失败不补发；日志不打印消息正文</text>
+
+      <!-- ===== Band 5 ===== -->
+      <rect class="band" x="24" y="1215" width="1552" height="330" rx="22"/>
+      <text class="band-tag" x="48" y="1243">⑤ 外部能力 · 出站守卫 · 存储 · 运维</text>
+
+      <rect class="box" x="150" y="1260" width="680" height="260" rx="16"/>
+      <text class="t3" x="172" y="1291">LangChain 组件 → 外部服务 · 统一出站守卫 bot/outbound.py</text>
+      <text class="xs" x="172" y="1315">域名白名单 + 公网解析校验 + 仅 HTTPS + 禁重定向；白名单为空或解析不公网即 fail-closed</text>
+
+      <rect class="b-blue" x="170" y="1329" width="640" height="38" rx="10"/>
+      <text class="sm" x="186" y="1353">ChatOpenAI → 聊天模型（BotModelConfig.base_url · BOT_LLM_ALLOWED_HOSTS）</text>
+
+      <rect class="b-blue" x="170" y="1375" width="640" height="38" rx="10"/>
+      <text class="sm" x="186" y="1399">OpenAIEmbeddings → TEI · bge-m3 · 1024 维（4C8G · embed.shiliu153.cn）</text>
+
+      <rect class="b-blue" x="170" y="1421" width="640" height="38" rx="10"/>
+      <text class="sm" x="186" y="1445">QdrantVectorStore → Qdrant（4C8G · vector.shiliu153.cn；bot_knowledge / bot_memory）</text>
+
+      <rect class="b-violet" x="170" y="1467" width="640" height="38" rx="10"/>
+      <text class="sm" x="186" y="1491">StructuredTool date_diff（进程内纯函数）· with_structured_output（抽取 / 摘要 / 问候 / 纠偏）</text>
+
+      <rect class="box" x="860" y="1260" width="690" height="260" rx="16"/>
+      <text class="t3" x="882" y="1291">存储（事实来源）</text>
+      <text class="sm" x="882" y="1319">MySQL chatapp · Bot* 表：BotTurn / BotSession / BotBinding / BotToolRun / BotFeedback /</text>
+      <text class="sm" x="882" y="1341">BotUsageDaily / BotCrisisEvent / BotProbeEvent / BotModelConfig / BotEmbeddingConfig</text>
+      <text class="sm" x="882" y="1363">KnowledgeArticle / KnowledgeChunk：版本化帮助文章与片段（article, version, seq 定位）</text>
+      <text class="sm" x="882" y="1391">Qdrant：bot_knowledge（发布版本过滤的片段向量）· bot_memory（记忆点 + 画像点，带 scope）</text>
+      <text class="sm" x="882" y="1419">Redis：bot:pending / bot:seen / bot:tick / bot:lock / bot:online（DB0 缓存 · DB1 broker · DB2 IM）</text>
+      <text class="sm" x="882" y="1447">MySQL chatapp_im：会话 / 消息 / 已读位点（唯一写者：imserver）</text>
+      <text class="sm" x="882" y="1479">运营 / 管理命令：/ops/bots/*（模型 · Embedding · 记忆 · 用量 · 探针 · 危机）· manage.py bot_*（含 --dialogue 评测）</text>
+    </svg>
+  </section>
+
+  <!-- ============ 图 2：LangGraph 状态图 ============ -->
+  <section class="card">
+    <div class="card-head">
+      <span class="num">图 2</span>
+      <h2>一轮对话的 LangGraph 状态图</h2>
+      <span class="hint">chatapp/bot/agent/graph.py · build_graph / run_turn · 每轮一张图</span>
+    </div>
+    <div class="legend">
+      <span><i class="sw a"></i>安全前置 / 固定回复</span>
+      <span><i class="sw b"></i>上下文与检索</span>
+      <span><i class="sw c"></i>生成与工具</span>
+      <span><i class="sw d"></i>输出与复查</span>
+    </div>
+
+    <svg class="diagram" viewBox="0 0 1600 840" role="img" aria-label="AI 搭子一轮对话的 LangGraph 状态图">
+      <defs>
+        <marker id="arw2" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 Z" fill="#8f99a8"/>
+        </marker>
+      </defs>
+
+      <!-- main row -->
+      <rect class="b-dark" x="30" y="124" width="58" height="32" rx="16"/>
+      <text class="pilltxt c" x="59" y="144">START</text>
+      <path class="a" d="M 88 140 L 126 140" marker-end="url(#arw2)"/>
+
+      <rect class="b-amber" x="130" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="190" y="135">precheck</text>
+      <text class="sub c" x="190" y="155">安全前置</text>
+      <path class="a" d="M 250 140 L 272 140" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="261" y="101">pass</text>
+
+      <rect class="b-blue" x="276" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="336" y="135">load_context</text>
+      <text class="sub c" x="336" y="155">复查 / 读上下文</text>
+      <path class="a" d="M 396 140 L 418 140" marker-end="url(#arw2)"/>
+
+      <rect class="b-blue" x="422" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="482" y="135">retrieve_memory</text>
+      <text class="sub c" x="482" y="155">检索 · 适用性过滤</text>
+      <path class="a" d="M 542 140 L 564 140" marker-end="url(#arw2)"/>
+
+      <rect class="b-blue" x="568" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="628" y="135">retrieve_knowledge</text>
+      <text class="sub c" x="628" y="155">知识检索</text>
+      <path class="a" d="M 688 140 L 710 140" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="699" y="101">chat / evidence</text>
+
+      <rect class="b-violet" x="714" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="774" y="135">compose</text>
+      <text class="sub c" x="774" y="155">拼装 · 场景(A)</text>
+      <path class="a" d="M 834 140 L 856 140" marker-end="url(#arw2)"/>
+
+      <rect class="b-violet" x="860" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="920" y="135">call_model</text>
+      <text class="sub c" x="920" y="155">调用模型</text>
+      <path class="a" d="M 980 140 L 1002 140" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="991" y="101">最终文本</text>
+
+      <rect class="b-green" x="1006" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="1066" y="135">finalize</text>
+      <text class="sub c" x="1066" y="155">解析输出</text>
+      <path class="a" d="M 1126 140 L 1148 140" marker-end="url(#arw2)"/>
+
+      <rect class="b-green" x="1152" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="1212" y="135">output_filter</text>
+      <text class="sub c" x="1212" y="155">过滤 / 自曝判定</text>
+      <path class="a" d="M 1272 140 L 1294 140" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="1283" y="101">其余</text>
+
+      <rect class="b-green" x="1298" y="110" width="120" height="60" rx="12"/>
+      <text class="nm c" x="1358" y="135">commit_check</text>
+      <text class="sub c" x="1358" y="155">版本复查</text>
+      <path class="a" d="M 1418 140 L 1442 140" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="1430" y="101">通过</text>
+
+      <rect class="b-dark" x="1446" y="124" width="48" height="32" rx="16"/>
+      <text class="pilltxt c" x="1470" y="144">END</text>
+
+      <!-- reload back edge -->
+      <path class="a" d="M 1358 110 L 1358 60 L 336 60 L 336 106" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="850" y="50">reload：记忆 / 知识版本变化且预算允许（compose · call_model · finalize · commit_check 均可能）</text>
+
+      <!-- call_model -> gate_tool -> run_tool -> call_model -->
+      <path class="a" d="M 920 170 L 920 212 L 830 212 L 830 266" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="930" y="200">tool_calls</text>
+
+      <rect class="b-violet" x="770" y="270" width="120" height="56" rx="12"/>
+      <text class="nm c" x="830" y="294">gate_tool</text>
+      <text class="sub c" x="830" y="313">网关校验</text>
+
+      <path class="a" d="M 892 298 L 926 298" marker-end="url(#arw2)"/>
+      <text class="edge-label c" x="909" y="290">通过</text>
+
+      <rect class="b-violet" x="930" y="270" width="120" height="56" rx="12"/>
+      <text class="nm c" x="990" y="294">run_tool</text>
+      <text class="sub c" x="990" y="313">认领 · 执行</text>
+
+      <path class="a" d="M 990 270 L 990 226 L 966 226 L 966 174" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="1002" y="246">回填结果 · 继续决策</text>
+
+      <!-- output_filter -> regenerate -> finalize -->
+      <path class="a" d="M 1212 170 L 1212 266" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="1222" y="212">自曝且预算允许</text>
+
+      <rect class="b-green" x="1152" y="270" width="120" height="56" rx="12"/>
+      <text class="nm c" x="1212" y="294">regenerate</text>
+      <text class="sub c" x="1212" y="313">带纠偏再生成</text>
+
+      <path class="a" d="M 1152 298 L 1110 298 L 1110 200 L 1066 200 L 1066 174" marker-end="url(#arw2)"/>
+
+      <!-- fixed_reply -->
+      <rect class="b-amber" x="460" y="462" width="180" height="56" rx="12"/>
+      <text class="nm c" x="550" y="486">fixed_reply</text>
+      <text class="sub c" x="550" y="506">固定文案 / 安全句</text>
+
+      <path class="a" d="M 190 170 L 190 490 L 456 490" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="204" y="330">crisis / probe</text>
+
+      <path class="a" d="M 628 170 L 628 458" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="636" y="300">no_evidence</text>
+
+      <path class="a" d="M 770 298 C 700 300, 590 360, 560 458" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="668" y="360">拒绝 / 协议错误</text>
+
+      <path class="a" d="M 990 328 C 900 430, 740 470, 644 476" marker-end="url(#arw2)"/>
+      <text class="edge-label" x="780" y="420">失败 / 超时 / 重复投递</text>
+
+      <path class="a" d="M 640 504 L 670 504" marker-end="url(#arw2)"/>
+      <rect class="b-dark" x="674" y="488" width="50" height="32" rx="16"/>
+      <text class="pilltxt c" x="699" y="508">END</text>
+
+      <!-- notes -->
+      <rect class="b-soft" x="30" y="560" width="1540" height="242" rx="16"/>
+      <text class="t3" x="54" y="588">读图要点</text>
+      <text class="sm" x="54" y="616">• 主链路：START → precheck → load_context → retrieve_memory → retrieve_knowledge → compose → call_model → finalize → output_filter → commit_check → END（正常一轮约 12 步，recursion_limit=30）。</text>
+      <text class="sm" x="54" y="642">• 分支与回边：crisis / probe → fixed_reply；no_evidence → fixed_reply；tool_calls → gate_tool → run_tool → 回填 ToolMessage → call_model（模型决定下一步）；自曝 → regenerate → finalize；reload → load_context（记忆 / 知识版本变化且预算允许）。</text>
+      <text class="sm" x="54" y="668">• 异常终态：model_ready=False 或模型异常 → deferred（等探针恢复后按绑定合并补发）；版本变化且无预算 / 绑定失效 → stale；其他异常 → failed；终态走 route=end，任务层不发送。</text>
+      <text class="sm" x="54" y="694">• 预算：增强路径（BOT_AGENT_ENABLED ∧ BotBinding.agent_enabled）整轮 60s 硬限（最后 15s 留给过滤 / 打字 / 发送）；单轮默认 4 次模型请求；最后一次仅答复；no_evidence 与危机 / 破甲都不调模型。</text>
+      <text class="sm" x="54" y="720">• 实现：chatapp/bot/agent/graph.py（build_graph / run_turn）· nodes/{gates,context,retrieval,generation,finalize}.py · state.py · preferences.py（记忆适用范围）。</text>
+      <text class="sm" x="54" y="746">• 12-24 扩展落点：A 在 compose（_chat_scene → listen / suggest / celebrate / chat，仅普通聊天，BOT_CHAT_SCENES；携带记忆时加记忆使用纪律）。</text>
+      <text class="sm" x="54" y="772">  B 在 retrieve_memory（applicable 过滤 + 3-gram 词面补召回，BOT_MEMORY_LEXICAL）与异步抽取 / 写入（scope / operation / evidence 校验，BOT_MEMORY_SCOPED_WRITES）。</text>
+    </svg>
+  </section>
+
+  <div class="foot">
+    依据：<code>chatapp/bot/</code> 源码（2026-12-27 main <code>20a73cea</code>）· <code>docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md</code> · <code>README.md §2</code> · PR #1007（A 对话场景 / B 记忆适用范围）。
+    图仅作架构说明，与代码冲突时以代码为准；模型 / 嵌入 / Qdrant 出站地址取自运营配置（<code>BotModelConfig</code> · <code>BotEmbeddingConfig</code>）。
+  </div>
+
+</main>
+</body>
+</html>

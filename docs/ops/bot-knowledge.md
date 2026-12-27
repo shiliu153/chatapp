@@ -7,7 +7,7 @@
 
 审核过的帮助文章按版本切分，用 `OpenAIEmbeddings` 编码后写入 Qdrant。
 LangGraph 只在有证据时生成回答，后端校验并附上「依据《标题》· 小节」。
-配置见[向量服务手册](bot-vector-deploy.md)，设计见[迁移方案](../superpowers/specs/2026-12-22-bot-langgraph-migration-design.md)。
+配置见[向量服务手册](bot-vector-deploy.md)，设计见[迁移方案](../superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md)。
 
 ## 1. 数据与版本
 

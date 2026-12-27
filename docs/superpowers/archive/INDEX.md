@@ -1,11 +1,11 @@
 # docs/superpowers/archive/ — 归档清单
 
 > **本文件由 `scripts/docs_index.py` 生成,勿手改。**
-> 共 **134** 份 = **68** spec + **66** plan(扫描 `specs/` 与 `plans/`)。
+> 共 **136** 份 = **69** spec + **67** plan(扫描 `specs/` 与 `plans/`)。
 > 机器判定:每份归档文件在本表**以链接形式出现且仅出现一次**(`python scripts/docs_index.py --check`)。
 > 「哪天交付了什么、结论是什么」看 [../../milestones.md](../../milestones.md);归档流程见 [../README.md](../README.md)。
 
-## 1. specs(68 份)
+## 1. specs(69 份)
 
 | 日期 | 主题 | 文档 |
 |---|---|---|
@@ -77,8 +77,9 @@
 | 2026-12-11 | s8-s12-ops-auth-and-transcode-design | [2026-12-11-s8-s12-ops-auth-and-transcode-design.md](specs/2026-12-11-s8-s12-ops-auth-and-transcode-design.md) |
 | 2026-12-11 | s9-memory-switch-semantics-design | [2026-12-11-s9-memory-switch-semantics-design.md](specs/2026-12-11-s9-memory-switch-semantics-design.md) |
 | 2026-12-14 | dev-process-slimming-design | [2026-12-14-dev-process-slimming-design.md](specs/2026-12-14-dev-process-slimming-design.md) |
+| 2026-12-22 | bot-langgraph-migration-design | [2026-12-22-bot-langgraph-migration-design.md](specs/2026-12-22-bot-langgraph-migration-design.md) |
 
-## 2. plans(66 份)
+## 2. plans(67 份)
 
 > `spec` 列写**文件名而不是链接**:这样每份归档文件在本表里只以链接形式出现**一次**
 > (它自己那一行),「出现且仅出现一次」才能被机械判定,而不是靠格式约定。
@@ -155,3 +156,4 @@
 | 2026-11-10 | batch-v-ops-metrics-dashboard | [2026-11-10-batch-v-ops-metrics-dashboard.md](plans/2026-11-10-batch-v-ops-metrics-dashboard.md) | — |
 | 2026-11-11 | batch-w-l3-golden | [2026-11-11-batch-w-l3-golden.md](plans/2026-11-11-batch-w-l3-golden.md) | — |
 | 2026-12-03 | emotion-bot | [2026-12-03-emotion-bot.md](plans/2026-12-03-emotion-bot.md) | `2026-12-03-emotion-bot-design.md` |
+| 2026-12-22 | bot-langgraph-migration | [2026-12-22-bot-langgraph-migration.md](plans/2026-12-22-bot-langgraph-migration.md) | `2026-12-22-bot-langgraph-migration-design.md` |

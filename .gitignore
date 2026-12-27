@@ -69,3 +69,8 @@ deploy-render/
 
 # 压测结果(每次跑都产生;只提交 perf/baseline.json)
 perf/results/
+
+# WorkBuddy 在本工作区写会话/记忆/待办(工具内部数据,不入库);
+# 本地作为 DSH asar 临时探针的目录同样只留本机,不入库。
+.workbuddy/
+.tmp-dsh-asar/

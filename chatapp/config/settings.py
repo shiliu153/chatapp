@@ -32,7 +32,7 @@ def _read_app_version() -> str:
     """读取 App 版本号,作为 OpenAPI 文档的版本(D-5)。
 
     设计要点:
-        ``app/pubspec.yaml`` 是发版版本号的唯一来源(见 CLAUDE.md「发版版本号必须双端同改」)。
+        ``app/pubspec.yaml`` 是发版版本号的唯一来源(见 AGENTS.md §二)。
         直接读它,OpenAPI 文档就不会再手写一份版本号而漂移;真正的三端一致性校验由
         ``scripts/sync_version.py`` 负责。
 

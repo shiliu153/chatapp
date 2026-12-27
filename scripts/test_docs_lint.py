@@ -70,10 +70,26 @@ class StructureRuleTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def test_markdown_and_machine_readable_allowed(self):
-        """`.md` / `.yml` / `.json` / 图片都在白名单里。"""
-        for name in ("docs/a.md", "docs/api/openapi.yml", "docs/x.json", "docs/y.png", "docs/z.svg"):
+        """`.md` / `.yml` / `.json` / 图片 / 静态 `.html` 图都在白名单里。"""
+        for name in (
+            "docs/a.md",
+            "docs/api/openapi.yml",
+            "docs/x.json",
+            "docs/y.png",
+            "docs/z.svg",
+            "docs/diagrams/arch.html",
+        ):
             self._write(name)
         self.assertEqual(docs_lint.find_misplaced_files(self.root), [])
+
+    def test_html_only_for_static_diagrams(self):
+        """仅图表目录可放 HTML，带脚本或事件处理器的图不通过。"""
+        self._write("docs/page.html")
+        self._write("docs/diagrams/js.html", "<SCRIPT src='app.js'></SCRIPT>")
+        self._write("docs/diagrams/active.html", "<svg onload='draw()'/>")
+        self.assertEqual(docs_lint.find_misplaced_files(self.root), [
+            "docs/diagrams/active.html", "docs/diagrams/js.html", "docs/page.html",
+        ])
 
     def test_script_reported(self):
         """脚本躺在 docs/ 下要被报出来。
@@ -167,8 +183,8 @@ class IndexCoverageRuleTests(unittest.TestCase):
         self._write("docs/superpowers/archive/README.md", "[x](../../ops/orphan.md)\n")
         self.assertEqual(docs_lint.find_unindexed_docs(self.root), ["docs/ops/orphan.md"])
 
-    def test_claude_and_agents_count_as_index(self):
-        """`CLAUDE.md` / `AGENTS.md` 也是根入口。"""
+    def test_agents_counts_as_index(self):
+        """`AGENTS.md` 也是根入口(`CLAUDE.md` 已于 2026-12-26 移除)。"""
         self._write("docs/ops/runbook.md")
         (self.root / "AGENTS.md").write_text("[x](docs/ops/runbook.md)\n", encoding="utf-8")
         self.assertEqual(docs_lint.find_unindexed_docs(self.root), [])

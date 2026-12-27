@@ -77,8 +77,8 @@ class _PostLikesPageState extends ConsumerState<PostLikesPage> {
                   key: const Key('postLikes.empty'),
                   // 插画取回声线共用的 unDraw `Online posts`(最近的一张):
                   // 点赞列表是「人」的列表,`assets/illustrations/` 里没有专门的
-                  // 人像空态图,按「挑最接近的复用 + 实现时注明」处理(CLAUDE.md
-                  // 的规范未覆盖场景口径)。
+                  // 人像空态图,按「挑最接近的复用 + 实现时注明」处理(AGENTS.md
+                  // §一 的规范未覆盖场景口径)。
                   illustration: const SquareIllustration(
                     SquareIllustrationKind.emptyFeed,
                   ),

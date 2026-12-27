@@ -103,7 +103,7 @@ AI 搭子在 Django 进程内实现(`chatapp/bot/`):Celery `bot` 队列负责任
 
 | 核心 | 代码位置 | 职责 | 入口文档 |
 |---|---|---|---|
-| AI 搭子(AI Agent) | `chatapp/bot/` | 依托 Django 与 IM 链路的对话 Agent:轮次编排、三层记忆、安全护栏、可引用帮助(RAG)、内置工具调用 | [docs/api/bot.md](docs/api/bot.md) · [设计稿](docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md) |
+| AI 搭子(AI Agent) | `chatapp/bot/` | 依托 Django 与 IM 链路的对话 Agent:轮次编排、三层记忆、安全护栏、可引用帮助(RAG)、内置工具调用 | [docs/api/bot.md](docs/api/bot.md) · [设计稿](docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md) |
 | Django 业务后端 | `chatapp/` | `/api/v1` 业务接口、鉴权、运营台与异步副作用 | [docs/api/README.md](docs/api/README.md) |
 | C++20 长连接服务 | `imserver/` | WebSocket 长连接与消息状态的唯一写者 | [docs/ops/imserver.md](docs/ops/imserver.md) |
 
@@ -113,7 +113,9 @@ AI 搭子在 Django 进程内实现(`chatapp/bot/`):Celery `bot` 队列负责任
 
 AI 搭子(下称「搭子」)是本项目的主要功能,实现在 Django 应用 `chatapp/bot/` 中。它以一个固定 IM 账号出现在用户的会话列表中,消息收发复用 imserver 的聊天链路。能力分为两层:基础陪伴(人设、对话、三层记忆、安全护栏、主动消息、质量反馈)与搭子扩展(默认关闭、按绑定灰度:可引用产品帮助、内置工具调用)。
 
-接口契约见 [`docs/api/bot.md`](docs/api/bot.md);模型出站与权限见 [`docs/ops/bot-model.md`](docs/ops/bot-model.md);知识库运维见 [`docs/ops/bot-knowledge.md`](docs/ops/bot-knowledge.md);工具运维见 [`docs/ops/bot-tools.md`](docs/ops/bot-tools.md);设计与验收口径见 [`docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md`](docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md)。
+可查看 [AI 搭子架构图](docs/diagrams/aibot-architecture.html) 或 [PNG 版本](docs/diagrams/aibot-architecture.png)。
+
+接口契约见 [`docs/api/bot.md`](docs/api/bot.md);模型出站与权限见 [`docs/ops/bot-model.md`](docs/ops/bot-model.md);知识库运维见 [`docs/ops/bot-knowledge.md`](docs/ops/bot-knowledge.md);工具运维见 [`docs/ops/bot-tools.md`](docs/ops/bot-tools.md);设计与验收口径见 [`docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md`](docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md)。
 
 ### 2.1 定位与交互模型
 
@@ -232,7 +234,9 @@ flowchart TD
 - **开关** —— 搭子扩展总开关 `BOT_AGENT_ENABLED` 与绑定级 `BotBinding.agent_enabled` 取与;两者默认关闭,关闭时行为与未引入扩展一致。
 - **模型出站** —— 模型与任何外部调用只发生在 Celery `bot` 队列任务中;出站域名受 `BOT_LLM_ALLOWED_HOSTS` 白名单约束,缺失或不匹配即 fail-closed;模型配置经运营台维护,更换模型或地址无需发版;原生工具能力须先验证并写入 `BotModelConfig.tools_verified` 后才暴露工具定义。
 - **观测与审计** —— 模型探针、用量、危机 / 破甲事件、记忆开关事件与工具执行记录分别落表与计数;轮次保留期到期后对话原文打码;工具执行记录按保留期清理。
-- **运维入口** —— 原型导入、知识库发布与评测、工具查看、模型探针、用量报告、清空待办处理等管理命令与运营台操作见 [`docs/ops/bot-model.md`](docs/ops/bot-model.md)、[`docs/ops/bot-knowledge.md`](docs/ops/bot-knowledge.md)、[`docs/ops/bot-tools.md`](docs/ops/bot-tools.md);接口契约见 [`docs/api/bot.md`](docs/api/bot.md)。
+- **运维入口** —— 原型导入、知识库发布与评测、工具查看、模型探针、用量报告、清空待办处理等管理命令与运营台操作见 [`docs/ops/bot-model.md`](docs/ops/bot-model.md)、[`docs/ops/bot-knowledge.md`](docs/ops/bot-knowledge.md)、[`docs/ops/bot-tools.md`](docs/ops/bot-tools.md);可查看 [AI 搭子架构图](docs/diagrams/aibot-architecture.html) 或 [PNG 版本](docs/diagrams/aibot-architecture.png)。
+
+接口契约见 [`docs/api/bot.md`](docs/api/bot.md)。
 
 ### 2.10 能力边界
 
@@ -365,7 +369,7 @@ flowchart TD
 
 - **Flutter App**(`app/`):Riverpod、go_router 与 dio;`lib/core/` 为网络 / 错误 / 凭证,`lib/im/` 为 IM 抽象层,`lib/router.dart` 为路由表,`lib/features/` 为业务页面;测试以真实 provider 树与真实路由配合假网络与假 IM。
 - **Vue 3 网页端**(`web/`):Vue 3、TypeScript、Pinia 与 Vite;`src/{api,stores,im,components,layouts,features}`;演示模式在未登录时以演示账号进入,跳过登录页与协议弹窗,手机浏览器亦可访问。
-- 两端共用 `/api/v1` 与同一份 WS 帧契约;目录结构与测试形态见 [`CLAUDE.md`](CLAUDE.md) 与 [`docs/architecture.md`](docs/architecture.md) §9。
+- 两端共用 `/api/v1` 与同一份 WS 帧契约;目录结构与测试形态见 [`AGENTS.md`](AGENTS.md) 与 [`docs/architecture.md`](docs/architecture.md) §9。
 
 ---
 
@@ -444,7 +448,7 @@ App `app`,只改文档 / 脚本跑 `contract` —— 完整对照表在 [`AGENTS
 
 **已知取舍**:照片存储使用本地磁盘(生产建议对象存储加 CDN);无深色模式(列为非目标);
 iOS 仅工程层面就绪;**不做离线推送**(服务端保留设备 / 偏好接口与通道抽象,`PUSH_PROVIDER` 固定 `off`,
-客户端不集成推送 SDK,未读状态由站内会话列表承担);AI 搭子扩展的 MCP 接入与隔离沙箱不在当前范围内;
+客户端不集成推送 SDK,未读状态由站内会话列表承担);AI 搭子支持只读 MCP 授权，默认关闭，隔离沙箱未启动;
 备份的异地副本依赖内网设备,尚无对象存储预算。
 
 ---

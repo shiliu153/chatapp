@@ -100,7 +100,7 @@ docstring 形态,唯一收益是「两边长得一模一样」,代价是全部�
 | `额外注明` | 许可证指路 + 版权声明要求 | 这两行是**许可依据**,不许删、不许改写 |
 | `文件名称` | 该文件在 `imserver/` 内的相对路径,如 `src/net/ws_server.h`、`tests/like_test.cpp` | 不写 `imserver/` 前缀,不写本机绝对路径 |
 | `项目名称` | `chat_app / imserver` | 固定 |
-| `公司名称` | `个人项目（shiliu153）` | 固定(项目定位见 `CLAUDE.md`「项目概况」) |
+| `公司名称` | `个人项目（shiliu153）` | 固定(项目定位见 [AGENTS.md](../../AGENTS.md) 顶部) |
 | `版本信息` | `查看 app/pubspec.yaml 内 version 字段 版本说明` | **不在这里写版本号**:唯一事实来源是 `app/pubspec.yaml`,三处一致性由 `python scripts/sync_version.py --check` 校验 |
 | `开发环境` | `CMake 3.22 + g++ (C++20) Linux x86_64` | 固定 |
 | `适用平台` | `Linux x86_64 服务端` | 固定 |

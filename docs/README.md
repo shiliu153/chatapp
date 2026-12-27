@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **121** 份 / **15** 个目录(不含本文件)。
+共 **132** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -114,6 +114,23 @@ owner: scripts/docs_index.py
 | [I13-测试门禁与收尾横扫.md](learning/imserver-guide/I13-测试门禁与收尾横扫.md) | I13 · 测试、门禁与收尾横扫 |
 | [README.md](learning/imserver-guide/README.md) | imserver 通读 · 自学指导书（索引） |
 
+### `docs/learning/interview/`(12 份)
+
+| 文档 | 标题 |
+|---|---|
+| [01-python-django.md](learning/interview/01-python-django.md) | Python、Django 与 DRF · 面试题 |
+| [02-mysql.md](learning/interview/02-mysql.md) | MySQL、事务与 ORM · 面试题 |
+| [03-redis-celery.md](learning/interview/03-redis-celery.md) | Redis、Celery 与一致性 · 面试题 |
+| [04-http-session.md](learning/interview/04-http-session.md) | HTTP、登录与多端会话 · 面试题 |
+| [05-product.md](learning/interview/05-product.md) | 推荐、社交关系与媒体处理 · 面试题 |
+| [06-cpp-network.md](learning/interview/06-cpp-network.md) | C++、操作系统与网络 · 面试题 |
+| [07-im.md](learning/interview/07-im.md) | 即时通信协议与消息一致性 · 面试题 |
+| [08-flutter.md](learning/interview/08-flutter.md) | Dart、Flutter 与 Riverpod · 面试题 |
+| [09-web.md](learning/interview/09-web.md) | Vue、TypeScript 与浏览器 · 面试题 |
+| [10-ai-quality.md](learning/interview/10-ai-quality.md) | AI 搭子、测试与可靠性 · 面试题 |
+| [11-mock.md](learning/interview/11-mock.md) | 全栈项目模拟 · 面试题 |
+| [README.md](learning/interview/README.md) | 好巧项目面试题库 · 510 道问答 |
+
 ### `docs/ops/`(17 份)
 
 | 文档 | 标题 |
@@ -149,13 +166,14 @@ owner: scripts/docs_index.py
 | [testing.md](pitfalls/testing.md) | 踩坑手册 · 测试 |
 | [web.md](pitfalls/web.md) | 踩坑手册 · Web 端(Vue 网页端、构建与部署) |
 
-### `docs/reports/`(15 份)
+### `docs/reports/`(16 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-12-10-code-security-architecture-review.md](reports/2026-12-10-code-security-architecture-review.md) | Chat App 代码安全与架构审查 2026-12-10 |
 | [2026-12-12-code-security-review-remediation-status.md](reports/2026-12-12-code-security-review-remediation-status.md) | 代码安全与架构审查的整改台账（2026-12-10 报告 → 逐条状态） |
 | [2026-12-14-personalized-recommendation-analysis.md](reports/2026-12-14-personalized-recommendation-analysis.md) | ChatApp 个性化推荐可行性分析（2026-12-14） |
+| [2026-12-24-recommendation-habits.md](reports/2026-12-24-recommendation-habits.md) | 好巧的匹配与广场推荐，怎样从行为里学到喜好 |
 | [4c8g-chaos-2026-12-14.md](reports/4c8g-chaos-2026-12-14.md) | 2026-12-14 4C8G 新机打崩演练 |
 | [4c8g-full-api-2026-12-19.md](reports/4c8g-full-api-2026-12-19.md) | 2026-12-19 4C8G 全接口(/api/v1)压测 |
 | [4c8g-fullapi-soak-2026-12-21.md](reports/4c8g-fullapi-soak-2026-12-21.md) | 2026-12-21 4C8G 全接口并发长稳(60 job 同时并发,31.5 小时后护栏终止) |
@@ -203,15 +221,14 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(3 份)
+### `docs/superpowers/plans/`(2 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
-| [2026-12-22-bot-langgraph-migration.md](superpowers/plans/2026-12-22-bot-langgraph-migration.md) | AI 搭子迁移到 LangGraph + LangChain — 实施计划 |
 
-### `docs/superpowers/specs/`(9 份)
+### `docs/superpowers/specs/`(8 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -223,11 +240,10 @@ owner: scripts/docs_index.py
 | [2026-12-17-product-rename-heychance-design.md](superpowers/specs/2026-12-17-product-rename-heychance-design.md) | 产品更名「好巧 / HeyChance」— 修改方案 |
 | [2026-12-22-1000qps-capacity-design.md](superpowers/specs/2026-12-22-1000qps-capacity-design.md) | 1000 QPS 容量目标 — 方案设计（2026-12-22） |
 | [2026-12-22-bot-agent-design.md](superpowers/specs/2026-12-22-bot-agent-design.md) | 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱） |
-| [2026-12-22-bot-langgraph-migration-design.md](superpowers/specs/2026-12-22-bot-langgraph-migration-design.md) | AI 搭子迁移到 LangGraph + LangChain 设计 |
 
 ## 2. 归档
 
-`docs/superpowers/archive/` 共 **134** 份 = **68** spec + **66** plan。
+`docs/superpowers/archive/` 共 **136** 份 = **69** spec + **67** plan。
 
 逐份清单(日期 / 主题 / plan ↔ spec 对照)见 **[superpowers/archive/INDEX.md](superpowers/archive/INDEX.md)**。
 

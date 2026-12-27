@@ -18,7 +18,7 @@
     调用方将网络错误映射成「模型不可用 → deferred」。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md §5.1
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md §5.1
     - 运维手册:docs/ops/bot-model.md
 """
 
