@@ -34,7 +34,7 @@
 - Produces: `BotTool` 模型（字段见 spec §4.1）、`BotToolRegistryState.current_revision()` / `bump()`、`BotMcpServer.status`（`draft`/`active`/`disabled`）、权限 `bot.manage_tools`。
 - 本任务**暂时保留** `BotMcpServer.enabled`、`BotMcpGrant`、`BotMcpRequest`、`BotTurn.mcp_capable/mcp_claimed`、`BotToolRun.grant/grant_revision`，供 Task 5 之前原流程继续跑；Task 6 再删。
 
-- [ ] **Step 1: 写失败测试** `chatapp/bot/test_tool_registry.py`
+- [x] **Step 1: 写失败测试** `chatapp/bot/test_tool_registry.py`
 
 ```python
 """BotTool / BotToolRegistryState / bot.manage_tools 的模型与种子测试。"""
@@ -83,12 +83,12 @@ class BotToolModelTests(TestCase):
         self.assertTrue(admin.has_perm("bot.manage_tools"))
 ```
 
-- [ ] **Step 2: 跑测试确认失败**
+- [x] **Step 2: 跑测试确认失败**
 
 Run: `cd chatapp && python manage.py test bot.test_tool_registry -v 2`
 Expected: ImportError `cannot import name 'BotTool'` 或表不存在。
 
-- [ ] **Step 3: 实现模型**（加在 `chatapp/bot/models.py`，`BotMcpServer` 之前/之后均可）
+- [x] **Step 3: 实现模型**（加在 `chatapp/bot/models.py`，`BotMcpServer` 之前/之后均可）
 
 ```python
 class BotToolRegistryState(models.Model):
@@ -177,7 +177,7 @@ class BotTool(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 ```
 
-- [ ] **Step 4: 写迁移 0014**（用 `makemigrations bot --name bot_tool_registry` 生成后补数据映射，或用以下等价手写）
+- [x] **Step 4: 写迁移 0014**（用 `makemigrations bot --name bot_tool_registry` 生成后补数据映射，或用以下等价手写）
 
 ```python
 """建 BotTool / BotToolRegistryState，给 BotMcpServer 加状态字段。"""
@@ -239,7 +239,7 @@ class Migration(migrations.Migration):
     ]
 ```
 
-- [ ] **Step 5: 写迁移 0015（状态映射 + 种子 + 权限）**
+- [x] **Step 5: 写迁移 0015（状态映射 + 种子 + 权限）**
 
 ```python
 """把现有 MCP 服务 enabled 映射到 status；种子 date_diff / holiday_lookup；建 bot.manage_tools 权限。"""
@@ -312,12 +312,12 @@ class Migration(migrations.Migration):
     operations = [migrations.RunPython(seed, unseed)]
 ```
 
-- [ ] **Step 6: 跑迁移与测试**
+- [x] **Step 6: 跑迁移与测试**
 
 Run: `cd chatapp && python manage.py migrate bot && python manage.py test bot.test_tool_registry -v 2`
 Expected: PASS（3 个测试）。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add chatapp/bot/models.py chatapp/bot/migrations/0014_bot_tool_registry.py chatapp/bot/migrations/0015_seed_bot_tools.py chatapp/bot/test_tool_registry.py
@@ -339,7 +339,7 @@ git commit -m "feat(backend): 新增工具注册表与 MCP 服务状态模型"
 **Interfaces:**
 - Produces: `ToolRegistry.snapshot()`、`ToolRegistry.create/update/delete/set_status`（classmethod；见 spec §5.1）、`LocalHandler`、`HANDLERS: dict[str, LocalHandler]`、模块级 `all_tools/get_tool/visible_specs/visible_tools/model_definitions/definition_tokens/result_text`（签名与旧版兼容）。
 
-- [ ] **Step 1: 写失败测试** 在 `chatapp/bot/test_tool_registry.py` 追加：
+- [x] **Step 1: 写失败测试** 在 `chatapp/bot/test_tool_registry.py` 追加：
 
 ```python
 from .agent.tools import handlers
@@ -390,9 +390,9 @@ class ToolRegistryTests(TestCase):
             ToolRegistry.set_status(tool.pk, "active", admin)
 ```
 
-- [ ] **Step 2: 跑测试确认失败** `python manage.py test bot.test_tool_registry.ToolRegistryTests -v 2` → `ImportError: cannot import name 'handlers'` / `ToolRegistry` 必失败。
+- [x] **Step 2: 跑测试确认失败** `python manage.py test bot.test_tool_registry.ToolRegistryTests -v 2` → `ImportError: cannot import name 'handlers'` / `ToolRegistry` 必失败。
 
-- [ ] **Step 3: 处理器模块** `chatapp/bot/agent/tools/handlers/__init__.py`
+- [x] **Step 3: 处理器模块** `chatapp/bot/agent/tools/handlers/__init__.py`
 
 ```python
 """本地工具处理器插件清单：只放可执行代码与可选校验钩子，工具定义在数据库。"""
@@ -453,7 +453,7 @@ executor = _date_diff
 
 （`test_agent_tools.py` 里 `from .agent.tools.date_diff import DATE_DIFF, DateDiffArgs` 改为从注册表取 spec；`_replace_spec` 改为 `ToolRegistry.update` 修改字段后 `ToolRegistry.reset_cache()`。）
 
-- [ ] **Step 4: 重写 `registry.py`**
+- [x] **Step 4: 重写 `registry.py`**
 
 保留旧常量（`SCENARIO_CHAT`、`SCENARIO_EVIDENCE`、`POLICY_VERSION = "p4.0"`、`FALLBACK_*`、`FORBIDDEN_FIELDS`、`ERR_*`、`ToolError`）与 `ToolSpec`（增加必要字段 `server_key`/`remote_tool`/`handler_key`/`data_scope`/`cache_ttl`/`stale_seconds`/`render_cached`，保留 `intent/normalize/executor/tool`）。核心实现：
 
@@ -726,7 +726,7 @@ def result_text(value: dict) -> str:
 
 `ToolSpec` 需新增字段（`status: str = "active"`、`server: object = None`、`handler_key: str = ""`），并删除 `register()`/`_TOOLS`/`TOOLS`（测试与旧代码引用处按本任务清单改掉）。
 
-- [ ] **Step 5: 改调用方与测试**
+- [x] **Step 5: 改调用方与测试**
   - `tools/__init__.py`：改为 `from . import handlers as handlers`，去掉 `date_diff`/`holiday` 导入；导出 `ToolRegistry`。
   - `holiday.py`：删除 `from .registry import ... register` 中的 `register`，删除文件尾 `HOLIDAY = register(ToolSpec(...))`，暂时保留 `_INPUT/_DESCRIPTION/_GUIDANCE/_extract/_intent/_schema` 等常量与 `HOLIDAY_INPUT_SCHEMA` 供旧测试取（或直接 `HOLIDAY = SimpleNamespace(input_schema=..., output_schema=..., remote_tool="holiday_lookup")`）。
   - `gateway.py`：`from .registry import ... get_tool` 不改（模块函数仍存在）；内部仍用 `spec.intent/normalize`。
@@ -759,10 +759,10 @@ ToolRegistry.reset_cache()
 ```
   并把 `@override_settings` 不变（旧授权流程在 Task 5 前仍跑）。
 
-- [ ] **Step 6: 跑测试** `python manage.py test bot.test_tool_registry bot.test_agent_tools bot.test_agent_p2 bot.test_mcp -v 2`
+- [x] **Step 6: 跑测试** `python manage.py test bot.test_tool_registry bot.test_agent_tools bot.test_agent_p2 bot.test_mcp -v 2`
 Expected: PASS（旧 MCP 授权测试仍绿）。
 
-- [ ] **Step 7: 提交**
+- [x] **Step 7: 提交**
 
 ```bash
 git add chatapp/bot/agent/tools chatapp/bot/agent/nodes chatapp/bot/mcp chatapp/bot/test_*.py chatapp/bot/management/commands/bot_tools.py
@@ -786,7 +786,7 @@ git commit -m "refactor(backend): 工具注册表改为数据库快照与本地�
 - Produces: `handlers.get("lunar_calendar"|"world_time"|"almanac_lookup"|"bill_split")`，各含 `executor`，`bill_split`/`world_time` 含 `intent`；参数/输出形状见 spec §8。
 - 工具定义（描述、Schema、场景、超时、限额）**不写代码常量注册**；测试里用 `ToolRegistry.create(admin, ...)` 建行；上线由管理员在 `/ops/bots/tools/` 录入（Task 4）。
 
-- [ ] **Step 1: 写失败测试** `chatapp/bot/test_local_tools.py`
+- [x] **Step 1: 写失败测试** `chatapp/bot/test_local_tools.py`
 
 ```python
 """本地 P0/P1 工具处理器测试：农历/时区/黄历/AA。"""
@@ -843,9 +843,9 @@ class LocalHandlerTests(TestCase):
 
 （实现前先用依赖库运行 `python -c "from lunar_python import Solar,Lunar; l=Solar.fromYmd(2027,8,8).getLunar(); print(l.getMonth(),l.getDay(),l.getJieQi(),l.getDayYi(),l.getDayJi())"` 核对该版本方法名与 2027 七夕/春节日期；若日期不符，以库测试输出为准并同步修正测试期望，但必须与公开万年历一致。）
 
-- [ ] **Step 2: 确认失败** `python manage.py test bot.test_local_tools -v 2` → 处理器不存在失败。
+- [x] **Step 2: 确认失败** `python manage.py test bot.test_local_tools -v 2` → 处理器不存在失败。
 
-- [ ] **Step 3: 安装依赖并实现 4 个处理器**
+- [x] **Step 3: 安装依赖并实现 4 个处理器**
 
 Run（Linux 验证环境）: `cd chatapp && pip install lunar-python tzdata`，然后在 `requirements.txt` 增加 `lunar-python>=1.3`、`tzdata>=2024.1` 并按仓库现有方式重生成 `requirements.lock`。
 
@@ -1069,7 +1069,7 @@ def _intent(text, arguments):
 install(LocalHandler(key="almanac_lookup", executor=_executor, intent=_intent))
 ```
 
-- [ ] **Step 4: 注册本地处理器并写测试装配**
+- [x] **Step 4: 注册本地处理器并写测试装配**
   `handlers/__init__.py` 追加 `from . import lunar_calendar, world_time, almanac_lookup, bill_split  # noqa: F401`。
   在测试中建工具行再走网关/注册表（不写代码注册）：
 
@@ -1087,9 +1087,9 @@ def _make_local_tool(name, handler_key, input_schema, output_schema, scenarios=(
     return ToolRegistry.set_status(tool.pk, "active", admin)
 ```
 
-- [ ] **Step 5: 跑测试** `python manage.py test bot.test_local_tools bot.test_agent_tools -v 2` → PASS；`python manage.py bot_tools list` 能看到 DB 中已启用工具（`date_diff`）。
+- [x] **Step 5: 跑测试** `python manage.py test bot.test_local_tools bot.test_agent_tools -v 2` → PASS；`python manage.py bot_tools list` 能看到 DB 中已启用工具（`date_diff`）。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add chatapp/requirements.txt chatapp/requirements.lock chatapp/bot/agent/tools/handlers chatapp/bot/test_local_tools.py
@@ -1109,7 +1109,7 @@ git commit -m "feat(backend): 增加农历、时区、黄历与 AA 分摊本地�
 **Interfaces:**
 - Produces: `GET /ops/bots/tools/`、`GET /ops/bots/tools/new`、`GET /ops/bots/tools/<int:tool_id>/edit`、`POST /ops/bots/tools/save`、`POST /ops/bots/tools/<int:tool_id>/status`、`POST /ops/bots/tools/<int:tool_id>/delete`；全部 `@staff_permission("bot.manage_tools")`。
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写失败测试**
 
 ```python
 from django.test import Client
@@ -1164,9 +1164,9 @@ class ToolOpsTests(TestCase):
         self.assertFalse(BotTool.objects.filter(name="bad_schema").exists())
 ```
 
-- [ ] **Step 2: 确认失败** `python manage.py test bot.test_tool_registry.ToolOpsTests -v 2` → 路由不存在失败。
+- [x] **Step 2: 确认失败** `python manage.py test bot.test_tool_registry.ToolOpsTests -v 2` → 路由不存在失败。
 
-- [ ] **Step 3: 实现视图**（`chatapp/bot/tool_ops.py` 要点）
+- [x] **Step 3: 实现视图**（`chatapp/bot/tool_ops.py` 要点）
 
 ```python
 """工具管理运营页（仅 bot.manage_tools）：DB 工具 CRUD、状态与派生可用性。"""
@@ -1299,7 +1299,7 @@ def bot_tool_delete(request, tool_id):
     return redirect("ops:bot_tools")
 ```
 
-- [ ] **Step 4: 路由与模板**
+- [x] **Step 4: 路由与模板**
   `ops/urls.py` 顶部增加 `from bot import tool_ops as bot_tool_views`，并在 `urlpatterns` 增加：
 
 ```python
@@ -1313,9 +1313,9 @@ def bot_tool_delete(request, tool_id):
 
 `templates/bot/tools.html`：表格列显示 `display_name(name)`、`version`、执行类型/服务、场景、状态、`reason or "生效中"`，操作按钮走 POST 表单（含 `{% csrf_token %}`）；删除按钮带 `onsubmit="return confirm('确认物理删除该工具？下一个轮次立即从模型移除。')"`。`tool_form.html`：本地工具显示 `handler_key` 下拉与 Schema 文本框；MCP 工具把服务/远端工具/Schema 设为只读；顶部列出 `handlers`。
 
-- [ ] **Step 5: 跑测试** `python manage.py test bot.test_tool_registry -v 2` → PASS。
+- [x] **Step 5: 跑测试** `python manage.py test bot.test_tool_registry -v 2` → PASS。
 
-- [ ] **Step 6: 提交**
+- [x] **Step 6: 提交**
 
 ```bash
 git add chatapp/bot/tool_ops.py chatapp/bot/templates/bot/tools.html chatapp/bot/templates/bot/tool_form.html chatapp/ops/urls.py chatapp/bot/test_tool_registry.py
@@ -1339,7 +1339,7 @@ git commit -m "feat(backend): 运营台增加超级管理员工具管理页"
 **Interfaces:**
 - Produces: `authorization.digest(value)`、`authorization.target_allowed(server)`、`authorization.approved(server)`、`authorization.ensure_server_current(run)`；`operations.create_server/update_server/delete_server/probe/approve/disable/import_tool`；`resilience.execute(run, spec, arguments, deadline)`（去掉 `snapshot`）；`POST/GET /ops/bots/mcp/...` 服务管理页；兼容接口 `GET /api/v1/bots/mcp`（空状态）与 `POST /api/v1/bots/mcp/requests`（204）。
 
-- [ ] **Step 1: 写失败测试（新 MCP 链路核心）** 在 `chatapp/bot/test_mcp.py` 顶部保留假 HTTP 服务（`_serve` 需支持 `tools/list` 返回多工具，例如 `holiday_lookup` 与 `holiday_calendar`），重写测试类：
+- [x] **Step 1: 写失败测试（新 MCP 链路核心）** 在 `chatapp/bot/test_mcp.py` 顶部保留假 HTTP 服务（`_serve` 需支持 `tools/list` 返回多工具，例如 `holiday_lookup` 与 `holiday_calendar`），重写测试类：
 
 ```python
 """MCP 新架构：后台审核服务/导入工具、无用户授权调用、漂移与停用。"""
@@ -1501,9 +1501,9 @@ class McpRegistryRefactorTests(TestCase):
 
 （测试里 `self.client` 用 `django.test.Client()` 初始化；`_turn()` 复制旧 `test_mcp.py` 的 `_turn` 构造 `BotTurn.objects.create(...)`，不再传 `mcp_capable`。`ToolRegistry.snapshot()` patch 行可删，直接让真实 DB 行生效。）
 
-- [ ] **Step 2: 确认失败** `python manage.py test bot.test_mcp -v 2` → 旧接口/旧流程失败。
+- [x] **Step 2: 确认失败** `python manage.py test bot.test_mcp -v 2` → 旧接口/旧流程失败。
 
-- [ ] **Step 3: 重写 `authorization.py`**
+- [x] **Step 3: 重写 `authorization.py`**
 
 ```python
 """MCP 服务审核与目标校验：不再有按用户授权（grant/snapshot）逻辑。"""
@@ -1556,7 +1556,7 @@ def ensure_server_current(run):
     return server
 ```
 
-- [ ] **Step 4: 重写 `operations.py`（后台服务管理，完全去除 `HOLIDAY`/`BOT_MCP_ENDPOINTS`）**
+- [x] **Step 4: 重写 `operations.py`（后台服务管理，完全去除 `HOLIDAY`/`BOT_MCP_ENDPOINTS`）**
   实现 `create_server/update_server/delete_server/probe/approve/disable/import_tool`，核心规则：
   - `create_server(actor, *, key, name, endpoint, credential_ref="", protocol_version="2025-11-25", timeout_ms=3000, max_concurrency=2)`：`key` slug 校验、查重、构造对象跑 `authorization.target_allowed`（不满足抛 `ToolError(client.BLOCKED)`），保存 `status="draft"`。
   - `update_server(server_id, actor, **fields)`：禁止改 `key`；改 `endpoint/credential_ref/protocol_version` 时重跑 `target_allowed`，并把 `status="draft"`、`definition_hash=""`、`last_verified_at=None`、`health="unknown"`、`candidate={}`、`candidate_digest=""`；bump `BotToolRegistryState`。
@@ -1569,7 +1569,7 @@ def ensure_server_current(run):
 
   `client.py`：删除 `from .authorization import digest, ensure_current` 中 `ensure_current` 用法，改为 `from .authorization import digest, ensure_server_current`；`_session` 内调用 `current = await sync_to_async(ensure_server_current)(run)` 并比对 `(current.endpoint, current.credential_ref, current.definition_hash) == (server.endpoint, server.credential_ref, server.definition_hash)`（其余严格协议逻辑不变）。
 
-- [ ] **Step 5: 重写 `resilience.py` 执行入口**
+- [x] **Step 5: 重写 `resilience.py` 执行入口**
   - `execute(run, spec, arguments, deadline)`：删除 `snapshot` 参数、`authorization.consume`、`authorization.ensure_current`；开头：
     ```python
     server = authorization.ensure_server_current(run)
@@ -1578,7 +1578,7 @@ def ensure_server_current(run):
   - 调用 `client.call(run, server, spec, arguments, deadline - time.monotonic())`。
   - `_request` 的异常处理：`DRIFT/CREDENTIAL/BLOCKED` 时把服务更新为 `status="disabled", health=exc.category`（旧代码更新的是 `enabled=False`）；其它错误继续计入熔断失败。
 
-- [ ] **Step 6: 改 `generation.py` / `tasks.py` / `urls.py` / `api.py` / `settings.py`**
+- [x] **Step 6: 改 `generation.py` / `tasks.py` / `urls.py` / `api.py` / `settings.py`**
   - `generation.compose`：删除 `authorization.offered`、`consent.pause`、`snapshots`；改为：
     ```python
     if (not state.get("tool_exchange") and budget is not None
@@ -1628,14 +1628,14 @@ def ensure_server_current(run):
     ```
   - `settings.py`：删除 `BOT_MCP_ENDPOINTS` 整段（`BOT_MCP_CALENDAR_*` 环境变量读取）；保留 §6.5 列出的全局项。`.env.example` 补 `BOT_MCP_ENABLED=0`、`BOT_MCP_PROXY=`、`BOT_MCP_TIMEOUT_SECONDS=3`、`BOT_MCP_CACHE_ENABLED=1`。
 
-- [ ] **Step 7: 运营台 MCP 服务管理页与 `bot_mcp` 命令**
+- [x] **Step 7: 运营台 MCP 服务管理页与 `bot_mcp` 命令**
   - `mcp_ops.py` 提供 `@staff_permission("bot.manage_tools")` 视图：列表、新建/编辑服务表单、提交 `discover/health/approve/disable/delete` 动作与 `import_tool` 动作；全部 POST 走 CSRF，成功后 `messages` 提示并 redirect；失败写 `_audit`。
   - `ops_views.bot_mcp` 删除或改为 redirect 到新视图；`templates/bot/mcp.html` 重写为服务列表 + 候选目录 + 操作按钮（含删除确认）；旧页面“只读日历”文案删掉。
   - `management/commands/bot_mcp.py` 改为 `list/add/discover/approve/health/disable/delete --server KEY`，调用 `operations.*`；`bot_tools.py list` 改为遍历 `ToolRegistry.snapshot().all_tools()` 并显示状态。
 
-- [ ] **Step 8: 更新测试并跑绿** 删除/改写 `test_mcp.py` 中 grant/consent/card 相关用例（旧用例清单见 `test_mcp.py:165-560`，对应删除授权、卡片、`mcp_capable`、`request_access` 的断言）；保留并改写的：协议错误、重定向、DNS、代理校验、超时、熔断、限流、缓存/旧缓存、密钥/凭据拒绝、漂移停用、输出校验、跨服务隔离。`run: cd chatapp && python manage.py test bot.test_mcp bot.test_agent_tools bot.test_agent_p2 bot.test_tool_registry -v 2` → PASS。全量 `scripts/verify.sh backend` 前先确认没有残留 `BotMcpGrant`/`consent` 引用（`grep -rn "BotMcpGrant\|BotMcpRequest\|consent\.\|mcp_capable" chatapp/bot` 应只剩 Task 6 待删的旧字段/迁移）。
+- [x] **Step 8: 更新测试并跑绿** 删除/改写 `test_mcp.py` 中 grant/consent/card 相关用例（旧用例清单见 `test_mcp.py:165-560`，对应删除授权、卡片、`mcp_capable`、`request_access` 的断言）；保留并改写的：协议错误、重定向、DNS、代理校验、超时、熔断、限流、缓存/旧缓存、密钥/凭据拒绝、漂移停用、输出校验、跨服务隔离。`run: cd chatapp && python manage.py test bot.test_mcp bot.test_agent_tools bot.test_agent_p2 bot.test_tool_registry -v 2` → PASS。全量 `scripts/verify.sh backend` 前先确认没有残留 `BotMcpGrant`/`consent` 引用（`grep -rn "BotMcpGrant\|BotMcpRequest\|consent\.\|mcp_capable" chatapp/bot` 应只剩 Task 6 待删的旧字段/迁移）。
 
-- [ ] **Step 9: 提交**
+- [x] **Step 9: 提交**
 
 ```bash
 git add chatapp/bot chatapp/config/settings.py chatapp/.env.example
@@ -1656,7 +1656,7 @@ git commit -m "refactor(backend): MCP 服务后台管理并取消用户授权流
 **Interfaces:**
 - Produces: 数据库中不再存在用户授权表/字段；`BotTool`/`BotMcpServer` 在 Django admin 只读可查。
 
-- [ ] **Step 1: 写失败测试** 在 `test_tool_registry.py` 增加：
+- [x] **Step 1: 写失败测试** 在 `test_tool_registry.py` 增加：
 
 ```python
 from django.apps import apps
@@ -1673,7 +1673,7 @@ class CleanupTests(TestCase):
         self.assertNotIn("mcp_capable", {f.name for f in BotTurn._meta.fields})
 ```
 
-- [ ] **Step 2: 生成迁移并清理**
+- [x] **Step 2: 生成迁移并清理**
 
 Run: `cd chatapp && python manage.py makemigrations bot --name remove_mcp_consent_models`，然后：
 
@@ -1686,7 +1686,7 @@ def close_consent_turns(apps, schema_editor):
 
 在迁移 `operations` 中把 `RunPython(close_consent_turns, migrations.RunPython.noop)` 放在 RemoveField/DeleteModel 之前；模型删完后全局 `grep -rn "BotMcpGrant\|BotMcpRequest\|mcp_capable\|mcp_claimed\|grant_revision\|\.grant\b" chatapp/bot --exclude-dir=migrations` 应为空（历史迁移文件保留不动）。
 
-- [ ] **Step 3: admin 只读登记** 在 `chatapp/bot/admin.py`：
+- [x] **Step 3: admin 只读登记** 在 `chatapp/bot/admin.py`：
 
 ```python
 @admin.register(BotTool)
@@ -1732,12 +1732,12 @@ class BotMcpServerAdmin(admin.ModelAdmin):
 
 （若 `admin.py` 已有 `BotMcpServer` 注册则改现有类。）
 
-- [ ] **Step 4: 跑测试与全量后端**
+- [x] **Step 4: 跑测试与全量后端**
 
 Run: `cd chatapp && python manage.py test bot.test_tool_registry bot.test_mcp bot.test_agent_tools -v 2 && ../scripts/verify.sh backend`
 Expected: 全绿；`verify.sh backend` 会校验 openapi/schema 生成物（Task 7 更新后再跑一次）。
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add chatapp/bot chatapp/bot/migrations
@@ -1755,8 +1755,8 @@ git commit -m "refactor(backend): 删除 MCP 用户授权表与字段并登记�
 - Regenerate: `docs/api/openapi.yml`、`web/src/api/schema.d.ts`、`docs/README.md`、`docs/superpowers/archive/INDEX.md`（生成物禁手改）
 - 更新 `docs/superpowers/README.md` 工作面登记（如其中按人工登记新 spec/plan）
 
-- [ ] **Step 1: 改分册与运维手册**（按上面章节写入最终接口/字段；不要写与实现不符的计数）
-- [ ] **Step 2: 重生成并跑 contract 轨**
+- [x] **Step 1: 改分册与运维手册**（按上面章节写入最终接口/字段；不要写与实现不符的计数）
+- [x] **Step 2: 重生成并跑 contract 轨**
 
 ```bash
 cd chatapp && python manage.py spectacular --file ../docs/api/openapi.yml --validate
@@ -1768,8 +1768,8 @@ scripts/verify.sh contract
 
 （若 `gen_web_schema.py` 的写参数名不是 `--write`，先 `python scripts/gen_web_schema.py --help` 使用它打印的写入开关。）
 
-- [ ] **Step 3: 后端门禁复核** `scripts/verify.sh backend` → 绿（贴末尾输出到 PR）。
-- [ ] **Step 4: 提交**
+- [x] **Step 3: 后端门禁复核** `scripts/verify.sh backend` → 绿（贴末尾输出到 PR）。
+- [x] **Step 4: 提交**
 
 ```bash
 git add docs/api/bot.md docs/api/openapi.yml docs/ops/bot-tools.md docs/README.md docs/superpowers/archive/INDEX.md docs/superpowers/README.md docs/backlog/2026-11-03-todo.md scripts/facts.py web/src/api/schema.d.ts
@@ -1786,9 +1786,9 @@ git commit -m "docs(backend): 更新工具注册表与 MCP 运维/接口契约"
 - Modify: `app/lib/features/chat/chat_controller.dart`（去掉引用 MCP controller/panel 的调用）
 - Modify: 相关测试（`app/test/**` 中 MCP 授权相关用例删除）
 
-- [ ] **Step 1: 定位引用** `grep -rn "mcp_controller\|McpController\|mcp_panel\|McpPanel\|bots/mcp" app/lib app/test`
-- [ ] **Step 2: 删除组件与页面入口，保留聊天/绑定等其他流程不变；`flutter analyze` 零告警**
-- [ ] **Step 3: 验证与提交**
+- [x] **Step 1: 定位引用** `grep -rn "mcp_controller\|McpController\|mcp_panel\|McpPanel\|bots/mcp" app/lib app/test`
+- [x] **Step 2: 删除组件与页面入口，保留聊天/绑定等其他流程不变；`flutter analyze` 零告警**
+- [x] **Step 3: 验证与提交**
 
 Run: `scripts/verify.sh app`（Linux 文件系统；PR 开 draft，标注等待安卓模拟器手测）
 
@@ -1806,9 +1806,9 @@ git commit -m "refactor(app): 移除 MCP 用户授权面板"
 - Modify: `web/src/features/chat/ChatPage.vue`（去掉 MCP 面板与 store 引用）
 - 删除对应 vitest 用例（如有）
 
-- [ ] **Step 1: 定位引用** `grep -rn "api/mcp\|stores/mcp\|McpPanel\|bots/mcp" web/src`
-- [ ] **Step 2: 删除并跑 `scripts/verify.sh web`（Node 22，Linux 文件系统）→ 绿**
-- [ ] **Step 3: 提交**
+- [x] **Step 1: 定位引用** `grep -rn "api/mcp\|stores/mcp\|McpPanel\|bots/mcp" web/src`
+- [x] **Step 2: 删除并跑 `scripts/verify.sh web`（Node 22，Linux 文件系统）→ 绿**
+- [x] **Step 3: 提交**
 
 ```bash
 git add web
@@ -1836,3 +1836,12 @@ git commit -m "refactor(web): 移除 MCP 用户授权面板"
 4. Task 8 / Task 9（App、Web 分栈清理；App 模拟器验收由人完成）。
 5. Task 10（部署后运营台录入）。
 6. 每个 backend PR 前：`scripts/verify.sh backend` 与 `scripts/verify.sh contract`；PR 正文按模板写四问与 `Closes #<编号>`（无 issue 写“无”）。
+
+---
+
+## 执行记录（2026-12-28）
+
+- Task 1–7（backend）已在当前会话内联完成：模型与迁移 0014/0015/0016、`ToolRegistry` 数据库快照与本地处理器、4 个 P0/P1 本地处理器（`lunar-python==1.5.1` MIT）、`/ops/bots/tools/` 与 `/ops/bots/mcp/` 运营页、MCP 去授权重构、文档与生成物。
+- Task 8/9（App/Web）已完成并验证：移除 MCP 授权面板/控制器/测试；App `scripts/verify.sh app` 3/3、Web `scripts/verify.sh web` 6/6 通过（在 Linux 文件系统克隆 `/root/src/chatapp` 上执行，执行后已恢复该克隆）。
+- 后端测试：`bot` 全量 625 绿；`scripts/verify.sh backend` 见本轮收口记录；`scripts/verify.sh contract` 21/21 绿。
+- 与计划的偏差：① MySQL 不支持条件唯一约束，`BotTool` 的 `(server, remote_tool)` 改为无条件唯一（本地工具 `server=NULL`，MySQL 允许多个 NULL），保证重复导入在库层拒绝；② 0015 迁移种子的 `holiday_lookup` 在后台首次从 `calendar` 服务导入时由 `import_tool` 绑定并刷新目录字段（同服务同远端工具仍拒绝重复导入）；③ 兼容接口的 4 个 stub 补了 `@extend_schema` 序列化器，否则 OpenAPI 生成会漏掉 4 个操作、`OpenApiSchemaTests` 与 `ApiDocsCoverageTests` 会红；④ App/Web 清理后无新的 UI 行为，App 仍按仓库规矩需主人安卓模拟器手测（本轮未跑模拟器）；⑤ 真实 MCP 适配服务与供应商（Task 10）不在仓库代码内，未执行。
