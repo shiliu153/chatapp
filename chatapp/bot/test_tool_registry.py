@@ -1,7 +1,8 @@
 """BotTool / BotToolRegistryState / bot.manage_tools 的模型与种子测试。"""
 
 from django.db import IntegrityError
-from django.test import TestCase
+from django.test import Client, TestCase
+from django.urls import reverse
 
 from accounts.models import User
 
@@ -89,3 +90,50 @@ class ToolRegistryTests(TestCase):
             timeout_seconds=1, max_result_tokens=10)
         with self.assertRaises(Exception):
             ToolRegistry.set_status(tool.pk, "active", admin)
+
+
+class ToolOpsTests(TestCase):
+    """工具管理页权限与增删改。"""
+
+    def setUp(self):
+        """建超管与普通运营。"""
+        self.admin = User.objects.create_superuser(phone="13900007781", password="Admin-pass-123")
+        self.staff = User.objects.create_user(phone="13900007782", password="Staff-pass-123",
+                                              is_staff=True)
+        self.client = Client()
+
+    def test_ordinary_ops_forbidden(self):
+        """普通运营访问与提交都 403。"""
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get(reverse("ops:bot_tools")).status_code, 403)
+        self.assertEqual(self.client.post(reverse("ops:bot_tools_save"), {}).status_code, 403)
+
+    def test_superuser_creates_and_deletes_tool(self):
+        """超管新建本地工具→启用→删除。"""
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(reverse("ops:bot_tools")).status_code, 200)
+        payload = {"name": "demo_ops", "display_name": "演示", "description": "演示",
+                   "handler_key": "date_diff", "scenarios": ["chat"],
+                   "data_scope": "user_provided_numbers_only", "timeout_seconds": "1",
+                   "max_result_tokens": "32",
+                   "input_schema": '{"type":"object","properties":{},"additionalProperties":false}',
+                   "output_schema": '{"type":"object","properties":{}}'}
+        resp = self.client.post(reverse("ops:bot_tools_save"), payload)
+        self.assertEqual(resp.status_code, 302)
+        tool = BotTool.objects.get(name="demo_ops")
+        self.assertEqual(tool.status, "draft")
+        self.client.post(reverse("ops:bot_tool_status", args=[tool.pk]), {"status": "active"})
+        tool.refresh_from_db()
+        self.assertEqual(tool.status, "active")
+        self.client.post(reverse("ops:bot_tool_delete", args=[tool.pk]))
+        self.assertFalse(BotTool.objects.filter(pk=tool.pk).exists())
+
+    def test_invalid_schema_shows_error_without_write(self):
+        """非法 Schema 不落库并回显错误。"""
+        self.client.force_login(self.admin)
+        payload = {"name": "bad_schema", "description": "x", "handler_key": "date_diff",
+                   "scenarios": ["chat"], "data_scope": "d", "timeout_seconds": "1",
+                   "max_result_tokens": "10", "input_schema": "{", "output_schema": "{}"}
+        resp = self.client.post(reverse("ops:bot_tools_save"), payload)
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(BotTool.objects.filter(name="bad_schema").exists())

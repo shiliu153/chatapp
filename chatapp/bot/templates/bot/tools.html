@@ -1,0 +1,52 @@
+{% extends "ops/base.html" %}
+{% block page_title %}工具管理{% endblock %}
+{% block content %}
+{% for message in messages %}<p class="ops-notice {{ message.tags }}">{{ message }}</p>{% endfor %}
+<p class="ops-hint">
+  总开关:<strong>{% if bot_enabled %}开{% else %}关{% endif %}</strong>；
+  增强:<strong>{% if agent_enabled %}开{% else %}关{% endif %}</strong>；
+  MCP:<strong>{% if mcp_enabled %}开{% else %}关{% endif %}</strong>；
+  已验证原生工具能力的启用模型配置:<strong>{{ verified_models }}</strong> 条。
+  <br>拥有 <code>bot.manage_tools</code> 的超级管理员可在此新增、编辑、启停与物理删除工具；删除下一个轮次立即生效。
+</p>
+<p><a href="{% url 'ops:bot_tool_new' %}">新建本地工具</a> · <a href="{% url 'ops:bot_mcp' %}">MCP 服务管理</a></p>
+<table class="ops-table">
+  <thead>
+    <tr>
+      <th>显示名 (工具名)</th><th>版本</th><th>类型/服务</th><th>场景</th>
+      <th>配置状态</th><th>实际可用</th><th>最近修改</th><th>操作</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.tool.display_name|default:"—" }} (<code>{{ row.tool.name }}</code>)</td>
+      <td>v{{ row.tool.version }}</td>
+      <td>{% if row.tool.executor_type == "mcp" %}MCP{% if row.tool.server %} · {{ row.tool.server.key }}{% endif %}{% else %}本地 · {{ row.tool.handler_key }}{% endif %}</td>
+      <td>{{ row.tool.scenarios|join:", " }}</td>
+      <td>{{ row.tool.get_status_display }}</td>
+      <td>{% if row.reason %}{{ row.reason }}{% else %}生效中{% endif %}</td>
+      <td>{{ row.tool.updated_by.phone|default:"—" }} · {{ row.tool.updated_at|date:"m-d H:i" }}</td>
+      <td class="ops-actions">
+        <a href="{% url 'ops:bot_tool_edit' row.tool.pk %}">编辑</a>
+        <form method="post" action="{% url 'ops:bot_tool_status' row.tool.pk %}">
+          {% csrf_token %}
+          {% if row.tool.status == "active" %}
+          <input type="hidden" name="status" value="disabled"><button type="submit" class="secondary">停用</button>
+          {% else %}
+          <input type="hidden" name="status" value="active"><button type="submit" class="secondary">启用</button>
+          {% endif %}
+        </form>
+        <form method="post" action="{% url 'ops:bot_tool_delete' row.tool.pk %}"
+              onsubmit="return confirm('确认物理删除该工具？下一个轮次立即从模型移除。')">
+          {% csrf_token %}<button type="submit" class="secondary">删除</button>
+        </form>
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">还没有工具。点击“新建本地工具”，或从 MCP 服务页导入远端工具。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="ops-hint">当前部署的本地处理器:{{ handlers|join:", " }}</p>
+{% endblock %}

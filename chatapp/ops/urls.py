@@ -16,6 +16,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from bot import ops_views as bot_views
+from bot import tool_ops as bot_tool_views
 
 from . import views
 from .forms import OpsLoginForm
@@ -69,6 +70,12 @@ urlpatterns = [
          name="allowlist_pin_reset"),
     # 感情 bot 的模型配置(视图在 bot/ops_views.py:ops 可以 import bot,反过来不行)
     path("bots/mcp/", bot_views.bot_mcp, name="bot_mcp"),
+    path("bots/tools/", bot_tool_views.bot_tools, name="bot_tools"),
+    path("bots/tools/new", bot_tool_views.bot_tool_form, name="bot_tool_new"),
+    path("bots/tools/<int:tool_id>/edit", bot_tool_views.bot_tool_form, name="bot_tool_edit"),
+    path("bots/tools/save", bot_tool_views.bot_tool_save, name="bot_tools_save"),
+    path("bots/tools/<int:tool_id>/status", bot_tool_views.bot_tool_status, name="bot_tool_status"),
+    path("bots/tools/<int:tool_id>/delete", bot_tool_views.bot_tool_delete, name="bot_tool_delete"),
     path("bots/models/", bot_views.bot_models, name="bot_models"),
     path("bots/models/save", bot_views.bot_model_save, name="bot_model_save"),
     path("bots/models/<int:config_id>/toggle", bot_views.bot_model_toggle,
