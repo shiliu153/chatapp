@@ -139,7 +139,11 @@ class ToolSpec:
 
 
 def validate_schema(schema) -> None:
-    """校验 JSON Schema 属于网关支持的子集；不合法抛 ToolError(ERR_INVALID_ARGUMENTS)。"""
+    """校验 JSON Schema 属于网关支持的子集；不合法抛 ToolError(ERR_INVALID_ARGUMENTS)。
+
+    参数说明:
+        schema: 待校验的 JSON Schema 字典。
+    """
 
     def walk(node):
         """递归检查一个 schema 节点。"""
@@ -196,7 +200,11 @@ class ToolRegistry:
     """工具注册表：运行时只读快照 + 超级管理员写入接口。"""
 
     def __init__(self, specs):
-        """持有已编译的不可变 ToolSpec 列表。"""
+        """持有已编译的不可变 ToolSpec 列表。
+
+        参数说明:
+            specs: 已编译的 ``ToolSpec`` 序列。
+        """
         self._specs = tuple(specs)
         self._by_name = {spec.name: spec for spec in self._specs}
 
@@ -228,11 +236,21 @@ class ToolRegistry:
         return list(self._specs)
 
     def get_tool(self, name: str) -> "ToolSpec | None":
-        """按名称取已编译工具。"""
-        return self._by_name.get(str(name or "").strip())
+        """按名称取已编译工具。
+
+        参数说明:
+            name: 工具名。
+        """
+        spec = self._by_name.get(str(name or "").strip())
+        return spec if spec is not None and spec.status == "active" else None
 
     def visible_specs(self, scenario: str, executor_type: str = "") -> list["ToolSpec"]:
-        """按场景与执行类型筛选当前可用工具（active + 处理器/服务可用）。"""
+        """按场景与执行类型筛选当前可用工具（active + 处理器/服务可用）。
+
+        参数说明:
+            scenario: 场景短码（``chat`` / ``evidence``）。
+            executor_type: 可选执行类型过滤（``local`` / ``mcp``；空串不过滤）。
+        """
         from django.conf import settings
 
         result = []
@@ -256,7 +274,11 @@ class ToolRegistry:
         return result
 
     def visible_tools(self, scenario: str) -> list:
-        """某场景下可给模型绑定的 StructuredTool 列表。"""
+        """某场景下可给模型绑定的 StructuredTool 列表。
+
+        参数说明:
+            scenario: 场景短码。
+        """
         return [spec.tool for spec in self.visible_specs(scenario) if spec.tool is not None]
 
     @classmethod
@@ -289,7 +311,12 @@ class ToolRegistry:
     @classmethod
     @transaction.atomic
     def create(cls, actor, **fields) -> "BotTool":
-        """新建工具（默认 draft）；写 created_by 并在事务内 bump revision。"""
+        """新建工具（默认 draft）；写 created_by 并在事务内 bump revision。
+
+        参数说明:
+            actor: 操作人（账号对象，可为 None）。
+            fields: ``BotTool`` 字段。
+        """
         from ...models import BotTool
 
         executor_type = fields.get("executor_type", "local")
@@ -305,7 +332,13 @@ class ToolRegistry:
     @classmethod
     @transaction.atomic
     def update(cls, tool_id: int, actor, **fields) -> "BotTool":
-        """更新工具；模型可见字段变化时 version+1（MCP 锁定字段拒绝修改）。"""
+        """更新工具；模型可见字段变化时 version+1（MCP 锁定字段拒绝修改）。
+
+        参数说明:
+            tool_id: 工具主键。
+            actor: 操作人。
+            fields: 要更新的字段。
+        """
         from ...models import BotTool
 
         tool = BotTool.objects.select_for_update().select_related("server").get(pk=tool_id)
@@ -336,7 +369,13 @@ class ToolRegistry:
     @classmethod
     @transaction.atomic
     def set_status(cls, tool_id: int, status: str, actor) -> "BotTool":
-        """启用/停用/退回草稿；启用前校验处理器或服务已审核。"""
+        """启用/停用/退回草稿；启用前校验处理器或服务已审核。
+
+        参数说明:
+            tool_id: 工具主键。
+            status: 目标状态（``draft`` / ``active`` / ``disabled``）。
+            actor: 操作人。
+        """
         from ...models import BotTool
 
         tool = BotTool.objects.select_for_update().select_related("server").get(pk=tool_id)
@@ -358,7 +397,12 @@ class ToolRegistry:
     @classmethod
     @transaction.atomic
     def delete(cls, tool_id: int, actor) -> None:
-        """物理删除工具并递增版本（下一个轮次生效）。"""
+        """物理删除工具并递增版本（下一个轮次生效）。
+
+        参数说明:
+            tool_id: 工具主键。
+            actor: 操作人。
+        """
         from ...models import BotTool
 
         BotTool.objects.filter(pk=tool_id).delete()
@@ -404,17 +448,30 @@ def all_tools() -> list["ToolSpec"]:
 
 
 def get_tool(name: str) -> "ToolSpec | None":
-    """模块级兼容入口：按名称取工具。"""
+    """模块级兼容入口：按名称取工具。
+
+    参数说明:
+        name: 工具名。
+    """
     return ToolRegistry.snapshot().get_tool(name)
 
 
 def visible_specs(scenario: str, *, executor_type: str = "local") -> list["ToolSpec"]:
-    """模块级兼容入口：按场景取可见登记项。"""
+    """模块级兼容入口：按场景取可见登记项。
+
+    参数说明:
+        scenario: 场景短码。
+        executor_type: 执行类型过滤（默认 ``local``）。
+    """
     return ToolRegistry.snapshot().visible_specs(scenario, executor_type)
 
 
 def visible_tools(scenario: str) -> list:
-    """模块级兼容入口：按场景取 StructuredTool 列表。"""
+    """模块级兼容入口：按场景取 StructuredTool 列表。
+
+    参数说明:
+        scenario: 场景短码。
+    """
     return ToolRegistry.snapshot().visible_tools(scenario)
 
 
@@ -442,7 +499,11 @@ def scenario_for(retrieval, knowledge_module) -> str:
 
 
 def model_definitions(tools_list) -> list[dict]:
-    """把 StructuredTool 列表转成 OpenAI 兼容的工具定义（只留名称/说明/参数）。"""
+    """把 StructuredTool 列表转成 OpenAI 兼容的工具定义（只留名称/说明/参数）。
+
+    参数说明:
+        tools_list: StructuredTool 列表。
+    """
     definitions = []
     for tool in tools_list or []:
         schema = getattr(tool, "args_schema", None)
@@ -455,7 +516,11 @@ def model_definitions(tools_list) -> list[dict]:
 
 
 def definition_tokens(definitions) -> int:
-    """估算工具定义 token 数；空列表为 0。"""
+    """估算工具定义 token 数；空列表为 0。
+
+    参数说明:
+        definitions: 工具定义列表或 StructuredTool 列表。
+    """
     if not definitions:
         return 0
     from ..prompts import estimate_tokens
@@ -467,7 +532,11 @@ def definition_tokens(definitions) -> int:
 
 
 def result_text(value: dict) -> str:
-    """把工具输出序列化为确定性 JSON 文本。"""
+    """把工具输出序列化为确定性 JSON 文本。
+
+    参数说明:
+        value: 执行器输出字典。
+    """
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
 

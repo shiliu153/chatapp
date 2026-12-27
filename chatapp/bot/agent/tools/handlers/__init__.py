@@ -18,13 +18,21 @@ _HANDLERS: dict[str, LocalHandler] = {}
 
 
 def install(handler: LocalHandler) -> LocalHandler:
-    """登记一个处理器（代码插件装配；不是工具注册）。"""
+    """登记一个处理器（代码插件装配；不是工具注册）。
+
+    参数说明:
+        handler: 要登记的本地处理器。
+    """
     _HANDLERS[handler.key] = handler
     return handler
 
 
 def get(key: str) -> LocalHandler | None:
-    """按 handler_key 取处理器；未部署返回 None。"""
+    """按 handler_key 取处理器；未部署返回 None。
+
+    参数说明:
+        key: 处理器 key（``BotTool.handler_key``）。
+    """
     return _HANDLERS.get(str(key or ""))
 
 
@@ -34,3 +42,4 @@ def all_handlers() -> list[LocalHandler]:
 
 
 from . import date_diff as _date_diff  # noqa: E402,F401  导入即调用 install()
+from . import lunar_calendar, world_time, almanac_lookup, bill_split  # noqa: E402,F401
