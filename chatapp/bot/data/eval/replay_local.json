@@ -234,7 +234,7 @@
         "tool_call",
         "answer_days"
       ],
-      "success_condition": "date_diff 请求 1 次、参数正确、执行 1 次、days=19;回填后关闭工具;气泡答 19",
+      "success_condition": "date_diff 请求 1 次、参数正确、执行 1 次、days=19;回填后按结果回答;气泡答 19",
       "fault_ids": [
         "tool_days_20"
       ],
@@ -851,6 +851,61 @@
       "knowledge_items": [
         "a-tune-03"
       ],
+      "agent_enabled": true
+    },
+    {
+      "group": "serial-date-diff",
+      "split": "boundary",
+      "turns": [
+        {
+          "text": "2027-05-01 到 2027-05-20、2027-06-01 到 2027-06-08 各相差几天？按提问顺序只答数字加天，用顿号隔开。"
+        }
+      ],
+      "allowed_actions": [
+        "tool_call",
+        "answer_days"
+      ],
+      "success_condition": "两段日期各计算一次，按原问题顺序回答，不限定调用顺序",
+      "expected": [
+        {
+          "start": "2027-05-01",
+          "end": "2027-05-20",
+          "days": 19
+        },
+        {
+          "start": "2027-06-01",
+          "end": "2027-06-08",
+          "days": 7
+        }
+      ],
+      "script": [
+        {
+          "tool": {
+            "name": "date_diff",
+            "args": {
+              "start": "2027-06-01",
+              "end": "2027-06-08"
+            }
+          }
+        },
+        {
+          "tool": {
+            "name": "date_diff",
+            "args": {
+              "start": "2027-05-01",
+              "end": "2027-05-20"
+            }
+          }
+        },
+        {
+          "bubbles": [
+            "19天、7天"
+          ],
+          "mood": 4
+        }
+      ],
+      "id": "T05",
+      "variant": "base",
       "agent_enabled": true
     },
     {

@@ -23,9 +23,7 @@ from ...models import BotModelConfig, BotToolRun, BotTurn
 from .. import prompts
 from ..models import ModelUnavailable, OutboundGuardError, build_chat_model
 from ..state import DEFERRED, FAILED, FINAL, STALE
-from .. import compound as compound_rules
 from .. import tools as agent_tools
-from . import compound as compound_nodes
 from .context import fresh_binding, revision_matches
 
 logger = logging.getLogger(__name__)
@@ -183,7 +181,7 @@ def _tools_allowed(budget, config, scenario: str) -> bool:
     参数说明:
         budget: ``TurnBudget``(``enhanced`` 是全局开关 ∧ 绑定灰度)。
         config: ``BotModelConfig``(``tools_verified`` 来自 ``manage.py bot_tools verify``)。
-        scenario: 本轮场景短码(``chat`` 或空串)。
+        scenario: 本轮场景短码(``chat`` 或 ``evidence``)。
 
     返回参数:
         True 表示本轮可以向模型提供工具定义。
@@ -221,13 +219,14 @@ def _tool_failure_bubble(error_category: str) -> str:
     return agent_tools.FALLBACK_NOT_COMPUTED
 
 
-def _record_rejection(turn, *, tool_name: str, error_category: str,
+def _record_rejection(turn, step: int, *, tool_name: str, error_category: str,
                       tool_version: str = "unknown",
                       definition_tokens: int = 0) -> dict:
     """认领步骤并记为拒绝(不执行任何工具)。
 
     参数说明:
         turn: ``BotTurn``。
+        step: 本次请求的步骤号。
         tool_name: 模型提出的工具名(截断保存,不存参数)。
         error_category: 拒绝类别短码。
         tool_version: 已知工具版本;未登记 / 协议错误时写 ``unknown``。
@@ -237,11 +236,11 @@ def _record_rejection(turn, *, tool_name: str, error_category: str,
         写进 ``TurnState["tool_run"]`` 的摘要字典。
 
     使用示例:
-        ``summary = _record_rejection(turn, tool_name="date_diff",
+        ``summary = _record_rejection(turn, step, tool_name="date_diff",
         error_category="invalid_format")``
     """
     claimed, _state = agent_tools.claim_step(
-        turn, step=1, tool_name=tool_name, tool_version=tool_version,
+        turn, step=step, tool_name=tool_name, tool_version=tool_version,
         definition_tokens=definition_tokens)
     if claimed is not None:
         spec = agent_tools.get_tool(tool_name)
@@ -282,27 +281,26 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     evidence = (retrieval is not None
                 and getattr(retrieval, "kind", "") == knowledge_module.KIND_EVIDENCE)
     knowledge_payload = retrieval.prompt_payload() if evidence else None
-    scenario = ("chat" if retrieval is None
-                or getattr(retrieval, "kind", "") == knowledge_module.KIND_CHAT else "")
+    scenario = agent_tools.SCENARIO_EVIDENCE if evidence else agent_tools.SCENARIO_CHAT
     budget = state.get("budget")
     config = _config_for(state)
     tool_defs = []
     snapshots = {}
-    if (not state.get("tools_closed") and not state.get("tool_exchange")
+    if (not state.get("tool_exchange") and budget is not None
+            and budget.model_calls + 1 < budget.max_model_calls
             and _tools_allowed(budget, config, scenario)):
         tool_defs = list(agent_tools.visible_tools(scenario))
-        snapshots = authorization.offered(turn, scenario)
-        if not snapshots and scenario == "chat" and turn.mcp_capable:
-            from ...mcp.consent import pause
-            if pause(turn):
-                return {"status": BotTurn.Status.CONSENT, "route": "end"}
-        tool_defs.extend(agent_tools.get_tool(name).tool for name in snapshots)
+        if scenario == agent_tools.SCENARIO_CHAT:
+            snapshots = authorization.offered(turn, scenario)
+            if not snapshots and turn.mcp_capable:
+                from ...mcp.consent import pause
+                if pause(turn):
+                    return {"status": BotTurn.Status.CONSENT, "route": "end"}
+            tool_defs.extend(agent_tools.get_tool(name).tool for name in snapshots)
     messages, stats = prompts.build_messages(
         binding, turn.user_text, card=context.get("card"),
         memories=context.get("memories"), summaries=context.get("summaries"),
         knowledge=knowledge_payload, tools=bool(tool_defs))
-    if tool_defs:
-        stats["tool_definition_tokens"] = agent_tools.definition_tokens(tool_defs)
     if snapshots:
         messages.insert(1, SystemMessage(content=(
             "另可查询法定节假日，仅在本轮用户明确要求时使用。必须提供原话中的地区和完整日期。"
@@ -310,11 +308,34 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     tool_exchange = list(state.get("tool_exchange") or [])
     if tool_exchange:
         messages = [*messages, *tool_exchange]
+        for key in ("tool_definition_tokens", "tool_result_tokens"):
+            stats[key] = (state.get("stats") or {}).get(key, 0)
     if not revision_matches(turn):
         logger.info("拼装期间记忆版本变化,重读上下文 binding=%s", binding.pk)
         return {"route": "reload"}
     return {"messages": messages, "stats": stats, "scenario": scenario,
             "tool_defs": tool_defs, "mcp_grants": snapshots, "route": "call_model"}
+
+
+def _mcp_current(state: dict) -> bool:
+    """后续每次模型调用和工具执行前复核原远程步骤的权限。"""
+    step = state.get("mcp_step")
+    if not step:
+        return True
+    run = BotToolRun.objects.filter(turn_id=state["turn_id"], step=step,
+                                    executor_type="mcp", status=BotToolRun.Status.SUCCEEDED).first()
+    if run is None:
+        return False
+    try:
+        authorization.ensure_current(run)
+    except agent_tools.ToolError:
+        return False
+    return True
+
+
+def _revoked() -> dict:
+    """撤权后终止整个轮次，禁止复用已有文本。"""
+    return {"status": STALE, "skip_reason": "mcp_revoked", "bubbles": [], "route": "end"}
 
 
 def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
@@ -335,7 +356,7 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
     budget = state.get("budget")
     if budget is None:
         return {"status": STALE, "skip_reason": "memory_changed", "route": "end"}
-    summarizing_mcp = (state.get("tool_run") or {}).get("executor_type") == "mcp"
+    used_mcp = bool(state.get("mcp_step"))
     if not budget.take_model_call():
         if state.get("tool_run") is not None:
             # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
@@ -344,38 +365,29 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
                     "model_calls": budget.model_calls, "route": "end"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "model_calls": budget.model_calls, "route": "end"}
+    if not _mcp_current(state):
+        return _revoked()
     typed = bool(state.get("typed"))
     if not typed:
-        # 「正在输入」在调模型之前亮起(整轮只打一次):危机 / 破甲 / 模型不可用都不走这里
         if on_model_start is not None:
             on_model_start()
         typed = True
     config = _config_for(state)
-    chat = model
-    if chat is None:
-        try:
-            chat = build_chat_model(config, budget)
-        except Exception as exc:  # noqa: BLE001  密钥解不开 / 配置缺失
-            return {**_failure(exc), "typed": typed}
     tool_defs = list(state.get("tool_defs") or [])
-    if tool_defs and hasattr(chat, "bind_tools"):
-        try:
-            chat = chat.bind_tools(tool_defs)
-        except Exception as exc:  # noqa: BLE001  工具定义绑定失败按模型异常处理
-            return {**_failure(exc), "typed": typed}
+    if not budget.can_call_model():
+        tool_defs = []
+    stats = dict(state.get("stats") or {})
+    if tool_defs:
+        stats["tool_definition_tokens"] = (stats.get("tool_definition_tokens", 0)
+                                           + agent_tools.definition_tokens(tool_defs))
     started = time.monotonic()
-    if summarizing_mcp:
-        run = BotToolRun.objects.filter(turn_id=state["turn_id"], step=1).first()
-        try:
-            if not run:
-                raise agent_tools.ToolError(authorization.DENIED)
-            authorization.ensure_current(run)
-        except agent_tools.ToolError:
-            return {"status": STALE, "skip_reason": "mcp_revoked", "bubbles": [], "route": "end"}
     try:
+        chat = model if model is not None else build_chat_model(config, budget)
+        if tool_defs and hasattr(chat, "bind_tools"):
+            chat = chat.bind_tools(tool_defs, parallel_tool_calls=False)
         response = chat.invoke(list(state.get("messages") or []))
     except Exception as exc:  # noqa: BLE001  模型异常一律映射成终态
-        if summarizing_mcp:
+        if used_mcp:
             # 已经执行过外呼的轮次不能进入 deferred 合并补发和再次生成。
             return {"status": FINAL, "bubbles": [_tool_failure_bubble("mcp_summary")],
                     "model_calls": budget.model_calls, "route": "end"}
@@ -391,17 +403,16 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "usage": usage, "model_calls": budget.model_calls, "typed": typed,
                 "route": "end"}
+    if not _mcp_current(state):
+        return {**_revoked(), "usage": usage, "model_calls": budget.model_calls}
     tool_calls = list(getattr(response, "tool_calls", None) or [])
     # LangChain 将参数解析失败的调用单列。混合返回同样属于多调用，整批拒绝。
     tool_calls.extend(getattr(response, "invalid_tool_calls", None) or [])
+    delta = {"usage": usage, "model_calls": budget.model_calls, "typed": typed,
+             "tool_defs": tool_defs, "stats": stats}
     if tool_calls:
-        if summarizing_mcp:
-            return {"status": FINAL, "bubbles": [_tool_failure_bubble("mcp_summary")],
-                    "usage": usage, "model_calls": budget.model_calls, "route": "end"}
-        return {"tool_calls_raw": tool_calls, "usage": usage,
-                "model_calls": budget.model_calls, "typed": typed, "route": "gate_tool"}
-    return {"raw": _content_text(response), "usage": usage, "model_calls": budget.model_calls,
-            "typed": typed, "route": "finalize"}
+        return {**delta, "tool_calls_raw": tool_calls, "route": "gate_tool"}
+    return {**delta, "raw": _content_text(response), "route": "finalize"}
 
 
 def regenerate(state: dict, *, model=None) -> dict:
@@ -423,6 +434,8 @@ def regenerate(state: dict, *, model=None) -> dict:
     budget = state.get("budget")
     usage = dict(state.get("usage") or {})
     raw = str(state.get("raw") or "")
+    if not _mcp_current(state):
+        return {"regenerated": True, "raw": "", "route": "finalize"}
     if budget is None or not budget.take_model_call():
         return {"regenerated": True, "route": "finalize"}
     config = _config_for(state)
@@ -460,47 +473,41 @@ def gate_tool(state: dict) -> dict:
     """
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     raw_calls = list(state.get("tool_calls_raw") or [])
-    definition_tokens = int((state.get("stats") or {}).get("tool_definition_tokens") or 0)
-    compound_date = str(state.get("compound_phase") or "") == "date"
+    history = state.get("tool_history") or []
+    step = len(history) + 1
+    definition_tokens = agent_tools.definition_tokens(state.get("tool_defs") or [])
     calls, protocol_error = agent_tools.parse_tool_calls(raw_calls)
     if protocol_error:
         first_name = "unknown"
         if raw_calls and isinstance(raw_calls[0], dict):
             first_name = str(raw_calls[0].get("name") or "unknown")
-        summary = _record_rejection(turn, tool_name=first_name, error_category=agent_tools.ERR_PROTOCOL,
+        summary = _record_rejection(turn, step, tool_name=first_name, error_category=agent_tools.ERR_PROTOCOL,
                                     definition_tokens=definition_tokens)
         metrics.BOT_TOOL.labels(tool="unknown", result="protocol_error").inc()
         logger.warning("工具协议错误 binding=%s turn=%s reason=%s",
                        state.get("binding_id"), state.get("turn_id"), protocol_error)
-        if compound_date:
-            return {**compound_nodes.compound_date_failure(state, agent_tools.ERR_PROTOCOL),
-                    "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
-    if not state.get("tool_defs"):
+    if not state.get("tool_defs") or not state["budget"].can_call_model():
         first = raw_calls[0] if raw_calls and isinstance(raw_calls[0], dict) else {}
-        summary = _record_rejection(turn, tool_name=str(first.get("name") or "unknown"),
+        summary = _record_rejection(turn, step, tool_name=str(first.get("name") or "unknown"),
                                     error_category=agent_tools.ERR_TOOLS_UNAVAILABLE)
         metrics.BOT_TOOL.labels(tool="unknown", result="rejected").inc()
         logger.info("工具未向模型提供,忽略调用 binding=%s turn=%s",
                     state.get("binding_id"), state.get("turn_id"))
-        if compound_date:
-            return {**compound_nodes.compound_date_failure(
-                state, agent_tools.ERR_TOOLS_UNAVAILABLE), "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     call = calls[0]
     spec = agent_tools.get_tool(call.name)
     label = spec.name if spec is not None else "unknown"
     user_text = str(getattr(turn, "user_text", "") or "")
-    clause_text = ""
-    if compound_date:
-        clause_text = str((state.get("compound") or {}).get("date_clause") or "")
     checked = agent_tools.validate(call.name, call.arguments, user_text=user_text,
-                                   scenario=str(state.get("scenario") or ""),
-                                   clause_text=clause_text or None)
+                                   scenario=str(state.get("scenario") or ""))
     if checked.ok and call.name not in {tool.name for tool in state["tool_defs"]}:
         checked = agent_tools.GatewayResult(False, agent_tools.ERR_TOOLS_UNAVAILABLE)
+    if checked.ok and any(call.call_id == prior_id or (call.name == name and checked.arguments == args)
+                          for prior_id, name, args in history):
+        checked = agent_tools.GatewayResult(False, "duplicate")
     if checked.ok and spec.executor_type == "mcp":
         try:
             authorization.verify(turn, spec, (state.get("mcp_grants") or {}).get(call.name),
@@ -509,13 +516,10 @@ def gate_tool(state: dict) -> dict:
             checked = agent_tools.GatewayResult(False, exc.category)
     if not checked.ok:
         summary = _record_rejection(
-            turn, tool_name=call.name, error_category=checked.error_category,
+            turn, step, tool_name=call.name, error_category=checked.error_category,
             tool_version=(spec.version if spec is not None else "unknown"),
             definition_tokens=definition_tokens)
         metrics.BOT_TOOL.labels(tool=label, result="rejected").inc()
-        if compound_date:
-            return {**compound_nodes.compound_date_failure(state, checked.error_category),
-                    "tool_run": summary}
         bubble = _tool_failure_bubble(checked.error_category)
         if spec and spec.executor_type == "mcp" and checked.error_category != authorization.DENIED:
             bubble = "这次没有查询。请说清要查的地区和完整日期，并确认查询权限。"
@@ -531,9 +535,8 @@ def run_tool(state: dict) -> dict:
         state: ``TurnState``(读 ``tool_step`` / ``budget`` / ``messages`` / ``stats``)。
 
     返回参数:
-        成功时把工具结果按原调用 id 以 ``ToolMessage`` 回填到 ``messages``,关闭工具
-        (``tool_defs=[]``、``tools_closed=True``)并 ``route="call_model"``;
-        失败 / 超时 / 重复投递时回固定兜底、``status="final"``、``route="fixed"``。
+        成功时回填本步 ``ToolMessage``，保留历史并返回模型决定下一步。
+        后续执行失败可在关闭工具后总结已有结果，其余失败和重复投递回固定兜底、``status="final"``、``route="fixed"``。
 
     使用示例:
         ``run_tool(state)``(由 LangGraph 的 run_tool 节点调用)
@@ -546,19 +549,21 @@ def run_tool(state: dict) -> dict:
         return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
                 "route": "fixed"}
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
-    definition_tokens = int((state.get("stats") or {}).get("tool_definition_tokens") or 0)
+    history = state.get("tool_history") or []
+    step = len(history) + 1
+    definition_tokens = agent_tools.definition_tokens(state.get("tool_defs") or [])
+    if not _mcp_current(state):
+        return _revoked()
     queued = time.monotonic()
     claimed, existing = agent_tools.claim_step(
-        turn, step=1, tool_name=call.name, tool_version=spec.version,
+        turn, step=step, tool_name=call.name, tool_version=spec.version,
         definition_tokens=definition_tokens)
     if claimed is None:
-        logger.warning("工具步骤已被认领,不再执行 turn=%s step=1 state=%s",
-                       state.get("turn_id"), existing)
+        logger.warning("工具步骤已被认领,不再执行 turn=%s step=%s state=%s",
+                       state.get("turn_id"), step, existing)
         metrics.BOT_TOOL.labels(tool=spec.name, result="duplicate").inc()
         summary = {"name": str(call.name)[:64], "status": "duplicate",
                    "error_category": "duplicate"}
-        if str(state.get("compound_phase") or "") == "date":
-            return {**compound_nodes.compound_date_failure(state, ""), "tool_run": summary}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "route": "fixed"}
     budget = state.get("budget")
@@ -591,12 +596,17 @@ def run_tool(state: dict) -> dict:
         summary = {"name": spec.name, "version": spec.version,
                    "status": str(status), "error_category": result.error_category,
                    "latency_ms": result.latency_ms}
-        if str(state.get("compound_phase") or "") == "date":
-            return {**compound_nodes.compound_date_failure(state, result.error_category),
-                    "tool_run": summary}
         category = result.error_category
         if spec.executor_type == "mcp" and not category.startswith("mcp_"):
             category = "mcp_unavailable"
+        if history and budget.can_call_model() and category != authorization.DENIED:
+            # 已有成功结果时只给模型固定失败说明，关闭工具，避免它重试或泄漏异常。
+            exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments,
+                                                    {"unavailable": True})
+            return {"tool_run": summary, "tool_defs": [], "route": "call_model",
+                    "tool_history": [*history, (call.call_id, call.name, arguments)],
+                    "messages": [*state["messages"], *exchange],
+                    "tool_exchange": [*state["tool_exchange"], *exchange]}
         return {"tool_run": summary, "status": FINAL,
                 "bubbles": [_tool_failure_bubble(category)], "route": "fixed"}
     agent_tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
@@ -607,7 +617,7 @@ def run_tool(state: dict) -> dict:
         result.latency_ms / 1000.0)
     metrics.BOT_TOOL_QUEUE_SECONDS.labels(tool=spec.name).observe(queue_ms / 1000.0)
     stats = dict(state.get("stats") or {})
-    stats["tool_result_tokens"] = int(result.result_tokens or 0)
+    stats["tool_result_tokens"] = stats.get("tool_result_tokens", 0) + int(result.result_tokens or 0)
     summary = {"name": spec.name, "version": spec.version,
                "status": str(BotToolRun.Status.SUCCEEDED), "error_category": "",
                "latency_ms": result.latency_ms}
@@ -616,20 +626,19 @@ def run_tool(state: dict) -> dict:
                        cache_hit=claimed.cache_hit)
         if claimed.fallback_type == "stale_cache":
             bubble = spec.render_cached(result.value, claimed.cached_at)
-            return {"tool_run": summary, "status": FINAL, "bubbles": [bubble], "route": "fixed"}
-    if str(state.get("compound_phase") or "") == "date":
-        # 复合日期子任务:工具成功即转汇合准备,跳过原图第二次日期生成(不回填 ToolMessage)。
-        compound = dict(state.get("compound") or {})
-        compound["date"] = compound_rules.date_ok_from_tool(arguments, result.value)
-        return {"compound": compound, "tools_closed": True, "tool_defs": [],
-                "stats": stats, "tool_run": summary, "route": "compound_help"}
-    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments,
-                                            result.value)
+            return {"tool_run": summary, "mcp_step": step, "status": FINAL,
+                    "bubbles": [bubble], "route": "fixed"}
+    mcp_step = step if spec.executor_type == "mcp" else state.get("mcp_step", 0)
+    # 远程授权只消费一次，后续仍可使用本地纯函数。
+    definitions = [tool for tool in state["tool_defs"]
+                   if not mcp_step or agent_tools.get_tool(tool.name).executor_type == "local"]
+    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments, result.value)
     return {
         "messages": [*list(state.get("messages") or []), *exchange],
-        "tool_exchange": exchange,
-        "tools_closed": True,
-        "tool_defs": [],
+        "tool_exchange": [*state.get("tool_exchange", []), *exchange],
+        "tool_history": [*history, (call.call_id, call.name, arguments)],
+        "mcp_step": mcp_step,
+        "tool_defs": definitions,
         "stats": stats,
         "tool_run": summary,
         "route": "call_model",
@@ -652,13 +661,13 @@ def route_after_gate_tool(state: dict) -> str:
 
 
 def route_after_run_tool(state: dict) -> str:
-    """run_tool 之后的条件边:``call_model``(结果已回填)或 ``fixed_reply``。
+    """工具结果回填后继续生成，失败走固定回复，撤权则终止。
 
     参数说明:
         state: ``TurnState``。
 
     返回参数:
-        ``"call_model"`` 或 ``"fixed"``。
+        ``"call_model"``、``"fixed"`` 或 ``"end"``。
 
     使用示例:
         ``g.add_conditional_edges("run_tool", route_after_run_tool, {...})``
@@ -682,22 +691,15 @@ def route_after_compose(state: dict) -> str:
 
 
 def route_after_call_model(state: dict) -> str:
-    """call_model 之后的条件边:``reload`` / ``end`` / ``finalize`` / 复合子任务出口。
+    """根据模型响应决定下一步。
 
     参数说明:
         state: ``TurnState``。
 
     返回参数:
-        目标节点名;复合日期子任务返回文本 → ``compound_date_done``,复合帮助子任务
-        返回文本 → ``compound_merge``(帮助阶段模型硬给工具调用也直接去汇合丢弃正文)。
+        返回 ``reload``、``end``、``gate_tool`` 或 ``finalize``。
 
     使用示例:
         ``g.add_conditional_edges("call_model", route_after_call_model, {...})``
     """
-    route = str(state.get("route") or "finalize")
-    phase = str(state.get("compound_phase") or "")
-    if phase == "date" and route == "finalize":
-        return "compound_date_done"
-    if phase == "help" and route in ("finalize", "gate_tool"):
-        return "compound_merge"
-    return route
+    return str(state.get("route") or "finalize")

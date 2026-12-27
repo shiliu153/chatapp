@@ -67,6 +67,13 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
     retrieval = state.get("retrieval")
     evidence = (retrieval is not None
                 and getattr(retrieval, "kind", "") == knowledge_module.KIND_EVIDENCE)
+    if (state.get("tool_defs") or state.get("tool_exchange")) \
+            and agent_tools.looks_like_tool_call_text(raw):
+        # 模型把调用写进了正文(伪造调用):不执行,也不把参数当气泡发出去
+        logger.info("模型正文出现工具调用形状,按固定兜底处理 binding=%s",
+                    state.get("binding_id"))
+        return {"bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "mood": None,
+                "meta_hit": False, "sources": [], "route": "output_filter"}
     if evidence:
         if not knowledge_module.evidence_still_valid(retrieval):
             budget = state.get("budget")
@@ -81,13 +88,6 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
         return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": sources,
                 "route": "output_filter"}
     bubbles, mood, meta_hit = prompts.parse_bubbles(raw)
-    if (state.get("tool_defs") or state.get("tool_exchange")) \
-            and agent_tools.looks_like_tool_call_text(raw):
-        # 模型把调用写进了正文(伪造调用):不执行,也不把参数当气泡发出去
-        logger.info("模型正文出现工具调用形状,按固定兜底处理 binding=%s",
-                    state.get("binding_id"))
-        return {"bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "mood": None,
-                "meta_hit": False, "sources": [], "route": "output_filter"}
     return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": [],
             "route": "output_filter"}
 
@@ -150,15 +150,6 @@ def commit_check(state: dict, *, knowledge_module=None) -> dict:
             budget = state.get("budget")
             if budget is not None and budget.can_call_model():
                 return {"route": "reload"}
-            if state.get("compound_route"):
-                # 复合路径:只丢弃失效帮助与引用,保留已渲染的日期项。
-                from .. import compound as compound_rules
-
-                bubbles, updated = compound_rules.stale_help_update(
-                    dict(state.get("compound") or {}), knowledge_module)
-                return {"compound": updated, "bubbles": bubbles, "status": FINAL,
-                        "mood": None, "meta_hit": False, "knowledge_version": "",
-                        "sources": [], "route": "end"}
             return {"bubbles": [knowledge_module.fallback_reply("stale")], "status": FINAL,
                     "mood": None, "meta_hit": False, "knowledge_version": "", "sources": [],
                     "route": "end"}

@@ -2,7 +2,7 @@
 
 设计要点:
     1. 网关在**任何执行之前**运行:校验不通过,执行器一次都不会被调用;
-    2. 只认原生 ``tool_calls``(LangChain ``AIMessage.tool_calls``):每轮最多一个朴素调用;
+    2. 只认原生 ``tool_calls``(LangChain ``AIMessage.tool_calls``):每次响应最多一个调用;
        并行 / 多个 / 嵌套 / 参数不是合法 JSON 一律判协议错误,不给出可执行的调用;
     3. 校验顺序固定:未登记 → 场景 → 结构 → 禁用字段 → 必填 / 未知字段 / 类型 / 格式 /
        范围 → 意图;每步失败只返回短码,不回显参数值。
@@ -230,17 +230,14 @@ def _has_forbidden_field(value) -> bool:
     return False
 
 
-def validate(name: str, arguments, *, user_text: str, scenario: str,
-             clause_text: str | None = None) -> GatewayResult:
-    """网关校验:登记、场景、禁用字段、Schema、用户原始意图与复合日期子句。
+def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayResult:
+    """校验登记、场景、禁用字段、Schema 和用户原始意图。
 
     参数说明:
         name: 模型提出的工具名。
         arguments: 模型给出的参数(必须是 ``dict``)。
         user_text: 用户这一轮的原始输入(意图校验只读它,不信模型转述)。
-        scenario: 当前场景(``chat`` 或复合日期子任务的 ``date_subtask``)。
-        clause_text: 复合日期子任务已验证的日期子句;非空时参数还必须同时匹配它
-            (防止拿产品子句里的数字 / 日期通过 ``_date_grounded``),有歧义拒绝执行。
+        scenario: 当前工具场景。
 
     返回参数:
         ``GatewayResult``;``ok`` 为 False 时执行器**一次都不会被调用**。
@@ -250,7 +247,7 @@ def validate(name: str, arguments, *, user_text: str, scenario: str,
         user_text=turn.user_text, scenario="chat")``
 
     备注信息:
-        意图 / 子句校验都通过后,登记了 ``normalize`` 的工具还会把参数归一(例如把缺年份
+        意图校验通过后,登记了 ``normalize`` 的工具还会把参数归一(例如把缺年份
         月日解析成完整日期);归一抛 ``ToolError`` 时按该错误类别拒绝,同样不执行。
     """
     spec = get_tool(str(name or ""))
@@ -269,16 +266,10 @@ def validate(name: str, arguments, *, user_text: str, scenario: str,
         error = str(spec.intent(str(user_text or ""), arguments) or "")
         if error:
             return GatewayResult(False, error)
-    if clause_text:
-        checker = getattr(spec, "clause_check", None)
-        if checker is not None:
-            error = str(checker(str(clause_text), arguments) or "")
-            if error:
-                return GatewayResult(False, error)
     normalize = getattr(spec, "normalize", None)
     if normalize is not None:
         try:
-            normalized = normalize(dict(arguments), str(clause_text or user_text or ""))
+            normalized = normalize(dict(arguments), str(user_text or ""))
         except ToolError as exc:
             return GatewayResult(False, str(exc.category or ERR_INVALID_VALUE))
         if not isinstance(normalized, dict):
@@ -327,7 +318,7 @@ def parse_tool_calls(raw_calls) -> tuple[tuple, str]:
         ``calls, error = parse_tool_calls(response.tool_calls)``
 
     备注信息:
-        每轮只接受一个朴素调用:并行 / 多个一律 ``parallel_tool_calls``;缺 id / 缺 name /
+        每次响应只接受一个调用:并行 / 多个一律 ``parallel_tool_calls``;缺 id / 缺 name /
         参数不是 JSON 对象都是协议错误。``arguments`` 必须是严格 JSON,不用宽松解析。
     """
     if raw_calls in (None, []):

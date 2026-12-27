@@ -180,6 +180,8 @@ grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   #
 python manage.py bot_agent_replay
 # 单用例 + 结构化匿名 JSON（字段稳定，供下一轮版本对比）
 python manage.py bot_agent_replay --case K01 --json
+# 多步工具回放，核对两次独立计算、结果回填和最终回答
+python manage.py bot_agent_replay --case T05 --json
 # 重复 3 次只观察稳定性（不挑最好一次）
 python manage.py bot_agent_replay --repeat 3
 # 真实模型模式：用默认模型配置（单测不跑）

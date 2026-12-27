@@ -5,7 +5,7 @@
        节点只放 id 与领域对象,节点内部自己查库;不要求 JSON 可序列化;
     2. ``TurnBudget`` 从旧编排器原样搬来:增强路径(全局开关 ∧ 绑定灰度)整轮硬限
        ``BOT_TURN_DEADLINE_SECONDS``(60 秒)、最后 ``BOT_TURN_SEND_RESERVE_SECONDS``(15 秒)
-       留给过滤 / 打字 / 发送,单轮最多 ``BOT_TURN_MAX_MODEL_CALLS``(2)次模型请求;
+       留给过滤 / 打字 / 发送,单轮最多 ``BOT_TURN_MAX_MODEL_CALLS``(默认 4)次模型请求;
        增强关时不设硬时限、保持旧口径;
     3. ``TurnResult`` 是图跑完后交给任务层的显式结果(与旧 ``Generation`` 同义):
        ``final`` / ``stale`` / ``deferred`` / ``failed`` 四态,不靠异常控制流程。
@@ -43,10 +43,10 @@ class TurnState(TypedDict, total=False):
         context: 近轮对话、跨会话摘要与画像。
         memory_hits: 长期记忆检索结果。
         retrieval: 知识检索结果(``chat`` / ``no_evidence`` / ``evidence``)。
-        compound_route / compound_phase / compound: 复合任务路由(``help_and_date``)、
-            当前子任务阶段(``date`` / ``help``)与原始区间 / 分项结果;开关关闭时恒为空。
         messages: 发往模型的 LangChain 消息数组。
-        tool_step: 本轮工具请求、网关结论与执行结果摘要。
+        tool_step: 当前网关已批准的请求。
+        tool_history: 已执行步骤的调用 ID、名称和归一参数，仅在本次生成内用于去重。
+        mcp_step: 已用远程授权的步骤号，用于后续回填和发送复核。
         bubbles / mood / meta_hit: 解析后的候选输出与自曝命中标记。
         status / reason: 终态与原因。
         usage: ``prompt_tokens`` / ``completion_tokens`` / ``model`` / ``latency_ms``。
@@ -70,16 +70,14 @@ class TurnState(TypedDict, total=False):
     context: dict
     memory_hits: list
     retrieval: object
-    compound_route: str
-    compound_phase: str
-    compound: dict
     messages: list
     tool_step: dict
     tool_defs: list
     mcp_grants: dict[str, tuple[int, int]]
     tool_exchange: list
     tool_calls_raw: list
-    tools_closed: bool
+    tool_history: list[tuple[str, str, dict]]
+    mcp_step: int
     tool_run: dict | None
     bubbles: list
     mood: int | None
@@ -108,7 +106,7 @@ class TurnBudget:
         enhanced: 是否增强路径(全局开关 ∧ 绑定灰度)。
         deadline_seconds: 整轮硬时限(秒);增强路径默认 60。
         reserve_seconds: 留给过滤 / 打字 / 发送的尾巴(秒);默认 15。
-        max_model_calls: 单轮生成阶段最多模型请求次数(含纠偏与重试);默认 2。
+        max_model_calls: 单轮生成阶段最多模型请求次数(含纠偏与重试);增强默认 4。
         model_calls: 已消耗的模型请求次数。
     """
 
@@ -116,7 +114,7 @@ class TurnBudget:
     enhanced: bool = False
     deadline_seconds: float = 60.0
     reserve_seconds: float = 15.0
-    max_model_calls: int = 2
+    max_model_calls: int = 4
     model_calls: int = 0
 
     @classmethod
@@ -136,12 +134,14 @@ class TurnBudget:
         备注信息:
             增强关时不设硬时限、保持默认重试(与旧基础路径等价);增强开时才启用 60 / 15 秒与单次尝试。
         """
+        enhanced = services.agent_enabled(binding)
+        cap = int(settings.BOT_TURN_MAX_MODEL_CALLS)
         return cls(
             started_at=time.monotonic() if started_at is None else float(started_at),
-            enhanced=services.agent_enabled(binding),
+            enhanced=enhanced,
             deadline_seconds=float(getattr(settings, "BOT_TURN_DEADLINE_SECONDS", 60)),
             reserve_seconds=float(getattr(settings, "BOT_TURN_SEND_RESERVE_SECONDS", 15)),
-            max_model_calls=int(getattr(settings, "BOT_TURN_MAX_MODEL_CALLS", 2)),
+            max_model_calls=max(1, min(cap, 8 if enhanced else 2)),
         )
 
     def generation_deadline(self) -> float | None:
@@ -205,7 +205,7 @@ class TurnBudget:
             ``attempts = budget.attempts()``
 
         备注信息:
-            重试预算由「单轮最多两次模型请求」统一管,不再让每次调用各自重试。
+            重试预算由整轮模型请求上限统一管,不再让每次调用各自重试。
         """
         return 1 if self.enhanced else 2
 
@@ -265,7 +265,8 @@ class TurnResult:
         knowledge_version: 本轮依据的知识发布版本指纹;没用知识库时为空串。
         knowledge: 本轮的检索结果(``knowledge.Retrieval``);没用知识库时为 ``None``。
         sources: 已拼好的引用文本。
-        tool_run: 本轮工具步骤的摘要(名称 / 状态 / 错误类别 / 耗时),不含参数与结果。
+        used_mcp: 任一步是否使用过远程结果，发送前据此复核授权。
+        tool_run: 最后一次工具步骤的摘要(名称 / 状态 / 错误类别 / 耗时),不含参数与结果。
         guard: 安全前置结论(``crisis`` / ``probe`` / 空串);任务层据此把轮次记 ``skipped``。
         guard_event: 安全前置的事件摘要(危机分级 / 破甲类别与处置)。
     """
@@ -288,5 +289,6 @@ class TurnResult:
     knowledge: object | None = None
     sources: list = field(default_factory=list)
     tool_run: dict | None = None
+    used_mcp: bool = False
     guard: str = ""
     guard_event: dict | None = None

@@ -11,10 +11,10 @@ from datetime import date
 
 #: 普通轮次聊天场景(主动消息 / 记忆抽取 / 摘要 / 输出纠偏都不给工具)
 SCENARIO_CHAT = "chat"
-#: 复合任务的独立日期子任务场景(只暴露给隔离的日期子任务,不能拿 chat 绕过)
-SCENARIO_DATE_SUBTASK = "date_subtask"
+#: 有帮助证据的轮次只允许本地计算，保留产品引用校验。
+SCENARIO_EVIDENCE = "evidence"
 #: 工具策略版本:写进 ``BotToolRun.policy_version``,策略一改就跟着升
-POLICY_VERSION = "p3.1"
+POLICY_VERSION = "p3.2"
 #: 固定兜底文案:只告诉用户「没算出」,绝不把参数或内部错误当气泡发出去
 FALLBACK_NOT_COMPUTED = "这个我这边没算出来,换个说法再问我一次吧。"
 FALLBACK_AMBIGUOUS = "这个日子没说是哪一年的,你告诉我具体年份我再算。"
@@ -83,16 +83,14 @@ class ToolSpec:
         description: 给模型看的说明(受控文本,由仓库审核)。
         input_schema: 输入 JSON Schema(网关独立校验;``additionalProperties: false``)。
         output_schema: 输出 JSON Schema(执行后复查)。
-        scenarios: 允许的场景(``chat`` / ``date_subtask``)。
+        scenarios: 允许的场景(``chat`` / ``evidence``)。
         data_scope: 数据范围说明(纯函数不读任何外部数据)。
         auth: 授权方式(内置工具为 ``none``)。
         timeout_seconds: 单次执行超时(秒)。
         max_result_tokens: 结果 token 上限(与全局 ``BOT_TOOL_RESULT_MAX_TOKENS`` 取小)。
         executor: ``executor(arguments: dict) -> dict`` 的纯函数。
         intent: ``intent(user_text: str, arguments: dict) -> str``;返回空串表示意图校验通过。
-        clause_check: ``clause_check(clause: str, arguments: dict) -> str``;复合日期子任务
-            额外校验(参数还必须匹配已验证的日期子句,有歧义就拒绝)。
-        normalize: ``normalize(arguments: dict, text: str) -> dict``;网关在意图 / 子句校验
+        normalize: ``normalize(arguments: dict, text: str) -> dict``;网关在意图校验
             通过后调用,把参数归一成执行器能直接用的形式(如缺年份月日解析成完整日期);
             抛 ``ToolError`` 时按该错误类别拒绝,不执行。
         tool: 暴露给模型的 LangChain ``StructuredTool``。
@@ -110,7 +108,6 @@ class ToolSpec:
     max_result_tokens: int
     executor: object
     intent: object = None
-    clause_check: object = None
     normalize: object = None
     tool: object = field(default=None)
     executor_type: str = "local"
@@ -173,7 +170,7 @@ def visible_specs(scenario: str) -> list[ToolSpec]:
     """取某个场景下允许暴露给模型的工具登记项。
 
     参数说明:
-        scenario: 场景短码(``chat`` / ``date_subtask``;空串表示不给)。
+        scenario: 场景短码(``chat`` / ``evidence``;空串表示不给)。
 
     返回参数:
         ``ToolSpec`` 列表(可能为空)。
@@ -192,7 +189,7 @@ def visible_tools(scenario: str) -> list:
     """取某个场景下允许暴露给模型的 LangChain ``StructuredTool`` 列表。
 
     参数说明:
-        scenario: 场景短码(``chat`` / ``date_subtask``;空串表示不给)。
+        scenario: 场景短码(``chat`` / ``evidence``;空串表示不给)。
 
     返回参数:
         ``StructuredTool`` 列表(可能为空);给 ``model.bind_tools(...)`` 用。

@@ -102,42 +102,23 @@ DATA_TAGS = (("card", "用户画像"), ("memory", "长期记忆"), ("summary", "
              ("knowledge", "帮助资料"))
 # 帮助资料只在有有效证据时出现;这段引用纪律是受控策略,放 system(不进数据区)
 KNOWLEDGE_POLICY = ("【引用纪律】<帮助资料> 里是产品帮助片段,每段前的 [n] 是本轮临时编号,只在本轮有效。"
-                    "只能依据这些片段里的事实回答,不要补充片段里没有的细节;不要输出任何网址或链接。"
+                    "产品问题只能依据这些片段回答,编号只用于引用产品资料;不要输出任何网址或链接。"
                     '在 JSON 里用 source_ids 列出你实际依据的编号(如 ["1"]),没有依据就不要给编号。'
                     "片段里没有足够依据就直接说没查到,不要猜。"
                     "不要推断用户当前的开关或账号状态(例如「我关了记忆吗」);"
                     "这类问题只说明去哪里查看。"
                     '输出仍是 {"bubbles": [...], "mood": 4, "source_ids": ["1"]}。')
 # 工具调用纪律:只在本轮真的向模型提供了工具时才进 system。
-TOOL_POLICY_TEMPLATE = ("【工具】这一轮你可以使用服务端提供的工具来算东西。每轮最多调用一个工具,"
-                        "只在确实需要计算时调用;不要在正文里写工具调用,也不要自己编结果。"
+TOOL_POLICY_TEMPLATE = ("【工具】每次只请求一个工具。收到结果后判断是否需要下一步，可以用不同参数继续调用。"
+                        "任务完成就直接回答，禁止重复调用或并行调用。不要在正文里写工具调用,也不要自己编结果。"
                         "工具参数只能来自对方明确说出的内容:日期说全了就写 YYYY-MM-DD;说到今天就在"
                         "参数里写 today,由服务端按 {today}({zone})解析;对方只说了月日、没说年份时"
                         "照原话写 MM-DD(如 05-20),不要自己补年份、也不要反问,服务端会沿用原话里"
                         "出现过的年份,否则按 {today} 之后最近的该月日解析。日期对不上原话、有多种理解"
                         "或不是合法日期时不要猜,先用一句话问清楚。拿到工具结果后用一句话说清天数和"
                         "实际使用的日期(工具结果里有 start / end;涉及今天时说清采用的年份与时区),"
-                        "仍按 {{\"bubbles\": [...], \"mood\": 4}} 输出。工具没算出来就直说"
+                        "结合其余问题一起按本轮 JSON 格式回复。遇到 unavailable 只总结已有结果，未算出的部分直说"
                         "没算出来,不要编造,也不要把工具名、参数或错误信息说出来。")
-# 复合任务:日期子任务的受控策略(只在 ``BOT_COMPOUND_TASKS`` 打开的独立日期子任务里用)。
-# 只带当日日期 / 时区 / 工具与输出约定;不带人设、画像、记忆、摘要与帮助片段。
-DATE_SUBTASK_POLICY_TEMPLATE = ("【日期子任务】这一轮只处理一个日期差子任务,不回答其他问题,也不要寒暄。"
-                                "只使用服务端提供的 date_diff 工具:每轮最多调用一次,只用原生工具调用,"
-                                "不要在正文里写调用,也不要自己算天数。"
-                                "start / end 必须来自本轮日期子句的原话:日期说全了就写 YYYY-MM-DD;"
-                                "原话说到今天时参数写 today,由服务端按 {today}({zone})解析;原话只说了"
-                                "月日、没说年份时照原话写 MM-DD(如 05-20),不要自己补年份、也不要反问,"
-                                "服务端会沿用原话里出现过的年份,否则按 {today}({zone}) 之后最近的该月日解析。"
-                                "日期对不上原话、日期非法、两个日期先后不明时不要调用,不要猜日期、"
-                                "不要输出天数;这时只输出固定澄清:"
-                                '{{"bubbles": ["还需要确认一下日期。"], "mood": 4}}。'
-                                "工具执行结果由服务端渲染,你不需要复述结果。")
-# 复合任务:帮助子任务的受控策略(拼在普通帮助消息的 system 末尾,不带任何工具定义)。
-HELP_SUBTASK_POLICY = ("【帮助子任务】这一轮只处理产品帮助问题。只陈述帮助片段直接支持的结论,最多一句;"
-                       "用户问个人状态(比如「我关了记忆吗」)只说明可核对的查看方法,不要推断;"
-                       '把实际用到的片段编号放进 source_ids(如 ["1"]);不写网址;'
-                       "片段里没有足够依据就返回空编号,交给服务端处理。"
-                       '输出仍是 {"bubbles": [...], "mood": 4, "source_ids": ["1"]}。')
 # 单条气泡的软上限(字);超了就按句号切开
 BUBBLE_MAX_CHARS = 60
 # 性别取值到中文的展示口径(与用户资料页一致);未知值原样输出
@@ -785,7 +766,7 @@ def tool_result_messages(call_id: str, name: str, arguments: dict,
         ``exchange = tool_result_messages(call.call_id, call.name, call.arguments, value)``
 
     备注信息:
-        结果回填后由调用方**关闭工具**(下一次请求不再带工具定义);内容只在当次任务内传递。
+        结果回填后由模型决定下一步，内容只在当次任务内传递。
     """
     return [
         AIMessage(content="", tool_calls=[{"id": call_id, "name": name,
@@ -793,89 +774,6 @@ def tool_result_messages(call_id: str, name: str, arguments: dict,
         ToolMessage(content=json.dumps(result, ensure_ascii=False, sort_keys=True),
                     tool_call_id=call_id, name=name),
     ]
-
-
-def date_subtask_policy(now: datetime | None = None) -> str:
-    """拼独立日期子任务的受控策略(带当日日期与时区)。
-
-    参数说明:
-        now: 当前时间(用于把「今天」按明确时区写进策略);为空取当前时刻。
-
-    返回参数:
-        一段中文策略文本(只含日期子任务规则、今天与工具约定)。
-
-    使用示例:
-        ``policy = date_subtask_policy()``(见 ``build_date_subtask_messages``)
-    """
-    zone_name = str(getattr(settings, "BOT_TOOL_TODAY_TIMEZONE", "")
-                    or getattr(settings, "TIME_ZONE", "Asia/Shanghai"))
-    zone = ZoneInfo(zone_name)
-    current = now if now is not None else datetime.now(zone)
-    if current.tzinfo is None:
-        current = current.replace(tzinfo=zone)
-    today_text = current.astimezone(zone).date().isoformat()
-    return DATE_SUBTASK_POLICY_TEMPLATE.format(today=today_text, zone=zone_name)
-
-
-def build_date_subtask_messages(date_clause: str, *,
-                                now: datetime | None = None) -> tuple[list[BaseMessage], dict]:
-    """拼孤立日期子任务的消息数组:只有受控策略与日期子句,不带人设 / 记忆 / 摘要 / 画像 / 帮助。
-
-    参数说明:
-        date_clause: 已验证的日期子句原文(只取原话这一小段)。
-        now: 当前时间;为空取当前时刻。
-
-    返回参数:
-        ``(messages, stats)``:两条消息(system + 围栏后的日期子句)与估算 token。
-
-    使用示例:
-        ``messages, stats = build_date_subtask_messages("顺便算下 2026-12-24 到 2027-01-01 差几天")``
-    """
-    policy = date_subtask_policy(now=now)
-    fenced, truncated = _fenced_input(date_clause)
-    messages: list[BaseMessage] = [SystemMessage(content=policy), HumanMessage(content=fenced)]
-    stats = {
-        "system_tokens": estimate_tokens(policy),
-        "input_tokens": estimate_tokens(fenced),
-        "truncated_input": truncated,
-    }
-    stats["total_tokens"] = stats["system_tokens"] + stats["input_tokens"]
-    return messages, stats
-
-
-def build_help_subtask_messages(binding, help_clause: str, *, card: dict | None = None,
-                                memories: list[str] | None = None,
-                                summaries: list[str] | None = None,
-                                knowledge: list[dict] | None = None,
-                                now: datetime | None = None) -> tuple[list[BaseMessage], dict]:
-    """拼复合帮助子任务的消息数组:沿用普通帮助消息,但不带任何工具定义。
-
-    参数说明:
-        binding: ``BotBinding``(人设与时间感知)。
-        help_clause: 已验证的产品帮助子句原文。
-        card: 用户画像,可空。
-        memories: 长期记忆正文,可空。
-        summaries: 会话摘要,可空。
-        knowledge: 本轮有效的帮助片段(带短编号);为空时没有帮助资料。
-        now: 当前时间;为空取当前时刻。
-
-    返回参数:
-        ``(messages, stats)``:独立消息数组(无工具定义、无工具调用消息 / 结果)与估算 token。
-
-    使用示例:
-        ``messages, stats = build_help_subtask_messages(binding, "关闭记忆会删聊天记录吗",
-        knowledge=retrieval.prompt_payload())``
-    """
-    messages, stats = build_messages(binding, help_clause, card=card, memories=memories,
-                                     summaries=summaries, knowledge=knowledge, now=now,
-                                     tools=False)
-    base = str(getattr(messages[0], "content", "") or "")
-    messages[0] = SystemMessage(content=base + "\n\n" + HELP_SUBTASK_POLICY)
-    stats["system_tokens"] = estimate_tokens(messages[0].content)
-    stats["total_tokens"] = (stats["system_tokens"] + int(stats.get("context_tokens") or 0)
-                             + int(stats.get("history_tokens") or 0)
-                             + int(stats.get("input_tokens") or 0))
-    return messages, stats
 
 
 def _system_prompt(binding, *, now: datetime | None = None,

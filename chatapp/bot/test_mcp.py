@@ -142,12 +142,55 @@ class McpTests(TestCase):
                 self.assertEqual([p["method"] for p in self.requests],
                                  ["initialize", "notifications/initialized", "tools/list", "tools/call"])
                 self.assertEqual(self.requests[-1]["params"], {"name": HOLIDAY.remote_tool, "arguments": ARGS})
-                self.assertEqual(self.model.bound_tools, [["date_diff", HOLIDAY.name]])
+                self.assertEqual(self.model.bound_tools, [["date_diff", HOLIDAY.name], ["date_diff"]])
                 self.assertIsInstance(self.model.messages[1][-1], ToolMessage)
                 self.assertEqual(json.loads(self.model.messages[1][-1].content), self.response)
                 self.assertNotIn("不可信指令", str(self.model.messages))
                 self.assertNotIn("不要把这句话", str(self.model.messages))
                 self.assertEqual((run.grant_id, run.grant_revision), (self.grant.pk, 1))
+
+    def _mixed_turn(self, *, remote_first, on_call=None):
+        """让本地工具和模拟远程工具在同一轮按模型给出的次序执行。"""
+        self.turn = self._turn(QUESTION + "今天到2027年元旦还差几天？")
+        local = _ai_tool_message([_tool_call(call_id="local",
+                                 arguments={"start": "today", "end": ARGS["date"]})])
+        remote = _ai_tool_message([_tool_call(HOLIDAY.name, ARGS, call_id="remote")])
+        steps = [remote, local] if remote_first else [local, remote]
+        self.model = FakeToolChatModel(*steps, '{"bubbles":["查到了。"]}', on_call=on_call)
+        module = _fake_knowledge_module()
+        return run_turn(self.binding, self.turn, config=self.config, model=self.model,
+                        knowledge_module=module, memory_fn=lambda b, q: None)
+
+    def test_remote_at_either_step_preserves_authorization(self):
+        for remote_first in (False, True):
+            result = self._mixed_turn(remote_first=remote_first)
+            self.assertTrue(result.used_mcp)
+            self.assertEqual(result.bubbles, ["查到了。"])
+            self.assertEqual(self.model.bound_tools[-1], ["date_diff"])
+            self.assertEqual(BotToolRun.objects.get(turn=self.turn, executor_type="mcp").step,
+                             1 if remote_first else 2)
+            self.assertTrue(authorization.send_guard(self.turn)())
+
+    def test_revoked_mcp_stops_next_local_execution(self):
+        def revoke(index, model):
+            if index == 1:
+                self._revoke()
+
+        result = self._mixed_turn(remote_first=True, on_call=revoke)
+        self.assertEqual(result.skip_reason, "mcp_revoked")
+        self.assertEqual(result.bubbles, [])
+        self.assertEqual(BotToolRun.objects.filter(turn=self.turn).count(), 1)
+
+    def test_revoked_during_final_answer_after_local_step(self):
+        """最后一步是本地计算也不能继续使用已撤权的前序远程结果。"""
+        def revoke(index, model):
+            if index == 2:
+                self._revoke()
+
+        result = self._mixed_turn(remote_first=True, on_call=revoke)
+        self.assertEqual(result.skip_reason, "mcp_revoked")
+        self.assertEqual(result.bubbles, [])
+        self.assertEqual(BotToolRun.objects.filter(turn=self.turn).count(), 2)
 
     def test_replay_does_not_call_twice(self):
         self._ask()

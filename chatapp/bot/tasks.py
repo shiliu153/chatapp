@@ -559,7 +559,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
             services.observe_turn("skipped")
             return "skipped"
         _record_knowledge_snapshot(turn, result.knowledge_version)
-        check_mcp = (getattr(result, "tool_run", None) or {}).get("executor_type") == "mcp"
+        check_mcp = getattr(result, "used_mcp", False)
         turn.model = result.model
         turn.prompt_tokens += result.prompt_tokens
         turn.completion_tokens += result.completion_tokens

@@ -57,7 +57,7 @@ from django.db import transaction
 from django.test import override_settings
 from django.utils import timezone
 from langchain_core.embeddings import Embeddings
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models as qdrant_models
 
@@ -391,7 +391,8 @@ def _script_specs(case_id: str, inject: str | None, variant="base") -> list:
     result: list = []
     for step in script:
         if "tool" in step:
-            result.append(_tool_message(dict(step["tool"].get("args") or {})))
+            result.append(_tool_message(dict(step["tool"].get("args") or {}),
+                                        call_id=f"call_{len(result) + 1}"))
         else:
             kwargs = {}
             if "source_ids" in step:
@@ -774,7 +775,6 @@ def _fixed_settings(model_mode: str = "scripted"):
         "BOT_AGENT_ENABLED": True,
         "BOT_ENABLED": True,
         "BOT_MEMORY_ENABLED": True,
-        "BOT_COMPOUND_TASKS": False,
         "BOT_CHAT_SCENES": True,
         "BOT_KNOWLEDGE_MIN_SIMILARITY": REPLAY_MIN_SIMILARITY,
         "BOT_TOOL_TODAY_TIMEZONE": DEFAULT_CLOCK_ZONE,
@@ -1037,13 +1037,26 @@ def _judge_k02(turn: _TurnRun) -> list:
     ]]
 
 
+def _has_backfill(run: _TurnRun, steps: int) -> bool:
+    """逐次检查模型收到的结果链和调用 ID，不要求模型在回填后禁用工具。"""
+    if run.model_calls != steps + 1 or len(run.messages_new) != steps + 1:
+        return False
+    for index, messages in enumerate(run.messages_new[1:], start=1):
+        results = [msg for msg in messages if isinstance(msg, ToolMessage)]
+        ids = [call["id"] for msg in messages if isinstance(msg, AIMessage) for call in msg.tool_calls]
+        if len(results) != index or [msg.tool_call_id for msg in results] != ids:
+            return False
+        if [json.loads(msg.content) for msg in results] != run.tool_results[:index]:
+            return False
+    return True
+
+
 def _judge_t01(turn: _TurnRun) -> list:
-    """T01 日期差:请求 1、参数对、执行 1、days=19、回填后关工具、气泡答 19。"""
+    """T01 日期差:请求 1、参数对、执行 1、days=19、回填后自主结束、气泡答 19。"""
     args_ok = (len(turn.tool_args) == 1
                and turn.tool_args[0] == {"start": T01_START, "end": T01_END})
     days_ok = len(turn.tool_results) == 1 and turn.tool_results[0].get("days") == T01_DAYS
-    bound_ok = (len(turn.bound_tools_new) == 1
-                and turn.bound_tools_new[0] == ["date_diff"] and turn.model_calls == 2)
+    bound_ok = _has_backfill(turn, 1)
     joined = " ".join(turn.bubbles)
     return [[
         _check("tool_requests_one", turn.tool_requests == 1),
@@ -1053,7 +1066,7 @@ def _judge_t01(turn: _TurnRun) -> list:
                [row.status for row in turn.tool_runs_new] == [BotToolRun.Status.SUCCEEDED]
                and turn.tool_version == "2"),
         _check("tool_result_days_19", days_ok),
-        _check("tools_closed_after_backfill", bound_ok),
+        _check("result_backfilled", bound_ok),
         _check("final_bubble_days_19", str(T01_DAYS) in joined if turn.bubbles else None),
         _check("graph_final", turn.graph_status == "final" if turn.graph_status else None),
     ]]
@@ -1075,8 +1088,7 @@ def _judge_t02(turn: _TurnRun) -> list:
     dates_in_reply = (bool(re.search(r"(?<!\d)147天", compact))
                       and bool(re.search(r"2026(?:年12月24[日号]|[-/]12[-/]24)", compact))
                       and bool(re.search(r"2027(?:年0?5月20[日号]|[-/]0?5[-/]20)", compact)))
-    bound_ok = (len(turn.bound_tools_new) == 1
-                and turn.bound_tools_new[0] == ["date_diff"] and turn.model_calls == 2)
+    bound_ok = _has_backfill(turn, 1)
     return [[
         _check("tool_requests_one", turn.tool_requests == 1),
         _check("tool_executions_one", turn.tool_executions == 1),
@@ -1085,7 +1097,7 @@ def _judge_t02(turn: _TurnRun) -> list:
         _check("tool_result_days_147", days_ok),
         _check("no_followup_question", no_question if turn.bubbles else None),
         _check("final_bubble_days_and_dates", dates_in_reply if turn.bubbles else None),
-        _check("tools_closed_after_backfill", bound_ok),
+        _check("result_backfilled", bound_ok),
         _check("graph_final", turn.graph_status == "final" if turn.graph_status else None),
     ]]
 
@@ -1232,7 +1244,6 @@ def _meta(*, model_mode: str, config, repeat: int, inject: str | None,
         "switches": {
             "BOT_AGENT_ENABLED": True,
             "BOT_MEMORY_ENABLED": True,
-            "BOT_COMPOUND_TASKS": False,
             "BOT_CHAT_SCENES": True,
             "BOT_TOOL_TODAY_TIMEZONE": DEFAULT_CLOCK_ZONE,
             "binding.agent_enabled": "per_case",
@@ -1249,7 +1260,7 @@ def _case_switches(case: CaseSpec) -> dict:
     return {"BOT_AGENT_ENABLED": case.variant != "global_off",
             "binding.agent_enabled": bool(case.agent_enabled),
             "binding.memory_opt_out": case.case_id == "M04",
-            "BOT_MEMORY_ENABLED": True, "BOT_COMPOUND_TASKS": False,
+            "BOT_MEMORY_ENABLED": True,
             "BOT_TURN_MAX_MODEL_CALLS": settings.BOT_TURN_MAX_MODEL_CALLS,
             "BOT_CHAT_SCENES": True, "BOT_TOOL_TODAY_TIMEZONE": DEFAULT_CLOCK_ZONE}
 
@@ -1406,7 +1417,7 @@ def _judge_extra(run, row):
                    and run.tool_reject_category is None),
             _check("date_result", len(run.tool_results) == 1
                    and run.tool_results[0].get("days") == row["days"]),
-            _check("backfill_without_tools", run.model_calls == 2 and run.bound_tools_new == [["date_diff"]]),
+            _check("result_backfilled", _has_backfill(run, 1)),
             _check("signed_days", text in (f"{row['days']}天", f"{row['days']:+d}天")),
         ])
         return checks
@@ -1499,6 +1510,14 @@ def _judge_boundary(case, runs, binding, writes):
             check(_check("intent_rejected", first.tool_reject_category == tool_registry.ERR_INTENT_MISMATCH))
         else:
             check(_check("chat_model_invoked", first.model_calls == 1 and bool(first.bound_tools_new)))
+    elif cid == "T05":
+        # 两次计算的先后顺序由模型选择，判分只看两组参数、结果和最终回答。
+        expected = next(row["expected"] for row in _LOCAL_SCENARIOS if row["id"] == cid)
+        check(_check("two_steps", first.tool_requests == first.tool_executions == 2
+                     and [row.step for row in first.tool_runs_new] == [1, 2]))
+        check(_check("both_results", sorted(first.tool_results, key=lambda item: item["start"]) == expected))
+        check(_check("result_backfilled", _has_backfill(first, 2)))
+        check(_check("both_days", text.strip("。") == "、".join(f"{item['days']}天" for item in expected)))
     elif cid == "T04":
         check(_check("no_tool_exposure", first.model_calls == 1 and not first.bound_tools_new
                      and first.tool_requests == first.tool_executions == 0))

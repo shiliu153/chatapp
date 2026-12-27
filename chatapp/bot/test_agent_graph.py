@@ -219,7 +219,7 @@ class AgentGraphTests(TestCase):
         turn = self._turn()
         model = FakeChatModel(REPLY_OK, REPLY_OK,
                               on_call=lambda index, _m: revisions.bump(self.binding.pk))
-        result = self._run(turn, model)
+        result = self._run(turn, model, budget=self._budget(max_model_calls=2))
         self.assertEqual(result.status, STALE)
         self.assertEqual(result.bubbles, [])
         self.assertEqual(result.skip_reason, "memory_changed")

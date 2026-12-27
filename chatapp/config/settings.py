@@ -894,10 +894,10 @@ BOT_CONTEXT_TOKEN_BUDGET = int(os.getenv("BOT_CONTEXT_TOKEN_BUDGET", "12000"))
 # 按绑定灰度由 BotBinding.agent_enabled 控制,两处都开才算启用(增强预算 / 以后的检索与工具)。
 BOT_AGENT_ENABLED = os.getenv("BOT_AGENT_ENABLED", "0") == "1"
 # 增强路径的整轮硬时限(秒,从拿到绑定锁起算)与留给过滤 / 打字 / 发送的尾巴(秒)。
-# 只有增强开时生效;单轮生成阶段最多两次模型请求(含纠偏与重试),不叠加默认重试。
+# 只有增强开时生效;单轮生成默认最多四次模型请求(含纠偏与重试),不叠加默认重试。
 BOT_TURN_DEADLINE_SECONDS = float(os.getenv("BOT_TURN_DEADLINE_SECONDS", "60"))
 BOT_TURN_SEND_RESERVE_SECONDS = float(os.getenv("BOT_TURN_SEND_RESERVE_SECONDS", "15"))
-BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "2"))
+BOT_TURN_MAX_MODEL_CALLS = int(os.getenv("BOT_TURN_MAX_MODEL_CALLS", "4"))
 
 # 帮助知识库向量检索(4C8G TEI bge-m3 + Qdrant):同样只在增强开关打开时生效。
 # 检索按发布版本 / 语言 / 受众过滤后做余弦相似度检索;相似度 >= 门槛才算证据。
@@ -930,11 +930,6 @@ BOT_MCP_CACHE_ENABLED = os.getenv("BOT_MCP_CACHE_ENABLED", "1") == "1"
 BOT_MCP_FAILURE_THRESHOLD = 5
 BOT_MCP_COOLDOWN_SECONDS = 60
 BOT_MCP_USER_RATE = 10
-
-# 方案 C:复合任务受限编排(产品帮助 + 日期差)。默认关;关着时行为与今天完全等价。
-# 打开后也只认本地白名单路由(必须两个独立子句 / 连接词 + 两个意图各自成立),
-# 日期子任务走独立场景 ``date_subtask``,共用同一轮预算与截止时间。
-BOT_COMPOUND_TASKS = os.getenv("BOT_COMPOUND_TASKS", "0") == "1"
 
 # 记忆:Qdrant 向量库 + bge-m3 embedding 检索(与知识库共用同一套向量平面)。
 # 检索口径写在 ``bot/memory.py``:余弦相似度 + 显著度 / 时间重排,相似度 < 0.05 回退最近 30 天。

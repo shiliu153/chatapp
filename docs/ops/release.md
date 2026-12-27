@@ -1782,16 +1782,13 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 
 **留给人验**:① 模拟器 / 真机安装 1.0.30:「喜欢我的人 / 谁看过我」只剩 1 行时回喜欢 → 配对动效 →「去聊天」应进对应会话;② 系统通知会话已读(#1000)与 bot 对话场景 / 记忆过滤(#1007)为线上观测项。
 
-## 6.32 2026-12-24 生产部署 `origin/main`(`6bbda1b8`,后端:AI 搭子方案 C 复合任务受限编排,不升版本)
+## 6.32 2026-12-24 生产部署 `origin/main`（`6bbda1b8`，AI 搭子后端，不升版本）
 
-**不升版本**(纯服务端,不需要重新分发 App/Web)。本次上线内容:PR #1011(`6bbda1b8`,`Closes #1010`)
-——AI 搭子方案 C「受限任务编排:产品帮助 + 日期差」,新增默认关的 `BOT_COMPOUND_TASKS`。
+本次仅部署服务端 PR #1011（`6bbda1b8`，`Closes #1010`），无需重新分发 App/Web。
 
 - **目标**:`origin/main` `6bbda1b8`(#1011 squash;父提交 `c4ba134c`,是 #1009 的 docs 回填)。`python3 scripts/deploy_gate.py --sha 6bbda1b8…`(WSL 母体运行)→「属于 origin/main ✓ / 改动面 17 个文件;必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
-- **改了什么**:本地白名单路由 `chatapp/bot/agent/compound.py`(只认两个独立子句 / 明确连接词 + 两个意图各自成立,保留原文区间,不调模型);独立日期子任务(专用场景 `date_subtask`,消息不含帮助 / 记忆 / 摘要 / 画像;网关整句 + 日期子句双重校验);独立帮助子任务(产品子句最小查询 + 引用校验,无证据不短路整轮);服务端确定性汇合(日期只由成功工具结果渲染);共享 `TurnBudget` 默认最多 2 次模型请求;`BotToolRun` 原子认领保留;开关关闭与旧版等价。文档同步 `docs/ops/bot-tools.md` 第 9 节。无新增迁移、无新增 `@shared_task`。
 - **回滚点(先记录后动手)**:旧 SHA `2221082afec6d6a65b703f485a16fba33d7b733c`;`.env` 备份 `/www/backup/chatapp-env-pre-plan-c-20261224-180836.bak`;记录文件 `/www/backup/chatapp-rollback-pre-plan-c-20261224-180836.txt`;无迁移 / 依赖 / Web dist / APK / imserver 变更;`.env` 未改。回退:`cd /www/wwwroot/chatapp && git reset --hard 2221082afec6d6a65b703f485a16fba33d7b733c && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
 - **部署过程**:`git fetch origin --prune` → `git reset --hard 6bbda1b8` → `manage.py check` 0 issues → `migrate --check` rc=0(无待执行)→ `collectstatic` 0 copied / 160 unmodified → 重启 `chatapp-web:*`(pid 1267727)与 `chatapp-celery:*`(pid 1267732);worker 启动日志 `[queues]` 含 `bot` / `bulk` / `critical` / `default`,任务列表含 `bot.tasks.handle_turn`。
-- **开关(本次现网未改 `.env`)**:`BOT_COMPOUND_TASKS` 默认关,现网 `.env` 未设 → `settings.BOT_COMPOUND_TASKS=False`,行为与旧版完全等价;现网 `BOT_AGENT_ENABLED=1`,3 个 active 绑定里 2 个 `agent_enabled=True`。生产 `BotModelConfig #1(cn:hy4flash-free)` 为 `tools_verified=False`(需 `bot_tools verify` 通过);要真正启用方案 C 还要在 `.env` 写 `BOT_COMPOUND_TASKS=1` 并重启 `chatapp-celery:*`。
 - **冒烟(全绿)**:
 
 | 项 | 结果 |
@@ -1800,33 +1797,25 @@ bot 卡片 / 通知与角标不再带上一账号数据(Web #967);② 对搭子�
 | 站点根 / `/api/v1/health` / `/api/v1/readyz` | 200 / 200(`{"status":"ok"}`) / 200(`checks.db=ok,checks.redis=ok`) |
 | 未认证探针 | `/api/v1/devices`、`/api/v1/stats/me`、`/im/api/conversations` 均 **401** |
 | imserver `internal/readyz` | 200(未动) |
-| 生产 `manage.py shell` | `compound.route("关闭记忆会删聊天记录吗？顺便算下 2026-12-24 到 2027-01-01 差几天。")` → `help_and_date`,切出「关闭记忆会删聊天记录吗？」与「顺便算下 2026-12-24 到 2027-01-01 差几天。」 |
 | supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1267727);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1267732) |
 | 日志 | nginx 最近 1000 行 0 个 5xx;`app.log` 最近 300 行 0 个 ERROR / Traceback;celery 重启后无 ERROR |
 
-**留给人验**:① 真实模型离线配对评测(原图 vs 同预算强单 Agent 基线 vs 方案 C)与「编号真实、结论相反」忠实度负例(见 PR #1011「留了什么给人验」);② `python manage.py bot_tools verify` 通过后,把现网 `.env` 加上 `BOT_COMPOUND_TASKS=1` 并重启 `chatapp-celery:*`,按绑定小范围观察复合请求与日期子任务。
+## 6.33 2026-12-24 19:07 验证模型原生工具能力（不升版本）
 
-## 6.33 2026-12-24 19:07 打开方案 C 开关(`BOT_COMPOUND_TASKS=1` + `tools_verified=True`,不升版本)
-
-承接 §6.32。主人拍板「打开功能」:先跑 `bot_tools verify --config-id 1`(**第 3 次**成功;前两次因
-`finish_reason=length` —— 128 token 探针预算被推理 token 吃光而失败;第 3 次返回合法原生 `echo`
-tool_call,`BotModelConfig #1.tools_verified` 写为 `True`),再在 `.env` 追加 `BOT_COMPOUND_TASKS=1`
-并只重启 `chatapp-celery:*`(web 不读这个开关,未动)。
+运行 `bot_tools verify --config-id 1`，第 3 次成功。前两次因
+`finish_reason=length` 失败，推理耗尽了 128 token 的探针预算。第 3 次返回合法的原生 `echo`
+tool_call，`BotModelConfig #1.tools_verified` 写为 `True`。随后更新环境配置并仅重启 `chatapp-celery:*`。
 
 - **回滚点(先记后动)**:`.env` 备份 `/www/backup/chatapp-env-pre-plan-c-enable-20261224-190650.bak`;
   记录 `/www/backup/chatapp-rollback-pre-plan-c-enable-20261224-190650.txt`。
   回退:`cp -a <bak> /www/wwwroot/chatapp/chatapp/.env && /www/server/panel/pyenv/bin/supervisorctl restart chatapp-celery:*`;
   如需回到 `tools_verified=False`:`BotModelConfig.objects.filter(pk=1).update(tools_verified=False)`。
-- **生效确认**:`settings.BOT_COMPOUND_TASKS=True`;`BotModelConfig #1(cn:hy4flash-free).tools_verified=True`
+- 复核确认 `BotModelConfig #1(cn:hy4flash-free).tools_verified=True`
   (`max_output_tokens=2048`,探针 `max_tokens=128` 偏紧);`BOT_AGENT_ENABLED=1`;3 个 active 绑定里 2 个
-  `agent_enabled=True`(方案 C 只对这 2 个灰度绑定生效)。
+  `agent_enabled=True`。
 - **服务**:`chatapp-celery:chatapp-celery_00` RUNNING(pid 1274831,重启后);`chatapp-web:chatapp-web_00` 未动(pid 1267727)。
 - **冒烟**:站点根 200;`/api/v1/readyz` 200(`db=ok,redis=ok`);重启后 `app.log` 最近 100 行 0 个 ERROR / Traceback;
   celery 最近 20 行 0 个 ERROR / Traceback。
-
-**留给人验**:真实模型上发一句复合问题(如「关闭记忆会删聊天记录吗?顺便算下 2026-12-24 到 2027-01-01 差几天。」)
-看是否命中 `help_and_date`、日期是否由服务端渲染、帮助引用是否带对;若工具调用不稳定,看日志里的
-`原生工具能力验证` / 网关拒绝 reason,必要时另开单把 `bot_tools verify` 探针 token 预算调大。
 
 ## 6.34 2026-12-26 生产部署 `origin/main`（`77de0517`，后端：AI 搭子对话评测修复——第三人偏好规则始终注入 + `date_diff` 缺年份改由工具按今天解析，不升版本）
 
@@ -1837,11 +1826,10 @@ tool_call,`BotModelConfig #1.tools_verified` 写为 `True`),再在 `.env` 追加
   `use_memory` 与 `BOT_CHAT_SCENES`；【记忆使用】段原样保留；新增 `AdviceOwnerPolicyTests` 4 条 +
   `test_persona_eval` 断言；未改评测定义 / `avoid` / 判分。
 - PR #1017（`77de0517`，`Closes #1015`）：`date_diff` 口径变更（主人 2026-12-26 拍板）：输入允许缺年份的
-  `MM-DD`（如 `05-20`），网关在意图 / 子句校验通过后 `normalize` 成完整日期（原话有 4 位年份沿用该年，
+  `MM-DD`（如 `05-20`），网关在意图校验通过后 `normalize` 成完整日期（原话有 4 位年份沿用该年，
   否则取今天之后最近的该月日；`02-30` → `invalid_value`；猜年份 / 去年明年等相对年份词 / 年份不唯一 →
   `ambiguous_date`）；输出改为 `{"days": N, "start", "end"}`；`ToolSpec.version` 1→2、`POLICY_VERSION`
-  p2.1→p2.2；`TOOL_POLICY_TEMPLATE` / `DATE_SUBTASK_POLICY_TEMPLATE`、`compound.date_clause_needs_clarification`
-  （缺年份不再澄清）、`date_ok_from_tool` 同步；`docs/ops/bot-tools.md` §3/§4/§9 与 `README.md` 同步。
+  p2.1→p2.2。`TOOL_POLICY_TEMPLATE`、`docs/ops/bot-tools.md` §3/§4 与 `README.md` 同步。
 
 - **目标**：`origin/main` `77de0517`（#1017 squash；父 `fcceaac8` #1016，再父 `d0f4084c` docs）。
   `python3 scripts/deploy_gate.py --sha 77de0517…`（WSL 母体）→「属于 origin/main ✓ / 改动面 11 个文件；

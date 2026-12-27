@@ -399,7 +399,7 @@ class BotToolRun(models.Model):
     """一次工具调用的执行记录(搭子扩展 P2,spec §7.1)。
 
     Attributes:
-        step: 轮次内的步骤号(首期每轮只接受一个调用,恒为 1);``(turn, step)`` 联合唯一
+        step: 轮次内的步骤号(按模型请求顺序从 1 递增);``(turn, step)`` 联合唯一
             就是「原子认领」的落点:同一 ``(turn, step)`` 只允许有一行,重复投递创建失败。
         queue_ms: 从网关收到调用到真正开始执行的等待时长(毫秒)。
         definition_tokens / result_tokens: 工具定义与结果的估算 token 用量。

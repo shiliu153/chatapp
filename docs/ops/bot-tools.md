@@ -6,10 +6,8 @@
 # 搭子内置工具(date_diff)运维手册
 
 本手册介绍原生工具调用能力验证、工具登记表与网关、
-内置纯函数 `date_diff`、单调用与结果回填、`BotToolRun` 执行记录与保留期,
-以及方案 C 的复合任务(产品帮助 + 日期差,`BOT_COMPOUND_TASKS`)。
-设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md);
-复合任务见 `chatapp/bot/agent/compound.py` 与 `chatapp/bot/agent/nodes/compound.py`。
+内置纯函数 `date_diff`、多步 ReAct 与结果回填、`BotToolRun` 执行记录与保留期。
+设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md)。
 
 > 默认只开放内置 `date_diff`。MCP 只读契约及模拟验证见文末。LangChain `StructuredTool` 提供工具定义，
 > LangGraph 的 `gate_tool` 和 `run_tool` 负责审批与执行。实现见 `chatapp/bot/agent/tools/`。
@@ -25,9 +23,9 @@
 | 模型已通过原生工具能力验证 | `BotModelConfig.tools_verified=True` | 关 |
 
 - `tools_verified` 只由 `bot_tools verify` 写入;模型配置换模型会新建一行(仍是 False)。
-- 允许场景只有两个:普通轮次 `chat`,以及方案 C 复合任务的独立日期子任务 `date_subtask`
-  (仅 `BOT_COMPOUND_TASKS=1` 时进入)。主动消息、记忆抽取、会话摘要、输出纠偏都不给工具;
-  带引用纪律时也不会给;复合任务的帮助子任务也不带工具。
+- 工具按本轮场景提供。普通聊天用 `chat`，带帮助证据的 `evidence` 轮次只提供本地工具，产品回答仍须通过引用校验。
+  产品帮助没有可用证据时直接回复固定提示。远程 MCP 工具和授权请求仅限普通聊天。
+  主动消息、记忆抽取、会话摘要和输出纠偏均不提供工具。
 - **没有**「从自然语言 / Markdown 代码块 / 宽松 JSON 里抠命令」这回事:只有供应商原生的
   `tool_calls` 字段才算工具请求;正文里写得再像调用也只当文本(并拦下不让它变气泡)。
 
@@ -49,7 +47,8 @@ python manage.py bot_tools verify --config-id 3
 ## 3. 工具登记与网关
 
 每个工具在 `registry.py` 登记，字段包括 `name` / `version` / `description` / 输入输出 JSON Schema / `scenarios` /
-`data_scope` / `auth` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent` / `clause_check`。
+`data_scope` / `auth` / `executor_type` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent` /
+`normalize`。
 模型只看到**筛选后的** `name`、`description`、`parameters`(执行器、数据范围不发给模型)。
 
 网关(`agent.tools.validate`)独立校验,任何一步失败都**不执行**:
@@ -63,10 +62,7 @@ python manage.py bot_tools verify --config-id 3
    `invalid_value`(未知字段由 `additionalProperties: false` 拦);
 6. 用户原始意图(`intent`):不是日期差问题 → `intent_mismatch`;日期对不上原话 →
    `ambiguous_date`(模型自己猜一个原话里没有的年份、「去年 / 明年」等相对年份词都算对不上);
-7. 复合日期子句(`clause_check`,只在 `date_subtask` 带日期子句时):参数还必须同时匹配已验证的
-   日期子句(防止拿产品子句里的数字 / 日期过 `_date_grounded`),并且两个日期要有明确起止
-   关系(缺「到 / 至」等 → `ambiguous_date`);
-8. 参数归一(`normalize`,只对登记了该钩子的工具):缺年份的 `MM-DD` 按原话里的 4 位年份
+7. 参数归一(`normalize`,只对登记了该钩子的工具):缺年份的 `MM-DD` 按原话里的 4 位年份
    (没有就用今天之后最近的该月日)解析成 `YYYY-MM-DD`,再交给执行器;年份沿用不唯一或原话
    带相对年份词 → `ambiguous_date`,不执行。
 
@@ -87,16 +83,21 @@ python manage.py bot_tools verify --config-id 3
 模型看的缺年份写法就是 `MM-DD`(如 `05-20`),由服务端负责解析;工具结果里的 `start` / `end`
 带着实际用的日期,答复凭它说清年份。
 
-## 5. 单调用、结果回填与固定兜底
+## 5. 多步 ReAct 与结果回填
 
-- 每轮**只接受一个**调用;并行 / 多个 / 嵌套 / `arguments` 不是合法 JSON 均判协议错误
-  (`protocol_error`),不执行任何工具。
-- 结果通过 `ToolMessage` 按原调用 ID 回填给模型后**关闭工具**(第二次请求不带 `tools`),模型只组织最终答复;
-  最终输出仍走原有输出过滤(自曝命中照旧重生成 / 安全句)。
-- 工具失败 / 被拒 / 协议错误 / 重复投递:只发**固定兜底文案**,不编造成功,不把工具名、
-  参数或内部错误当气泡。文案见 `chatapp/bot/agent/tools/registry.py::FALLBACK_*`。
-- 单轮生成阶段最多两次模型请求(第一次提议工具、第二次总结),沿用 `BOT_TURN_MAX_MODEL_CALLS`;
-  额度用尽回安全提示,不再调模型。
+模型读取整条用户消息，决定直接回答或请求工具。每次响应只接受一个原生调用。
+网关逐步校验，执行器将结果按原调用 ID 写入 `ToolMessage`。模型看到此前所有调用和结果，
+再决定下一步。最终回答仍须通过输出过滤，带产品证据时还须通过引用检查。
+
+- 增强对话共用 `BOT_TURN_MAX_MODEL_CALLS`，默认 4 次模型请求，配置范围 1–8。
+  最后一次只允许回答，所以默认最多执行 3 步工具。重读和纠偏也会占用额度。
+  旧环境显式设置为 2 时仍只能执行一步。整轮时限与发送预留不变。
+- 同一响应里的并行调用、嵌套调用和无效参数均不执行。重复调用 ID 或相同工具的
+  相同归一参数会被拒绝。失败与拒绝也按步骤记账。
+- 远程日历仍限每轮一次，执行后只保留本地工具。每次使用含远程结果的上下文以及
+  首发和重发前都复核原授权，后续本地步骤不会覆盖该授权。
+- 首步失败或网关拒绝时返回固定提示。已有成功结果后，若后续执行失败且仍有预算，
+  只回填 `unavailable` 标记，关闭工具并让模型总结已有结果。撤权后禁止使用远程结果。
 - 工具**含排队**最多 `BOT_TOOL_TIMEOUT_SECONDS`(默认 5 秒);结果最多
   `BOT_TOOL_RESULT_MAX_TOKENS`(默认 600 token),超限判失败不发。
 - 发送失败重试优先复用已过滤正文(先查权限快照与知识版本);**禁止自动重跑外部工具**。
@@ -105,7 +106,7 @@ python manage.py bot_tools verify --config-id 3
 
 | 字段 | 说明 |
 |---|---|
-| `turn` / `step` | 联合唯一;首期每轮一个步骤(`step=1`) |
+| `turn` / `step` | 联合唯一，`step` 从 1 开始逐步递增 |
 | `tool_name` / `tool_version` / `policy_version` | 工具与策略版本(`tools.POLICY_VERSION`) |
 | `status` | `running` / `succeeded` / `failed` / `rejected` / `timeout` / `unknown` |
 | `error_category` | 网关 / 执行器错误短码(固定枚举) |
@@ -148,52 +149,11 @@ python manage.py bot_prune_tool_runs --days 30
 
 真实模型的原生工具调用能力验证结果需要人白名单跑 `bot_tools verify`,不作文档内的常驻结论。
 
-## 9. 复合任务(方案 C:产品帮助 + 日期差)
-
-默认关;开关 `BOT_COMPOUND_TASKS=1`(`os.getenv("BOT_COMPOUND_TASKS", "0") == "1"`),
-关着时所有路径与今天完全等价,回退 = 关开关或回退后端 SHA。
-
-- **只认本地白名单**:不调模型、不做模型改写授权。原文要能切成恰好两个独立子句 / 明确问句
-  (标点或「顺便 / 另外 / 还有 / 再帮我」等连接词),两段各自像独立问句、不含依赖句;
-  一段是产品帮助意图(沿用 `knowledge.is_product_question` 词面),另一段是日期差意图
-  (沿用 `date_diff` 词面 + 至少两个日期表达)。路由结果保存两个子句在原文的区间与原文。
-- **不拆的反例**:「关掉记忆多少天后会自动清空?」(产品规则)、「从我注册到今天几天?」
-  (缺起始日期 / 要读账号资料)、只有日期 / 只有帮助 / 普通闲聊 / 只有连接词 /
-  前后依赖句 → 留在原图。
-- **帮助子任务**:只用产品子句做最小查询(沿用已发布版本、冲突判断、短编号与引用);
-  无证据只给该项固定提示(`knowledge.fallback_reply`),不短路整轮;只在有证据且预算允许时调模型。
-  消息数组独立,不带工具定义、工具调用消息或结果。
-- **日期子任务**:独立专用场景 `date_subtask`(不标 `chat`),消息里只有受控策略、当日日期与
-  时区、工具 Schema 与日期子句,**不带**帮助片段、私人记忆、会话摘要与用户画像。
-  网关仍校验完整原始输入,并要求参数同时匹配已验证的日期子句(`clause_check`)。
-- **确定性汇合**:帮助项必须过引用校验;日期项只由服务端从**成功**的工具结果渲染
-  (正负方向照实写,`today` 沿用 `BOT_TOOL_TODAY_TIMEZONE`),例如:
-  `2026-12-24` → `2027-01-01`,`days=8` → 「从 2026 年 12 月 24 日到 2027 年 1 月 1 日，相差 8 天。」。
-  按原问题顺序拼接,帮助引用紧随帮助结论,日期项不附帮助出处。
-- **预算与账本**:整轮共享同一预算与截止时间,`BOT_TURN_MAX_MODEL_CALLS` 默认 2 次模型请求
-  (先日期子任务、后帮助子任务),不为复合路径增加第三次;日期工具成功即转入汇合准备,
-  跳过原图「回填 ToolMessage 再调一次模型」的第二次日期生成。`BotToolRun` 的 `(turn, step)`
-  原子认领与唯一约束保留,重复投递不重复执行;帮助自曝命中不发起第三次请求。
-- **分项失败口径**:
-
-| 注入的故障 | 预期结果 |
-|---|---|
-| 帮助无证据,日期正确 | 帮助项固定提示 + 日期答案,日期不附帮助出处 |
-| 日期缺年份(原话没说年份,如「今天到 5 月 20 日」) | 不追问:按今天之后最近的该月日解析后执行 1 次,帮助照答 |
-| 原话带相对年份词 / 模型猜年份 | 回答帮助,再问哪一年,工具执行 0 次 |
-| 工具未验证 / 超时 / 拒绝 | 不输出猜测天数;有合格证据时保留帮助回答 |
-| 第二次请求后需要纠偏 | 不增加第三次请求;保留日期项,帮助项换固定安全句 |
-| 知识版本变化 | 丢弃失效帮助与引用,预算允许时重查;不再执行工具 |
-| 解绑 / 记忆版本变化 | 整轮走原 `commit_check`,stale,不发送部分结果 |
-| 前后依赖 / 缺必要信息 | 不进复合路径(原图或澄清),禁止猜值 |
-
-- **日志**:只留路由 / 分项状态枚举与原因码,不记录提示全文、私人记忆、检索原文、工具参数与结果。
-
-## 10. MCP 只读客户端（P3.1–P3.4）
+## 9. MCP 只读客户端（P3.1–P3.4）
 
 当前只有 `holiday_lookup` 本地契约和模拟服务，没有配置真实供应商。默认
 `BOT_MCP_ENABLED=0`，无白名单、无出口代理或无授权时都不向模型提供该工具。
-用户侧见[授权接口](../api/bot.md)，供应商及复合任务见[统一待办 §7.2](../backlog/2026-11-03-todo.md)。
+用户侧见[授权接口](../api/bot.md)，后续计划见[统一待办 §7.2](../backlog/2026-11-03-todo.md)。
 
 持有 `bot.manage_model` 权限的运营人员可从模型配置进入 `/ops/bots/mcp/`。
 后台检查由 bot 队列执行。命令行可用 `python manage.py bot_mcp discover` 查看候选目录，
@@ -206,7 +166,7 @@ python manage.py bot_prune_tool_runs --days 30
 其中 `cache_hit` 表示缓存命中，`mcp_open` 表示熔断拦截，`mcp_rate` 和 `mcp_busy` 表示限流，
 `fixed` 和 `stale_cache` 分别表示固定回复和旧缓存降级。
 
-### 10.1 服务与授权
+### 9.1 服务与授权
 
 1. 模型仍须通过原生工具验证，绑定须开启增强。仅普通用户聊天可用，每轮最多一次。
    目前白名单条目 `calendar` 由 `BOT_MCP_CALENDAR_ENDPOINT` 和
@@ -228,7 +188,7 @@ python manage.py bot_prune_tool_runs --days 30
    `region`、`date`、布尔值 `is_holiday`。不采纳远端自由文本、资源链接或反向请求。
    后端无写工具，不在 HTTP 响应路径发起外部请求。
 
-### 10.2 故障隔离与复验
+### 9.2 故障隔离与复验
 
 - 默认网络和工具总耗时受本轮剩余预算、工具限额、服务限额和 `BOT_MCP_TIMEOUT_SECONDS`
   （默认 3 秒）共同约束。连接超时 1 秒，单个协议响应最多 64 KiB，工具结果再受 token 限额约束。

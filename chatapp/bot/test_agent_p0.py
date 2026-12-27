@@ -172,7 +172,7 @@ class PromptIsolationTests(TestCase):
 
 @override_settings(BOT_AGENT_ENABLED=True, BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
 class TurnBudgetTests(TestCase):
-    """预算与时限:增强路径 60 / 15 秒、单次尝试、最多两次模型请求;关时保持旧口径。"""
+    """预算与时限:增强路径 60 / 15 秒、单次尝试、默认四次模型请求;关时保持旧口径。"""
 
     def setUp(self):
         """建用户、绑定(灰度打开)、假 embedding 与模型配置。"""
@@ -198,15 +198,15 @@ class TurnBudgetTests(TestCase):
                                       status=BotTurn.Status.PENDING)
 
     def test_enhanced_budget_shape(self):
-        """增强开:截止 = 起点 + 45 秒,尝试 1 次,剩余时间收紧超时,最多两次调用。"""
+        """增强开:截止 = 起点 + 45 秒,尝试 1 次,剩余时间收紧超时,最多四次调用。"""
         started = time.monotonic()
         budget = TurnBudget.for_binding(self.binding, started_at=started)
         self.assertTrue(budget.enhanced)
         self.assertAlmostEqual(budget.generation_deadline(), started + 45, places=3)
         self.assertEqual(budget.attempts(), 1)
         self.assertLessEqual(budget.io_timeout(), 45)
-        self.assertTrue(budget.take_model_call())
-        self.assertTrue(budget.take_model_call())
+        for _ in range(4):
+            self.assertTrue(budget.take_model_call())
         self.assertFalse(budget.take_model_call())
 
     def test_enhanced_timeout_shrinks_with_remaining_time(self):
@@ -320,6 +320,7 @@ class RevisionRaceTests(TestCase):
         self.assertNotIn("乌龙茶", all_content(sim.messages[1]))
         self.assertEqual(_sent_texts(sent), ["新回答"])
 
+    @override_settings(BOT_TURN_MAX_MODEL_CALLS=2)
     def test_revision_bumped_on_every_call_discards_candidate_without_sending(self):
         """每次模型调用都把版本提高:两次额度用尽后直接作废,不落正文、不发送。"""
         def _bump(*_args):
