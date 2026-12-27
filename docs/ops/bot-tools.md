@@ -11,7 +11,7 @@
 设计口径见 [spec §5 / §7.1 / §7.2 / §8](../superpowers/specs/2026-12-22-bot-agent-design.md);
 复合任务见 `chatapp/bot/agent/compound.py` 与 `chatapp/bot/agent/nodes/compound.py`。
 
-> 当前只开放内置 `date_diff`。LangChain `StructuredTool` 提供工具定义，
+> 默认只开放内置 `date_diff`。MCP 只读契约及模拟验证见文末。LangChain `StructuredTool` 提供工具定义，
 > LangGraph 的 `gate_tool` 和 `run_tool` 负责审批与执行。实现见 `chatapp/bot/agent/tools/`。
 
 ## 1. 开关与生效条件
@@ -188,3 +188,57 @@ python manage.py bot_prune_tool_runs --days 30
 | 前后依赖 / 缺必要信息 | 不进复合路径(原图或澄清),禁止猜值 |
 
 - **日志**:只留路由 / 分项状态枚举与原因码,不记录提示全文、私人记忆、检索原文、工具参数与结果。
+
+## 10. MCP 只读客户端（P3.1–P3.4）
+
+当前只有 `holiday_lookup` 本地契约和模拟服务，没有配置真实供应商。默认
+`BOT_MCP_ENABLED=0`，无白名单、无出口代理或无授权时都不向模型提供该工具。
+用户侧见[授权接口](../api/bot.md)，供应商及复合任务见[统一待办 §7.2](../backlog/2026-11-03-todo.md)。
+
+持有 `bot.manage_model` 权限的运营人员可从模型配置进入 `/ops/bots/mcp/`。
+后台检查由 bot 队列执行。命令行可用 `python manage.py bot_mcp discover` 查看候选目录，
+核对服务身份、字段和用途后用 `python manage.py bot_mcp approve --digest <目录摘要>` 启用。
+`python manage.py bot_mcp health` 只握手并复查定义，`python manage.py bot_mcp disable` 立即停用。
+服务地址或审核定义变化会使旧授权失效。
+
+轮次进入 `consent` 后释放 worker，五分钟内可决定。Celery beat 每分钟补投漏排的恢复任务并关闭过期申请。
+更新任务后重启 bot worker 与 beat。按服务查看 `bot_mcp_seconds` 和 `bot_mcp_events_total`，
+其中 `cache_hit` 表示缓存命中，`mcp_open` 表示熔断拦截，`mcp_rate` 和 `mcp_busy` 表示限流，
+`fixed` 和 `stale_cache` 分别表示固定回复和旧缓存降级。
+
+### 10.1 服务与授权
+
+1. 模型仍须通过原生工具验证，绑定须开启增强。仅普通用户聊天可用，每轮最多一次。
+   目前白名单条目 `calendar` 由 `BOT_MCP_CALENDAR_ENDPOINT` 和
+   `BOT_MCP_CALENDAR_CREDENTIAL_REF` 定义，须与 `BotMcpServer` 完全一致。
+   凭据引用为空或专用的 `BOT_MCP_TOKEN_*` 环境变量名，不接受用户令牌。
+2. 真实出站前须配置 `BOT_MCP_PROXY`，代理须限制最终连接地址、主机和端口。
+   worker 在连接前检查 HTTPS 路径和 DNS 结果，禁用跳转、环境代理及隐式重试。
+   每次新建 Streamable HTTP 会话，按 2025-11-25 协商，只接受工具能力。
+   客户端用 Python MCP SDK 校验协议对象，受限传输层仅处理单个 JSON 响应或 SSE 中的目标事件。
+3. 服务需启用且有审核时间。按远端工具名索引完整原始定义，以
+   `authorization.digest(catalog)` 计算已审核目录摘要。每次未命中缓存时，
+   先 `initialize`、`notifications/initialized`、`tools/list`，再核对摘要及输入输出
+   Schema。定义漂移、重定向、凭据拒绝时暂停该服务，复核后才能再开。
+4. `BotMcpGrant` 按绑定、服务、工具、数据范围版本授权。持续授权不指定轮次。
+   单次授权还须保存轮次与 `authorization.digest(已确认参数)`，认领执行时原子消费。
+   拒绝、过期、撤销或版本变化时不读取缓存或外呼。撤销后在途请求无法追回，回填、
+   首发及每次 IM 重试都复查权限。不要复活已撤销记录。
+5. 当前仅允许用户明确给出的中国大陆地区代码与完整日期。只采纳与请求匹配的
+   `region`、`date`、布尔值 `is_holiday`。不采纳远端自由文本、资源链接或反向请求。
+   后端无写工具，不在 HTTP 响应路径发起外部请求。
+
+### 10.2 故障隔离与复验
+
+- 默认网络和工具总耗时受本轮剩余预算、工具限额、服务限额和 `BOT_MCP_TIMEOUT_SECONDS`
+  （默认 3 秒）共同约束。连接超时 1 秒，单个协议响应最多 64 KiB，工具结果再受 token 限额约束。
+- Redis 按用户每分钟限 10 次，按服务默认并发 2 次。连续 5 次服务故障熔断 60 秒，
+  半开仅允许一个探测调用。Redis 故障时禁止外呼。限流、拒绝和撤销不计作服务故障。
+- `BOT_MCP_CACHE_ENABLED` 默认开启。已审核的公开日历结果可缓存 24 小时；之后最多再保留
+  24 小时，仅在临时故障、超时、忙碌或熔断时使用，并固定显示缓存时间。
+  无可靠数据时回固定提示，不切换到其他供应商，不把 MCP 故障记成模型离线。
+- `BotToolRun` 记录执行器、服务标识、授权版本、缓存命中、降级方式和错误类别。
+  `BotTurn.mcp_claimed` 保留到轮次删除，防止审计到期后重复外呼。停用时关闭对应服务，
+  或关闭总开关并重启 worker。已发送给第三方的数据无法撤回。
+- `bot.test_mcp` 使用 HTTP 模拟服务与实际 Redis/MySQL。按项目入口运行
+  `scripts/verify.sh backend`，无需填写供应商凭据。

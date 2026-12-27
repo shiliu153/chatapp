@@ -68,6 +68,7 @@ urlpatterns = [
     path("allowlist/<int:entry_id>/pin/reset", views.allowlist_pin_reset,
          name="allowlist_pin_reset"),
     # 感情 bot 的模型配置(视图在 bot/ops_views.py:ops 可以 import bot,反过来不行)
+    path("bots/mcp/", bot_views.bot_mcp, name="bot_mcp"),
     path("bots/models/", bot_views.bot_models, name="bot_models"),
     path("bots/models/save", bot_views.bot_model_save, name="bot_model_save"),
     path("bots/models/<int:config_id>/toggle", bot_views.bot_model_toggle,

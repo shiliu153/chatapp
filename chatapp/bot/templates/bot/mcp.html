@@ -1,0 +1,24 @@
+{% extends "ops/base.html" %}
+{% block page_title %}只读工具服务{% endblock %}
+{% block content %}
+{% for message in messages %}<p class="ops-notice {{ message.tags }}">{{ message }}</p>{% endfor %}
+<h2>法定节假日查询</h2>
+<p>仅发送地区代码和日期。审核时请核对服务身份、用途及下方输入输出字段。</p>
+{% if server %}
+<p>{{ server.name }} · {{ server.endpoint }} · {% if server.enabled %}已启用{% else %}已停用{% endif %}</p>
+<p>最近检查 {{ server.health|default:"尚未检查" }} · 上次审核 {{ server.last_verified_at|default:"无" }}</p>
+{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <button name="action" value="discover">发现工具</button>
+  <button name="action" value="health">检查健康状态</button>
+  {% if server %}<button name="action" value="disable">停用</button>{% endif %}
+  {% if checksum %}
+    <h3>待审核目录</h3>
+    <pre>{{ catalog }}</pre>
+    <p>{{ checksum }}</p>
+    <input type="hidden" name="digest" value="{{ checksum }}">
+    <button name="action" value="approve">审核通过并启用</button>
+  {% endif %}
+</form>
+{% endblock %}

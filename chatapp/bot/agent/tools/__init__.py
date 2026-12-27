@@ -13,6 +13,7 @@
 """
 
 from . import date_diff as date_diff  # noqa: F401  导入即登记内置工具
+from . import holiday as holiday  # noqa: F401  仅登记本地契约，实际可见性按授权筛选
 from .date_diff import DATE_DIFF, DateDiffArgs
 from .gateway import (PROTOCOL_ARGUMENTS, PROTOCOL_INVALID, PROTOCOL_MISSING_ID,
                       PROTOCOL_MISSING_NAME, PROTOCOL_NESTED, PROTOCOL_PARALLEL,
