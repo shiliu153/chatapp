@@ -112,7 +112,6 @@ class ReplayCoreCasesTests(_ReplayCase):
         self.assertEqual(len(meta["knowledge_release"]["version_key"]), 64)
         self.assertEqual(meta["knowledge_release"]["eval_items"], ["a-tune-03", "r-tune-01"])
         self.assertEqual(meta["embedding"]["dim"], replay.FAKE_EMBED_DIM)
-        self.assertEqual(meta["switches"]["BOT_COMPOUND_TASKS"], False)
         self.assertEqual(meta["repeat"], 1)
 
     def test_unobserved_columns_are_none_not_zero(self):
@@ -190,11 +189,11 @@ class ReplayBoundaryTests(_ReplayCase):
             call_command("bot_agent_replay", "--all", "--json", stdout=output)
         doc = json.loads(output.getvalue())
         self.assertTrue(doc["summary"]["all_passed"], doc["summary"]["failures"])
-        self.assertEqual(doc["summary"]["turns"], 83)
+        self.assertEqual(doc["summary"]["turns"], 84)
         cases = {(item["case_id"], item["variant"]): item for item in doc["cases"]}
-        self.assertEqual(len(cases), 79)
+        self.assertEqual(len(cases), 80)
         self.assertEqual(doc["summary"]["by_suite"], {
-            "local": {"cases": 35, "passed_cases": 35},
+            "local": {"cases": 36, "passed_cases": 36},
             "longmemeval": {"cases": 16, "passed_cases": 16},
             "bfcl": {"cases": 16, "passed_cases": 16},
             "dates": {"cases": 12, "passed_cases": 12},
@@ -338,7 +337,6 @@ class ReplayRealModeTests(_ReplayCase):
             with replay._fixed_settings(model_mode="real"):
                 self.assertEqual(settings.BOT_SECRET_KEY, self.REAL_SECRET)
                 self.assertTrue(settings.BOT_AGENT_ENABLED)
-                self.assertFalse(settings.BOT_COMPOUND_TASKS)
                 self.assertEqual(settings.BOT_TOOL_TODAY_TIMEZONE,
                                  replay.DEFAULT_CLOCK_ZONE)
             with replay._fixed_settings(model_mode="scripted"):

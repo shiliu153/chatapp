@@ -116,10 +116,11 @@ class FakeToolChatModel:
         self.messages = []
         self.bound_tools = []
 
-    def bind_tools(self, tools_list):
+    def bind_tools(self, tools_list, *, parallel_tool_calls=False):
         """记录模型看到的工具(返回自己,便于链式调用)。
 
         参数说明:
+            parallel_tool_calls: 是否允许同时提出多个调用。
             tools_list: 绑定给模型的 ``StructuredTool`` 列表。
 
         返回参数:
@@ -341,7 +342,7 @@ class RegistryTests(TestCase):
         self.assertEqual(set(spec.output_schema["required"]), {"days", "start", "end"})
         self.assertTrue(spec.description)
         self.assertEqual(spec.scenarios, (agent_tools.SCENARIO_CHAT,
-                                          agent_tools.SCENARIO_DATE_SUBTASK))
+                                          agent_tools.SCENARIO_EVIDENCE))
         self.assertTrue(spec.data_scope)
         self.assertGreater(spec.timeout_seconds, 0)
         self.assertGreater(spec.max_result_tokens, 0)
@@ -366,17 +367,17 @@ class RegistryTests(TestCase):
         self.assertEqual(agent_tools.visible_tools(""), [])
 
     def test_scenario_resolution_has_single_entry(self):
-        """检索结论与复合阶段只在一处映射成工具场景。"""
+        """检索结论只在一处映射成工具场景。"""
         module = _fake_knowledge_module()
         self.assertEqual(agent_tools.scenario_for(None, module), agent_tools.SCENARIO_CHAT)
         self.assertEqual(
             agent_tools.scenario_for(SimpleNamespace(kind=knowledge.KIND_CHAT), module),
             agent_tools.SCENARIO_CHAT)
         self.assertEqual(
-            agent_tools.scenario_for(SimpleNamespace(kind=knowledge.KIND_EVIDENCE), module), "")
-        self.assertEqual(
-            agent_tools.scenario_for(None, compound_phase="date"),
-            agent_tools.SCENARIO_DATE_SUBTASK)
+            agent_tools.scenario_for(SimpleNamespace(kind=knowledge.KIND_EVIDENCE), module),
+            agent_tools.SCENARIO_EVIDENCE)
+        self.assertEqual(agent_tools.scenario_for(SimpleNamespace(kind="unknown"), module), "")
+        self.assertEqual(agent_tools.visible_specs(agent_tools.SCENARIO_EVIDENCE, executor_type="mcp"), [])
 
     def test_pydantic_args_schema_is_exposed(self):
         """date_diff 的 Pydantic 参数模型与 StructuredTool 的 args_schema 一致。"""
@@ -442,7 +443,7 @@ class ProtocolTests(TestCase):
 
 @override_settings(BOT_AGENT_ENABLED=True, BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
 class ToolFlowTests(TestCase):
-    """图内工具回路:单调用 → 网关 → 执行 → 回填 → 关闭工具 → 最终答复。"""
+    """图内工具回路:逐步调用、网关校验、回填与最终答复。"""
 
     def setUp(self):
         """建绑定(灰度打开)、模型配置(已验证)与一条待生成轮次。"""
@@ -470,8 +471,8 @@ class ToolFlowTests(TestCase):
                                                                degraded=False),
                         knowledge_module=module)
 
-    def test_single_call_result_backfill_and_tool_closed(self):
-        """正常路径:一次调用 → 执行一次 → 结果按调用 ID 回填 → 第二次请求不带工具。"""
+    def test_model_can_stop_after_one_tool(self):
+        """正常路径:一次调用 → 执行一次 → 结果按调用 ID 回填 → 模型收到结果后主动结束。"""
         executor, calls = _counted({"days": 19})
         model = FakeToolChatModel(_ai_tool_message([_tool_call(call_id="call_7")]),
                                   '{"bubbles": ["相差 19 天。"], "mood": 4}')
@@ -481,7 +482,7 @@ class ToolFlowTests(TestCase):
         self.assertEqual(result.bubbles, ["相差 19 天。"])
         self.assertEqual(len(calls), 1)
         self.assertEqual(model.calls, 2)
-        self.assertEqual(len(model.bound_tools), 1)
+        self.assertEqual(len(model.bound_tools), 2)
         self.assertEqual(model.bound_tools[0], ["date_diff"])
         self.assertIn("【工具】", model.messages[0][0].content)
         tool_messages = [item for item in model.messages[1] if isinstance(item, ToolMessage)]
@@ -499,6 +500,110 @@ class ToolFlowTests(TestCase):
         self.assertEqual(result.tool_run["status"], "succeeded")
         self.assertGreater(result.stats["tool_definition_tokens"], 0)
         self.assertGreater(result.stats["tool_result_tokens"], 0)
+
+    def test_three_steps_share_budget_and_keep_ordered_results(self):
+        """用完三步后只请求终答，模型收到完整的调用和结果链。"""
+        turn = self._turn("2027年5月1日分别到5月2日、5月3日和5月4日相差几天？", 96100)
+        calls = [_ai_tool_message([_tool_call(call_id=f"c{day}", arguments={
+            "start": "2027-05-01", "end": f"05-0{day}"})]) for day in (2, 3, 4)]
+        model = FakeToolChatModel(*calls, '{"bubbles":["1天、2天、3天。"]}')
+        result = self._run(model, turn=turn)
+        self.assertEqual(result.bubbles, ["1天、2天、3天。"])
+        self.assertEqual(model.calls, 4)
+        self.assertEqual(model.bound_tools, [["date_diff"]] * 3)
+        self.assertEqual([m.tool_call_id for m in model.messages[-1] if isinstance(m, ToolMessage)],
+                         ["c2", "c3", "c4"])
+        rows = list(BotToolRun.objects.filter(turn=turn).order_by("step"))
+        self.assertEqual([row.step for row in rows], [1, 2, 3])
+        self.assertEqual(result.stats["tool_result_tokens"], sum(row.result_tokens for row in rows))
+        self.assertEqual(result.stats["tool_definition_tokens"], sum(row.definition_tokens for row in rows))
+        self.assertEqual(result.prompt_tokens, 40)
+        self.assertEqual(result.completion_tokens, 20)
+
+    def test_duplicate_normalized_args_and_reused_ids_are_rejected(self):
+        """换调用 ID 重复同一归一参数、复用旧 ID 提新请求都不执行第二步。"""
+        for index, (call_id, end) in enumerate([("new", "05-20"), ("call_1", "05-21")]):
+            turn = self._turn("2027年5月1日到5月20日和5月21日各相差几天？", 96101 + index)
+            executor, calls = _counted()
+            model = FakeToolChatModel(_ai_tool_message([_tool_call()]), _ai_tool_message([
+                _tool_call(call_id=call_id, arguments={"start": "2027-05-01", "end": end})]))
+            with _replace_spec(executor=executor):
+                self._run(model, turn=turn)
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(BotToolRun.objects.get(turn=turn, step=2).error_category, "duplicate")
+
+    def test_later_execution_error_preserves_prior_result_without_retry(self):
+        """第二步失败仅传固定失败标记，之前的结果仍可用于总结。"""
+        turn = self._turn("2027年5月1日到5月20日和5月21日各相差几天？", 96103)
+        first = agent_tools.get_tool("date_diff").executor
+
+        def fail_second(args):
+            if args["end"] == "2027-05-21":
+                raise ValueError("internal context")
+            return first(args)
+
+        model = FakeToolChatModel(_ai_tool_message([_tool_call()]), _ai_tool_message([
+            _tool_call(call_id="c2", arguments={"start": "2027-05-01", "end": "05-21"})]),
+            '{"bubbles":["第一段19天，第二段没算出来。"]}')
+        with _replace_spec(executor=fail_second):
+            result = self._run(model, turn=turn)
+        self.assertEqual(len(model.bound_tools), 2)
+        self.assertEqual(model.messages[-1][-1].content, '{"unavailable": true}')
+        self.assertIn('"days": 19', model.messages[-1][-3].content)
+        self.assertIn("19天", result.bubbles[0])
+
+    def test_last_request_cannot_force_an_extra_execution(self):
+        """显式两次模型预算只允许一步，强行提出第二步也不会执行。"""
+        turn = self._turn("2027年5月1日到5月20日和5月21日各相差几天？", 96104)
+        model = FakeToolChatModel(_ai_tool_message([_tool_call()]), _ai_tool_message([
+            _tool_call(call_id="c2", arguments={"start": "2027-05-01", "end": "05-21"})]))
+        budget = TurnBudget.for_binding(self.binding)
+        budget.max_model_calls = 2
+        executor, calls = _counted()
+        with _replace_spec(executor=executor):
+            self._run(model, turn=turn, budget=budget)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(model.bound_tools, [["date_diff"]])
+        self.assertEqual(BotToolRun.objects.get(turn=turn, step=2).status, "rejected")
+
+    def _run_with_evidence(self, model, text):
+        """让检索和模型读取同一条原话，保留真实的引用校验和工具网关。"""
+        turn = self._turn(text, 96002)
+        chunk = knowledge.EvidenceChunk(
+            short_id="1", chunk_id=1, article_id=1, slug="memory", title="记忆",
+            version=1, seq=1, section_path="设置", content="清空记忆不删除聊天记录。",
+            citation="依据《记忆》· 设置")
+        evidence = knowledge.Retrieval(kind=knowledge.KIND_EVIDENCE, chunks=[chunk])
+        with patch.object(knowledge, "retrieve", return_value=evidence) as retrieve, \
+                patch.object(knowledge, "evidence_still_valid", return_value=True), \
+                patch("bot.agent.nodes.generation.authorization.offered") as offered:
+            result = run_turn(self.binding, turn, config=self.config, model=model,
+                              memory_fn=lambda b, q: None)
+        retrieve.assert_called_once_with(text)
+        offered.assert_not_called()
+        self.assertIn(text, model.messages[0][-1].content)
+        self.assertIn("【引用纪律】", model.messages[0][0].content)
+        self.assertEqual(model.bound_tools, [["date_diff"]] * model.calls)
+        return result
+
+    def test_model_can_use_local_tool_with_evidence(self):
+        """工具结果回到同一段对话，由模型组织回复并提交有效引用。"""
+        model = FakeToolChatModel(
+            _ai_tool_message([_tool_call()]),
+            '{"bubbles":["清空记忆不删除聊天记录。","这两个日期相差19天。"],"source_ids":["1"]}')
+        result = self._run_with_evidence(model, f"清空记忆会删聊天记录吗？{DATE_QUESTION}？")
+        self.assertIsInstance(model.messages[1][-1], ToolMessage)
+        self.assertIn('"days": 19', model.messages[1][-1].content)
+        self.assertIn("这两个日期相差19天。", "".join(result.bubbles))
+        self.assertEqual(result.sources, ["依据《记忆》· 设置"])
+
+    def test_model_can_answer_without_tool_with_evidence(self):
+        """模型直接回复时不会执行工具，缺少引用仍按知识库规则拒答。"""
+        model = FakeToolChatModel('{"bubbles":["未经引用的回答"]}')
+        result = self._run_with_evidence(model, "清空记忆会删聊天记录吗？")
+        self.assertEqual(model.calls, 1)
+        self.assertFalse(BotToolRun.objects.exists())
+        self.assertEqual(result.bubbles, [knowledge.fallback_reply("no_citation")])
 
     def test_invalid_arguments_rejected_with_zero_executions(self):
         """错误参数(多一个账号字段):网关拒绝,执行次数 0,气泡不带参数。"""
@@ -671,7 +776,7 @@ class ToolFlowTests(TestCase):
         self.assertEqual(row.error_category, agent_tools.ERR_TIMEOUT)
 
     def test_no_second_model_call_when_budget_spent(self):
-        """工具跑完但单轮模型额度已尽:回安全提示,不再调第二次模型。"""
+        """只剩最终回答额度时不提供工具，强行请求也不执行。"""
         executor, calls = _counted({"days": 19})
         model = FakeToolChatModel(_ai_tool_message([_tool_call()]),
                                   '{"bubbles": ["不会用到"], "mood": 4}')
@@ -679,11 +784,12 @@ class ToolFlowTests(TestCase):
         budget.max_model_calls = 1
         with _replace_spec(executor=executor):
             result = self._run(model, budget=budget)
-        self.assertEqual(len(calls), 1)
+        self.assertFalse(calls)
+        self.assertFalse(model.bound_tools)
         self.assertEqual(model.calls, 1)
         self.assertEqual(result.bubbles, [agent_tools.FALLBACK_NOT_COMPUTED])
         self.assertEqual(BotToolRun.objects.get(turn=self.turn, step=1).status,
-                         BotToolRun.Status.SUCCEEDED)
+                         BotToolRun.Status.REJECTED)
 
     def test_logs_and_tool_run_hold_no_raw_arguments_or_result(self):
         """日志与 BotToolRun 里不出现原始参数 / 结果。"""

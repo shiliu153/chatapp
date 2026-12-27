@@ -25,7 +25,7 @@ from .registry import (ERR_AMBIGUOUS_DATE, ERR_EXECUTION_FAILED, ERR_FORBIDDEN_F
                        ERR_SCENARIO_DENIED, ERR_TIMEOUT, ERR_TOOLS_UNAVAILABLE,
                        ERR_UNKNOWN_FIELD, ERR_UNKNOWN_TOOL, FALLBACK_AMBIGUOUS,
                        FALLBACK_NOT_COMPUTED, FORBIDDEN_FIELDS, POLICY_VERSION, SCENARIO_CHAT,
-                       SCENARIO_DATE_SUBTASK,
+                       SCENARIO_EVIDENCE,
                        TOOLS, ToolError, ToolSpec, all_tools, definition_tokens, get_tool,
                        model_definitions, register, result_text, scenario_for, visible_specs,
                        visible_tools)
@@ -38,7 +38,7 @@ __all__ = [
     "prune", "ToolError", "ToolSpec", "TOOLS", "all_tools", "definition_tokens", "get_tool",
     "model_definitions", "register", "result_text", "scenario_for", "visible_specs",
     "visible_tools",
-    "SCENARIO_CHAT", "SCENARIO_DATE_SUBTASK", "POLICY_VERSION", "FALLBACK_NOT_COMPUTED", "FALLBACK_AMBIGUOUS",
+    "SCENARIO_CHAT", "SCENARIO_EVIDENCE", "POLICY_VERSION", "FALLBACK_NOT_COMPUTED", "FALLBACK_AMBIGUOUS",
     "FORBIDDEN_FIELDS", "ERR_UNKNOWN_TOOL", "ERR_SCENARIO_DENIED", "ERR_INVALID_ARGUMENTS",
     "ERR_FORBIDDEN_FIELD", "ERR_UNKNOWN_FIELD", "ERR_MISSING_FIELD", "ERR_INVALID_TYPE",
     "ERR_INVALID_FORMAT", "ERR_INVALID_VALUE", "ERR_INTENT_MISMATCH", "ERR_AMBIGUOUS_DATE",

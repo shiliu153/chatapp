@@ -115,7 +115,7 @@ def claim_step(turn, *, step: int = 1, tool_name: str = "", tool_version: str = 
 
     参数说明:
         turn: ``BotTurn`` 实例。
-        step: 步骤号(首期恒为 1)。
+        step: 本轮从 1 递增的步骤号。
         tool_name: 工具名(未登记名截断到 64 字符,不存参数)。
         tool_version: 工具版本与策略版本(为空时写 ``unknown``)。
         definition_tokens: 本轮工具定义的估算 token 数。
