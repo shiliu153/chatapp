@@ -1,6 +1,7 @@
 {% extends "ops/base.html" %}
 {% block page_title %}模型配置{% endblock %}
 {% block content %}
+{% if can_manage %}<p><a href="{% url 'ops:bot_mcp' %}">只读工具服务与授权范围</a></p>{% endif %}
 {% if messages %}
   {% for message in messages %}
     <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>

@@ -45,6 +45,7 @@ from config import metrics
 from im import tasks as im_tasks
 
 from . import knowledge, memory, preferences, purge, revisions, safety, selection, services
+from .mcp import consent
 from .agent import chains
 from .agent import prompts as agent_prompts
 from .agent import tools as agent_tools
@@ -515,6 +516,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
     mood: int | None = None
     meta_hit = False
     existing = str(turn.bot_text or "").strip()
+    check_mcp = bool(existing)
     generation_started = time.monotonic()
     if existing:
         # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
@@ -538,6 +540,8 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
                               binding.instance.user_id, binding.user_id))
         if result.guard in ("crisis", "probe"):
             return _send_guard_reply(binding, turn, result)
+        if result.status == BotTurn.Status.CONSENT:
+            return "consent"
         if result.status == DEFERRED:
             _finish(turn, BotTurn.Status.DEFERRED, error=result.error[:200])
             metrics.BOT_DEFERRED.labels(result="deferred").inc()
@@ -555,6 +559,7 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
             services.observe_turn("skipped")
             return "skipped"
         _record_knowledge_snapshot(turn, result.knowledge_version)
+        check_mcp = (getattr(result, "tool_run", None) or {}).get("executor_type") == "mcp"
         turn.model = result.model
         turn.prompt_tokens += result.prompt_tokens
         turn.completion_tokens += result.completion_tokens
@@ -576,7 +581,17 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
         # imserver 侧不落库,重复发无害(设计稿 §5.6)。
         im_tasks.typing_now(binding.instance.user_id, binding.user_id)
 
-    ok, reason, msg_ids = _send_bubbles(binding, bubbles)
+    from .mcp.authorization import send_guard
+
+    guard = send_guard(turn) if check_mcp else None
+    if guard is None:
+        ok, reason, msg_ids = _send_bubbles(binding, bubbles)
+    else:
+        ok, reason, msg_ids = _send_bubbles(binding, bubbles, can_send=guard)
+    if reason == "stale":
+        _finish(turn, BotTurn.Status.SKIPPED, skip_reason="mcp_revoked", bot_text="")
+        services.observe_turn("skipped")
+        return "skipped"
     joined = "\n".join(bubbles)
     if not ok:
         _finish(turn, BotTurn.Status.FAILED, bot_text=joined, error=reason,
@@ -722,6 +737,7 @@ def handle_turn(binding_id: int) -> str:
                 turn = BotTurn.objects.create(
                     binding=binding, session=session,
                     user_msg_id=int(first["msg_id"]), user_text=merged,
+                    mcp_capable=consent.capable(binding, items),
                     status=BotTurn.Status.PENDING,
                     memory_revision=int(binding.memory_revision or 0),
                 )
@@ -759,6 +775,58 @@ def handle_turn(binding_id: int) -> str:
         if services.pending_count(binding_id) and services.claim_tick(binding_id):
             delay = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
             handle_turn.apply_async(args=[binding_id], countdown=delay)
+
+
+@shared_task
+def probe_mcp(server_id):
+    """运营后台异步发现日历工具并复核服务健康状态。
+
+    参数说明:
+        server_id: 白名单服务主键。
+    """
+    from .mcp.operations import probe
+
+    return probe(server_id)
+
+
+@shared_task
+def resume_mcp(card_id):
+    """用会话锁和持久化认领恢复同一轮，锁忙由定时扫描补偿。
+
+    参数说明:
+        card_id: 用户已决定的申请主键。
+    """
+    from .models import BotMcpRequest
+
+    binding_id = BotMcpRequest.objects.filter(pk=card_id, resumed_at=None).values_list(
+        "turn__binding_id", flat=True).first()
+    if not binding_id:
+        return "skipped"
+    token = services.acquire_lock(binding_id)
+    if not token:
+        return "busy"
+    try:
+        turn = consent.claim(card_id)
+        if not turn:
+            return "skipped"
+        return _respond(turn.binding, turn)
+    finally:
+        services.release_lock(binding_id, token)
+        if services.pending_count(binding_id) and services.claim_tick(binding_id):
+            handle_turn.delay(binding_id)
+
+
+@shared_task
+def recover_mcp():
+    """清理逾期申请，补投提交后入队失败或会话锁忙的轮次。"""
+    from django.db.models import Q
+    from .models import BotMcpRequest
+
+    ids = (BotMcpRequest.objects.filter(turn__status="consent", resumed_at=None)
+           .filter(Q(expires_at__lte=timezone.now()) | Q(decision__in=["once", "always"]))
+           .order_by("expires_at").values_list("pk", flat=True)[:100])
+    for card_id in ids:
+        resume_mcp.delay(card_id)
 
 
 @shared_task
@@ -803,7 +871,9 @@ def resume_deferred(bot_user_id: int) -> str:
             for turn in older:
                 _finish(turn, BotTurn.Status.SUPERSEDED)
             newest.user_text = merged
-            newest.save(update_fields=["user_text", "updated_at"])
+            # 离线期间可能混有旧客户端消息。合并后原参数和授权快照均不再适用。
+            newest.mcp_capable = False
+            newest.save(update_fields=["user_text", "mcp_capable", "updated_at"])
         note = _late_note(int(waited.total_seconds() // 60))
         outcome = _respond(binding, newest, prefix=note)
         if outcome == "sent":

@@ -76,6 +76,7 @@ class TurnState(TypedDict, total=False):
     messages: list
     tool_step: dict
     tool_defs: list
+    mcp_grants: dict[str, tuple[int, int]]
     tool_exchange: list
     tool_calls_raw: list
     tools_closed: bool

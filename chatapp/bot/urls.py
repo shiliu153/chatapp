@@ -25,10 +25,15 @@
 from django.urls import path
 
 from . import views
+from .mcp import api as mcp
 
 app_name = "bot"
 
 urlpatterns = [
+    path("mcp", mcp.state, name="mcp_state"),
+    path("mcp/requests", mcp.request_access, name="mcp_request"),
+    path("mcp/requests/<int:request_id>/decision", mcp.decision, name="mcp_decision"),
+    path("mcp/grants/<int:grant_id>", mcp.revoke, name="mcp_revoke"),
     path("recommended", views.recommended, name="recommended"),
     path("bind", views.bind, name="bind"),
     path("binding", views.binding, name="binding"),

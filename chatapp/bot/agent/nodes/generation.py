@@ -18,6 +18,7 @@ from langchain_core.messages import SystemMessage
 from config import metrics
 
 from ... import crypto
+from ...mcp import authorization
 from ...models import BotModelConfig, BotToolRun, BotTurn
 from .. import prompts
 from ..models import ModelUnavailable, OutboundGuardError, build_chat_model
@@ -211,6 +212,12 @@ def _tool_failure_bubble(error_category: str) -> str:
     """
     if error_category == agent_tools.ERR_AMBIGUOUS_DATE:
         return agent_tools.FALLBACK_AMBIGUOUS
+    if error_category == "mcp_rate":
+        return "刚才查询得有点频繁，稍等一下再试吧。"
+    if error_category == authorization.DENIED:
+        return "这次没有查询权限，我没有使用外部查询结果。"
+    if error_category.startswith("mcp_"):
+        return "这次没能查到可靠的信息，稍后再试试吧。"
     return agent_tools.FALLBACK_NOT_COMPUTED
 
 
@@ -237,6 +244,11 @@ def _record_rejection(turn, *, tool_name: str, error_category: str,
         turn, step=1, tool_name=tool_name, tool_version=tool_version,
         definition_tokens=definition_tokens)
     if claimed is not None:
+        spec = agent_tools.get_tool(tool_name)
+        if spec and spec.executor_type == "mcp":
+            claimed.executor_type = spec.executor_type
+            claimed.server_key = spec.server_key
+            claimed.fallback_type = "fixed"
         agent_tools.finish_step(claimed, status=BotToolRun.Status.REJECTED,
                                 error_category=error_category)
     return {"name": str(tool_name or "unknown")[:64],
@@ -275,15 +287,26 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     budget = state.get("budget")
     config = _config_for(state)
     tool_defs = []
+    snapshots = {}
     if (not state.get("tools_closed") and not state.get("tool_exchange")
             and _tools_allowed(budget, config, scenario)):
         tool_defs = list(agent_tools.visible_tools(scenario))
+        snapshots = authorization.offered(turn, scenario)
+        if not snapshots and scenario == "chat" and turn.mcp_capable:
+            from ...mcp.consent import pause
+            if pause(turn):
+                return {"status": BotTurn.Status.CONSENT, "route": "end"}
+        tool_defs.extend(agent_tools.get_tool(name).tool for name in snapshots)
     messages, stats = prompts.build_messages(
         binding, turn.user_text, card=context.get("card"),
         memories=context.get("memories"), summaries=context.get("summaries"),
         knowledge=knowledge_payload, tools=bool(tool_defs))
     if tool_defs:
         stats["tool_definition_tokens"] = agent_tools.definition_tokens(tool_defs)
+    if snapshots:
+        messages.insert(1, SystemMessage(content=(
+            "另可查询法定节假日，仅在本轮用户明确要求时使用。必须提供原话中的地区和完整日期。"
+            "这项查询不适用日期差计算规则。无结果时不要猜测，查询结果只代表该日是否为法定节假日。")))
     tool_exchange = list(state.get("tool_exchange") or [])
     if tool_exchange:
         messages = [*messages, *tool_exchange]
@@ -291,7 +314,7 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
         logger.info("拼装期间记忆版本变化,重读上下文 binding=%s", binding.pk)
         return {"route": "reload"}
     return {"messages": messages, "stats": stats, "scenario": scenario,
-            "tool_defs": tool_defs, "route": "call_model"}
+            "tool_defs": tool_defs, "mcp_grants": snapshots, "route": "call_model"}
 
 
 def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
@@ -312,6 +335,7 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
     budget = state.get("budget")
     if budget is None:
         return {"status": STALE, "skip_reason": "memory_changed", "route": "end"}
+    summarizing_mcp = (state.get("tool_run") or {}).get("executor_type") == "mcp"
     if not budget.take_model_call():
         if state.get("tool_run") is not None:
             # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
@@ -340,9 +364,21 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
         except Exception as exc:  # noqa: BLE001  工具定义绑定失败按模型异常处理
             return {**_failure(exc), "typed": typed}
     started = time.monotonic()
+    if summarizing_mcp:
+        run = BotToolRun.objects.filter(turn_id=state["turn_id"], step=1).first()
+        try:
+            if not run:
+                raise agent_tools.ToolError(authorization.DENIED)
+            authorization.ensure_current(run)
+        except agent_tools.ToolError:
+            return {"status": STALE, "skip_reason": "mcp_revoked", "bubbles": [], "route": "end"}
     try:
         response = chat.invoke(list(state.get("messages") or []))
     except Exception as exc:  # noqa: BLE001  模型异常一律映射成终态
+        if summarizing_mcp:
+            # 已经执行过外呼的轮次不能进入 deferred 合并补发和再次生成。
+            return {"status": FINAL, "bubbles": [_tool_failure_bubble("mcp_summary")],
+                    "model_calls": budget.model_calls, "route": "end"}
         return {**_failure(exc), "typed": typed}
     usage = _accumulate(dict(state.get("usage") or {}), _usage_delta(response, config))
     usage["latency_ms"] = int((time.monotonic() - started) * 1000)
@@ -359,6 +395,9 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
     # LangChain 将参数解析失败的调用单列。混合返回同样属于多调用，整批拒绝。
     tool_calls.extend(getattr(response, "invalid_tool_calls", None) or [])
     if tool_calls:
+        if summarizing_mcp:
+            return {"status": FINAL, "bubbles": [_tool_failure_bubble("mcp_summary")],
+                    "usage": usage, "model_calls": budget.model_calls, "route": "end"}
         return {"tool_calls_raw": tool_calls, "usage": usage,
                 "model_calls": budget.model_calls, "typed": typed, "route": "gate_tool"}
     return {"raw": _content_text(response), "usage": usage, "model_calls": budget.model_calls,
@@ -460,6 +499,14 @@ def gate_tool(state: dict) -> dict:
     checked = agent_tools.validate(call.name, call.arguments, user_text=user_text,
                                    scenario=str(state.get("scenario") or ""),
                                    clause_text=clause_text or None)
+    if checked.ok and call.name not in {tool.name for tool in state["tool_defs"]}:
+        checked = agent_tools.GatewayResult(False, agent_tools.ERR_TOOLS_UNAVAILABLE)
+    if checked.ok and spec.executor_type == "mcp":
+        try:
+            authorization.verify(turn, spec, (state.get("mcp_grants") or {}).get(call.name),
+                                 checked.arguments)
+        except agent_tools.ToolError as exc:
+            checked = agent_tools.GatewayResult(False, exc.category)
     if not checked.ok:
         summary = _record_rejection(
             turn, tool_name=call.name, error_category=checked.error_category,
@@ -469,8 +516,10 @@ def gate_tool(state: dict) -> dict:
         if compound_date:
             return {**compound_nodes.compound_date_failure(state, checked.error_category),
                     "tool_run": summary}
-        return {"tool_run": summary, "status": FINAL,
-                "bubbles": [_tool_failure_bubble(checked.error_category)], "route": "fixed"}
+        bubble = _tool_failure_bubble(checked.error_category)
+        if spec and spec.executor_type == "mcp" and checked.error_category != authorization.DENIED:
+            bubble = "这次没有查询。请说清要查的地区和完整日期，并确认查询权限。"
+        return {"tool_run": summary, "status": FINAL, "bubbles": [bubble], "route": "fixed"}
     return {"tool_step": {"call": call, "spec": checked.spec,
                           "arguments": dict(checked.arguments)}, "route": "run_tool"}
 
@@ -517,15 +566,22 @@ def run_tool(state: dict) -> dict:
     if spec.timeout_seconds:
         timeout = min(timeout, float(spec.timeout_seconds))
     remaining = budget.remaining() if budget is not None else None
-    if remaining is not None:
-        timeout = min(timeout, max(0.001, float(remaining)))
     queue_seconds = max(0.0, time.monotonic() - queued)
     queue_ms = int(queue_seconds * 1000)
-    timeout = max(0.001, timeout - queue_seconds)
-    result = agent_tools.execute(spec, arguments, timeout_seconds=timeout)
+    timeout -= queue_seconds
+    if remaining is not None:
+        timeout = min(timeout, remaining)
+    claimed.executor_type = spec.executor_type
+    claimed.server_key = spec.server_key
+    result = agent_tools.execute(spec, arguments, timeout_seconds=timeout, run=claimed,
+                                 snapshot=(state.get("mcp_grants") or {}).get(spec.name))
     if not result.ok:
         status = BotToolRun.Status.TIMEOUT if result.timeout else BotToolRun.Status.FAILED
         label_result = "timeout" if result.timeout else "failed"
+        if spec.executor_type == "mcp":
+            claimed.fallback_type = "fixed"
+            if result.error_category == authorization.DENIED:
+                status, label_result = BotToolRun.Status.REJECTED, "rejected"
         agent_tools.finish_step(claimed, status=status, error_category=result.error_category,
                                 latency_ms=result.latency_ms, queue_ms=queue_ms,
                                 result_tokens=result.result_tokens)
@@ -538,8 +594,11 @@ def run_tool(state: dict) -> dict:
         if str(state.get("compound_phase") or "") == "date":
             return {**compound_nodes.compound_date_failure(state, result.error_category),
                     "tool_run": summary}
+        category = result.error_category
+        if spec.executor_type == "mcp" and not category.startswith("mcp_"):
+            category = "mcp_unavailable"
         return {"tool_run": summary, "status": FINAL,
-                "bubbles": [_tool_failure_bubble(result.error_category)], "route": "fixed"}
+                "bubbles": [_tool_failure_bubble(category)], "route": "fixed"}
     agent_tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
                             latency_ms=result.latency_ms, queue_ms=queue_ms,
                             result_tokens=result.result_tokens)
@@ -552,6 +611,12 @@ def run_tool(state: dict) -> dict:
     summary = {"name": spec.name, "version": spec.version,
                "status": str(BotToolRun.Status.SUCCEEDED), "error_category": "",
                "latency_ms": result.latency_ms}
+    if spec.executor_type == "mcp":
+        summary.update(executor_type="mcp", fallback_type=claimed.fallback_type,
+                       cache_hit=claimed.cache_hit)
+        if claimed.fallback_type == "stale_cache":
+            bubble = spec.render_cached(result.value, claimed.cached_at)
+            return {"tool_run": summary, "status": FINAL, "bubbles": [bubble], "route": "fixed"}
     if str(state.get("compound_phase") or "") == "date":
         # 复合日期子任务:工具成功即转汇合准备,跳过原图第二次日期生成(不回填 ToolMessage)。
         compound = dict(state.get("compound") or {})

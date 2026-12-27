@@ -44,13 +44,16 @@ class ExecutionResult:
     timeout: bool = False
 
 
-def execute(spec, arguments: dict, *, timeout_seconds: float | None = None) -> ExecutionResult:
+def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
+            run=None, snapshot=None) -> ExecutionResult:
     """执行一个已通过网关校验的工具并复查输出。
 
     参数说明:
         spec: 登记项。
         arguments: 已经归一并通过校验的参数。
         timeout_seconds: 本次允许的执行秒数;为空取 ``spec.timeout_seconds``。
+        run: 远程执行必须提供已认领的步骤。
+        snapshot: 本轮获准使用的授权主键与版本。
 
     返回参数:
         ``ExecutionResult``;失败时带错误类别,绝不带异常响应体。
@@ -64,14 +67,22 @@ def execute(spec, arguments: dict, *, timeout_seconds: float | None = None) -> E
     from ..prompts import estimate_tokens
 
     limit = float(timeout_seconds if timeout_seconds is not None else spec.timeout_seconds)
-    limit = max(0.001, limit)
+    if limit <= 0:
+        return ExecutionResult(False, error_category=ERR_TIMEOUT, timeout=True)
     started = time.monotonic()
     try:
-        value = spec.executor(arguments)
+        if spec.executor_type == "local":
+            value = spec.executor(arguments)
+        elif spec.executor_type == "mcp" and run is not None and snapshot:
+            from ...mcp import resilience
+
+            value = resilience.execute(run, spec, arguments, snapshot, started + limit)
+        else:
+            raise ToolError("mcp_denied")
     except ToolError as exc:
         elapsed = int((time.monotonic() - started) * 1000)
         return ExecutionResult(False, error_category=str(exc.category or ERR_EXECUTION_FAILED),
-                               latency_ms=elapsed)
+                               latency_ms=elapsed, timeout=exc.category == ERR_TIMEOUT)
     except Exception as exc:  # noqa: BLE001  工具故障不能把整轮打挂
         elapsed = int((time.monotonic() - started) * 1000)
         logger.warning("工具执行异常 tool=%s version=%s err=%s",
@@ -153,12 +164,21 @@ def finish_step(run, *, status: str, error_category: str = "", latency_ms: int =
         ``finish_step(run, status=BotToolRun.Status.SUCCEEDED, latency_ms=2)``
     """
     run.status = status
-    run.error_category = str(error_category or "")[:32]
+    run.error_category = str(error_category or run.error_category or "")[:32]
     run.latency_ms = max(0, int(latency_ms or 0))
     run.queue_ms = max(0, int(queue_ms or 0))
     run.result_tokens = max(0, int(result_tokens or 0))
     run.save(update_fields=["status", "error_category", "latency_ms", "queue_ms",
-                            "result_tokens", "updated_at"])
+                            "result_tokens", "updated_at", "executor_type", "server_key",
+                            "cache_hit", "fallback_type"])
+    if run.executor_type == "mcp":
+        from config import metrics
+
+        metrics.BOT_MCP_SECONDS.labels(run.server_key, status).observe(run.latency_ms / 1000)
+        for event in ("cache_hit" if run.cache_hit else "", run.fallback_type,
+                      run.error_category if run.error_category in {"mcp_open", "mcp_rate", "mcp_busy"} else ""):
+            if event:
+                metrics.BOT_MCP_EVENTS.labels(run.server_key, event).inc()
     logger.info("工具步骤 turn=%s step=%s tool=%s version=%s policy=%s status=%s "
                 "latency_ms=%s queue_ms=%s reason=%s",
                 run.turn_id, run.step, run.tool_name, run.tool_version, run.policy_version,

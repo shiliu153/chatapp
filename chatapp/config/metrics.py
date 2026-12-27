@@ -338,6 +338,10 @@ BOT_KNOWLEDGE_SECONDS = Histogram(
 
 # 工具调用(搭子扩展 P2,spec §7.2):拒绝 / 超时 / 成功都走粒度固定的枚举,
 # 不把错误文本、工具参数或模型自由生成的工具名当标签(基数只来自登记表)。
+BOT_MCP_SECONDS = Histogram("bot_mcp_seconds", "各服务的工具耗时", ["server", "status"], registry=REGISTRY)
+BOT_MCP_EVENTS = Counter("bot_mcp_events_total", "缓存、熔断、限流及降级事件",
+                         ["server", "event"], registry=REGISTRY)
+
 BOT_TOOL = Counter(
     "bot_tool_total",
     "搭子工具调用结果(成功 / 拒绝 / 失败 / 超时 / 重复投递 / 协议错误)",

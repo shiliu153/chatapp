@@ -14,7 +14,7 @@ SCENARIO_CHAT = "chat"
 #: 复合任务的独立日期子任务场景(只暴露给隔离的日期子任务,不能拿 chat 绕过)
 SCENARIO_DATE_SUBTASK = "date_subtask"
 #: 工具策略版本:写进 ``BotToolRun.policy_version``,策略一改就跟着升
-POLICY_VERSION = "p2.2"
+POLICY_VERSION = "p3.1"
 #: 固定兜底文案:只告诉用户「没算出」,绝不把参数或内部错误当气泡发出去
 FALLBACK_NOT_COMPUTED = "这个我这边没算出来,换个说法再问我一次吧。"
 FALLBACK_AMBIGUOUS = "这个日子没说是哪一年的,你告诉我具体年份我再算。"
@@ -113,6 +113,12 @@ class ToolSpec:
     clause_check: object = None
     normalize: object = None
     tool: object = field(default=None)
+    executor_type: str = "local"
+    server_key: str = ""
+    remote_tool: str = ""
+    cache_ttl: int = 0
+    stale_seconds: int = 0
+    render_cached: object = None
 
 
 _TOOLS: dict[str, ToolSpec] = {}
@@ -177,7 +183,9 @@ def visible_specs(scenario: str) -> list[ToolSpec]:
     """
     if not scenario:
         return []
-    return [spec for spec in all_tools() if scenario in spec.scenarios]
+    # MCP 另由授权层逐轮添加，单凭场景不能获得远程工具。
+    return [spec for spec in all_tools()
+            if spec.executor_type == "local" and scenario in spec.scenarios]
 
 
 def visible_tools(scenario: str) -> list:
