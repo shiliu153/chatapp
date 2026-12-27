@@ -1,6 +1,6 @@
 # 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱）
 
-> **状态（2026-12-22）**：§8 的 P0–P2 已交付（backend 单栈，见文末 §9）；P3（MCP）与 P4（沙箱）尚未开单。已交付的增强能力默认关闭、按绑定灰度。轮次编排、检索和工具的后续实现见[LangGraph 迁移设计](2026-12-22-bot-langgraph-migration-design.md)。
+> **状态（2026-12-27）**　P0–P2 和多步 ReAct 已交付。只读 MCP 默认关闭，已有授权界面和模拟验证。真实服务接入见[统一待办 §7.2](../../backlog/2026-11-03-todo.md)。P4 沙箱未启动。轮次编排与检索见已归档的[LangGraph 迁移设计](../archive/specs/2026-12-22-bot-langgraph-migration-design.md)。
 
 **评审稿 · 2026-12-22**。建议从现有 AI 搭子私聊开始。先让它能查证产品规则、沿用用户允许的记忆、调用受限工具，再按需要接外部服务和隔离计算。本稿只描述目标行为，所有新增能力默认关闭。
 
@@ -188,7 +188,7 @@ ChatApp 充当 MCP 客户端。所有外部工具先经过 §5 的同一网关�
 | P0 保护现有行为 | 已交付 | 轮次编排器（`bot/orchestrator.py`）、提示数据隔离（`system` 只留受控策略与审核人设，画像 / 记忆 / 摘要改走数据消息）、`BotBinding.memory_revision` + `BotTurn` 快照（生成中版本变了丢弃旧上下文与候选输出）、整轮 60 秒硬限与单轮最多两次模型请求、`SimulatedModel`、增强开关 `BOT_AGENT_ENABLED` + 按绑定 `agent_enabled`（默认关） | PR #951（Closes #948） |
 | P1 可引用的帮助 | 已交付 | `KnowledgeArticle` / `KnowledgeChunk` 版本流、本地中文二元词组倒排 + BM25 词面检索（不调模型 / 嵌入）、`source_ids` 引用校验与固定提示、`bot_knowledge` 命令（list / import / eval / publish / withdraw / rollback）、固定评测集与放行线；运维手册 `docs/ops/bot-knowledge.md` | PR #952（Closes #949） |
 | P2 内置工具 | 已交付 | 原生 `tool_calls` 适配与 `bot_tools verify`（`tools_verified`）、工具登记表 + 网关校验、`date_diff` 纯函数、单调用 + 结果回填 + 固定兜底、`BotToolRun` 原子认领与保留期；运维手册 `docs/ops/bot-tools.md` | PR #953（Closes #950） |
-| P3 MCP | 未开单 | 按 §6.1 接模拟服务与只读授权，App / Web 分别做授权与撤销 | — |
+| P3 MCP | 已实现只读授权和多步调用 | 真实供应商接入与验收进度见[统一待办 §7.2](../../backlog/2026-11-03-todo.md) | — |
 | P4 沙箱 | 未开单 | 按 §6.2 的独立执行节点与固定时间区间工具 | — |
 | 可选增强 | 未开单 | 公共知识混合检索（向量）；私人语义记忆另行评审 | — |
 
@@ -197,7 +197,7 @@ ChatApp 充当 MCP 客户端。所有外部工具先经过 §5 的同一网关�
 - P0–P2 只动 `chatapp/bot/**`、`config/**`、`.env.example` 与 `docs/**`；没有新增对外接口，也没有改 WS 帧。
 - 帮助知识库的语料目前只是 `chatapp/bot/data/knowledge/corpus/` 里的测试夹具；真实文章由运营提供并用 `bot_knowledge publish` 导入（发布前先过固定评测集）。
 - 检索阈值（`BOT_KNOWLEDGE_MIN_SCORE` / `MIN_COVERAGE`）按夹具语料校准；换真实语料必须重新校准。
-- 工具只注册了 `date_diff`；`holiday_lookup`（MCP）与 `slot_overlap`（沙箱）随 P3 / P4 再登记。
+- 默认只提供 `date_diff`。已登记的 `holiday_lookup`（MCP）另需服务审核与用户授权。`slot_overlap`（沙箱）留到 P4。
 
 **留给人验**
 

@@ -4,10 +4,48 @@
 凡「漏了会红」的规矩(接口改分册 / openapi 重生成 / 版本号三处一致 / `.py` 注释 /
 WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只留索引,不重复细则。
 
-项目全貌与文档导航看 [CLAUDE.md](CLAUDE.md);对外接口看 [docs/api/README.md](docs/api/README.md);
+项目全貌与文档导航看 [README.md](README.md) 与 [docs/README.md](docs/README.md);对外接口看 [docs/api/README.md](docs/api/README.md);
 排障按主题看 [docs/pitfalls/README.md](docs/pitfalls/README.md)。冲突时以本文件 → 测试 → `docs/` 为准。
 
-## 一、开工前按改动面读三份材料
+> **项目定位(2026-11-04 用户决定):个人项目,不对外发行。** 不上架应用商店、不开放自助注册(手机号白名单收口)、不做合规轨(备案材料 / 软著 / 安全评估 / PIPIA 已否决);backlog 批次 B「上线阻断」整批关闭,**C/D/E 三批已于 2026-11-05 全部交付**。各类历史文档里的「上线阻断项 / 上线前必须做」口径一律作废,以 [backlog §4.2](docs/backlog/2026-11-03-todo.md) 为准;**安全基线不因此降级**。
+
+**当前风险最高的两项**(与代码质量无关,优先于任何性能项):① **准入名单 + 每账号独立 6 位 PIN**(2026-12-12 起,报告 S1 的方案 A)—— 名单(`SMS_PHONE_WHITELIST` + 库表 `accounts.PhoneAllowlist`,运营在 `/ops/allowlist/` 维护)回答「谁能进」,`pin_hash` 回答「怎么证明是你」,所以**知道号码不再等于拿到账号**;固定码 `123456` 只是迁移窗口内的兼容形态,名单里所有启用中的号码都有 PIN 之后**自动失效**;日常运维见 [runbook §6](docs/ops/runbook.md);② **备份** —— 每天三层(03:20 自建双库全量 / 03:30 宝塔原生 / 04:10 树莓派拉走)+ **恢复演练已真跑通过**,剩余风险是「服务器与树莓派同时没了」(无对象存储预算);详见 [runbook §5](docs/ops/runbook.md)。
+
+> **执行方式(2026-12-26 修订,覆盖 §八)**:本项目不再使用 superagent 工单闭环,
+> 设计 / 评审 / 实现 / 验收 / PR / 发版全部在当前会话内联完成,不开 issue 派工单、
+> 不评论 `@agent` 交给仓库外的长期 worker。§八仅保留为历史流程记录,不再执行;
+> §五、§六 的合并与禁止口径继续有效。
+
+## 一、项目全貌、文档导航与开工前必读
+
+交友软件「好巧」(HeyChance,dating app)全栈项目。用户以中文交流,回复请使用中文;用户是
+**Flutter/Django 新手**,偏好教学式、分步、带"为什么"的讲解。
+
+| 想知道 | 去哪 |
+|---|---|
+| **全部文档清单(唯一入口)** | [docs/README.md](docs/README.md) —— 由 `scripts/docs_index.py` 扫描生成,**禁止手改** |
+| **现在该做什么** | [docs/backlog/2026-11-03-todo.md](docs/backlog/2026-11-03-todo.md)(A–E 已全部闭环,剩余未闭环项见 §7) |
+| 已交付了什么、哪天、哪个 PR | [docs/milestones.md](docs/milestones.md) |
+| 进行中 / 未启动的设计与计划 | [docs/superpowers/README.md](docs/superpowers/README.md) + [archive/INDEX.md](docs/superpowers/archive/INDEX.md) |
+| 写代码 / 排障前 | [docs/pitfalls/README.md](docs/pitfalls/README.md) |
+| **规范与命令手册** | [docs/standards/README.md](docs/standards/README.md):[python.md](docs/standards/python.md)、[writing.md](docs/standards/writing.md)、[dev-commands.md](docs/standards/dev-commands.md) |
+| 某条事实谁说了算 | [docs/standards/sources-of-truth.md](docs/standards/sources-of-truth.md) |
+| 接口(对外交付级) | [docs/api/README.md](docs/api/README.md) |
+| 部署与运维 / 发版 | [docs/ops/runbook.md](docs/ops/runbook.md) / [docs/ops/release.md](docs/ops/release.md)(发版记录 owner [docs/releases.yml](docs/releases.yml)) |
+| 容量 / 观测 / 安全审计 | [docs/ops/capacity-and-reliability.md](docs/ops/capacity-and-reliability.md) / [docs/security/README.md](docs/security/README.md)(轮次以目录为准) |
+
+技术栈与目录:`app/` Flutter 3.47.2、包名 `chatapp_app`;`chatapp/` Django 5.2 LTS + DRF(MySQL 8 + Redis + Celery,敏感配置读 `chatapp/.env`);
+`imserver/` 自建 C++20 IM(WS :9100 + HTTP :9101,MySQL `chatapp_im` + Redis DB2,腾讯 IM 分支已删);
+`web/` Vue 3 SPA(演示模式见 `.env.production`);`flutter/` 是 SDK 源码(独立 .git,切勿修改);
+部署在阿里云轻量 2C2G + 宝塔全托管(`https://chat.shiliu153.cn`)。根目录是 git 仓库,`main` 为主线,
+功能开发走短生命周期分支后合回,**部署只认 `origin/main` 的 SHA**。
+
+**UI 开发单轨(2026-11-23 起)**:只有「余烬 Ember」[v1.0](docs/superpowers/specs/2026-11-23-ui-redesign-ember-design.md)
+与[实施计划](docs/superpowers/plans/2026-11-23-ui-redesign-ember.md);旧「心跳」规范只作历史证据。
+视觉取值的机械约束由 `scripts/verify.sh contract` 的六道 `design_*` 门禁兜住;规范未覆盖的新场景先挑最接近的
+token 复用并注明,确需新 token 时**先改规范与 token 源**,再动页面。
+
+开工前按改动面读:
 
 | 改什么 | 先读 |
 |---|---|
@@ -15,6 +53,33 @@ WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只�
 | IM 协议 / imserver | [imserver/tests/fixtures/ws/README.md](imserver/tests/fixtures/ws/README.md)、[docs/pitfalls/im.md](docs/pitfalls/im.md) |
 | App | [docs/superpowers/specs/2026-11-23-ui-redesign-ember-design.md](docs/superpowers/specs/2026-11-23-ui-redesign-ember-design.md)(「余烬 Ember」,**v1.0:唯一在用的 UI 规范**;旧「心跳」规范已归档,只作历史证据)、[docs/pitfalls/frontend.md](docs/pitfalls/frontend.md) |
 | 网页端 | [docs/pitfalls/web.md](docs/pitfalls/web.md) |
+
+**常用命令**已搬到 [docs/standards/dev-commands.md](docs/standards/dev-commands.md);两条前置:
+跑测试与接口前 Redis 必须起着(cwd = `chatapp/`,`docker compose -f docker-compose.dev.yml up -d`);
+改了 Celery 任务代码必须重启 worker。
+
+## 一·五、核心契约与纪律(门禁抓不到的判断)
+
+- **错误契约**:失败一律 `{"code": <HTTP状态码>, "message": "<中文>", "request_id": ...}`;业务码 = 前 3 位 HTTP + 2 位序号(`config/error_codes.py`)。**格式有门禁,语义靠这条**。
+- **鉴权**:Bearer JWT(access 30min / refresh 30d,刷新即轮换、旧进黑名单);JWT `user_id` claim 是**字符串**;`GET /users/me` 响应 `id` 是 **profile 表主键**,账号 ID 看 `user_id`。
+- **响应路径禁止任何第三方网络调用**(短信商 / 任何外部 REST);跨系统副作用一律走 Celery 任务。**这条没有门禁,只能靠审查**。
+- **IM 副作用唯一入口 `im/tasks.py`**:任务参数是任务相关的 id,任务体内自己查库(不查 request)。`post_commented` / `post_replied` 传 `comment_id`;唯一不查库的例外是 `delete_account`(传 `im_user_id`)。
+- **自建 IM 是唯一后端**:没有 `IM_BACKEND` 开关、没有灰度名单,**回退 = 回退 imserver 镜像 / 后端 SHA**。`imserver/` 的 WS/HTTP 端口与 JWT/HMAC 密钥必须与 Django `.env` 一致;`IM_MEDIA_PREFIX` = `MEDIA_BASE_URL + /media/chat/`(不一致则发图 / 发语音 42201)。
+- **IM 会话版本**:token 带 `sv` + `ct`,按 `(uid, client_type)` 比对。**上线新版本后必须跑一次 `python manage.py im_sync_pairs`**,否则老用户发不出消息。
+- **已读回执**:事实来源 `im_conversation_state.read_seq`(「**我**读到哪」),对端视角 `peer_read_seq`;判定永远是「**我方**消息 `seq <= peer_read_seq` = 已读」,`unread` 是另一条链路,不可互推。见 [imserver.md §15](docs/ops/imserver.md)。
+- **多端在线**:一个账号同时在线 1 App + 1 网页,同类端互顶(401 + `40101`)。**判端只在签发时看 `X-Client`(缺省 `app`),鉴权一律看令牌里的 `ct`**;`kick_user(..., client_type=None)` 才是踢全部。
+- **封禁两级**:`banned_light` 只禁滑卡;`banned_heavy` 全域 403(白名单仅 `GET /users/me`、`GET /users/tags`)。
+- **在线状态是公开信息**(不依赖配对);「在线」= 120 秒内有认证请求(45s 心跳)。
+- **AI 搭子(bot)** 经 IM WS 聊天,Celery 在 `bot/agent/graph.py` 执行 LangGraph。近轮上下文常开,跨会话摘要与 Qdrant 向量记忆受记忆开关控制。见[模型](docs/ops/bot-model.md)、[知识库](docs/ops/bot-knowledge.md)、[工具](docs/ops/bot-tools.md)、[向量服务](docs/ops/bot-vector-deploy.md)、[迁移设计](docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md)。
+- **跨栈约定**:IM 账号 = `u{user_id}`(`accounts/models.py::im_user_id`);`system_notice` 相关常量两边别单改。
+- **前端**:401 只走 `AuthInterceptor` 刷新通道;错误统一 `ApiException`;写操作后检查相关 provider 失效。
+- **网页端**:401 只走 `api/http.ts` 的刷新通道(并发去重);错误统一 `ApiError`;页面只碰 store、不直接调 `http`。
+- **测试纪律**:后端全量绿(前置 Redis)+ `flutter analyze` 零告警;IM 一律 mock(`im.tasks.*.delay`);每步全绿再进下一步。
+- **发布流程**:分支提交 → `git push` → **开 PR** → **CI 全绿** → squash 合并 → **只部署 `origin/main` 的 SHA**。禁止把未合并的本地提交直接上线;部署前先记下回滚点。
+- **App 改动必须在安卓模拟器上验收**:本机常驻 `emulator-5554`(AVD `Pixel_7`,Android 17);涉及 App UI 的批次必须装上去逐页手测并截图留证,**不得以「本机无模拟器」为由跳过**。
+- **Release 用本机 GitHub 凭据发布**:用 `python scripts/create_release.py ...` 创建/更新(幂等),**禁止再写「本机无 `gh`/token,Release 待建」**;建完把链接回填 `docs/releases.yml`。清单见 [release.md §3–§4](docs/ops/release.md)。
+- **后端接口**的 owner 是 [docs/api/](docs/api/README.md):分册 + `openapi.yml`,新增/改接口必须同一次改对应分册。本文件不再维护第二份接口清单;发版 / 部署动作见 [docs/ops/release.md](docs/ops/release.md)。
+- **所有待办统一在 [docs/backlog/2026-11-03-todo.md](docs/backlog/2026-11-03-todo.md)**:A–E 五批全部闭环,剩余未闭环项见 §7(备份异地、树莓派容量、TOTP 重绑确认、Loki 常驻)。消息推送已明确不做(2026-11-05),不要再把它当待办重新提出;不要在本文件另起待办清单。
 
 ## 二、一单一条栈
 
@@ -111,7 +176,10 @@ WS 帧四处同改 / 视觉 token)都已被机械门禁覆盖 —— §四 只�
 提**一个**具体问题,带上已排除的选项与证据;能用默认值就先按默认值干完,并在 PR 正文标注「假定 X」。
 不确定方向时宁可标记 `blocked`,不要猜着改一大片。
 
-## 八、superagent 工单闭环(派单侧)
+## 八、superagent 工单闭环(历史记录,不再执行)
+
+> **2026-12-26 起停用**:按顶部「执行方式」改为全内联执行,本节不再作为工作流依据,
+> 仅保留给历史文档引用。下列文字描述的是旧派单侧流程,不要再照它开单、同步母体或 prune。
 
 > **本节只约束派单侧(主人 + 本机会话),不授予 worker 任何权限。** 与本文件 §五、§六 冲突时
 > 以 §五/§六 为准:worker 永不合并 PR。**§五 的「能不能自己合」只授予

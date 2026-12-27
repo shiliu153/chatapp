@@ -762,7 +762,7 @@ Expected：后端测试全绿；`contract` 全绿；`rg` 只允许出现文档 /
 - Task 12 在后端提交 `a3f0109c` 对应的代码上运行 `scripts/verify.sh backend --keep-deps` 与 `scripts/verify.sh contract`，两者均通过。
   旧集合导入使用内存 Qdrant 验证试跑、分页、幂等和原始数据保留。
 - 待人工验收的工作包括在获准环境完成真实语料评测，核对远端 Qdrant、快照和旧库迁移计数，
-  确认生产配置与重启窗口，以及检查域名和证书续期任务。操作顺序见[向量服务手册](../../ops/bot-vector-deploy.md)。
+确认生产配置与重启窗口，以及检查域名和证书续期任务。操作顺序见[向量服务手册](../../../ops/bot-vector-deploy.md)。
 
 ### 2026-12-22 晚 · 补做真实评测（PR #958）
 

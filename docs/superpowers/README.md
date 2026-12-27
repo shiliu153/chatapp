@@ -21,7 +21,7 @@
 
 | 文档 | 状态 | 说明 |
 |---|---|---|
-| [specs/2026-12-22-bot-agent-design.md](specs/2026-12-22-bot-agent-design.md) | **进行中：P0–P2 已交付（2026-12-22）；P3 / P4 待开单** | AI 搭子扩展方案：P0 轮次编排器 + 提示数据隔离 + 记忆版本、P1 可引用的帮助知识库、P2 内置 `date_diff` 工具均已交付；MCP 授权（P3）、隔离沙箱（P4）尚未开单。轮次、记忆、知识库及工具的当前实现见下方 LangGraph 迁移设计 |
+| [specs/2026-12-22-bot-agent-design.md](specs/2026-12-22-bot-agent-design.md) | **进行中，P0–P2 已交付，已支持多步 ReAct** | AI 搭子已有轮次编排、记忆、知识库、日期差工具和默认关闭的只读 MCP 后端。授权与供应商接入进度见[统一待办 §7.2](../backlog/2026-11-03-todo.md)，P4 隔离沙箱未启动。 |
 | [specs/2026-11-23-ui-redesign-ember-design.md](specs/2026-11-23-ui-redesign-ember-design.md) | **v1.2 生效(2026-11-23 起),唯一在用的 UI 规范** | 「余烬 Ember」:从零重建的 UI 设计语言(双模式色彩、APCA 分级对比度、spring 动效、组件状态矩阵、含信息架构)。**token 单一事实来源 + 生成链路 + 对比度门禁**是它的核心,不只是一套配色。§12 的三项生效条件已于 2026-11-23 全部满足(首个页面是 E-5.1 底栏 shell,[#476](https://github.com/shiliu153/chatapp/pull/476)) |
 | [plans/2026-11-23-ui-redesign-ember.md](plans/2026-11-23-ui-redesign-ember.md) | **进行中**(E-1–E-4 已落地;**App 线 E-5.1–E-5.6 与 Web 线 W-5.0–W-5.6c 均已交付**;余下人工验证项见计划「执行记录」) | 上面那份 spec 的实施计划:E-1 token 链路 → E-2 app 接线 → E-3 web 接线(三者均在会话内联交付,E-1 的工单没开、E-2 / E-3 的工单 #465 / #466 随之关闭)→ E-4 转正归档(2026-11-23 完成)→ E-5+ 逐页迁移。**E-5 起走工单**(E-5.1–E-5.6 已全部交付)。**Web 线 W-5.0–W-5.6c 已于 2026-12-03 全部交付**(收口见计划「执行记录」),过渡期的 `ember-compat.css` 与 10 个存量 `AppXxx` 已删除,`AppSidebar` 按拍板保留。E-5 / W-5 页面规格已归档到 `archive/specs/` |
 | [archive/specs/2026-09-15-ui-design-language-design.md](archive/specs/2026-09-15-ui-design-language-design.md) | **已归档(2026-11-23)** | 「心跳」UI 设计规则 v1.5,被「余烬 Ember」v1.0 取代后 `git mv` 到这里,**只作历史证据**(引用它说明「当时怎么做的」可以,拿它当规则不行) |
@@ -32,8 +32,6 @@
 | [plans/2026-12-14-nickname-unique-and-qr-friend.md](plans/2026-12-14-nickname-unique-and-qr-friend.md) | **进行中**(B1 #812 / B2 #817 / W1 #824 已合并;A1 #823 待模拟器验收) | 上面那份 spec 的实施计划:拆成 **B1 / B2(backend)、A1(app)、W1(web)** 四张工单,每个 Task 带文件、关键代码与验收命令;顺序固定 `B1 → B2 → (A1 ∥ W1)` |
 | [specs/2026-12-17-product-rename-heychance-design.md](specs/2026-12-17-product-rename-heychance-design.md) | **待拍板**(无实施计划) | 产品更名「好巧 / HeyChance」的修改方案:仓库现有三套品牌名(心跳 / 交友 Chat / chatapp_app)的逐文件改动清单,区分旧 UI 设计语言「心跳」与品牌,含协议正文与 `legalVersion` 升版口径、app / web / docs 工单切分。**未改任何代码** |
 | [specs/2026-12-22-1000qps-capacity-design.md](specs/2026-12-22-1000qps-capacity-design.md) | **待拍板**(无实施计划) | 「1000 QPS」容量方案:现状(2C2G 业务接口几十 rps)到 1000 的差距拆解、口径要写死的 5 个量、四条候选路线(S0–S4)与推荐(先定口径 → 4C8G 升配 → 热路径减负 → 不够再扩)、CPU 预算与验收门禁。**未改任何代码** |
-| [specs/2026-12-22-bot-langgraph-migration-design.md](specs/2026-12-22-bot-langgraph-migration-design.md) | **后端已实现，待真实链路验收** | AI 搭子迁移到 LangGraph + LangChain:状态图接管轮次编排,`ChatOpenAI` / `OpenAIEmbeddings` / `QdrantVectorStore` / `StructuredTool` 替换自研模块;知识库与长期记忆改为向量检索;4C8G 部署 Qdrant + TEI bge-m3;删除旧自研模块,不保留双轨 |
-| [plans/2026-12-22-bot-langgraph-migration.md](plans/2026-12-22-bot-langgraph-migration.md) | **待向量评测与生产迁移** | 上面那份 spec 的实施计划:Task 1 4C8G 向量平面 → Task 2–9 后端迁移 → Task 10 真实链路验收与数据迁移 → Task 11–12 文档包装与全量门禁 |
 
 **已交付并归档(2026-12-15 收口)**:facts-numbers 设计、emotion-bot spec+plan、bot-pages spec、E-5.1–E-5.6 与 W-5.0–W-5.6 页面规格 13 份、S1–S12 安全整改 spec(9 份)。逐份清单见 [archive/INDEX.md](archive/INDEX.md);状态与交付记录见 [docs/milestones.md](../milestones.md)。
 
@@ -63,7 +61,7 @@
 - 一个 Task = 一次可独立验证的改动;每个 Task 结束跑该 Task 的验证命令并提交,再进下一个
 - 交付后在文件末尾写「执行记录 / 与计划的偏差 / 踩到的坑」,**不要**回头补勾旧 checkbox(见 §4 注)
 - 交付即归档:同一提交内 `git mv` 到 `archive/` + 跑 `python scripts/docs_index.py --write`
-  刷新 [archive/INDEX.md](archive/INDEX.md) + 更新 `CLAUDE.md` 里程碑摘要
+  刷新 [archive/INDEX.md](archive/INDEX.md) + 更新 [AGENTS.md](../../AGENTS.md) 顶部导航/定位摘要
 
 ## 4. 归档清单(已交付)
 
@@ -89,7 +87,7 @@
   L(输入中 + 引用回复)/ M–Q(第六轮五批)/ R–W(第七轮六批)、superagent 开发流程、
   CI 流程门禁整改、**文档与脚本治理 6 节**(口径地图 → 文件归位 → 索引生成 → 门禁注册表 →
   脚本公共层 → docs-lint 收口与写作规范,2026-11-14 全部落地并归档)。
-- **2026-12**:感情 bot(P0–P3)、Ember 页面迁移收口(App E-5.1–E-5.6 / Web W-5.0–W-5.6c)、
+- **2026-12**:感情 bot(P0–P3)、AI 搭子迁移到 LangGraph + 向量 RAG(12-22 上线,12-27 归档)、Ember 页面迁移收口(App E-5.1–E-5.6 / Web W-5.0–W-5.6c)、
   2026-12-10 代码安全与架构审查整改 S1–S12、4C8G 容量与部署修复;对应 spec/plan 与整改
   spec 已归档(逐份见 [archive/INDEX.md](archive/INDEX.md))。
 

@@ -10,8 +10,8 @@ AI 搭子的**知识库检索**与**长期记忆**改为向量检索后,embeddin
 所有出站仍走 `bot/outbound.py` 的白名单(HTTPS + 公网地址 + 不跟随重定向)。
 
 部署文件在 `deploy/vector/`(compose + 部署步骤),本手册记录运维口径与验收证据。
-设计与计划见 [spec](../superpowers/specs/2026-12-22-bot-langgraph-migration-design.md) §9
-与 [plan](../superpowers/plans/2026-12-22-bot-langgraph-migration.md) Task 1。
+设计与计划见 [spec](../superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md) §9
+与 [plan](../superpowers/archive/plans/2026-12-22-bot-langgraph-migration.md) Task 1。
 
 ## 1. 拓扑与入口
 

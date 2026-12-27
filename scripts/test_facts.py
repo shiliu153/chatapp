@@ -204,10 +204,9 @@ class ExemptionTests(TempRepoCase):
         self.assertEqual(facts.scope_files(self.root), [])
 
     def test_live_docs_scanned(self):
-        """作用域内五类文档都要被扫到(漏扫 = 门禁形同虚设)。"""
+        """作用域内文档都要被扫到(漏扫 = 门禁形同虚设)。"""
         names = (
             "README.md",
-            "CLAUDE.md",
             "AGENTS.md",
             "docs/architecture.md",
             "docs/ops/a.md",
@@ -221,7 +220,7 @@ class ExemptionTests(TempRepoCase):
         # ``docs/architecture.md`` 之前,因为 ``ap`` < ``ar``。生成物与报告都靠这个顺序稳定。
         self.assertEqual(
             [path.name for path in facts.scope_files(self.root)],
-            ["AGENTS.md", "CLAUDE.md", "README.md", "c.md", "architecture.md", "a.md", "d.md", "b.md"],
+            ["AGENTS.md", "README.md", "c.md", "architecture.md", "a.md", "d.md", "b.md"],
         )
 
 

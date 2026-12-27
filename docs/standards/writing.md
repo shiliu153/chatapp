@@ -141,7 +141,7 @@
 
 | 规则 | 判什么 | 命令 |
 |---|---|---|
-| `structure` | `docs/` 下只放 `.md` / `.yml` / `.json` / 图片 | `python scripts/docs_lint.py` |
+| `structure` | `docs/` 下只放 `.md` / `.yml` / `.json` / 图片 / 仅在 `docs/diagrams/` 下放静态 `.html` 图 | `python scripts/docs_lint.py` |
 | `broken-link` | 相对链接 0 条断 | 同上 |
 | `unindexed` | 非归档文档被索引覆盖 100% | 同上 |
 | `number` | 分册首句的接口数与接口一览表一致(A 半);活文档里没有不可保真的计数(B 半) | 同上 |

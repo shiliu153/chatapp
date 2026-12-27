@@ -40,7 +40,7 @@ export const UPLOAD_MAX_DELAY_MS = 4000
 /**
  * 「同一个 key 的上一次上传还在处理中」的业务码(`409` + `40901`)。
  *
- * 分支判断以 `code` 为准(CLAUDE.md「错误契约」),不匹配中文文案。
+ * 分支判断以 `code` 为准(AGENTS.md §一·五「错误契约」),不匹配中文文案。
  */
 export const UPLOAD_IN_FLIGHT_CODE = 40901
 /** `40901` 的建议退避(毫秒):契约写的是「退避 1–2 秒」,这里取 1 秒起步。 */

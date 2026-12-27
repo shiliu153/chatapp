@@ -11,7 +11,7 @@
        ``final`` / ``stale`` / ``deferred`` / ``failed`` 四态,不靠异常控制流程。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md §4.1、§4.3
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md §4.1、§4.3
 """
 
 import time

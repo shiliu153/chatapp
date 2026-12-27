@@ -24,6 +24,7 @@
 
 | 文档 | 是什么 | 怎么用 |
 |---|---|---|
+| [项目面试题库](interview/README.md) | 分专题问答与全栈模拟面试，附源码入口 | 按目标岗位选题，先口述，再展开参考答案自测 |
 | [backend-reading-path.md](backend-reading-path.md) | **后端总纲**:批次路线图 + 进度表 + 五步学习法 | 先打开它,确认下一批编号 |
 | [backend-guide/README.md](backend-guide/README.md) | **后端逐批指导书索引**:P00–P14 十五册 | 按总纲给的编号打开对应那一册 |
 | [imserver-reading-path.md](imserver-reading-path.md) | **imserver 总纲**:I00–I13 批次路线图 + 进度表 + 五步学习法 | 读完后端 P09/P10 后打开它 |

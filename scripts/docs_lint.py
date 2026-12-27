@@ -27,12 +27,12 @@
 判(**四条规则,各自独立**):
 
 - **structure**:`docs/` 下只允许 `.md` / `.yml` / `.json` / 图片
-  (`.png .jpg .jpeg .webp .svg`)。脚本、补丁、可执行文件一律进 `scripts/`。
+  (`.png .jpg .jpeg .webp .svg`)与静态 `.html` 图。脚本、补丁、可执行文件一律进 `scripts/`。
   归档目录同样受此约束 —— 归档只 `git mv`,不新增别的类型。
 - **broken-link**:**直接复用** ``scripts.check_docs_links.find_broken_links``,
   不重写链接解析(那边已经把「什么算链接」判准了,重写一份只会产生两套口径)。
 - **unindexed**:非归档 `.md` 必须被某个索引文件以**相对链接**指向。索引文件 =
-  仓库根的 `README.md` / `CLAUDE.md` / `AGENTS.md` + `docs/` 下任意层级的 `README.md`。
+  仓库根的 `README.md` / `AGENTS.md` + `docs/` 下任意层级的 `README.md`。
   `docs/superpowers/archive/` 不参与(历史文档保持原样,spec §6)。
 - **number**:两半,共用同一个规则名。
   **A 半**:`docs/api/*.md` 首句「本分册含 N 个接口」必须等于「接口一览」表里指向该分册
@@ -79,6 +79,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts import check_docs_links, docs_index  # noqa: E402  (必须在 sys.path 修好之后)
 
 #: `docs/` 下允许出现的文件类型。判定用小写后缀,`.YML` 与 `.yml` 同等对待。
+#: `.html` 只用于静态架构图(内联 SVG,无脚本),2026-12-26 为 `docs/diagrams/` 放开。
 ALLOWED_SUFFIXES = frozenset({".md", ".yml", ".json", ".png", ".jpg", ".jpeg", ".webp", ".svg"})
 
 #: 文档目录名(相对仓库根)。
@@ -87,8 +88,9 @@ DOCS_SUBDIR = "docs"
 #: 归档目录(相对 `docs/`)的路径片段;该子树不参与索引覆盖判定。
 ARCHIVE_PARTS = ("superpowers", "archive")
 
-#: 仓库根上算「索引」的三份入口文件(它们自己不需要被指向)。
-ROOT_INDEX_NAMES = ("README.md", "CLAUDE.md", "AGENTS.md")
+#: 仓库根上算「索引」的两份入口文件(它们自己不需要被指向)。
+#: 原 `CLAUDE.md` 已于 2026-12-26 并入 `AGENTS.md` 并删除。
+ROOT_INDEX_NAMES = ("README.md", "AGENTS.md")
 
 #: 索引文件的文件名:根上那三份 + `docs/` 下任意层级的 `README.md`。
 INDEX_BASENAME = "README.md"
@@ -164,6 +166,10 @@ def find_misplaced_files(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> Lis
             continue
         if path.suffix.lower() in ALLOWED_SUFFIXES:
             continue
+        if path.suffix.lower() == ".html" and path.parent == docs_dir / "diagrams":
+            html = path.read_text(encoding="utf-8", errors="replace")
+            if not re.search(r"<script\b|\son\w+\s*=|javascript:", html, re.IGNORECASE):
+                continue
         misplaced.append(path.relative_to(repo_root).as_posix())
     return misplaced
 
@@ -171,7 +177,7 @@ def find_misplaced_files(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> Lis
 def index_files(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> List[Path]:
     """列出参与「索引覆盖」判定的全部索引文件。
 
-    索引文件 = 仓库根的 `README.md` / `CLAUDE.md` / `AGENTS.md` + `docs/` 下任意层级的
+    索引文件 = 仓库根的 `README.md` / `AGENTS.md` + `docs/` 下任意层级的
     `README.md`(归档子树除外)。归档里的 README 不参与:历史文档不改,也不该拿它当入口。
 
     Args:
@@ -245,11 +251,11 @@ def find_unindexed_docs(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> List
     return unindexed
 
 
-#: 「活文档」作用域:仓库根三份入口(相对仓库根)。
+#: 「活文档」作用域:仓库根两份入口(相对仓库根)。
 #:
 #: 2026-12-14 之前这套作用域归 `term` 规则独有;`term` 删掉后由 number 规则的 B 半
 #: (不可保真计数)继承 —— 它要判的同样是「现在还在维护的文档」,历史文档一律不改写。
-LIVE_DOC_ROOT_FILES = ("README.md", "CLAUDE.md", "AGENTS.md")
+LIVE_DOC_ROOT_FILES = ("README.md", "AGENTS.md")
 
 #: 「活文档」作用域:`docs/` 下这些子目录(相对 `docs/`)。
 LIVE_DOC_DIRS = ("ops", "standards", "api", "pitfalls", "backlog")
@@ -258,7 +264,7 @@ LIVE_DOC_DIRS = ("ops", "standards", "api", "pitfalls", "backlog")
 def live_doc_files(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> List[Path]:
     """列出「活文档」作用域里的全部 `.md`。
 
-    作用域 = 仓库根三份入口 + `docs/{ops,standards,api,pitfalls,backlog}/**`。归档、
+    作用域 = 仓库根两份入口 + `docs/{ops,standards,api,pitfalls,backlog}/**`。归档、
     常驻 spec、一次性报告、教学材料、生成的 `docs/README.md` 都不在其中 —— 它们是历史,
     不改写(理由见 `docs/standards/writing.md` §5.2)。
 
@@ -429,7 +435,7 @@ def lint(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> List[dict]:
                 "rule": "structure",
                 "file": path,
                 "line": 0,
-                "message": f"docs/ 下只允许 .md / .yml / .json / 图片;脚本、补丁、配置进 scripts/",
+                "message": f"docs/ 下只允许 .md / .yml / .json / 图片 / 静态 .html 图;脚本、补丁、配置进 scripts/",
             }
         )
 
@@ -452,7 +458,7 @@ def lint(repo_root: Path, docs_subdir: str = DOCS_SUBDIR) -> List[dict]:
                 "rule": "unindexed",
                 "file": path,
                 "line": 0,
-                "message": "非归档文档没有被任何索引(README/CLAUDE/AGENTS/子 README)链接",
+                "message": "非归档文档没有被任何索引(README/AGENTS/子 README)链接",
             }
         )
 

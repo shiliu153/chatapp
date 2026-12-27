@@ -232,7 +232,7 @@ commit_check ── 通过 / stale / 预算耗尽 ──► END
 分支 `docs/bot-langgraph-migration-plan` 已切换到 LangGraph，保留 Celery 任务和 IM 发送入口。
 实现涵盖模型工厂、提示、工具网关、帮助向量索引和长期记忆。真实 TEI 的合成输入返回 1024 维向量。
 旧集合使用一维占位向量，须在停写窗口通过 `bot_memory_reembed --from-legacy` 导入，
-操作与对账见[向量服务手册](../../ops/bot-vector-deploy.md)。
+操作与对账见[向量服务手册](../../../ops/bot-vector-deploy.md)。
 
 **2026-12-22 晚 · 分支推远端并开 PR（#958），补做真实链路评测**：
 

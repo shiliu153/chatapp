@@ -10,7 +10,7 @@
     4. 所有链都**不提供工具**(不 ``bind_tools``):它们不是对话轮次,不该带工具定义。
 
 关联文档:
-    - 设计与决策:docs/superpowers/specs/2026-12-22-bot-langgraph-migration-design.md §5.3
+    - 设计与决策:docs/superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md §5.3
 """
 
 import logging
