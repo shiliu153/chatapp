@@ -395,7 +395,6 @@ register(ToolSpec(
     output_schema=_DIFF_OUTPUT_SCHEMA,
     scenarios=(SCENARIO_CHAT, SCENARIO_EVIDENCE),
     data_scope="public_dates_only",
-    auth="none",
     timeout_seconds=1.0,
     max_result_tokens=64,
     executor=_date_diff,

@@ -281,7 +281,7 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     evidence = (retrieval is not None
                 and getattr(retrieval, "kind", "") == knowledge_module.KIND_EVIDENCE)
     knowledge_payload = retrieval.prompt_payload() if evidence else None
-    scenario = agent_tools.SCENARIO_EVIDENCE if evidence else agent_tools.SCENARIO_CHAT
+    scenario = agent_tools.scenario_for(retrieval, knowledge_module)
     budget = state.get("budget")
     config = _config_for(state)
     tool_defs = []
@@ -290,21 +290,21 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
             and budget.model_calls + 1 < budget.max_model_calls
             and _tools_allowed(budget, config, scenario)):
         tool_defs = list(agent_tools.visible_tools(scenario))
-        if scenario == agent_tools.SCENARIO_CHAT:
+        # 远程工具及授权请求是否可见只由场景与工具登记项决定。
+        if agent_tools.visible_specs(scenario, executor_type="mcp"):
             snapshots = authorization.offered(turn, scenario)
             if not snapshots and turn.mcp_capable:
                 from ...mcp.consent import pause
-                if pause(turn):
+                if pause(turn, scenario):
                     return {"status": BotTurn.Status.CONSENT, "route": "end"}
             tool_defs.extend(agent_tools.get_tool(name).tool for name in snapshots)
+    guidance = [spec.guidance for spec in
+                (agent_tools.get_tool(getattr(tool, "name", "")) for tool in tool_defs)
+                if spec is not None and spec.guidance]
     messages, stats = prompts.build_messages(
         binding, turn.user_text, card=context.get("card"),
         memories=context.get("memories"), summaries=context.get("summaries"),
-        knowledge=knowledge_payload, tools=bool(tool_defs))
-    if snapshots:
-        messages.insert(1, SystemMessage(content=(
-            "另可查询法定节假日，仅在本轮用户明确要求时使用。必须提供原话中的地区和完整日期。"
-            "这项查询不适用日期差计算规则。无结果时不要猜测，查询结果只代表该日是否为法定节假日。")))
+        knowledge=knowledge_payload, tools=bool(tool_defs), tool_guidance=guidance)
     tool_exchange = list(state.get("tool_exchange") or [])
     if tool_exchange:
         messages = [*messages, *tool_exchange]

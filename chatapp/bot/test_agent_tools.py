@@ -336,7 +336,7 @@ class RegistryTests(TestCase):
     """工具登记与模型可见定义:只给名称、说明、参数定义。"""
 
     def test_date_diff_spec_has_every_required_field(self):
-        """登记项带版本、说明、输入输出 Schema、场景、范围、授权、超时与限额。"""
+        """登记项带版本、说明、输入输出 Schema、场景、范围、超时与限额。"""
         spec = agent_tools.get_tool("date_diff")
         self.assertEqual(spec.version, "2")
         self.assertEqual(set(spec.output_schema["required"]), {"days", "start", "end"})
@@ -344,7 +344,6 @@ class RegistryTests(TestCase):
         self.assertEqual(spec.scenarios, (agent_tools.SCENARIO_CHAT,
                                           agent_tools.SCENARIO_EVIDENCE))
         self.assertTrue(spec.data_scope)
-        self.assertEqual(spec.auth, "none")
         self.assertGreater(spec.timeout_seconds, 0)
         self.assertGreater(spec.max_result_tokens, 0)
         self.assertIn("required", spec.input_schema)
@@ -366,6 +365,19 @@ class RegistryTests(TestCase):
         """非允许场景(主动消息 / 空场景)看不到任何工具定义。"""
         self.assertEqual(agent_tools.visible_tools("proactive"), [])
         self.assertEqual(agent_tools.visible_tools(""), [])
+
+    def test_scenario_resolution_has_single_entry(self):
+        """检索结论只在一处映射成工具场景。"""
+        module = _fake_knowledge_module()
+        self.assertEqual(agent_tools.scenario_for(None, module), agent_tools.SCENARIO_CHAT)
+        self.assertEqual(
+            agent_tools.scenario_for(SimpleNamespace(kind=knowledge.KIND_CHAT), module),
+            agent_tools.SCENARIO_CHAT)
+        self.assertEqual(
+            agent_tools.scenario_for(SimpleNamespace(kind=knowledge.KIND_EVIDENCE), module),
+            agent_tools.SCENARIO_EVIDENCE)
+        self.assertEqual(agent_tools.scenario_for(SimpleNamespace(kind="unknown"), module), "")
+        self.assertEqual(agent_tools.visible_specs(agent_tools.SCENARIO_EVIDENCE, executor_type="mcp"), [])
 
     def test_pydantic_args_schema_is_exposed(self):
         """date_diff 的 Pydantic 参数模型与 StructuredTool 的 args_schema 一致。"""

@@ -727,11 +727,12 @@ def history_messages(binding, limit: int) -> list[BaseMessage]:
     return messages
 
 
-def tool_policy(now: datetime | None = None) -> str:
+def tool_policy(now: datetime | None = None, guidance=None) -> str:
     """拼「工具」受控策略(只在真的向模型提供工具时进 system)。
 
     参数说明:
         now: 当前时间(用于把「今天」按明确时区写进策略);为空取当前时刻。
+        guidance: 本轮已提供工具的补充纪律文本列表;为空只拼通用策略。
 
     返回参数:
         一段中文策略文本。
@@ -746,7 +747,9 @@ def tool_policy(now: datetime | None = None) -> str:
     if current.tzinfo is None:
         current = current.replace(tzinfo=zone)
     today_text = current.astimezone(zone).date().isoformat()
-    return TOOL_POLICY_TEMPLATE.format(today=today_text, zone=zone_name)
+    blocks = [TOOL_POLICY_TEMPLATE.format(today=today_text, zone=zone_name)]
+    blocks.extend(str(item).strip() for item in (guidance or []) if str(item).strip())
+    return "\n".join(blocks)
 
 
 def tool_result_messages(call_id: str, name: str, arguments: dict,
@@ -778,7 +781,7 @@ def tool_result_messages(call_id: str, name: str, arguments: dict,
 
 def _system_prompt(binding, *, now: datetime | None = None,
                    knowledge: bool = False, tools: bool = False,
-                   scene: str = "", use_memory: bool = False) -> str:
+                   scene: str = "", use_memory: bool = False, tool_guidance=None) -> str:
     """拼 system 那一整段:只有受控策略、审核过的人设与护栏。
 
     参数说明:
@@ -788,6 +791,7 @@ def _system_prompt(binding, *, now: datetime | None = None,
         tools: 本轮是否向模型提供工具;带时才追加工具纪律。
         scene: 服务端选出的固定对话场景名，空串不注入。
         use_memory: 是否携带了本轮可用的记忆或画像。
+        tool_guidance: 本轮已提供工具的补充纪律文本列表。
 
     返回参数:
         拼好的 system 文本。
@@ -808,7 +812,7 @@ def _system_prompt(binding, *, now: datetime | None = None,
     if knowledge:
         blocks.append(KNOWLEDGE_POLICY)
     if tools:
-        blocks.append(tool_policy(now=now))
+        blocks.append(tool_policy(now=now, guidance=tool_guidance))
     # 身份重申放在所有政策之后、用户消息之前:长 system / 长历史里靠前的人设容易被稀释。
     blocks.append(identity_anchor(binding))
     return "\n\n".join(block for block in blocks if block)
@@ -844,6 +848,7 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
                    knowledge: list[dict] | None = None,
                    now: datetime | None = None,
                    tools: bool = False,
+                   tool_guidance=None,
                    history_limit: int | None = None) -> tuple[list[BaseMessage], dict]:
     """把一层层上下文拼成一次补全要用的 LangChain 消息数组。
 
@@ -856,6 +861,7 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
         knowledge: 本轮有效的帮助片段(带短编号;空表示没有证据)。
         now: 当前时间,用于时间感知与预算判断。
         tools: 本轮是否向模型提供工具。
+        tool_guidance: 本轮已提供工具的补充纪律文本列表。
         history_limit: 最多带多少轮近轮历史;为空取 ``BOT_CONTEXT_TURNS``,0 表示不带历史
             (人设评测用,避免旧对话干扰)。
 
@@ -871,7 +877,8 @@ def build_messages(binding, user_text: str, *, card: dict | None = None,
         visible_input = str(user_text or "").strip()[:int(_section("input") * CHARS_PER_TOKEN)]
         scene = _chat_scene(visible_input)
     system = _system_prompt(binding, now=now, knowledge=bool(knowledge_text),
-                            tools=bool(tools), scene=scene, use_memory=bool(memories or card))
+                            tools=bool(tools), scene=scene, use_memory=bool(memories or card),
+                            tool_guidance=tool_guidance)
     entries = _context_entries(card=card, memories=memories, summaries=summaries,
                                knowledge=knowledge)
     context = [message for _kind, message in entries]

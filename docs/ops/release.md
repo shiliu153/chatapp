@@ -202,7 +202,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`) | `a03c405b` | `chatapp-1.0.28.apk` |
 | 1.0.29 | 2026-12-24 | — | 未发布:版本号已合(#1002),但 tag / Release / APK 未建,改动并入 1.0.30 一起上线 | — | — |
 | 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`) | `2221082a` | `chatapp-1.0.30.apk` |
-| 1.0.31 | 2026-12-27 | `v1.0.31` | [v1.0.31 — AI 搭子 MCP 授权与统一评测题库](https://github.com/shiliu153/chatapp/releases/tag/v1.0.31)(附件 `chatapp-1.0.31.apk`) | — | `chatapp-1.0.31.apk` |
+| 1.0.31 | 2026-12-27 | `v1.0.31` | [v1.0.31 — AI 搭子 MCP 授权与统一评测题库](https://github.com/shiliu153/chatapp/releases/tag/v1.0.31)(附件 `chatapp-1.0.31.apk`,79,412,745 字节,SHA-1 `7347c461fafd86682f1e74c58fe44f147613d12d`) | `4e18cc25` | `chatapp-1.0.31.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
@@ -1973,6 +1973,44 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 
 **留给人验**：① K01 的引用契约（glm-4-flash 1/3 不守 `source_ids`）与 T02 的缺年份行为（仍猜年份）——
 是模型服从性问题，需主人决定换模型 / 结构化输出 / 收紧提示；② 盲评（`manual.task` / `manual.expression` 留空）。
+
+## 6.38 v1.0.31 上线实况(2026-12-27,AI 搭子 MCP 授权与统一评测题库)
+
+**目标**:`origin/main` `4e18cc25372c3b1fb5e812c9bddc4f7633c44a64`(#1031 squash;包含 #1029 统一评测题库与 #1030 MCP P3.4–P3.6)。
+`python scripts/deploy_gate.py --sha 4e18cc25…` →「属于 origin/main ✓ / 改动面 7 个文件;必跑:contract、backend、web / 必跑轨全绿 ✓ 可以部署」。
+
+- **回滚点(先记录后动手)**:旧 SHA `1122d0ff7dde9d06706d6d334b0e5b0a431f111b`;`.env` 备份
+  `/www/backup/chatapp-env-pre-1.0.31-20261227-212539.bak`;记录文件
+  `/www/backup/chatapp-rollback-pre-1.0.31-20261227-212539.txt`;旧 Web `index.html` 备份
+  `/www/backup/chatapp-web-index-pre-1.0.31-20261227-212539.html`;旧 APK `chatapp-1.0.30.apk` 仍在站点根。
+  回退:`cd /www/wwwroot/chatapp && git reset --hard 1122d0ff7dde9d06706d6d334b0e5b0a431f111b && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`(回滚代码不撤销已应用的数据库迁移;旧代码不读取新增表)。
+- **后端**:`git fetch origin --prune` → `git reset --hard 4e18cc25` → `pip install -r chatapp/requirements.lock`(新增 `mcp` / `anyio`)→
+  `manage.py check` 0 issues → `migrate --noinput`(应用 `bot.0012_mcp_tools`、`bot.0013_mcp_consent`)→ `migrate --check` 通过 →
+  `collectstatic --noinput` 0 copied / 160 unmodified。
+- **APK**:`chatapp-1.0.31.apk`,79,412,745 字节,SHA-1 `7347c461fafd86682f1e74c58fe44f147613d12d`;
+  `--dart-define=API_BASE=https://chat.shiliu153.cn/api/v1` 与 `ERROR_REPORTING=true`;
+  `check_release_apk.py` 权限 / URL / 版本号全部通过;服务器 `sha1sum` 一致。
+- **Web**:`npm run build`(Node 22)→ dist 打包上传,旧 `assets` / `fonts` / `illustrations` / `stickers` 改名 `*.old.20261227-212930`,
+  覆盖站点根并保留 APK。
+- **`.env`**:`LATEST_APP_VERSION=1.0.31`、`APP_DOWNLOAD_URL=https://chat.shiliu153.cn/chatapp-1.0.31.apk`;`MIN_APP_VERSION` 保持 `1.0.1`;
+  未开启 `BOT_MCP_ENABLED`(默认关)。
+- **重启**:`supervisorctl restart "chatapp-web:*" "chatapp-celery:*"` → `chatapp-web` pid 1780114、
+  `chatapp-celery` pid 1780119 均 RUNNING。
+- **tag / Release**:`v1.0.31` → `4e18cc25`(附注 tag);Release 由 `scripts/create_release.py` 创建,附件 `chatapp-1.0.31.apk`;
+  `docs/releases.yml` 已回填 `asset_bytes` / `asset_sha1` / `deploy_sha`。
+- **冒烟(全绿)**:
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/app/config` | `{"min_app_version":"1.0.1","latest_version":"1.0.31","download_url":"https://chat.shiliu153.cn/chatapp-1.0.31.apk"}` |
+| `/api/v1/health` `/api/v1/readyz` | 200 / 200(`{"status":"ok","checks":{"db":"ok","redis":"ok"}}`) |
+| 站点根 | 200 |
+| APK 下载 | `Range: bytes=0-1023` → **206**,`Content-Length: 1024`,`Content-Range: bytes 0-1023/79412745` |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1780114);`chatapp-celery:chatapp-celery_00` RUNNING(pid 1780119) |
+| 日志 | `app.log` 最近 300 行 0 ERROR;celery 最近 100 行 0 ERROR / Traceback |
+
+**留给人验**:① MCP 授权卡片在安卓模拟器 / 真机逐页手测(本版默认关闭,需先配置供应商并打开开关);
+② 真实 MCP 供应商与真实模型工具调用未接(P3.7 / P3.8 后续);③ 线上观察一轮真实聊天与记忆链路。
 
 ## 7. 为什么这条约束值得存在
 

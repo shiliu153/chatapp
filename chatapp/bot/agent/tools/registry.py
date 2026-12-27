@@ -85,7 +85,6 @@ class ToolSpec:
         output_schema: 输出 JSON Schema(执行后复查)。
         scenarios: 允许的场景(``chat`` / ``evidence``)。
         data_scope: 数据范围说明(纯函数不读任何外部数据)。
-        auth: 授权方式(内置工具为 ``none``)。
         timeout_seconds: 单次执行超时(秒)。
         max_result_tokens: 结果 token 上限(与全局 ``BOT_TOOL_RESULT_MAX_TOKENS`` 取小)。
         executor: ``executor(arguments: dict) -> dict`` 的纯函数。
@@ -93,6 +92,9 @@ class ToolSpec:
         normalize: ``normalize(arguments: dict, text: str) -> dict``;网关在意图校验
             通过后调用,把参数归一成执行器能直接用的形式(如缺年份月日解析成完整日期);
             抛 ``ToolError`` 时按该错误类别拒绝,不执行。
+        extract: ``extract(user_text: str) -> dict | None``;从用户原话提取唯一合法参数,
+            供授权卡片与意图校验共用同一份解析口径;没有或不唯一时返回 ``None``。
+        guidance: 模型使用该工具时的补充纪律,只在向模型提供该工具时注入 system。
         tool: 暴露给模型的 LangChain ``StructuredTool``。
     """
 
@@ -103,12 +105,13 @@ class ToolSpec:
     output_schema: dict
     scenarios: tuple
     data_scope: str
-    auth: str
     timeout_seconds: float
     max_result_tokens: int
     executor: object
     intent: object = None
     normalize: object = None
+    extract: object = None
+    guidance: str = ""
     tool: object = field(default=None)
     executor_type: str = "local"
     server_key: str = ""
@@ -166,11 +169,12 @@ def get_tool(name: str) -> ToolSpec | None:
     return _TOOLS.get(str(name or "").strip())
 
 
-def visible_specs(scenario: str) -> list[ToolSpec]:
+def visible_specs(scenario: str, *, executor_type: str = "local") -> list[ToolSpec]:
     """取某个场景下允许暴露给模型的工具登记项。
 
     参数说明:
         scenario: 场景短码(``chat`` / ``evidence``;空串表示不给)。
+        executor_type: 执行器类型(``local`` 或 ``mcp``)。
 
     返回参数:
         ``ToolSpec`` 列表(可能为空)。
@@ -182,7 +186,31 @@ def visible_specs(scenario: str) -> list[ToolSpec]:
         return []
     # MCP 另由授权层逐轮添加，单凭场景不能获得远程工具。
     return [spec for spec in all_tools()
-            if spec.executor_type == "local" and scenario in spec.scenarios]
+            if spec.executor_type == executor_type and scenario in spec.scenarios]
+
+
+def scenario_for(retrieval, knowledge_module) -> str:
+    """由检索结论决定本轮工具场景(场景解析唯一入口)。
+
+    参数说明:
+        retrieval: 知识检索结果;没有检索时为 ``None``。
+        knowledge_module: 知识模块(提供 KIND_CHAT 与 KIND_EVIDENCE);为空表示非普通检索路径。
+
+
+    返回参数:
+        场景短码;空串表示本轮不向模型提供工具。
+
+    使用示例:
+        ``scenario = scenario_for(state.get("retrieval"), knowledge_module)``
+    """
+    if knowledge_module is None:
+        return ""
+    kind = getattr(retrieval, "kind", "") if retrieval is not None else ""
+    if not kind or kind == knowledge_module.KIND_CHAT:
+        return SCENARIO_CHAT
+    if kind == knowledge_module.KIND_EVIDENCE:
+        return SCENARIO_EVIDENCE
+    return ""
 
 
 def visible_tools(scenario: str) -> list:
