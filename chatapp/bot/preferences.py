@@ -10,7 +10,7 @@ _PERSON = rf"(?:他|她|你|{_RELATION})"
 _ACTION = r"(?:选|挑|买|点|订|带|推荐|挑选|准备|安排|送|找|做|看看|介绍)"
 _OTHER = re.compile(
     rf"(?:给|帮|替|为|送|和|跟)(?:我的?)?{_PERSON}|"
-    rf"(?:{_PERSON}|[小老阿][\u4e00-\u9fff])(?:也|不|很|最)?(?:说|想|要|喜欢|爱|喝|吃|适合)|"
+    rf"(?:{_PERSON}|[小老阿][\u4e00-\u9fff])(?:也|不|很|最)?(?:说|想|要|喜欢|偏好|偏爱|爱|喝|吃|适合)|"
     rf"{_PERSON}的(?:咖啡|饮料|那杯|口味|偏好)|两个人|我们俩|各一杯|分别(?:点|选|买|喝)|"
     r"给(?!我|本人|自己)[\w·]")
 _RECIPIENT = re.compile(rf"(?:给|帮|替|(?<!因)(?<!认)为)([\w·]{{1,12}}?)(?:也|再)?{_ACTION}")
@@ -21,7 +21,14 @@ _SELF_TASTE = re.compile(
     r"已经|其实|真的|一般|在家|在公司|上班时|工作时|从来|再也|还是|向来|都|一直都){0,5}"
     r"(?:喜欢|偏好|偏爱|习惯|爱|讨厌|不(?:再|太)?(?:喜欢|爱|喝|吃|要|想|碰|用)|戒|改|换|喝|吃)")
 _QUESTION = re.compile(r"[?？吗]|么[，,。！!；;]?$|是不是|是否|对不对|喜不喜欢|有没有|难道|你觉得|你猜|记不记得")
-_REPORTED = re.compile(r"""[「“"『‘]|假如|如果|比如|举例|(?:说|问我?|觉得|认为|提到|表示|写道|转述)[：:,，]*$""")
+_REPORTED = re.compile(r"""[「“"『‘]|(?:说|问我?|觉得|认为|提到|表示|写道|转述)[：:,，]*$""")
+# 引语可以跨句。先单独隔开引语，再处理没有引号的假设和虚构叙述。
+_QUOTE = re.compile(r"""“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|'[^']*'""")
+_QUOTED_NAME = re.compile(r"(?:^|[，,。！？!?；;\n])\s*(?:我叫|我的名字是|我的真名是|请叫我)\s*$")
+_EXAMPLE = re.compile(
+    r"(?:假如|假设|假定|如果|(?<!主)要是|比如|例如|举例|打个比方|比方说|"
+    r"(?:小说|故事|台词|对白|剧本)[^，,。！？!?；;\n]{0,12}?(?:写道|写的是|[：:]))"
+    r"[^。！？!?；;\n]*?(?=[，,]\s*(?:但|其实|实际|现实中)|[。！？!?；;\n]|$)")
 _TEMP = re.compile(r"今天|这次|这回|今晚|临时|偶尔|破例|仅限|暂时|刚才|这周")
 _CHANGE = re.compile(r"改成|改了|换成|纠正|不再|现在|以后|从今|再也|不.{1,10}了")
 _NEGATIVE = re.compile(r"不(?:再|太)?(?:喜欢|爱|喝|吃|要|用|想|碰)|讨厌|拒绝|戒掉|不再")
@@ -29,7 +36,12 @@ _TASTE = re.compile(r"喜欢|偏好|偏爱|讨厌|爱喝|爱吃|不喝|不吃|�
 _SETTINGS = {"work": re.compile("上班|工作|办公室|公司"), "home": re.compile("在家|家里|居家")}
 _GOALS = {"recommend": re.compile("推荐|选|建议|点什么|喝什么|吃什么"),
           "listen": re.compile("倾听|听我说|吐槽|听我讲")}
-_DRINK = re.compile("咖啡|美式|拿铁|茶|饮料|无糖|少糖|奶昔|果汁|喝的|喝什么|喝点")
+_DRINK = re.compile("咖啡|美式|拿铁|茶|饮料|饮品|无糖|少糖|奶昔|果汁|喝的|喝什么|喝点")
+_CATEGORY = re.compile(
+    r"(?:(?:喜欢[吃喝听]?|偏好|偏爱|爱吃|爱喝|爱听|想吃|想喝)(?:什么(?:样的)?|哪(?:一)?[种类款个])"
+    r"|(?:帮|给)我(?:挑|选|推荐)(?:一[种款个])?)"
+    r"(?:(?:口味|类型|风格)的)?([\u4e00-\u9fff]{2,16}?)(?:来着|[吗呢啊呀嘛])?(?![\u4e00-\u9fff])")
+_COCOA_SNACK = re.compile(r"可可.*(?:零食|零嘴|甜食|点心)")
 _GENERIC = {"喜欢", "口味", "东西", "自己", "本人", "今天", "不喜欢", "用户", "现在", "unknown"}
 
 
@@ -79,13 +91,40 @@ def _personal_clause(text: str, evidence: str, topic: str = "") -> str:
     return clause
 
 
+def _statement_source(text: str, content: str) -> str:
+    """只保留示例之外的原话。候选若混入仅出自示例的词，则整条拒绝。"""
+    excluded = []
+
+    def exclude(match):
+        # 「我叫“林夏”」只有名字带引号，陈述主体仍在引号外。外层假设仍由下一步排除。
+        if (match.re is _QUOTE and re.fullmatch(r"[\w·]{1,16}", match[0][1:-1])
+                and _QUOTED_NAME.search(text, 0, match.start())):
+            return match[0]
+        excluded.append(match[0])
+        return "\n"
+
+    asserted = _EXAMPLE.sub(exclude, _QUOTE.sub(exclude, text))
+    if not excluded:
+        return text
+    # 事实和画像可能改用第三人称。只在有歧义的轮次对比连续两字，不跨分句拼词。
+    pairs = set(re.findall(r"(?=(\w\w))", content))
+    outside = {pair for pair in pairs if pair in asserted}
+    examples = "\n".join(excluded)
+    if not outside or any(pair in examples for pair in pairs - outside):
+        return ""
+    return asserted
+
+
 def unscoped_allowed(text: str, content: str) -> bool:
-    """旧模型把喜好标成事实时，仅接受能逐字核实的本人陈述。
+    """核对事实和画像的来源，旧模型误标的喜好还须是逐字可核实的本人陈述。
 
     参数说明:
         text: 本轮原文。
         content: 清洗后的候选正文或画像条目。
     """
+    text = _statement_source(text, content)
+    if not text:
+        return False
     if not _TASTE.search(content):
         return True
     # 兼容「我讨厌被叫小名」被抽取为「她讨厌被叫小名」的旧式边界。
@@ -114,7 +153,7 @@ def validated_scope(raw: dict, text: str, content: str) -> dict | None:
     if (not re.fullmatch(r"[a-zA-Z\u4e00-\u9fff]{2,16}", topic) or topic in _GENERIC
             or topic not in content):
         return None
-    clause = _personal_clause(text, evidence, topic)
+    clause = _personal_clause(_statement_source(text, content), evidence, topic)
     if not clause or not _matches(scope, clause):
         return None
     # 「我以前喜欢咖啡，现在不喝了」以前半句确定主题，以后半句确定当前态度。
@@ -169,9 +208,19 @@ def applicable(payload: dict, query: str) -> bool:
     if scope.get("target") != "self" or not _matches(scope, query):
         return False
     topic = scope["topic"]
-    if topic in query and (_CHANGE.search(query) or _NEGATIVE.search(query)):
+    if _NEGATIVE.search(query):
         return False
-    return topic in query or bool(_DRINK.search(topic) and _DRINK.search(query))
+    if topic in query:
+        return not _CHANGE.search(query)
+    # 「现在喝什么好」是一般推荐请求，单独的时间词不能算改口。
+    if _DRINK.search(topic) and _DRINK.search(query):
+        return not (_CHANGE.search(query) and _TASTE.search(query))
+    if _CHANGE.search(query):
+        return False
+    # 只在询问品类或为本人挑选时向上匹配，避免把「白巧克力」当成「黑巧克力」。
+    if any(topic.endswith(match[1]) for match in _CATEGORY.finditer(query)):
+        return True
+    return topic.endswith("巧克力") and bool(_COCOA_SNACK.search(query))
 
 
 def filter_background(query: str, summaries: list[str], topics: tuple[str, ...]) -> list[str]:

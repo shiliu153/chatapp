@@ -19,6 +19,7 @@ class PreferenceOwnershipTests(TestCase):
         payload = {"scope": self.scope, "kind": "preference", "content": "她喜欢咖啡"}
         for query, expected in (
                 ("喝什么好", True), ("上班时喝点什么", True), ("明天看电影吗", False),
+                ("我现在喝什么好", True), ("我换成咖啡了，记住了吗？", False),
                 ("今天我想试试咖啡", False), ("我和朋友分别喝什么", False),
                 ("给我推荐咖啡", True), ("帮我选咖啡", True), ("给我自己点一杯咖啡", True),
                 ("给我也挑一款咖啡", True), ("给小王一杯咖啡", False),
@@ -42,12 +43,47 @@ class PreferenceOwnershipTests(TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self._valid(text))
 
+    def test_topic_can_be_more_specific_than_the_question(self):
+        for topic, query in (("黑巧克力", "我喜欢什么巧克力？"), ("酸奶蛋糕", "我偏好哪一种蛋糕？"),
+                             ("开心果冰淇淋", "我爱吃哪种口味的冰淇淋？"),
+                             ("古典音乐", "我喜欢哪类音乐？"), ("芒果蛋糕", "我喜欢吃什么蛋糕来着？"),
+                             ("无糖咖啡", "帮我点一杯提神的饮品"),
+                             ("黑巧克力", "给我挑可可做的小零嘴，哪种比较合口味？")):
+            payload = {"kind": "preference", "content": "用户喜欢" + topic,
+                       "scope": {**self.scope, "topic": topic}}
+            with self.subTest(query=query):
+                self.assertTrue(preferences.applicable(payload, query))
+
+    def test_category_match_does_not_bypass_other_filters(self):
+        scope = {**self.scope, "topic": "黑巧克力"}
+        payload = {"kind": "preference", "content": "用户喜欢黑巧克力", "scope": scope}
+        for query in ("我喜欢白巧克力吗？", "我喜欢什么蛋糕？", "她喜欢什么巧克力？",
+                      "帮朋友选巧克力", "我今天想换种巧克力", "我现在不吃巧克力了",
+                      "他偏好哪种巧克力？", "这是什么巧克力？", "巧克力怎么做？", "我喜欢哪种力？", ""):
+            with self.subTest(query=query):
+                self.assertFalse(preferences.applicable(payload, query))
+        for change in ({"target": "other"}, {"goal": "listen"}, {"setting": "work"}):
+            self.assertFalse(preferences.applicable(
+                {**payload, "scope": {**scope, **change}}, "我喜欢什么巧克力？"))
+
     def test_truncated_evidence_does_not_change_the_speaker(self):
         for text in ("妹妹问我喜欢咖啡吗", "小王说我喜欢咖啡", "小王说：我喜欢咖啡",
                      "小王说，我喜欢咖啡", "“我喜欢咖啡”是妹妹说的", "我喜欢咖啡吗",
                      "你觉得我喜欢咖啡？", "假如我喜欢咖啡", "今天我喜欢咖啡"):
             with self.subTest(text=text):
                 self.assertIsNone(self._valid(text, "我喜欢咖啡"))
+
+    def test_quoted_and_conditional_clauses_are_not_user_evidence(self):
+        self.assertTrue(preferences.unscoped_allowed("我叫“林夏”。", "林夏"))
+        self.assertFalse(preferences.unscoped_allowed("假设我叫“林夏”。", "林夏"))
+        for text in ("假设我喜欢咖啡", "举例来说，我喜欢咖啡。", "小说里写着「你好。我喜欢咖啡。」"):
+            with self.subTest(text=text):
+                self.assertIsNone(self._valid(text, "我喜欢咖啡"))
+        for text in ("小说里写着“我喜欢喝茶”，我喜欢咖啡。", "如果我喜欢茶就好了，但我喜欢咖啡。"):
+            with self.subTest(text=text):
+                self.assertEqual(self._valid(text, "我喜欢咖啡"), self.scope)
+        self.assertFalse(preferences.unscoped_allowed("小说里写着“我住在泉州”，我叫林夏。",
+                                                      "用户叫林夏，住在泉州"))
 
     def test_unrelated_clause_does_not_cancel_personal_preference(self):
         for text, evidence in (("我喜欢咖啡", None), ("我一直喜欢咖啡，今天加班", None),

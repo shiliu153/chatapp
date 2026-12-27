@@ -861,6 +861,46 @@ class MemoryExtractionTests(MemoryStoreTestCase):
         card = memory.load_card(self.binding)
         self.assertEqual(card["city"], "杭州")
 
+    def test_example_and_quoted_names_cannot_replace_real_identity(self):
+        memory.patch_card(self.binding, {"name": "林夏"}, confidence=1)
+        for index, text in enumerate((
+                "比如我叫张小满，这张表要怎么填？", "假设我叫张小满。",
+                "假如我叫张小满，这张表的姓名栏怎么写？", "比如说我叫张小满，那英文名应该怎么拼？",
+                "小说开头写的是“我叫张小满”，这句读起来怎么样？",
+                '请润色这段对白："你好。我叫张小满。"', "「我叫张小满」是小说的第一句。",
+                "小说里写道：我叫张小满。")):
+            with self.subTest(text=text):
+                turn = self._turn(text, msg_id=6200 + index)
+                outcome = self._extract({
+                    "memories": [{"kind": "fact", "content": "用户的姓名是张小满",
+                                  "confidence": 1, "salience": 5, "pinned": True}],
+                    "card_patch": {"name": "张小满", "key_people": ["张小满"]},
+                }, turn)
+                self.assertEqual(outcome, "empty")
+                self.assertEqual(memory.load_card(self.binding), {"name": "林夏"})
+                self.assertFalse(self.store.scroll(self.binding.pk))
+
+    def test_real_statement_and_example_in_one_turn_are_checked_separately(self):
+        for index, text in enumerate(("表上要填真实姓名，我叫陆星河。比如我叫张小满就得填三个字。",
+                                      "小说里写的是“我叫张小满”，我叫陆星河。")):
+            with self.subTest(text=text):
+                turn = self._turn(text, msg_id=6300 + index)
+                self._extract({
+                    "memories": [{"kind": "fact", "content": "用户叫" + name,
+                                  "confidence": 1, "salience": 5} for name in ("张小满", "陆星河")],
+                    "card_patch": {"name": "陆星河"},
+                }, turn)
+                self.assertEqual(memory.load_card(self.binding), {"name": "陆星河"})
+                self.assertEqual(memory.retrieve(self.binding, "我的名字").memories, ["用户叫陆星河"])
+
+    def test_specific_preference_is_recalled_by_category(self):
+        self.assertEqual(self._preference("我一直喜欢黑巧克力", "她喜欢黑巧克力", 6400,
+                                         scope={"target": "self", "topic": "黑巧克力"}), "ok")
+        for query in ("我喜欢黑巧克力吗？", "我喜欢什么巧克力？"):
+            self.assertEqual(memory.retrieve(self.binding, query).memories, ["她喜欢黑巧克力"])
+        for query in ("给妹妹挑什么巧克力？", "我现在不吃巧克力了", "我喜欢什么蛋糕？"):
+            self.assertFalse(memory.retrieve(self.binding, query).memories)
+
     def _preference(self, text, content, msg_id, operation="add", **extra):
         """通过实际抽取任务写入有来源的偏好。"""
         row = {"kind": "preference", "content": content, "salience": 4, "confidence": 0.95,
