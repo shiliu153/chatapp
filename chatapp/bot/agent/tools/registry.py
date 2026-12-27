@@ -416,13 +416,6 @@ def _compile(row) -> "ToolSpec":
     handler = handlers.get(row.handler_key) if row.executor_type == "local" else None
     intent = handler.intent if handler else None
     extract = None
-    if row.executor_type == "mcp" and row.remote_tool == "holiday_lookup":
-        # Task 5 前的过渡兼容：旧授权流程仍按原话校验节假日查询意图。
-        from .holiday import _extract as holiday_extract
-        from .holiday import _intent as holiday_intent
-
-        intent = holiday_intent
-        extract = holiday_extract
     tool = StructuredTool.from_function(func=_blocked, name=row.name, description=row.description,
                                         args_schema=row.input_schema)
     return ToolSpec(

@@ -591,12 +591,10 @@ class ToolFlowTests(TestCase):
             citation="依据《记忆》· 设置")
         evidence = knowledge.Retrieval(kind=knowledge.KIND_EVIDENCE, chunks=[chunk])
         with patch.object(knowledge, "retrieve", return_value=evidence) as retrieve, \
-                patch.object(knowledge, "evidence_still_valid", return_value=True), \
-                patch("bot.agent.nodes.generation.authorization.offered") as offered:
+                patch.object(knowledge, "evidence_still_valid", return_value=True):
             result = run_turn(self.binding, turn, config=self.config, model=model,
                               memory_fn=lambda b, q: None)
         retrieve.assert_called_once_with(text)
-        offered.assert_not_called()
         self.assertIn(text, model.messages[0][-1].content)
         self.assertIn("【引用纪律】", model.messages[0][0].content)
         self.assertEqual(model.bound_tools, [["date_diff"]] * model.calls)

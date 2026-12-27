@@ -98,7 +98,13 @@ def _request(db, prefix, run, server, spec, arguments, deadline):
     except ToolError as exc:
         if exc.category in {client.DRIFT, client.CREDENTIAL, client.BLOCKED}:
             type(server).objects.filter(pk=server.pk, definition_hash=server.definition_hash,
-                                        endpoint=server.endpoint).update(enabled=False)
+                                        endpoint=server.endpoint).update(
+                                            status="disabled", health=exc.category)
+            from ..agent.tools.registry import ToolRegistry
+            from ..models import BotToolRegistryState
+
+            BotToolRegistryState.bump()
+            ToolRegistry.reset_cache()
         elif exc.category not in {authorization.DENIED, "mcp_tool_error"}:
             outcome = "fail"
         raise
@@ -107,18 +113,17 @@ def _request(db, prefix, run, server, spec, arguments, deadline):
                 settings.BOT_MCP_COOLDOWN_SECONDS)
 
 
-def execute(run, spec, arguments, snapshot, deadline):
-    """远程只读执行入口。缓存、实际请求、结果使用都受同一授权约束。
+def execute(run, spec, arguments, deadline):
+    """远程只读执行入口。缓存、实际请求、结果使用都受同一审核状态约束。
 
     参数说明:
         run: 已原子认领的步骤。
         spec: 本地工具登记。
         arguments: 严格归一后的白名单参数。
-        snapshot: 模型提议前持有的授权版本。
         deadline: 单调时钟上的工具阶段截止时间。
     """
     started = time.monotonic()
-    server = authorization.consume(run, spec, snapshot, arguments)
+    server = authorization.ensure_server_current(run)
     deadline = min(deadline, started + min(settings.BOT_MCP_TIMEOUT_SECONDS, server.timeout_ms / 1000, 5))
     db = _pool(settings.REDIS_URL)
     prefix = f"bot:mcp:{server.key}:"
@@ -133,7 +138,7 @@ def execute(run, spec, arguments, snapshot, deadline):
             run.cache_hit = True
         else:
             try:
-                authorization.ensure_current(run)
+                authorization.ensure_server_current(run)
                 # 留出读取授权与渲染缓存的时间，远端超时时仍遵守外层总预算。
                 network_deadline = deadline - 0.1 if value is not None else deadline
                 value = _request(db, prefix, run, server, spec, arguments, network_deadline)
@@ -145,7 +150,7 @@ def execute(run, spec, arguments, snapshot, deadline):
                 run.fallback_type = "stale_cache"
                 run.error_category = exc.category
                 run.cached_at = stamp
-        authorization.ensure_current(run)
+        authorization.ensure_server_current(run)
         if time.monotonic() >= deadline and not run.cache_hit:
             raise ToolError("timeout")
         if cacheable and not run.cache_hit:

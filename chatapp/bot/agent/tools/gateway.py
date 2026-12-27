@@ -230,7 +230,7 @@ def _has_forbidden_field(value) -> bool:
     return False
 
 
-def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayResult:
+def validate(name: str, arguments, *, user_text: str, scenario: str, spec=None) -> GatewayResult:
     """校验登记、场景、禁用字段、Schema 和用户原始意图。
 
     参数说明:
@@ -238,6 +238,7 @@ def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayR
         arguments: 模型给出的参数(必须是 ``dict``)。
         user_text: 用户这一轮的原始输入(意图校验只读它,不信模型转述)。
         scenario: 当前工具场景。
+        spec: 本轮快照里的工具登记项;为空时按名称查当前快照。
 
     返回参数:
         ``GatewayResult``;``ok`` 为 False 时执行器**一次都不会被调用**。
@@ -250,7 +251,8 @@ def validate(name: str, arguments, *, user_text: str, scenario: str) -> GatewayR
         意图校验通过后,登记了 ``normalize`` 的工具还会把参数归一(例如把缺年份
         月日解析成完整日期);归一抛 ``ToolError`` 时按该错误类别拒绝,同样不执行。
     """
-    spec = get_tool(str(name or ""))
+    if spec is None:
+        spec = get_tool(str(name or ""))
     if spec is None:
         return GatewayResult(False, ERR_UNKNOWN_TOOL)
     if not scenario or scenario not in spec.scenarios:

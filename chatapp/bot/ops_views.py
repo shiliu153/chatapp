@@ -140,39 +140,6 @@ def _models_context(request, error: str = "") -> dict:
     }
 
 
-@staff_permission(PERM_MANAGE_MODEL)
-def bot_mcp(request):
-    """展示只读日历目录并提交审核、停用或探测动作。
-
-    参数说明:
-        request: 具备模型运维权限的后台请求。
-    """
-    from .agent.tools.registry import ToolError
-    from .mcp import operations
-    from .models import BotMcpServer
-    from .tasks import probe_mcp
-
-    if request.method == "POST":
-        action = request.POST.get("action")
-        try:
-            if action in ("discover", "health"):
-                server = operations.configured()
-                probe_mcp.delay(server.pk)
-                messages.info(request, "已提交服务检查，请稍后刷新查看结果。")
-            elif action in ("approve", "disable"):
-                operations.review(action, request.POST.get("digest"))
-                messages.success(request, "服务状态已更新。")
-            else:
-                raise ToolError("invalid_action")
-            _audit(request, "mcp-" + action, perm=PERM_MANAGE_MODEL)
-        except ToolError as exc:
-            _audit(request, "mcp-rejected", reason=exc.category, perm=PERM_MANAGE_MODEL)
-            messages.error(request, "操作失败，请检查白名单、代理与最新目录。")
-        return redirect("ops:bot_mcp")
-    server = BotMcpServer.objects.filter(key="calendar").first()
-    return render(request, "bot/mcp.html", operations.summary(server) if server else {})
-
-
 @staff_required
 def bot_models(request):
     """模型配置列表与编辑页(GET /ops/bots/models/)。

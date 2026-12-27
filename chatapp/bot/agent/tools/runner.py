@@ -45,7 +45,7 @@ class ExecutionResult:
 
 
 def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
-            run=None, snapshot=None) -> ExecutionResult:
+            run=None) -> ExecutionResult:
     """执行一个已通过网关校验的工具并复查输出。
 
     参数说明:
@@ -53,7 +53,6 @@ def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
         arguments: 已经归一并通过校验的参数。
         timeout_seconds: 本次允许的执行秒数;为空取 ``spec.timeout_seconds``。
         run: 远程执行必须提供已认领的步骤。
-        snapshot: 本轮获准使用的授权主键与版本。
 
     返回参数:
         ``ExecutionResult``;失败时带错误类别,绝不带异常响应体。
@@ -75,10 +74,10 @@ def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
             if spec.executor is None:
                 raise ToolError(ERR_UNKNOWN_TOOL)
             value = spec.executor(arguments)
-        elif spec.executor_type == "mcp" and run is not None and snapshot:
+        elif spec.executor_type == "mcp" and run is not None:
             from ...mcp import resilience
 
-            value = resilience.execute(run, spec, arguments, snapshot, started + limit)
+            value = resilience.execute(run, spec, arguments, started + limit)
         else:
             raise ToolError("mcp_denied")
     except ToolError as exc:

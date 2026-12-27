@@ -1,24 +1,66 @@
 {% extends "ops/base.html" %}
-{% block page_title %}只读工具服务{% endblock %}
+{% block page_title %}MCP 服务管理{% endblock %}
 {% block content %}
 {% for message in messages %}<p class="ops-notice {{ message.tags }}">{{ message }}</p>{% endfor %}
-<h2>法定节假日查询</h2>
-<p>仅发送地区代码和日期。审核时请核对服务身份、用途及下方输入输出字段。</p>
-{% if server %}
-<p>{{ server.name }} · {{ server.endpoint }} · {% if server.enabled %}已启用{% else %}已停用{% endif %}</p>
-<p>最近检查 {{ server.health|default:"尚未检查" }} · 上次审核 {{ server.last_verified_at|default:"无" }}</p>
-{% endif %}
-<form method="post">
-  {% csrf_token %}
-  <button name="action" value="discover">发现工具</button>
-  <button name="action" value="health">检查健康状态</button>
-  {% if server %}<button name="action" value="disable">停用</button>{% endif %}
-  {% if checksum %}
-    <h3>待审核目录</h3>
-    <pre>{{ catalog }}</pre>
-    <p>{{ checksum }}</p>
-    <input type="hidden" name="digest" value="{{ checksum }}">
-    <button name="action" value="approve">审核通过并启用</button>
+<p class="ops-hint">
+  MCP 总开关:<strong>{% if mcp_enabled %}开{% else %}关{% endif %}</strong>；
+  出口代理:<strong>{% if proxy_configured %}已配置{% else %}未配置{% endif %}</strong>。
+  <br>仅拥有 <code>bot.manage_tools</code> 的超级管理员可管理服务；新增或修改地址后需重新探测并审核。
+</p>
+<p><a href="{% url 'ops:bot_mcp_new' %}">新增 MCP 服务</a> · <a href="{% url 'ops:bot_tools' %}">工具管理</a></p>
+{% for row in rows %}
+<div class="ops-card">
+  <h3>{{ row.server.name }} (<code>{{ row.server.key }}</code>)</h3>
+  <p>
+    地址:<code>{{ row.server.endpoint }}</code><br>
+    状态:<strong>{{ row.server.get_status_display }}</strong> ·
+    健康:<strong>{{ row.server.health|default:"unknown" }}</strong> ·
+    最近探测/审核:{{ row.server.last_verified_at|default:"无" }} ·
+    已导入工具:{{ row.tool_count }}<br>
+    凭据引用:<code>{{ row.server.credential_ref|default:"无" }}</code> ·
+    协议:{{ row.server.protocol_version }} · 超时 {{ row.server.timeout_ms }}ms · 并发 {{ row.server.max_concurrency }}
+  </p>
+  <p>
+    <a href="{% url 'ops:bot_mcp_edit' row.server.pk %}">编辑</a>
+    <form method="post" action="{% url 'ops:bot_mcp_probe' row.server.pk %}">
+      {% csrf_token %}<button type="submit" class="secondary">探测 / 健康检查</button>
+    </form>
+    {% if row.server.status == "active" %}
+    <form method="post" action="{% url 'ops:bot_mcp_disable' row.server.pk %}">
+      {% csrf_token %}<button type="submit" class="secondary">停用</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{% url 'ops:bot_mcp_delete' row.server.pk %}"
+          onsubmit="return confirm('确认物理删除该服务？其绑定的全部工具也会一并删除。')">
+      {% csrf_token %}<button type="submit" class="secondary">删除</button>
+    </form>
+  </p>
+  {% if row.summary.checksum %}
+  <details>
+    <summary>待审核目录摘要:{{ row.summary.checksum|truncatechars:24 }}</summary>
+    <pre>{{ row.summary.catalog }}</pre>
+    {% if row.server.status != "active" %}
+    <form method="post" action="{% url 'ops:bot_mcp_approve' row.server.pk %}">
+      {% csrf_token %}
+      <input type="hidden" name="digest" value="{{ row.summary.checksum }}">
+      <button type="submit">审核通过并启用</button>
+    </form>
+    {% endif %}
+  </details>
   {% endif %}
-</form>
+  {% if row.remote_tools %}
+  <form method="post" action="{% url 'ops:bot_mcp_import' row.server.pk %}">
+    {% csrf_token %}
+    <label>导入远端工具:
+      <select name="remote_tool">
+        {% for name in row.remote_tools %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="secondary">导入为工具草稿</button>
+  </form>
+  {% endif %}
+</div>
+{% empty %}
+<p>还没有 MCP 服务。点击“新增 MCP 服务”录入地址、代理与凭据引用。</p>
+{% endfor %}
 {% endblock %}

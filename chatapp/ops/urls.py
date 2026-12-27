@@ -16,6 +16,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from bot import ops_views as bot_views
+from bot import mcp_ops as bot_mcp_views
 from bot import tool_ops as bot_tool_views
 
 from . import views
@@ -69,7 +70,15 @@ urlpatterns = [
     path("allowlist/<int:entry_id>/pin/reset", views.allowlist_pin_reset,
          name="allowlist_pin_reset"),
     # 感情 bot 的模型配置(视图在 bot/ops_views.py:ops 可以 import bot,反过来不行)
-    path("bots/mcp/", bot_views.bot_mcp, name="bot_mcp"),
+    path("bots/mcp/", bot_mcp_views.bot_mcp, name="bot_mcp"),
+    path("bots/mcp/new", bot_mcp_views.server_form, name="bot_mcp_new"),
+    path("bots/mcp/<int:server_id>/edit", bot_mcp_views.server_form, name="bot_mcp_edit"),
+    path("bots/mcp/save", bot_mcp_views.server_save, name="bot_mcp_save"),
+    path("bots/mcp/<int:server_id>/probe", bot_mcp_views.server_probe, name="bot_mcp_probe"),
+    path("bots/mcp/<int:server_id>/approve", bot_mcp_views.server_approve, name="bot_mcp_approve"),
+    path("bots/mcp/<int:server_id>/disable", bot_mcp_views.server_disable, name="bot_mcp_disable"),
+    path("bots/mcp/<int:server_id>/delete", bot_mcp_views.server_delete, name="bot_mcp_delete"),
+    path("bots/mcp/<int:server_id>/import", bot_mcp_views.server_import, name="bot_mcp_import"),
     path("bots/tools/", bot_tool_views.bot_tools, name="bot_tools"),
     path("bots/tools/new", bot_tool_views.bot_tool_form, name="bot_tool_new"),
     path("bots/tools/<int:tool_id>/edit", bot_tool_views.bot_tool_form, name="bot_tool_edit"),
