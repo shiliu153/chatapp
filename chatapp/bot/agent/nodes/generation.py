@@ -289,7 +289,9 @@ def compose(state: dict, *, knowledge_module=None) -> dict:
     if (not state.get("tool_exchange") and budget is not None
             and budget.model_calls + 1 < budget.max_model_calls
             and _tools_allowed(budget, config, scenario)):
-        tool_defs = list(agent_tools.visible_tools(scenario))
+        # Task 2 过渡：旧授权流程仍只把本地工具直接给模型，远程工具按授权快照追加。
+        tool_defs = [spec.tool for spec in agent_tools.visible_specs(scenario, executor_type="local")
+                     if spec.tool is not None]
         # 远程工具及授权请求是否可见只由场景与工具登记项决定。
         if agent_tools.visible_specs(scenario, executor_type="mcp"):
             snapshots = authorization.offered(turn, scenario)

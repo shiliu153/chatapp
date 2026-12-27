@@ -69,7 +69,7 @@ from . import prompts, retrievers
 from . import tools as agent_tools
 from .fakes import ScriptedChatModel, all_content, messages_as_dicts
 from .graph import run_turn as graph_run_turn
-from .tools import date_diff as date_diff_module
+from .tools.handlers import date_diff as date_diff_module
 from .tools import registry as tool_registry
 
 #: 匿名记录的 schema 版本(字段稳定,下一轮版本对比按它读)
@@ -836,11 +836,19 @@ def _seed_memories(binding, case: CaseSpec) -> int:
     return written
 
 
+@contextmanager
 def _probe_date_diff(probe: _ExecutorProbe):
-    """返回把 ``date_diff`` 执行器换成探针包装的 ``patch.dict`` 上下文。"""
-    spec = agent_tools.get_tool("date_diff")
-    return patch.dict(agent_tools.TOOLS,
-                      {"date_diff": dataclasses.replace(spec, executor=probe.wrap(spec.executor))})
+    """把 ``date_diff`` 处理器执行器换成探针包装的上下文，退出时恢复。"""
+    from .tools import handlers
+
+    old = handlers.get("date_diff")
+    handlers._HANDLERS["date_diff"] = dataclasses.replace(old, executor=probe.wrap(old.executor))
+    tool_registry.ToolRegistry.reset_cache()
+    try:
+        yield
+    finally:
+        handlers._HANDLERS["date_diff"] = old
+        tool_registry.ToolRegistry.reset_cache()
 
 
 def _execute_turn(*, binding, turn, sender: _SimulatedSender, probe: _ExecutorProbe,

@@ -24,7 +24,9 @@ from .agent.state import TurnBudget
 from .agent.tools.holiday import HOLIDAY
 from .agent.tools.registry import ToolError
 from .mcp import authorization, client, resilience
-from .models import BotMcpGrant, BotMcpRequest, BotMcpServer, BotSession, BotToolRun, BotTurn
+from .agent.tools.registry import ToolRegistry
+from .models import (BotMcpGrant, BotMcpRequest, BotMcpServer, BotSession, BotTool,
+                     BotToolRun, BotTurn)
 from .test_agent_tools import (FakeToolChatModel, _ai_tool_message, _binding, _config,
                                _fake_knowledge_module, _tool_call)
 
@@ -50,6 +52,14 @@ class McpTests(TestCase):
         self.server = BotMcpServer.objects.create(
             key="calendar", name="测试日历", enabled=True, endpoint=URL,
             definition_hash=authorization.digest({TOOL["name"]: TOOL}), last_verified_at=timezone.now())
+        self.server.status = "active"
+        self.server.save(update_fields=["status"])
+        self.tool = BotTool.objects.get(name="holiday_lookup")
+        self.tool.server = self.server
+        self.tool.status = "active"
+        self.tool.guidance = HOLIDAY.guidance
+        self.tool.save()
+        ToolRegistry.reset_cache()
         self.grant = BotMcpGrant.objects.create(binding=self.binding, server=self.server,
                                                 provider_hash=authorization.fingerprint(self.server),
                                                 scope=HOLIDAY.data_scope, tool_name=HOLIDAY.name)

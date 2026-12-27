@@ -20,6 +20,7 @@
 """
 
 import dataclasses
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -35,8 +36,10 @@ from . import memory, services, tasks
 from .agent import tools as agent_tools
 from .agent.fakes import ScriptedChatModel, all_content
 from .agent.graph import run_turn
+from .agent.tools import handlers
+from .agent.tools.registry import ToolRegistry
 from .models import (BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession,
-                     BotToolRun, BotTurn)
+                     BotTool, BotToolRun, BotTurn)
 
 SECRET = "unit-test-secret-key-0123456789abcdef"
 DATE_QUESTION = "2027年5月1日到5月20日相差几天"
@@ -103,10 +106,18 @@ def _counted(result=None, error=None):
     return executor, calls
 
 
+@contextmanager
 def _replace_executor(executor, name="date_diff"):
-    """把登记表里某个工具的执行器换成替身(只在本测试内生效)。"""
-    spec = agent_tools.get_tool(name)
-    return patch.dict(agent_tools.TOOLS, {name: dataclasses.replace(spec, executor=executor)})
+    """把数据库工具对应处理器的执行器换成替身(只在本测试内生效)。"""
+    row = BotTool.objects.get(name=name)
+    handler = handlers.get(row.handler_key)
+    handlers._HANDLERS[handler.key] = dataclasses.replace(handler, executor=executor)
+    ToolRegistry.reset_cache()
+    try:
+        yield
+    finally:
+        handlers._HANDLERS[handler.key] = handler
+        ToolRegistry.reset_cache()
 
 
 class _ToolCase(TestCase):

@@ -18,7 +18,7 @@ from django.utils import timezone as dj_timezone
 
 from .gateway import _check_object
 from .registry import (ERR_EXECUTION_FAILED, ERR_INVALID_OUTPUT, ERR_RESULT_TOO_LARGE,
-                       ERR_TIMEOUT, POLICY_VERSION, ToolError)
+                       ERR_TIMEOUT, ERR_UNKNOWN_TOOL, POLICY_VERSION, ToolError)
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +72,8 @@ def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
     started = time.monotonic()
     try:
         if spec.executor_type == "local":
+            if spec.executor is None:
+                raise ToolError(ERR_UNKNOWN_TOOL)
             value = spec.executor(arguments)
         elif spec.executor_type == "mcp" and run is not None and snapshot:
             from ...mcp import resilience

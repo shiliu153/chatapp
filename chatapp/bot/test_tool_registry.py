@@ -6,6 +6,8 @@ from django.test import TestCase
 from accounts.models import User
 
 from .models import BotMcpServer, BotTool, BotToolRegistryState
+from .agent.tools import handlers
+from .agent.tools.registry import ToolRegistry
 
 
 class BotToolModelTests(TestCase):
@@ -43,3 +45,47 @@ class BotToolModelTests(TestCase):
         admin = User.objects.create_superuser(phone="13900007772", password="Admin-pass-123")
         self.assertFalse(staff.has_perm("bot.manage_tools"))
         self.assertTrue(admin.has_perm("bot.manage_tools"))
+
+
+class ToolRegistryTests(TestCase):
+    """注册表运行时快照与写入封装。"""
+
+    def setUp(self):
+        """清空快照缓存，避免用例互相影响。"""
+        ToolRegistry.reset_cache()
+
+    def test_snapshot_compiles_seeded_date_diff(self):
+        """迁移种子编译出 date_diff：本地处理器、场景与结构化工具。"""
+        spec = ToolRegistry.snapshot().get_tool("date_diff")
+        self.assertEqual(spec.executor_type, "local")
+        self.assertIn("chat", spec.scenarios)
+        self.assertEqual(spec.executor, handlers.get("date_diff").executor)
+
+    def test_create_update_delete_and_revision(self):
+        """增删改都会 bump revision 并在下一次 snapshot 生效。"""
+        admin = User.objects.create_superuser(phone="13900007773", password="Admin-pass-123")
+        before = BotToolRegistryState.current_revision()
+        tool = ToolRegistry.create(admin, name="demo_local", display_name="演示",
+            description="演示工具", input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+            output_schema={"type": "object", "properties": {}}, scenarios=["chat"],
+            data_scope="user_provided_numbers_only", executor_type="local",
+            handler_key="date_diff", timeout_seconds=1, max_result_tokens=32)
+        self.assertEqual(tool.status, "draft")
+        self.assertIsNone(ToolRegistry.snapshot().get_tool("demo_local"))
+        ToolRegistry.set_status(tool.pk, "active", admin)
+        self.assertIsNotNone(ToolRegistry.snapshot().get_tool("demo_local"))
+        updated = ToolRegistry.update(tool.pk, admin, description="新说明")
+        self.assertEqual(updated.version, 2)
+        ToolRegistry.delete(tool.pk, admin)
+        self.assertIsNone(ToolRegistry.snapshot().get_tool("demo_local"))
+        self.assertGreater(BotToolRegistryState.current_revision(), before)
+
+    def test_unknown_handler_cannot_be_activated(self):
+        """本地工具引用不存在的处理器不得启用。"""
+        admin = User.objects.create_superuser(phone="13900007774", password="Admin-pass-123")
+        tool = ToolRegistry.create(admin, name="bad_handler", description="x",
+            input_schema={"type": "object", "properties": {}}, output_schema={"type": "object", "properties": {}},
+            scenarios=["chat"], data_scope="d", executor_type="local", handler_key="nope",
+            timeout_seconds=1, max_result_tokens=10)
+        with self.assertRaises(Exception):
+            ToolRegistry.set_status(tool.pk, "active", admin)

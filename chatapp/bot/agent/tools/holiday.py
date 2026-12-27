@@ -1,12 +1,10 @@
-"""只读节假日契约。P3.1–3.3 由模拟服务提供，不内置供应商或假数据。"""
+"""只读节假日旧契约常量（Task 5 重构前保留给旧 MCP 测试取字段）。"""
 
 import re
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
-from langchain_core.tools import StructuredTool
-
-from .registry import ERR_INTENT_MISMATCH, SCENARIO_CHAT, ToolSpec, register
-
+from .registry import ERR_INTENT_MISMATCH
 
 _GUIDANCE = ("另可查询法定节假日，仅在本轮用户明确要求时使用。必须提供原话中的地区和完整日期。"
              "这项查询不适用日期差计算规则。无结果时不要猜测，查询结果只代表该日是否为法定节假日。")
@@ -35,11 +33,6 @@ def _intent(text, arguments):
     return ""
 
 
-def _blocked(**kwargs):
-    """模型仅获得定义，不能绕过网关通过 StructuredTool 执行。"""
-    raise RuntimeError("gateway_only")
-
-
 def _render_cached(value, timestamp):
     """使用固定模板保留缓存时间和数据时效提示。"""
     stamp = datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -57,15 +50,13 @@ def _schema(properties):
 _FIELDS = {"region": {"type": "string", "enum": ["CN"]},
            "date": {"type": "string", "pattern": r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "format": "date"}}
 _INPUT = _schema(_FIELDS)
+_OUTPUT = _schema({**_FIELDS, "is_holiday": {"type": "boolean"}})
 _DESCRIPTION = "仅查询用户明确给出的中国大陆某个完整日期是否为法定节假日。日期格式 YYYY-MM-DD。"
-HOLIDAY = register(ToolSpec(
+HOLIDAY = SimpleNamespace(
     name="holiday_lookup", version="1", description=_DESCRIPTION, input_schema=_INPUT,
-    output_schema=_schema({**_FIELDS, "is_holiday": {"type": "boolean"}}),
-    scenarios=(SCENARIO_CHAT,), data_scope="public_calendar:region,date:v1",
-    timeout_seconds=3, max_result_tokens=128,
-    executor=None, intent=_intent, extract=_extract, guidance=_GUIDANCE,
-    executor_type="mcp", server_key="calendar",
-    remote_tool="holiday_lookup", cache_ttl=86400, stale_seconds=86400, render_cached=_render_cached,
-    tool=StructuredTool.from_function(func=_blocked, name="holiday_lookup",
-                                      description=_DESCRIPTION, args_schema=_INPUT),
-))
+    output_schema=_OUTPUT, scenarios=("chat",), data_scope="public_calendar:region,date:v1",
+    timeout_seconds=3, max_result_tokens=128, executor=None, intent=_intent, extract=_extract,
+    guidance=_GUIDANCE, executor_type="mcp", server_key="calendar",
+    remote_tool="holiday_lookup", cache_ttl=86400, stale_seconds=86400,
+    render_cached=_render_cached,
+)
