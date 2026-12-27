@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../im/im_client.dart';
 import '../../im/im_manager.dart';
 import '../../im/voice_transcode.dart';
-import '../bot/bot_card_controller.dart';
 import 'conversations_controller.dart';
 
 /// 单个会话的消息流:历史 + 实时,外加乐观发送。
