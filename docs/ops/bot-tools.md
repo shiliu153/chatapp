@@ -49,7 +49,8 @@ python manage.py bot_tools verify --config-id 3
 ## 3. 工具登记与网关
 
 每个工具在 `registry.py` 登记，字段包括 `name` / `version` / `description` / 输入输出 JSON Schema / `scenarios` /
-`data_scope` / `auth` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent` / `clause_check`。
+`data_scope` / `executor_type` / `timeout_seconds` / `max_result_tokens` / `executor` / `intent` /
+`clause_check` / `extract` / `guidance` / `normalize`。
 模型只看到**筛选后的** `name`、`description`、`parameters`(执行器、数据范围不发给模型)。
 
 网关(`agent.tools.validate`)独立校验,任何一步失败都**不执行**:

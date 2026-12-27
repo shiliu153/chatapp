@@ -77,7 +77,7 @@ class Command(BaseCommand):
                 self.stdout.write(
                     f"{spec.name} v{spec.version} scenarios={','.join(spec.scenarios)} "
                     f"timeout={spec.timeout_seconds}s max_result_tokens={spec.max_result_tokens} "
-                    f"auth={spec.auth} scope={spec.data_scope}")
+                    f"scope={spec.data_scope}")
                 self.stdout.write(f"  {spec.description}")
             self.stdout.write(self.style.SUCCESS(
                 f"共 {len(tools.all_tools())} 个内置工具(策略版本 {tools.POLICY_VERSION})"))
