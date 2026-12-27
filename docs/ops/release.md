@@ -202,6 +202,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.28 | 2026-12-23 | `v1.0.28` | [v1.0.28 — 启动页品牌标识换好巧图标](https://github.com/shiliu153/chatapp/releases/tag/v1.0.28)(附件 `chatapp-1.0.28.apk`,79,330,825 字节,SHA-1 `0bdb3a48420cbacd0a3f17cc3d17ea3dac380a9d`) | `a03c405b` | `chatapp-1.0.28.apk` |
 | 1.0.29 | 2026-12-24 | — | 未发布:版本号已合(#1002),但 tag / Release / APK 未建,改动并入 1.0.30 一起上线 | — | — |
 | 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`) | `2221082a` | `chatapp-1.0.30.apk` |
+| 1.0.31 | 2026-12-27 | `v1.0.31` | [v1.0.31 — AI 搭子 MCP 授权与统一评测题库](https://github.com/shiliu153/chatapp/releases/tag/v1.0.31)(附件 `chatapp-1.0.31.apk`) | — | `chatapp-1.0.31.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
