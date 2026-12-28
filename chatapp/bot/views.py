@@ -57,7 +57,7 @@ from config.params import int_param
 from im import tasks as im_tasks
 from users.models import Profile, ProfileStatus
 
-from . import memory, purge, revisions, selection, services
+from . import memory, purge, recovery, revisions, selection, services
 from .constants import FEEDBACK_TURN_STATUSES
 from .models import (BotBinding, BotFeedback, BotInstance, BotMemoryPurge, BotMemorySwitchEvent,
                      BotPersona, BotSession, BotTurn)
@@ -350,6 +350,7 @@ def _unbind(request) -> Response:
     with transaction.atomic():
         binding.status = BotBinding.Status.CLOSED
         binding.save(update_fields=["status", "updated_at"])
+        recovery.clear_binding_inbound(binding.pk)
         # 解绑一律推进记忆版本:在途轮次 / 抽取任务据此作废旧上下文与候选输出
         revisions.bump(binding.pk)
         if retire:

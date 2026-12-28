@@ -46,7 +46,7 @@ import logging
 from django.db.models import F
 from django.utils import timezone
 
-from . import memory, revisions
+from . import memory, recovery, revisions
 from .models import BotBinding, BotMemoryPurge, BotSession
 
 logger = logging.getLogger(__name__)
@@ -195,6 +195,7 @@ def execute(row: BotMemoryPurge) -> int:
         raise error
     logger.info("已清空记忆 purge=%s binding=%s 删掉 %s 条点、%s 段摘要",
                 row.pk, row.binding_id, removed, cleared)
+    recovery.clear_binding_inbound(row.binding_id)
     return removed
 
 

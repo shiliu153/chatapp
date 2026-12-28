@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
+from django.db.models import Q
 from django.utils import timezone
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
@@ -708,14 +709,20 @@ def history_messages(binding, limit: int) -> list[BaseMessage]:
     """
     from ..models import BotTurn
 
-    turns = list(BotTurn.objects.filter(binding=binding, status=BotTurn.Status.SENT)
+    from .. import delivery
+
+    turns = list(BotTurn.objects.filter(binding=binding).filter(
+                    Q(status=BotTurn.Status.SENT) | Q(partial_sent=True))
                  .order_by("-created_at")[:max(0, int(limit))])
     lines: list[str] = []
     for turn in reversed(turns):
         if str(turn.user_text or "").strip():
             lines.append(f"对方:{turn.user_text.strip()}")
-        if str(turn.bot_text or "").strip():
-            lines.append(f"你:{turn.bot_text.strip()}")
+        rows = delivery.deliveries(turn)
+        bot_text = ("\n".join(delivery.confirmed_texts(turn)) if rows
+                    else str(turn.bot_text or ""))
+        if str(bot_text or "").strip():
+            lines.append(f"你:{bot_text.strip()}")
     kept = _fit(lines, _section("history"))
     messages: list[BaseMessage] = []
     for line in kept:

@@ -54,8 +54,9 @@ from . import crypto, internal as bot_internal, memory, outbound
 from . import personas as persona_data, safety, services, tasks
 from .agent import models as agent_models, prompts
 from .agent.fakes import ScriptedChatModel
-from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInstance, BotModelConfig,
-                     BotPersona, BotProbeEvent, BotSession, BotTurn, BotUsageDaily)
+from .models import (BotBinding, BotCrisisEvent, BotFeedback, BotInboundEvent, BotInstance,
+                     BotModelConfig, BotPersona, BotProbeEvent, BotSession, BotTurn,
+                     BotUsageDaily)
 from .tasks import handle_turn, probe_llm, resume_deferred
 
 
@@ -1223,47 +1224,53 @@ class BotInternalEventTests(TestCase):
                                 HTTP_X_IM_TIMESTAMP=ts, HTTP_X_IM_SIGNATURE=sig)
 
     def test_bot_event_is_enqueued_once(self):
-        """命中 bot 收件人:202 + accepted,只排一轮,消息进了待处理列表。"""
-        with patch("bot.internal.handle_turn.apply_async") as queued:
+        """命中 bot 收件人:202 + accepted,只排一轮,消息先落 MySQL 入站事件表。"""
+        with patch("bot.internal.handle_turn.apply_async") as queued, \
+                self.captureOnCommitCallbacks(execute=True):
             resp = self._post(self._body())
         self.assertEqual(resp.status_code, 202)
         self.assertEqual(resp.json()["bot"], "accepted")
         self.assertEqual(queued.call_count, 1)
-        items = services.pop_pending(self.binding.pk)
-        self.assertEqual([item["text"] for item in items], ["在吗"])
+        event = BotInboundEvent.objects.get(binding=self.binding)
+        self.assertEqual(event.text, "在吗")
+        self.assertEqual(event.status, BotInboundEvent.Status.PENDING)
 
     def test_duplicate_event_is_ignored(self):
-        """同一 msg_id 重投:第二次回 duplicate,不重复入列表、不重复排轮次。"""
+        """同一 msg_id 重投:第二次回 duplicate,不重复落事件、不重复排轮次。"""
         body = self._body(msg_id="msg-dup")
-        with patch("bot.internal.handle_turn.apply_async") as queued:
+        with patch("bot.internal.handle_turn.apply_async") as queued, \
+                self.captureOnCommitCallbacks(execute=True):
             first = self._post(body)
             second = self._post(body)
         self.assertEqual(first.json()["bot"], "accepted")
         self.assertEqual(second.json()["bot"], "duplicate")
         self.assertEqual(queued.call_count, 1)
-        self.assertEqual(len(services.pop_pending(self.binding.pk)), 1)
+        self.assertEqual(BotInboundEvent.objects.filter(binding=self.binding).count(), 1)
 
     def test_non_text_marker_is_tagged(self):
         """整条预览就是一个占位符时标记成 non_text(交给轮次决定兜底提示)。"""
-        with patch("bot.internal.handle_turn.apply_async"):
+        with patch("bot.internal.handle_turn.apply_async"), \
+                self.captureOnCommitCallbacks(execute=True):
             self._post(self._body(preview="[图片]"))
-        items = services.pop_pending(self.binding.pk)
-        self.assertEqual(items[0]["kind"], "non_text")
+        event = BotInboundEvent.objects.get(binding=self.binding)
+        self.assertEqual(event.kind, "non_text")
 
     def test_text_mentioning_image_still_counts_as_text(self):
         """正文里提到 [图片] 不算非文本 —— 否则一句正常的话会被当成图片。"""
-        with patch("bot.internal.handle_turn.apply_async"):
+        with patch("bot.internal.handle_turn.apply_async"), \
+                self.captureOnCommitCallbacks(execute=True):
             self._post(self._body(preview="他发了一张[图片]给我看"))
-        items = services.pop_pending(self.binding.pk)
-        self.assertEqual(items[0]["kind"], "text")
+        event = BotInboundEvent.objects.get(binding=self.binding)
+        self.assertEqual(event.kind, "text")
 
     def test_bot_preview_keeps_full_input(self):
         """bot 收件人拿到完整输入(放宽到 BOT_MAX_INPUT_CHARS),不被截到 200 字。"""
         long_text = "我很" + "难受" * 250          # 500 字,超过推送路径的 200 字上限
-        with patch("bot.internal.handle_turn.apply_async"):
+        with patch("bot.internal.handle_turn.apply_async"), \
+                self.captureOnCommitCallbacks(execute=True):
             self._post(self._body(preview=long_text))
-        items = services.pop_pending(self.binding.pk)
-        self.assertEqual(len(items[0]["text"]), len(long_text))
+        event = BotInboundEvent.objects.get(binding=self.binding)
+        self.assertEqual(len(event.text), len(long_text))
 
     def test_non_bot_recipient_still_pushes_with_200_chars(self):
         """非 bot 收件人照旧走推送路径,预览仍截到 200 字,且不碰 bot 的列表。"""
@@ -1274,7 +1281,7 @@ class BotInternalEventTests(TestCase):
         self.assertEqual(resp.status_code, 202)
         self.assertNotIn("bot", resp.json())
         self.assertEqual(len(pushed.call_args.kwargs["preview"]), 200)
-        self.assertEqual(services.pop_pending(self.binding.pk), [])
+        self.assertFalse(BotInboundEvent.objects.exists())
 
     def test_closed_binding_is_ignored(self):
         """绑定已结束时事件记为 ignored:不进列表、不排轮次。"""
@@ -1284,7 +1291,7 @@ class BotInternalEventTests(TestCase):
             resp = self._post(self._body())
         self.assertEqual(resp.json()["bot"], "ignored")
         queued.assert_not_called()
-        self.assertEqual(services.pop_pending(self.binding.pk), [])
+        self.assertFalse(BotInboundEvent.objects.exists())
 
     def test_bad_signature_is_rejected(self):
         """坏签名在 bot 分支之前就被挡下:401,一个消息都不入列表。"""
@@ -1292,7 +1299,7 @@ class BotInternalEventTests(TestCase):
             resp = self._post(self._body(), signature="deadbeef")
         self.assertEqual(resp.status_code, 401)
         queued.assert_not_called()
-        self.assertEqual(services.pop_pending(self.binding.pk), [])
+        self.assertFalse(BotInboundEvent.objects.exists())
 
 
 SECRET_KEY_FOR_TEST = "unit-test-secret-key-0123456789abcdef"
@@ -1502,11 +1509,7 @@ class BotTurnChainTests(TestCase):
         self.assertEqual(services.pending_count(self.binding.pk), 3)
 
     def test_enqueue_side_schedule_is_not_duplicated_at_turn_end(self):
-        """运行期间来的消息已由入队侧(``bot/internal.py``)抢 tick 排过:收尾不重复排。
-
-        入队侧是 ``push_pending`` → ``claim_tick`` → ``apply_async``,收尾再抢 tick 必然抢不到,
-        所以两条路合计恰好一次。
-        """
+        """运行期间来的消息已由入队侧或收尾统一排过:两条路合计只排一次。"""
         self._mark_model_ok()
         self._push("在吗", 2306)
         state = {"n": 0}
@@ -1523,6 +1526,7 @@ class BotTurnChainTests(TestCase):
             return self._result()
 
         with patch("bot.tasks.handle_turn.apply_async") as queued, \
+                self.captureOnCommitCallbacks(execute=True), \
                 patch("langchain_openai.ChatOpenAI.invoke", side_effect=_model), \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)), \
                 patch("bot.tasks._sleep"):
@@ -1530,7 +1534,8 @@ class BotTurnChainTests(TestCase):
 
         self.assertEqual(outcome, "sent")
         self.assertEqual(queued.call_count, 1)      # 只有入队侧那一次,收尾没再加一轮
-        self.assertEqual(services.pending_count(self.binding.pk), 1)
+        self.assertEqual(BotInboundEvent.objects.filter(
+            binding=self.binding, status=BotInboundEvent.Status.PENDING).count(), 1)
 
     def test_lock_blocks_concurrent_turn(self):
         """同一 binding 已有一轮在跑时,第二轮直接回 busy,不落轮次、不调模型。"""
@@ -1615,7 +1620,8 @@ class BotTurnChainTests(TestCase):
         sent.assert_not_called()
         turn = BotTurn.objects.get()
         self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
-        self.assertEqual(turn.error, "ModelUnavailable: boom")
+        self.assertEqual(turn.error, "model_offline")
+        self.assertEqual(turn.failure_code, "model_offline")
         self.mark_read.assert_called_once()
         self.typing.assert_called_once()          # typing 在生成之前就发出去了
 
@@ -1670,13 +1676,14 @@ class BotTurnChainTests(TestCase):
         self.assertIsNotNone(turn.created_at)
 
     def test_send_failure_is_retried_then_failed(self):
-        """IM 发送三次都失败:重试后置 failed,原因记 im(绑定还在)。"""
+        """IM 尝试三次都失败:进入 deferred 等待投递恢复,原因记 delivery_failed。"""
         self._mark_model_ok()
         outcome, sent, _ = self._run("在吗", send_ok=False)
-        self.assertEqual(outcome, "failed")
+        self.assertEqual(outcome, "deferred")
         self.assertEqual(sent.call_count, 3)
         turn = BotTurn.objects.get()
-        self.assertEqual(turn.status, BotTurn.Status.FAILED)
+        self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
+        self.assertEqual(turn.failure_code, "delivery_failed")
         self.assertEqual(turn.error, "im")
 
     def test_send_failure_on_closed_binding_marks_unbound(self):
@@ -1722,9 +1729,9 @@ class BotTurnChainTests(TestCase):
         """发送三次都失败:``bot_msg_id`` 必须留空(用户根本没收到那条)。"""
         self._mark_model_ok()
         outcome, _, _ = self._run("在吗", send_ok=False)
-        self.assertEqual(outcome, "failed")
+        self.assertEqual(outcome, "deferred")
         turn = BotTurn.objects.get()
-        self.assertEqual(turn.status, BotTurn.Status.FAILED)
+        self.assertEqual(turn.status, BotTurn.Status.DEFERRED)
         self.assertIsNone(turn.bot_msg_id)
 
     def test_crisis_turn_also_backfills_bot_msg_id(self):
@@ -1791,7 +1798,10 @@ class BotTurnChainTests(TestCase):
         BotTurn.objects.filter(pk=older.pk).update(
             created_at=timezone.now() - timedelta(hours=3))
         BotTurn.objects.filter(pk=newer.pk).update(
-            created_at=timezone.now() - timedelta(hours=2))
+            created_at=timezone.now() - timedelta(hours=2),
+            next_retry_at=timezone.now() - timedelta(seconds=1))
+        BotTurn.objects.filter(pk=older.pk).update(
+            next_retry_at=timezone.now() - timedelta(seconds=1))
         with patch("langchain_openai.ChatOpenAI.invoke", return_value=self._result()) as model, \
                 patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent, \
                 patch("bot.tasks._sleep"):
@@ -1814,7 +1824,8 @@ class BotTurnChainTests(TestCase):
                                       user_msg_id=2501, user_text="很久以前",
                                       status=BotTurn.Status.DEFERRED)
         BotTurn.objects.filter(pk=turn.pk).update(
-            created_at=timezone.now() - timedelta(hours=30))
+            created_at=timezone.now() - timedelta(hours=30),
+            next_retry_at=timezone.now() - timedelta(seconds=1))
         with patch("im.tasks.send_text_to_user_now_with_id", return_value=(True, 9001)) as sent:
             outcome = resume_deferred(self.bot_user_id)
         self.assertEqual(outcome, "expired")

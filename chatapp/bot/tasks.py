@@ -32,19 +32,24 @@
     2026-12-22        shiliu153          LangGraph 迁移 Task 9:生成交给 run_turn,抽取 / 摘要 / 主动消息改结构化链
 """
 
+import hashlib
 import logging
 import time
 from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from config import metrics
 from im import tasks as im_tasks
 
-from . import knowledge, memory, preferences, purge, revisions, safety, selection, services
+from . import (delivery, knowledge, memory, preferences, purge, recovery, revisions,
+               safety, selection, services)
 from .agent import chains
 from .agent import prompts as agent_prompts
 from .agent import tools as agent_tools
@@ -54,8 +59,10 @@ from .agent.nodes.context import recent_summaries
 from .agent.nodes.finalize import commit_check
 from .agent.prompts import parse_bubbles as _parse_bubbles
 from .agent.state import DEFERRED, FAILED, FINAL, TurnBudget
-from .models import (BotBinding, BotCrisisEvent, BotEmbeddingConfig, BotMemoryPurge,
-                     BotModelConfig, BotSession, BotTurn)
+from .failures import FailureCode, TRANSIENT_CODES
+from .models import (BotBinding, BotCrisisEvent, BotEmbeddingConfig, BotInboundEvent,
+                     BotMemoryPurge, BotModelConfig, BotSession, BotToolRegistryState,
+                     BotToolRun, BotTurn, BotTurnDelivery)
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +101,12 @@ def probe_llm(config_id: int | None = None) -> str:
     available = services.record_probe(config.pk, ok)
     services.refresh_online()
     if available and not was_available:
-        # 0 → 1:模型刚恢复,把积压的 deferred 轮次按 binding 合并补发(设计稿 §5.8)
+        # 0 → 1:模型刚恢复只提早唤醒到期轮次;不早于 next_retry_at / Retry-After。
         for bot_uid in services.bot_uids():
-            resume_deferred.apply_async(args=[bot_uid])
+            try:
+                resume_deferred.apply_async(args=[bot_uid])
+            except Exception:  # noqa: BLE001  周期扫描仍会接管
+                logger.warning("模型恢复唤醒入队失败 bot=%s", bot_uid, exc_info=True)
     if not ok:
         logger.warning("模型探针失败 config=%s model=%s reason=%s",
                        config.pk, config.chat_model, reason)
@@ -390,6 +400,342 @@ def _last_msg_id(msg_ids: list[int]) -> int | None:
     return msg_ids[-1] if msg_ids else None
 
 
+def _user_msg_id(value) -> int:
+    """把 IM 消息 ID 转成 ``BotTurn.user_msg_id`` 的整数(非数字键稳定哈希)。
+
+    参数说明:
+        value: 上游消息 ID(通常为十进制数字字符串)。
+
+    返回参数:
+        63 位正整数;同一输入永远得到同一个值。
+    """
+    text = str(value or "").strip()
+    if text.isdigit() and 0 < int(text) < (1 << 63):
+        return int(text)
+    digest = hashlib.sha256(text.encode("utf-8")).digest()
+    return (int.from_bytes(digest[:8], "big") & ((1 << 63) - 1)) or 1
+
+
+#: 恢复次数耗尽且会话仍有效 / 无新回复时的唯一固定提示(按绑定限频一次)。
+RETRY_EXHAUSTED_HINT = "刚才这条没处理成功，我还在，你可以再发一次。"
+
+
+def _confirmed_msg_ids(turn: BotTurn) -> list[int]:
+    """返回已确认且有 IM 消息 ID 的气泡 id(按序号)。"""
+    return [int(row.im_msg_id) for row in delivery.confirmed_rows(turn)
+            if row.im_msg_id is not None]
+
+
+def _mark_terminal(turn: BotTurn, token: str | None, status: str, **fields) -> bool:
+    """条件写终态并同步内存对象;失去所有权返回 False。"""
+    if not recovery.mark_terminal(turn.pk, token, status, **fields):
+        return False
+    turn.status = status
+    for key, value in fields.items():
+        if not hasattr(value, "resolve_expression"):
+            setattr(turn, key, value)
+    turn.claim_token = None
+    turn.lease_until = None
+    if fields.get("next_retry_at") is None:
+        turn.next_retry_at = None
+    return True
+
+
+def _record_usage_once(binding, turn: BotTurn) -> None:
+    """按轮次去重记一次用量。"""
+    if BotTurn.objects.filter(pk=turn.pk, usage_recorded=False).update(usage_recorded=True):
+        turn.usage_recorded = True
+        services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
+
+
+def _schedule_memory_once(turn: BotTurn) -> None:
+    """按轮次去重排一次记忆抽取。"""
+    if BotTurn.objects.filter(pk=turn.pk, memory_scheduled=False).update(memory_scheduled=True):
+        turn.memory_scheduled = True
+        _schedule_memory(turn)
+
+
+def _finalize_after_delivery(binding, turn: BotTurn, token: str | None, *,
+                             mood: int | None = None) -> str:
+    """所有气泡确认后写终态并补做尚未完成的统计 / 记忆调度。"""
+    confirmed = delivery.confirmed_texts(turn)
+    joined = "\n".join(confirmed)
+    msg_ids = _confirmed_msg_ids(turn)
+    guard_reason = str(turn.skip_reason or "") if str(
+        turn.skip_reason or "") in ("crisis", "probe") else ""
+    status = BotTurn.Status.SKIPPED if guard_reason else BotTurn.Status.SENT
+    fields = {
+        "bot_text": joined, "bot_msg_id": _last_msg_id(msg_ids), "error": "",
+        "next_retry_at": None, "skip_reason": guard_reason,
+    }
+    if not guard_reason:
+        fields.update(partial_sent=False, partial_reason="")
+        if not turn.degraded:
+            fields.update(failure_code=None, failure_status=None, failure_phase="",
+                          failure_at=None)
+    if not _mark_terminal(turn, token, status, **fields):
+        return "lost"
+    now = timezone.now()
+    if mood is not None and not guard_reason:
+        services.store_mood(binding, mood)
+    BotBinding.objects.filter(pk=binding.pk).update(last_bot_msg_at=now, updated_at=now)
+    if guard_reason:
+        services.observe_turn("skipped")
+        return "skipped"
+    _record_usage_once(binding, turn)
+    if confirmed:
+        _schedule_memory_once(turn)
+    services.observe_turn("degraded" if turn.degraded else "sent")
+    return "sent"
+
+
+def _finalize_partial(binding, turn: BotTurn, token: str | None, reason: str) -> str:
+    """部分气泡已发送后失效:保留已发事实、取消剩余并标注原因。"""
+    rows = delivery.deliveries(turn)
+    delivery.cancel_rows([row for row in rows if row.status != BotTurnDelivery.Status.SENT],
+                         reason)
+    confirmed = delivery.confirmed_texts(turn)
+    msg_ids = _confirmed_msg_ids(turn)
+    fields = {
+        "bot_text": "\n".join(confirmed), "bot_msg_id": _last_msg_id(msg_ids),
+        "partial_sent": True, "partial_reason": reason, "skip_reason": reason,
+        "failure_code": FailureCode.PARTIAL_DELIVERY.value, "failure_phase": "delivery",
+        "failure_status": None, "failure_at": timezone.now(), "error": reason,
+        "next_retry_at": None,
+    }
+    if not _mark_terminal(turn, token, BotTurn.Status.FAILED, **fields):
+        return "lost"
+    if reason == "unbound":
+        BotBinding.objects.filter(pk=binding.pk).update(
+            status=BotBinding.Status.CLOSED, updated_at=timezone.now())
+    _record_usage_once(binding, turn)
+    if confirmed:
+        _schedule_memory_once(turn)
+    services.observe_turn("partial")
+    return "failed"
+
+
+def _schedule_delivery_retry(binding, turn: BotTurn, token: str | None,
+                             reason: str) -> str:
+    """IM 投递失败只排投递恢复,不重新调用模型 / 检索 / 工具。"""
+    count = int(turn.delivery_retry_count or 0)
+    max_deliveries = int(getattr(settings, "BOT_DELIVERY_MAX_RECOVERIES", 3))
+    rows = delivery.deliveries(turn)
+    texts = [row.text for row in rows
+             if row.status != BotTurnDelivery.Status.CANCELLED]
+    confirmed = delivery.confirmed_texts(turn)
+    guard_reason = str(turn.skip_reason or "") if str(
+        turn.skip_reason or "") in ("crisis", "probe") else ""
+    if count >= max_deliveries:
+        fields = {
+            "failure_code": FailureCode.RETRY_EXHAUSTED.value,
+            "failure_phase": "delivery", "failure_status": None,
+            "failure_at": timezone.now(), "error": str(reason or "im"),
+            "next_retry_at": None, "bot_text": "\n".join(confirmed) if confirmed else "\n".join(texts),
+        }
+        if confirmed:
+            fields.update(partial_sent=True, partial_reason=reason)
+        if not _mark_terminal(turn, token, BotTurn.Status.FAILED, **fields):
+            return "lost"
+        services.observe_turn("failed")
+        return "failed"
+    delay = delivery.retry_delay_for_delivery(count).total_seconds() + recovery._jitter()
+    next_at = timezone.now() + timedelta(seconds=delay)
+    expiry = recovery.expiry_for(turn)
+    if next_at > expiry:
+        ok = _mark_terminal(
+            turn, token, BotTurn.Status.SKIPPED, skip_reason="expired",
+            failure_code=FailureCode.EXPIRED.value, failure_phase="delivery",
+            failure_at=timezone.now(), error=str(reason or "im"), next_retry_at=None)
+        return "skipped" if ok else "lost"
+    fields = {
+        "next_retry_at": next_at, "failure_code": FailureCode.DELIVERY_FAILED.value,
+        "failure_phase": "delivery", "failure_status": None, "failure_at": timezone.now(),
+        "error": str(reason or "im"), "delivery_retry_count": F("delivery_retry_count") + 1,
+        "bot_text": ("\n".join(confirmed) if confirmed else "\n".join(texts)),
+        "skip_reason": guard_reason,
+    }
+    if not _mark_terminal(turn, token, BotTurn.Status.DEFERRED, **fields):
+        return "lost"
+    turn.delivery_retry_count = count + 1
+    services.observe_turn("deferred")
+    return "deferred"
+
+
+def _send_exhausted_hint(binding, turn: BotTurn) -> bool:
+    """耗尽后仅在仍有效且无新回复的会话发一次固定提示(按绑定限频)。"""
+    fresh = BotBinding.objects.filter(pk=binding.pk, status=BotBinding.Status.ACTIVE).first()
+    if fresh is None:
+        return False
+    newer = (BotTurn.objects.filter(binding_id=binding.pk, created_at__gt=turn.created_at)
+             .filter(Q(status=BotTurn.Status.SENT) | Q(partial_sent=True)).exists())
+    if newer:
+        return False
+    ttl = int(getattr(settings, "BOT_RETRY_HINT_TTL", 6 * 3600))
+    try:
+        if not cache.add(f"bot:retry-hint:{binding.pk}", 1, ttl):
+            return False
+    except Exception:  # noqa: BLE001  缓存不可用时靠投递记录去重
+        logger.warning("恢复耗尽提示限频失败 binding=%s", binding.pk)
+    client_id = f"bot-hint-{turn.pk}"
+    if BotTurnDelivery.objects.filter(client_msg_id=client_id).exists():
+        return False
+    existing = delivery.deliveries(turn)
+    ordinal = max((row.ordinal for row in existing), default=0) + 1
+    row = BotTurnDelivery.objects.create(
+        turn=turn, ordinal=ordinal, client_msg_id=client_id,
+        text=RETRY_EXHAUSTED_HINT, status=BotTurnDelivery.Status.PENDING,
+        memory_revision=int(turn.memory_revision or 0),
+        knowledge_version=str(turn.knowledge_version or ""),
+        tool_revision=0,
+    )
+    delivery.mark_attempt(row)
+    ok, msg_id = im_tasks.send_text_to_user_now_with_id(
+        binding.instance.user_id, binding.user_id, RETRY_EXHAUSTED_HINT,
+        client_msg_id=client_id)
+    if ok:
+        delivery.mark_sent(row, msg_id)
+    else:
+        delivery.mark_failed(row, "im")
+    return ok
+
+
+def _tool_fallback_bubble(turn_id: int) -> str:
+    """已有工具外呼记录但缺结果时的固定失败文案。"""
+    rows = BotToolRun.objects.filter(turn_id=turn_id)
+    if rows.filter(executor_type="mcp").exists():
+        return "这次没能查到可靠的信息，稍后再试试吧。"
+    return agent_tools.FALLBACK_NOT_COMPUTED
+
+
+def _send_delivery_rows(binding, turn: BotTurn, rows: list[BotTurnDelivery], *,
+                        token: str | None, can_send=None,
+                        guard: bool = False) -> tuple[bool, str, list[int]]:
+    """按投递记录逐气泡发送;确认过的跳过,失败从同一条稳定 ID 续发。"""
+    bot_user_id = binding.instance.user_id
+    for row in rows:
+        if row.status not in (BotTurnDelivery.Status.PENDING,
+                              BotTurnDelivery.Status.FAILED):
+            continue
+        if can_send is not None and not can_send():
+            return False, "stale", _confirmed_msg_ids(turn)
+        if token and not recovery.renew_claim(turn.pk, token):
+            return False, "lease_lost", _confirmed_msg_ids(turn)
+        reason = delivery.send_validity(binding, turn, row, guard=guard)
+        if reason:
+            fresh_rows = delivery.deliveries(turn)
+            delivery.cancel_rows([item for item in fresh_rows
+                                  if item.status != BotTurnDelivery.Status.SENT
+                                  and item.ordinal >= row.ordinal], reason)
+            return False, reason, _confirmed_msg_ids(turn)
+        _sleep(_typing_delay(row.text) if row.ordinal == 1
+               else _bubble_gap(row.ordinal - 2))
+        for attempt in range(1, SEND_ATTEMPTS + 1):
+            if token and not recovery.renew_claim(turn.pk, token):
+                return False, "lease_lost", _confirmed_msg_ids(turn)
+            if can_send is not None and not can_send():
+                return False, "stale", _confirmed_msg_ids(turn)
+            reason = delivery.send_validity(binding, turn, row, guard=guard)
+            if reason:
+                fresh_rows = delivery.deliveries(turn)
+                delivery.cancel_rows([item for item in fresh_rows
+                                      if item.status != BotTurnDelivery.Status.SENT
+                                      and item.ordinal >= row.ordinal], reason)
+                return False, reason, _confirmed_msg_ids(turn)
+            delivery.mark_attempt(row)
+            ok, msg_id = im_tasks.send_text_to_user_now_with_id(
+                bot_user_id, binding.user_id, row.text,
+                client_msg_id=row.client_msg_id)
+            if ok:
+                delivery.mark_sent(row, msg_id)
+                break
+            logger.warning("bot 回复发送失败 binding=%s turn=%s ordinal=%s attempt=%s",
+                           binding.pk, turn.pk, row.ordinal, attempt)
+            if attempt < SEND_ATTEMPTS:
+                _sleep(2.0 ** (attempt - 1))
+        else:
+            fresh = BotBinding.objects.filter(pk=binding.pk).first()
+            reason = ("unbound" if fresh is None
+                      or fresh.status != BotBinding.Status.ACTIVE else "im")
+            delivery.mark_failed(row, reason)
+            return False, reason, _confirmed_msg_ids(turn)
+    return True, "", _confirmed_msg_ids(turn)
+
+
+def _handle_delivery_result(binding, turn: BotTurn, token: str | None,
+                            ok: bool, reason: str, *, mood: int | None = None,
+                            guard: bool = False) -> str:
+    """统一处理发送结果:成功终态、失效部分发送、IM 失败只续投。"""
+    if ok:
+        return _finalize_after_delivery(binding, turn, token, mood=mood)
+    if reason == "lease_lost":
+        return "lost"
+    confirmed = delivery.confirmed_rows(turn)
+    if reason in ("unbound", "memory_changed", "knowledge_changed", "tools_changed",
+                  "stale"):
+        if confirmed:
+            return _finalize_partial(binding, turn, token, reason)
+        rows = delivery.deliveries(turn)
+        delivery.cancel_rows([row for row in rows
+                              if row.status != BotTurnDelivery.Status.SENT], reason)
+        if reason == "unbound":
+            guard_reason = str(turn.skip_reason or "")
+            if guard and guard_reason in ("crisis", "probe"):
+                fields = {
+                    "bot_text": "", "error": reason, "skip_reason": guard_reason,
+                    "failure_code": FailureCode.UNBOUND.value,
+                    "failure_phase": "delivery", "failure_at": timezone.now(),
+                    "next_retry_at": None,
+                }
+                if not _mark_terminal(turn, token, BotTurn.Status.SKIPPED, **fields):
+                    return "lost"
+                services.observe_turn("skipped")
+                return "skipped"
+            fields = {
+                "bot_text": "", "skip_reason": "unbound", "error": reason,
+                "failure_code": FailureCode.UNBOUND.value,
+                "failure_phase": "delivery", "failure_at": timezone.now(),
+                "next_retry_at": None,
+            }
+            if not _mark_terminal(turn, token, BotTurn.Status.FAILED, **fields):
+                return "lost"
+            BotBinding.objects.filter(pk=binding.pk).update(
+                status=BotBinding.Status.CLOSED, updated_at=timezone.now())
+            services.observe_turn("failed")
+            return "failed"
+        if reason in ("knowledge_changed",) and not guard:
+            # 一条都还没发出时,撤回旧知识后用固定安全回复替代旧正文。
+            fallback = knowledge.fallback_reply("stale")
+            if not recovery.update_claimed(
+                    turn.pk, token, knowledge_version="", bot_text=fallback,
+                    degraded=True, failure_code=FailureCode.KNOWLEDGE_CHANGED.value,
+                    failure_phase="output", failure_at=timezone.now()):
+                return "lost"
+            turn.knowledge_version = ""
+            turn.degraded = True
+            turn.failure_code = FailureCode.KNOWLEDGE_CHANGED.value
+            turn.bot_text = fallback
+            rows = delivery.append_deliveries(turn, [fallback], binding=binding)
+            ok2, reason2, _ids = _send_delivery_rows(binding, turn, rows, token=token)
+            if ok2:
+                return _finalize_after_delivery(binding, turn, token)
+            if reason2 != "knowledge_changed":
+                return _handle_delivery_result(binding, turn, token, False, reason2,
+                                               guard=guard)
+        fields = {
+            "bot_text": "", "skip_reason": reason, "error": reason,
+            "failure_code": reason, "failure_phase": "delivery",
+            "failure_at": timezone.now(), "next_retry_at": None,
+        }
+        if not _mark_terminal(turn, token, BotTurn.Status.SKIPPED, **fields):
+            return "lost"
+        services.observe_turn("skipped")
+        return "skipped"
+    if reason in ("im", "unbound"):
+        return _schedule_delivery_retry(binding, turn, token, reason)
+    return _schedule_delivery_retry(binding, turn, token, reason or "im")
+
+
 def _send_bubbles(binding, bubbles: list[str], *, can_send=None) -> tuple[bool, str, list[int]]:
     """按打字节奏把气泡一条条发出去,失败在任务内重试,顺带收集每条的消息 id。
 
@@ -485,169 +831,314 @@ def _schedule_memory(turn: BotTurn) -> None:
     extract_memory.apply_async(args=[turn.pk])
 
 
+def _handle_deferred_result(turn: BotTurn, token: str, result) -> str:
+    """把图层的 deferred 结果转成排期 / 过期 / 耗尽终态。"""
+    code = str(getattr(result, "failure_code", "") or FailureCode.MODEL_OFFLINE.value)
+    outcome = recovery.schedule_retry(
+        turn, token=token, code=code,
+        status_code=getattr(result, "failure_status", None),
+        phase=str(getattr(result, "failure_phase", "") or "model"),
+        retry_after=getattr(result, "retry_after", None),
+    )
+    if outcome == "retry_exhausted":
+        services.observe_turn("failed")
+        _send_exhausted_hint(turn.binding, turn)
+        return "failed"
+    if outcome == "expired":
+        services.observe_turn("skipped")
+        return "skipped"
+    if outcome == "deferred":
+        metrics.BOT_DEFERRED.labels(result="deferred").inc()
+        services.observe_turn("deferred")
+        return "deferred"
+    if outcome == "failed":
+        services.observe_turn("failed")
+    return outcome
+
+
+def _handle_failed_result(turn: BotTurn, token: str, result) -> str:
+    """落永久失败终态(只存原因码/状态码/阶段,不存异常正文)。"""
+    code = str(getattr(result, "failure_code", "") or "model_failed")
+    fields = {
+        "error": code, "failure_code": code,
+        "failure_status": getattr(result, "failure_status", None),
+        "failure_phase": str(getattr(result, "failure_phase", "") or "model"),
+        "failure_at": timezone.now(), "next_retry_at": None, "bot_text": "",
+    }
+    if not _mark_terminal(turn, token, BotTurn.Status.FAILED, **fields):
+        return "lost"
+    logger.error("轮次永久失败 turn=%s code=%s status=%s phase=%s",
+                 turn.pk, code, fields["failure_status"], fields["failure_phase"])
+    services.observe_turn("failed")
+    return "failed"
+
+
 def _respond(binding, turn: BotTurn, prefix: str = "",
-             started_at: float | None = None) -> str:
-    """一轮的核心:跑状态图 → 按 ``TurnResult`` 映射终态 → 分条发送 → 记账。
+             started_at: float | None = None, claim_token: str | None = None,
+             recovery_mode: bool = False) -> str:
+    """一轮的核心:认领 → 复用正文/恢复投递/生成 → 逐气泡确认发送 → 记账。
 
     参数说明:
         binding: ``BotBinding`` 实例。
-        turn: 已落库的 ``BotTurn``(``status=pending``)。
-        prefix: 要拼在第一条气泡前的交代(恢复补发时用「刚在忙」这类措辞);正常轮次传空。
-        started_at: 拿锁时刻(``time.monotonic()``);增强路径的整轮硬时限从它起算。
+        turn: ``BotTurn``;直接调用(test / 人工重试)时可未认领,这里会先认领。
+        prefix: 延迟说明(会作为有序气泡一起持久化,重试不再重新拼接)。
+        started_at: 拿锁时刻(``time.monotonic()``)。
+        claim_token: 已认领令牌;为空时由本函数认领。
+        recovery_mode: 是否到期恢复(强制硬时限与恢复上限)。
 
     返回参数:
-        ``sent`` / ``skipped`` / ``deferred`` / ``failed``(与轮次终态同名,便于日志与指标对齐)。
-
-    使用示例:
-        ``_respond(binding, turn)``(见 ``handle_turn`` 与 ``resume_deferred``)
-
-    备注信息:
-        生成部分交给 ``bot.agent.graph.run_turn``(LangGraph 状态图):危机 / 破甲、知识检索、
-        工具与输出纠偏都在图里;这里保留发送、``_finish`` 与记账。发送前复查绑定状态与
-        ``memory_revision`` 由图中 ``commit_check`` 负责:版本变了就丢弃旧上下文与候选输出,
-        预算允许按新权限重生成,否则 ``skipped`` 且不发送。
-        「模型不可用」用 ``model_ready=False`` 告诉图:安全前置放行后直接 ``deferred``,
-        一次模型都不调。
+        ``sent`` / ``skipped`` / ``deferred`` / ``failed`` / ``busy`` / ``lost``。
     """
-    config = services.default_config()
-    budget = TurnBudget.for_binding(binding, started_at=started_at)
-    bubbles: list[str] = []
-    mood: int | None = None
-    meta_hit = False
-    existing = str(turn.bot_text or "").strip()
+    original_status = turn.status
+    provided_text = str(getattr(turn, "bot_text", "") or "")
+    provided_kv = str(getattr(turn, "knowledge_version", "") or "")
+    token = claim_token
+    if not token:
+        claimed = recovery.claim_turn(
+            turn.pk, allowed_statuses=(BotTurn.Status.PENDING, BotTurn.Status.GENERATING,
+                                       BotTurn.Status.DEFERRED, BotTurn.Status.FAILED))
+        if claimed is None:
+            return "busy"
+        turn = claimed
+        binding = turn.binding or binding
+        token = str(turn.claim_token)
+        updates = {}
+        if provided_text and not str(turn.bot_text or "").strip():
+            turn.bot_text = provided_text
+            updates["bot_text"] = provided_text
+        if provided_kv and not str(turn.knowledge_version or "").strip():
+            turn.knowledge_version = provided_kv
+            updates["knowledge_version"] = provided_kv
+        if updates and not recovery.update_claimed(turn.pk, token, **updates):
+            return "lost"
+    else:
+        turn.binding = binding
+    if not recovery.mark_generating(turn.pk, token):
+        return "lost"
+    turn.status = BotTurn.Status.GENERATING
     generation_started = time.monotonic()
+    is_recovery = bool(
+        recovery_mode or original_status in (BotTurn.Status.DEFERRED,
+                                             BotTurn.Status.GENERATING)
+        or int(turn.retry_count or 0) or int(turn.delivery_retry_count or 0))
+    if started_at is None:
+        started_at = generation_started
+    budget = (TurnBudget.for_recovery(binding, expires_at=recovery.expiry_for(turn),
+                                      started_at=started_at)
+              if is_recovery
+              else TurnBudget.for_binding(binding, started_at=started_at))
+    config = services.default_config()
+    guard_mode = str(turn.skip_reason or "") in ("crisis", "probe")
+    rows = delivery.deliveries(turn)
+    existing = str(turn.bot_text or "").strip()
+
+    # 恢复入口先做过期 / 解绑 / 记忆版本 / 已有更新回复的无气泡前置排除。
+    if is_recovery and not rows and original_status != BotTurn.Status.PENDING:
+        terminal = recovery.expire_if_needed(turn, token=token)
+        if terminal:
+            services.observe_turn("skipped")
+            return "superseded" if terminal == "newer_reply" else "skipped"
+    if is_recovery and rows and timezone.now() >= recovery.expiry_for(turn):
+        delivery.cancel_rows([row for row in rows
+                              if row.status != BotTurnDelivery.Status.SENT], "expired")
+        fields = {
+            "skip_reason": "expired", "failure_code": FailureCode.EXPIRED.value,
+            "failure_phase": "recovery", "failure_at": timezone.now(),
+            "next_retry_at": None,
+        }
+        if not _mark_terminal(turn, token, BotTurn.Status.SKIPPED, **fields):
+            return "lost"
+        services.observe_turn("skipped")
+        return "skipped"
+
+    if rows:
+        confirmed = delivery.confirmed_rows(turn)
+        pending = delivery.pending_rows(turn)
+        if not pending:
+            if confirmed and delivery.all_confirmed(turn):
+                return _finalize_after_delivery(binding, turn, token)
+            return "failed" if confirmed else "skipped"
+        if not confirmed:
+            reason = delivery.send_validity(
+                binding, turn, pending[0], guard=guard_mode)
+            if reason:
+                delivery.cancel_rows(pending, reason)
+                if reason == "knowledge_changed" and not guard_mode:
+                    fallback = knowledge.fallback_reply("stale")
+                    if not recovery.update_claimed(
+                            turn.pk, token, knowledge_version="", bot_text=fallback):
+                        return "lost"
+                    turn.knowledge_version = ""
+                    turn.bot_text = fallback
+                    delivery.append_deliveries(turn, [fallback], binding=binding)
+                    pending = delivery.pending_rows(turn)
+                else:
+                    return _handle_delivery_result(
+                        binding, turn, token, False, reason, guard=guard_mode)
+        if pending:
+            ok, reason, _ids = _send_delivery_rows(
+                binding, turn, delivery.deliveries(turn), token=token, guard=guard_mode)
+            return _handle_delivery_result(
+                binding, turn, token, ok, reason, guard=guard_mode)
+
     if existing:
-        # 重试场景:已经有正文(上次发送失败),不再花一次模型调用
-        # 重发绕过生成图，仍需按同一规则复查权限与知识版本，且不申请模型额度。
-        checked = commit_check({"binding_id": binding.pk, "revision": turn.memory_revision,
-                                "knowledge_version": turn.knowledge_version})
-        if checked["status"] != FINAL:
-            _finish(turn, BotTurn.Status.SKIPPED, skip_reason=checked["skip_reason"], bot_text="")
+        checked = commit_check({
+            "binding_id": binding.pk, "turn_id": turn.pk,
+            "revision": turn.memory_revision,
+            "knowledge_version": turn.knowledge_version,
+            "claim_token": token,
+        })
+        if checked.get("lost_ownership"):
+            return "lost"
+        if checked.get("status") != FINAL:
+            reason = str(checked.get("skip_reason") or "memory_changed")
+            if not _mark_terminal(turn, token, BotTurn.Status.SKIPPED,
+                                  skip_reason=reason, bot_text=""):
+                return "lost"
             services.observe_turn("skipped")
             return "skipped"
         if "bubbles" in checked:
-            bubbles = checked["bubbles"]
-            _record_knowledge_snapshot(turn, "")
+            bubbles = list(checked["bubbles"])
+            mood, meta_hit = None, False
+            if str(turn.knowledge_version or "") and not checked.get("knowledge_version"):
+                if not recovery.update_claimed(turn.pk, token, knowledge_version=""):
+                    return "lost"
+                turn.knowledge_version = ""
         else:
             bubbles, mood, meta_hit = _parse_bubbles(existing)
-    else:
-        _finish(turn, BotTurn.Status.GENERATING)
-        result = run_turn(binding, turn, config=config, budget=budget,
-                          model_ready=services.llm_available(config),
-                          on_model_start=lambda: im_tasks.typing_now(
-                              binding.instance.user_id, binding.user_id))
-        if result.guard in ("crisis", "probe"):
-            return _send_guard_reply(binding, turn, result)
-        if result.status == DEFERRED:
-            _finish(turn, BotTurn.Status.DEFERRED, error=result.error[:200])
-            metrics.BOT_DEFERRED.labels(result="deferred").inc()
-            services.observe_turn("deferred")
-            return "deferred"
-        if result.status == FAILED:
-            _finish(turn, BotTurn.Status.FAILED, error=result.error[:200])
-            services.observe_turn("failed")
-            return "failed"
-        if result.status != FINAL:
-            reason = result.skip_reason or "memory_changed"
-            logger.info("轮次作废:记忆权限变化 binding=%s turn=%s reason=%s",
-                        binding.pk, turn.pk, reason)
-            _finish(turn, BotTurn.Status.SKIPPED, skip_reason=reason)
-            services.observe_turn("skipped")
-            return "skipped"
-        _record_knowledge_snapshot(turn, result.knowledge_version)
-        turn.model = result.model
-        turn.prompt_tokens += result.prompt_tokens
-        turn.completion_tokens += result.completion_tokens
-        turn.latency_ms = int((time.monotonic() - generation_started) * 1000)
-        turn.save(update_fields=["model", "prompt_tokens", "completion_tokens", "latency_ms"])
-        bubbles, mood, meta_hit = result.bubbles, result.mood, result.meta_hit
-        logger.info("模型返回 binding=%s tokens=%s/%s latency=%sms stats=%s",
-                    binding.pk, turn.prompt_tokens, turn.completion_tokens,
-                    turn.latency_ms, result.stats)
+        if meta_hit or not bubbles:
+            bubbles = [safety.SAFE_FALLBACK]
+        if prefix:
+            bubbles = [prefix, *bubbles[:2]]
+        rows = delivery.ensure_deliveries(turn, bubbles, binding=binding)
+        ok, reason, _ids = _send_delivery_rows(
+            binding, turn, delivery.deliveries(turn), token=token)
+        return _handle_delivery_result(binding, turn, token, ok, reason, mood=mood)
 
+    # 还没有任何正文,也没有投递记录:走生成或按已有工具记录收尾。
+    if is_recovery and int(turn.retry_count or 0) >= recovery.max_retries():
+        fields = {
+            "error": "retry_exhausted",
+            "failure_code": FailureCode.RETRY_EXHAUSTED.value,
+            "failure_phase": "recovery", "failure_at": timezone.now(),
+            "next_retry_at": None, "bot_text": "",
+        }
+        if not _mark_terminal(turn, token, BotTurn.Status.FAILED, **fields):
+            return "lost"
+        services.observe_turn("failed")
+        _send_exhausted_hint(binding, turn)
+        return "failed"
+    if BotToolRun.objects.filter(turn_id=turn.pk).exists():
+        bubble = _tool_fallback_bubble(turn.pk)
+        if not recovery.update_claimed(
+                turn.pk, token, degraded=True,
+                failure_code=FailureCode.TOOL_OUTCOME_UNKNOWN.value,
+                failure_phase="model", failure_at=timezone.now()):
+            return "lost"
+        turn.degraded = True
+        rows = delivery.ensure_deliveries(turn, [bubble], binding=binding)
+        ok, reason, _ids = _send_delivery_rows(
+            binding, turn, delivery.deliveries(turn), token=token)
+        return _handle_delivery_result(binding, turn, token, ok, reason)
+
+    if is_recovery and not prefix:
+        waited_min = int((timezone.now() - turn.created_at).total_seconds() // 60)
+        prefix = _late_note(waited_min)
+    model_ready = services.llm_available(config)
+    will_generate = bool(model_ready and budget.can_call_model())
+    if is_recovery and will_generate:
+        if not recovery.update_claimed(turn.pk, token, retry_count=F("retry_count") + 1):
+            return "lost"
+        turn.retry_count = int(turn.retry_count or 0) + 1
+    result = run_turn(
+        binding, turn, config=config, budget=budget, model_ready=model_ready,
+        on_model_start=lambda: im_tasks.typing_now(
+            binding.instance.user_id, binding.user_id),
+        claim_token=token)
+    if result.guard in ("crisis", "probe"):
+        return _send_guard_reply(binding, turn, result, token=token)
+    if result.status == DEFERRED:
+        return _handle_deferred_result(turn, token, result)
+    if result.status == FAILED:
+        return _handle_failed_result(turn, token, result)
+    if result.status != FINAL:
+        if result.lost_ownership:
+            return "lost"
+        reason = str(result.skip_reason or "memory_changed")
+        if not _mark_terminal(turn, token, BotTurn.Status.SKIPPED,
+                              skip_reason=reason, bot_text=""):
+            return "lost"
+        services.observe_turn("skipped")
+        return "skipped"
+
+    fields = {
+        "model": str(result.model or turn.model or ""),
+        "prompt_tokens": int(turn.prompt_tokens or 0) + int(result.prompt_tokens or 0),
+        "completion_tokens": (int(turn.completion_tokens or 0)
+                              + int(result.completion_tokens or 0)),
+        "latency_ms": int((time.monotonic() - generation_started) * 1000),
+        "knowledge_version": str(result.knowledge_version or ""),
+        "memory_revision": int(result.revision or turn.memory_revision or 0),
+    }
+    degraded = bool(getattr(result, "degraded", False))
+    if degraded:
+        code = str(getattr(result, "degraded_code", "")
+                   or getattr(result, "failure_code", "") or "degraded")
+        fields.update(
+            degraded=True, failure_code=code,
+            failure_status=getattr(result, "failure_status", None),
+            failure_phase=str(getattr(result, "failure_phase", "") or "output"),
+            failure_at=timezone.now())
+    else:
+        fields.update(degraded=False, failure_code=None, failure_status=None,
+                      failure_phase="", failure_at=None)
+    if not recovery.update_claimed(turn.pk, token, **fields):
+        return "lost"
+    for key, value in fields.items():
+        if not hasattr(value, "resolve_expression"):
+            setattr(turn, key, value)
+    bubbles = list(result.bubbles or [])
+    mood, meta_hit = result.mood, result.meta_hit
+    logger.info("模型返回 binding=%s tokens=%s/%s latency=%sms stats=%s",
+                binding.pk, turn.prompt_tokens, turn.completion_tokens,
+                fields["latency_ms"], result.stats)
     if meta_hit or not bubbles:
         bubbles = [safety.SAFE_FALLBACK]
     if prefix:
-        # 延迟措辞拼进第一条:先说「刚在忙」,再回内容 —— 单独多发一条会像机器人报时
         bubbles = [prefix, *bubbles[:2]]
-
     if budget.model_calls and _typing_refresh_due(generation_started):
-        # 生成耗时超过一个去抖窗口,首条气泡前再补一次「正在输入」——
-        # imserver 侧不落库,重复发无害(设计稿 §5.6)。
         im_tasks.typing_now(binding.instance.user_id, binding.user_id)
-
-    ok, reason, msg_ids = _send_bubbles(binding, bubbles)
-    joined = "\n".join(bubbles)
-    if not ok:
-        _finish(turn, BotTurn.Status.FAILED, bot_text=joined, error=reason,
-                skip_reason="unbound" if reason == "unbound" else "")
-        services.observe_turn("failed")
-        if reason == "unbound":
-            # 用户已经解绑 / 拉黑:结束这段关系,后续事件不再生成
-            binding.status = BotBinding.Status.CLOSED
-            binding.save(update_fields=["status", "updated_at"])
-        return "failed"
-
-    _finish(turn, BotTurn.Status.SENT, bot_text=joined, error="",
-            bot_msg_id=_last_msg_id(msg_ids))
-    if mood is not None:
-        services.store_mood(binding, mood)
-    binding.last_bot_msg_at = timezone.now()
-    binding.save(update_fields=["last_bot_msg_at", "updated_at"])
-    services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
-    services.observe_turn("sent")
-    _schedule_memory(turn)
-    return "sent"
+    rows = delivery.ensure_deliveries(turn, bubbles, binding=binding)
+    ok, reason, _ids = _send_delivery_rows(
+        binding, turn, delivery.deliveries(turn), token=token)
+    return _handle_delivery_result(binding, turn, token, ok, reason, mood=mood)
 
 
-def _send_guard_reply(binding, turn: BotTurn, result) -> str:
-    """把安全前置(危机 / 破甲硬挡)的固定文案发出去并落 ``skipped`` 终态。
-
-    参数说明:
-        binding: ``BotBinding`` 实例。
-        turn: 当前 ``BotTurn``。
-        result: ``TurnResult``(``guard`` 是 ``crisis`` / ``probe``,``bubbles`` 是固定文案)。
-
-    返回参数:
-        ``skipped``(与轮次终态同名)。
-
-    使用示例:
-        ``return _send_guard_reply(binding, turn, result)``(见 ``_respond``)
-
-    备注信息:
-        固定文案不经过模型,所以也不打「正在输入」;已读由 ``handle_turn`` 统一标。
-    """
+def _send_guard_reply(binding, turn: BotTurn, result, *, token: str | None = None) -> str:
+    """把安全前置(危机 / 破甲硬挡)的固定文案经共享投递入口发出并落 ``skipped``。"""
     bubbles = list(result.bubbles or []) or [safety.SAFE_FALLBACK]
-    ok, reason, msg_ids = _send_bubbles(binding, bubbles)
-    _finish(turn, BotTurn.Status.SKIPPED, bot_text="\n".join(bubbles),
-            skip_reason=result.guard, error="" if ok else reason,
-            bot_msg_id=_last_msg_id(msg_ids))
-    services.observe_turn("skipped")
-    return "skipped"
+    turn.skip_reason = str(result.guard or "")
+    rows = delivery.ensure_deliveries(turn, bubbles, binding=binding)
+    ok, reason, _ids = _send_delivery_rows(
+        binding, turn, delivery.deliveries(turn), token=token, guard=True)
+    if ok:
+        return _finalize_after_delivery(binding, turn, token)
+    return _handle_delivery_result(binding, turn, token, False, reason, guard=True)
 
 
-def _record_knowledge_snapshot(turn: BotTurn, version_key: str) -> None:
-    """把本轮依据的知识发布版本指纹写到轮次上(只写这一列,变化时才写)。
-
-    参数说明:
-        turn: 当前 ``BotTurn``。
-        version_key: 本轮检索时的发布版本指纹;空串表示这一轮没用知识库。
-
-    返回参数:
-        无返回值。
-
-    使用示例:
-        ``_record_knowledge_snapshot(turn, generation.knowledge_version)``
-
-    备注信息:
-        发送前与发送失败重试时都用它跟当前发布版本比对(spec §3.1、§7.1):
-        撤回后旧正文不许再发,缓存里的旧索引也不会被取回。
-    """
+def _record_knowledge_snapshot(turn: BotTurn, version_key: str,
+                               token: str | None = None) -> bool:
+    """把本轮依据的知识发布版本指纹写到轮次上(条件写入,变化时才写)。"""
     value = str(version_key or "")
     if str(getattr(turn, "knowledge_version", "") or "") == value:
-        return
+        return True
+    if token:
+        if not recovery.update_claimed(turn.pk, token, knowledge_version=value):
+            return False
+    else:
+        BotTurn.objects.filter(pk=turn.pk).update(knowledge_version=value)
     turn.knowledge_version = value
-    turn.save(update_fields=["knowledge_version"])
+    return True
 
 
 def _raise_risk(binding, level: str) -> None:
@@ -675,88 +1166,199 @@ def _raise_risk(binding, level: str) -> None:
         binding.save(update_fields=["risk_level", "updated_at"])
 
 
+def _has_pending_for_binding(binding_id: int) -> bool:
+    """判断绑定是否还有未消费的入站事件(MySQL 或旧 Redis 队列)。"""
+    if BotInboundEvent.objects.filter(binding_id=binding_id, status=BotInboundEvent.Status.PENDING).exists():
+        return True
+    return services.pending_count(binding_id) > 0
+
+
 @shared_task
 def handle_turn(binding_id: int) -> str:
-    """一轮的总编排:释放去抖 → 抢锁 → 聚合连发 → 落轮次 → 交给 ``_respond``。
+    """一轮的统一入口:认领新入站 / 到期恢复 → 提交后调用模型或续投。
 
     参数说明:
-        binding_id: ``BotBinding`` 主键。
+        binding_id: ``BotBinding`` 主键(任务只传 binding id)。
 
     返回参数:
-        ``busy``(有并发轮次)/ ``empty``(没有待处理消息)/ ``duplicate``(首条消息已处理过)
-        / ``non_text``(只有图片语音)/ ``disabled``(全局开关关着)或 ``_respond`` 的结果。
-
-    使用示例:
-        ``handle_turn.apply_async(args=[binding.pk], countdown=1.2)``
-        (见 ``bot/internal.py`` 的 ``handle_new_message``)
-
-    备注信息:
-        锁在 ``finally`` 里释放,崩溃时靠 90 秒 TTL 自愈;收尾只在这轮跑的时候**真的又来了
-        消息**(``pending_count`` 非空)时才补排一轮,不能把它们卡在列表里。
-        **判据不能是「抢得到 tick」**:本轮开头刚 ``release_tick`` 删掉那个键,收尾再抢必然
-        成功 —— 那样每 ``BOT_DEBOUNCE_MS`` 空排一轮、永不停止(2026-12-07 联调实测)。
+        ``busy`` / ``empty`` / ``duplicate`` / ``non_text`` / ``disabled`` /
+        ``sent`` / ``skipped`` / ``deferred`` / ``failed`` / ``lost``。
     """
     if not services.globally_enabled():
         return "disabled"
-    binding = (BotBinding.objects.select_related("instance", "instance__persona")
-               .filter(pk=binding_id, status=BotBinding.Status.ACTIVE).first())
-    if binding is None:
+    if not BotBinding.objects.filter(pk=binding_id, status=BotBinding.Status.ACTIVE).exists():
         return "empty"
-
-    services.release_tick(binding_id)
-    token = services.acquire_lock(binding_id)
-    if not token:
-        # 已经有并发轮次在跑:它会顺手把新来的消息一起处理掉
+    lock_token = services.acquire_lock(binding_id)
+    if not lock_token:
         return "busy"
-    started_at = time.monotonic()
     try:
-        items = services.pop_pending(binding_id)
-        if not items:
-            return "empty"
-        merged = "\n".join(str(item.get("text") or "") for item in items
-                           if str(item.get("text") or "").strip())
-        first = items[0]
-        session = _open_session(binding)
-        try:
-            with transaction.atomic():
-                turn = BotTurn.objects.create(
-                    binding=binding, session=session,
-                    user_msg_id=int(first["msg_id"]), user_text=merged,
-                    status=BotTurn.Status.PENDING,
-                    memory_revision=int(binding.memory_revision or 0),
-                )
+        services.release_tick(binding_id)
+        now = timezone.now()
+        claim_token = recovery.new_claim_token()
+        claimed = None
+        with transaction.atomic():
+            binding = (BotBinding.objects.select_for_update()
+                       .select_related("instance", "instance__persona")
+                       .filter(pk=binding_id).first())
+            if binding is None or binding.status != BotBinding.Status.ACTIVE:
+                return "empty"
+            if BotTurn.objects.filter(binding_id=binding.pk).filter(
+                    recovery.active_lease_q()).exists():
+                return "busy"
+            events = list(BotInboundEvent.objects.select_for_update()
+                          .filter(binding=binding, status=BotInboundEvent.Status.PENDING)
+                          .order_by("arrival_seq", "id")[:services.MAX_PENDING_PER_TURN])
+            if events and services.pending_count(binding.pk) == 0:
+                kept_events = []
+                for ev in events:
+                    existing_turn = (BotTurn.objects.filter(
+                        user_msg_id=_user_msg_id(ev.im_msg_id))
+                                     .values_list("pk", flat=True).first())
+                    if existing_turn is not None:
+                        BotInboundEvent.objects.filter(pk=ev.pk).update(
+                            status=BotInboundEvent.Status.PROCESSED,
+                            turn_id=existing_turn, text="")
+                        continue
+                    kept_events.append(ev)
+                events = kept_events
+            if events:
+                all_non_text = all(ev.kind == BotInboundEvent.Kind.NON_TEXT for ev in events)
+                session = _open_session(binding)
+                max_chars = int(getattr(settings, "BOT_MAX_INPUT_CHARS", 2000))
+                merged = "\n".join(str(ev.text or "") for ev in events
+                                   if str(ev.text or "").strip())[:max_chars]
+                first = events[0]
+                try:
+                    turn = BotTurn.objects.create(
+                        binding=binding, session=session,
+                        user_msg_id=_user_msg_id(first.im_msg_id),
+                        user_text=merged, status=BotTurn.Status.PENDING,
+                        memory_revision=int(binding.memory_revision or 0))
+                except IntegrityError:
+                    metrics.BOT_TURNS.labels(status="duplicate").inc()
+                    return "duplicate"
                 session.turn_count = session.turn_count + 1
                 session.save(update_fields=["turn_count"])
-        except IntegrityError:
-            # 同一首条消息已经对应过一轮(事件重投 / 人工重放),不再生成第二份回复
-            metrics.BOT_TURNS.labels(status="duplicate").inc()
-            return "duplicate"
-        binding.last_user_msg_at = timezone.now()
-        binding.save(update_fields=["last_user_msg_at", "updated_at"])
-
-        # 拿到本轮消息就先替 bot 标已读(seq 缺省 0 = 读到最新):否则用户发给 bot 的消息
-        # 永远停在「未读」(设计稿 §5.6)。可丢信号 —— 失败不改轮次状态、不重试;
-        # 危机与防破甲分支同样先标已读,因为那些消息 bot 确实收到了。
-        im_tasks.mark_read_now(binding.instance.user_id, binding.user_id)
-
-        if all(str(item.get("kind") or "text") == "non_text" for item in items):
-            # 只有图片 / 语音:按规则不回,但给一次限频的兜底提示
-            _finish(turn, BotTurn.Status.SKIPPED, skip_reason="non_text")
-            services.observe_turn("skipped")
-            if services.should_send_hint(binding.pk):
-                _send_bubbles(binding, [NON_TEXT_HINT])
-            return "non_text"
-
-        metrics.BOT_TURNS.labels(status="pending").inc()
-        return _respond(binding, turn, started_at=started_at)
+                event_ids = [ev.pk for ev in events]
+                BotInboundEvent.objects.filter(pk__in=event_ids).update(
+                    turn=turn, status=BotInboundEvent.Status.PROCESSED)
+                candidates = list(BotTurn.objects.select_for_update().filter(
+                    binding=binding,
+                    status__in=(BotTurn.Status.DEFERRED, BotTurn.Status.PENDING),
+                ).exclude(pk=turn.pk))
+                recovery.merge_eligible(binding, turn, candidates, now=now)
+                binding.last_user_msg_at = now
+                binding.save(update_fields=["last_user_msg_at", "updated_at"])
+                BotTurn.objects.filter(pk=turn.pk).update(
+                    claim_token=claim_token, lease_until=recovery.lease_expr(),
+                    updated_at=Now())
+                turn.refresh_from_db()
+                turn.binding = binding
+                claimed = {"mode": "new", "turn": turn, "non_text": all_non_text,
+                           "event_ids": event_ids}
+            if claimed is None:
+                items = services.pop_pending(binding.pk)
+                if items:
+                    clean_items = []
+                    seen_ids = set()
+                    for item in items:
+                        try:
+                            msg_id = _user_msg_id(item.get("msg_id"))
+                        except (TypeError, ValueError):
+                            continue
+                        if (item.get("msg_id") in seen_ids) or msg_id in seen_ids:
+                            continue
+                        if BotTurn.objects.filter(user_msg_id=msg_id).exists():
+                            continue
+                        seen_ids.add(msg_id)
+                        seen_ids.add(item.get("msg_id"))
+                        clean_items.append((msg_id, item))
+                    if clean_items:
+                        all_non_text = all(
+                            str(item.get("kind") or "text") == "non_text"
+                            for _mid, item in clean_items)
+                        session = _open_session(binding)
+                        max_chars = int(getattr(settings, "BOT_MAX_INPUT_CHARS", 2000))
+                        merged = "\n".join(str(item.get("text") or "")
+                                           for _mid, item in clean_items
+                                           if str(item.get("text") or "").strip())[:max_chars]
+                        first_id = clean_items[0][0]
+                        try:
+                            turn = BotTurn.objects.create(
+                                binding=binding, session=session, user_msg_id=first_id,
+                                user_text=merged, status=BotTurn.Status.PENDING,
+                                memory_revision=int(binding.memory_revision or 0))
+                        except IntegrityError:
+                            metrics.BOT_TURNS.labels(status="duplicate").inc()
+                            return "duplicate"
+                        session.turn_count = session.turn_count + 1
+                        session.save(update_fields=["turn_count"])
+                        candidates = list(BotTurn.objects.select_for_update().filter(
+                            binding=binding,
+                            status__in=(BotTurn.Status.DEFERRED, BotTurn.Status.PENDING),
+                        ).exclude(pk=turn.pk))
+                        recovery.merge_eligible(binding, turn, candidates, now=now)
+                        binding.last_user_msg_at = now
+                        binding.save(update_fields=["last_user_msg_at", "updated_at"])
+                        BotTurn.objects.filter(pk=turn.pk).update(
+                            claim_token=claim_token, lease_until=recovery.lease_expr(),
+                            updated_at=Now())
+                        turn.refresh_from_db()
+                        turn.binding = binding
+                        claimed = {"mode": "new", "turn": turn,
+                                   "non_text": all_non_text, "event_ids": []}
+            if claimed is None:
+                due = list(BotTurn.objects.select_for_update().filter(
+                    binding=binding).filter(recovery.due_turn_q(now))
+                    .order_by("created_at", "id"))
+                if due:
+                    progress = [
+                        item for item in due
+                        if BotTurnDelivery.objects.filter(turn=item).exists()
+                        or BotToolRun.objects.filter(turn=item).exists()
+                        or str(item.bot_text or "").strip()
+                    ]
+                    if progress:
+                        absorbing = progress[0]
+                    else:
+                        absorbing = due[-1]
+                        candidates = [item for item in due
+                                      if item.pk != absorbing.pk
+                                      and item.created_at <= absorbing.created_at]
+                        recovery.merge_eligible(binding, absorbing, candidates, now=now)
+                    BotTurn.objects.filter(pk=absorbing.pk).update(
+                        claim_token=claim_token, lease_until=recovery.lease_expr(),
+                        next_retry_at=None, updated_at=Now())
+                    absorbing.refresh_from_db()
+                    absorbing.binding = binding
+                    claimed = {"mode": "recovery", "turn": absorbing,
+                               "non_text": False, "event_ids": []}
+            if claimed is None:
+                return "empty"
+        turn = claimed["turn"]
+        binding = (BotBinding.objects.select_related("instance", "instance__persona")
+                   .filter(pk=binding_id).first())
+        turn.binding = binding
+        if claimed["mode"] == "new":
+            if claimed["event_ids"]:
+                BotInboundEvent.objects.filter(pk__in=claimed["event_ids"]).update(text="")
+            if claimed["non_text"]:
+                if not _mark_terminal(turn, claim_token, BotTurn.Status.SKIPPED,
+                                      skip_reason="non_text"):
+                    return "lost"
+                services.observe_turn("skipped")
+                if services.should_send_hint(binding.pk):
+                    _send_bubbles(binding, [NON_TEXT_HINT])
+                return "non_text"
+            im_tasks.mark_read_now(binding.instance.user_id, binding.user_id)
+            metrics.BOT_TURNS.labels(status="pending").inc()
+            return _respond(binding, turn, started_at=time.monotonic(),
+                            claim_token=claim_token, recovery_mode=False)
+        return _respond(binding, turn, started_at=time.monotonic(),
+                        claim_token=claim_token, recovery_mode=True)
     finally:
-        services.release_lock(binding_id, token)
-        # 这期间又来了消息(或者积压超过一轮的合并上限):补排一轮,别让它们卡在列表里。
-        # 先问「真的还有积压」再抢 tick:本轮开头刚 release_tick,单抢 tick 必然成功,
-        # 空闲会话会因此每 BOT_DEBOUNCE_MS 自旋一轮、永不停止(#634)。
-        # 两条一起判也顺手去重:入队侧(``bot/internal.py``)已经抢到 tick 排过的那条,
-        # 这里抢不到 tick,不会重复排。
-        if services.pending_count(binding_id) and services.claim_tick(binding_id):
+        services.release_lock(binding_id, lock_token)
+        if _has_pending_for_binding(binding_id) and services.claim_tick(binding_id):
             delay = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
             handle_turn.apply_async(args=[binding_id], countdown=delay)
 
@@ -786,57 +1388,58 @@ def probe_mcp_servers():
 
 
 @shared_task
-def resume_deferred(bot_user_id: int) -> str:
-    """模型恢复后,把该 bot 名下积压的 deferred 轮次合并补发(设计稿 §5.8)。
+def scan_due_turns(bot_user_id: int | None = None) -> dict:
+    """周期扫描到期 / 卡死轮次与待处理入站事件,按绑定去重后只投递绑定 ID。
 
     参数说明:
-        bot_user_id: bot 的账号 id(``BotInstance.user_id``),不是 binding id。
+        bot_user_id: 可选,只扫描某个 bot 账号名下的绑定(探针提早唤醒用)。
 
     返回参数:
-        ``resumed``(补了几轮)/ ``none``(没有可补的)/ ``expired``(全部超过补发窗口)。
+        ``{"bindings": [...], "dispatched": n}``。
 
     使用示例:
-        ``resume_deferred.delay(bot_user_id)``(见 ``probe_llm`` 的恢复分支)
+        Celery Beat 每 30 秒调用;管理命令 ``bot_scan_turns`` 调用同一个服务。
+    """
+    return recovery.scan_due(bot_user_id=bot_user_id)
+
+
+@shared_task
+def resume_deferred(bot_user_id: int) -> str:
+    """兼容入口:模型恢复后提早唤醒该 bot 的到期轮次,不绕过 ``next_retry_at``。
+
+    参数说明:
+        bot_user_id: bot 账号 id(``BotInstance.user_id``)。
+
+    返回参数:
+        ``resumed`` / ``none``。
 
     备注信息:
-        **按 binding 合并而不是逐条补发**:只取最近一条 deferred,更早的标 ``superseded``,
-        文本并进最近那条一起回 —— 否则恢复瞬间会喷出十几条互相矛盾的消息。
-        距离首条超过 ``BOT_DEFER_MAX_HOURS`` 的直接标 ``expired`` 不补,用户再发新消息按新轮次处理。
+        真正的认领、合并与限流由 ``recovery.scan_due`` / ``handle_turn`` 统一处理。
     """
-    resumed = 0
-    expired = 0
-    max_hours = int(getattr(settings, "BOT_DEFER_MAX_HOURS", 24))
-    bindings = (BotBinding.objects.select_related("instance", "instance__persona")
-                .filter(instance__user_id=bot_user_id, status=BotBinding.Status.ACTIVE))
-    for binding in bindings:
-        turns = list(BotTurn.objects.filter(binding=binding, status=BotTurn.Status.DEFERRED)
-                     .order_by("-created_at", "-id"))
-        if not turns:
-            continue
-        newest, older = turns[0], turns[1:]
-        waited = timezone.now() - newest.created_at
-        if waited > timedelta(hours=max_hours):
-            for turn in turns:
-                _finish(turn, BotTurn.Status.SKIPPED, skip_reason="expired")
-                metrics.BOT_DEFERRED.labels(result="expired").inc()
-            expired += 1
-            continue
-        if older:
-            merged = "\n".join(item.user_text for item in list(reversed(older)) + [newest]
-                               if str(item.user_text or "").strip())
-            for turn in older:
-                _finish(turn, BotTurn.Status.SUPERSEDED)
-            newest.user_text = merged
-            # 离线期间可能混有旧客户端消息。合并后原参数和授权快照均不再适用。
-        newest.save(update_fields=["user_text", "updated_at"])
-        note = _late_note(int(waited.total_seconds() // 60))
-        outcome = _respond(binding, newest, prefix=note)
-        if outcome == "sent":
-            resumed += 1
-            metrics.BOT_DEFERRED.labels(result="resumed").inc()
-    if resumed:
+    started = timezone.now()
+    result = recovery.scan_due(bot_user_id=int(bot_user_id), dispatch=False)
+    bindings = result.get("bindings") or []
+    if not bindings:
+        return "none"
+    outcomes = [handle_turn(int(binding_id)) for binding_id in bindings]
+    if any(item == "sent" for item in outcomes):
         return "resumed"
-    return "expired" if expired else "none"
+    expired = (BotTurn.objects.filter(
+        binding__instance__user_id=int(bot_user_id),
+        status=BotTurn.Status.SKIPPED, skip_reason="expired",
+        updated_at__gte=started,
+    ).exists())
+    if expired:
+        return "expired"
+    if any(item in ("deferred", "failed") for item in outcomes):
+        return "resumed"
+    return "none"
+
+
+@shared_task
+def mask_legacy_turns_audit() -> dict:
+    """只读盘点历史无租约轮次,供运营核对(不自动重放任何轮次)。"""
+    return recovery.inventory_legacy_turns()
 
 
 # --- 记忆抽取、画像与摘要(设计稿 §6.3 / §6.5)---
@@ -1040,7 +1643,8 @@ def extract_memory(turn_id: int) -> str:
     if turn is None:
         return "skipped"
     binding = turn.binding
-    if turn.status != BotTurn.Status.SENT or not str(turn.user_text or "").strip():
+    if (turn.status != BotTurn.Status.SENT and not turn.partial_sent) \
+            or not str(turn.user_text or "").strip():
         return "skipped"
     if binding.status != BotBinding.Status.ACTIVE:
         return "skipped"
@@ -1238,8 +1842,11 @@ def _transcript(turns: list[BotTurn]) -> str:
     for turn in turns:
         if str(turn.user_text or "").strip():
             lines.append(f"对方:{turn.user_text.strip()}")
-        if str(turn.bot_text or "").strip():
-            lines.append(f"你:{turn.bot_text.strip()}")
+        rows = delivery.deliveries(turn)
+        bot_text = ("\n".join(delivery.confirmed_texts(turn)) if rows
+                    else str(turn.bot_text or ""))
+        if str(bot_text or "").strip():
+            lines.append(f"你:{bot_text.strip()}")
     return "\n".join(lines)[:SUMMARY_TRANSCRIPT_CHARS]
 
 
@@ -1275,7 +1882,8 @@ def summarize_session(session_id: int) -> str:
         return "disabled"
     if str(session.summary or "").strip():
         return "cached"
-    turns = list(BotTurn.objects.filter(session=session, status=BotTurn.Status.SENT)
+    turns = list(BotTurn.objects.filter(session=session)
+                 .filter(Q(status=BotTurn.Status.SENT) | Q(partial_sent=True))
                  .order_by("created_at", "id"))
     if not turns:
         return "empty"
@@ -1705,9 +2313,12 @@ def _mask_turn_batch(turn_ids: list[int]) -> int:
     """
     if not turn_ids:
         return 0
-    return (BotTurn.objects.filter(pk__in=turn_ids)
-            .exclude(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT)
-            .update(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT))
+    updated = (BotTurn.objects.filter(pk__in=turn_ids)
+               .exclude(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT)
+               .update(user_text=TURN_MASKED_TEXT, bot_text=TURN_MASKED_TEXT))
+    delivery.mask_turn_deliveries(turn_ids, TURN_MASKED_TEXT)
+    BotInboundEvent.objects.filter(turn_id__in=turn_ids).exclude(text="").update(text="")
+    return updated
 
 
 @shared_task
@@ -1771,6 +2382,10 @@ def prune_turns(dry_run: bool = False, days: int | None = None) -> dict:
             cursor = batch[-1]
         if masked:
             metrics.BOT_TURNS_MASKED.inc(masked)
+        BotInboundEvent.objects.filter(
+            status=BotInboundEvent.Status.PENDING, received_at__lt=cutoff,
+        ).update(status=BotInboundEvent.Status.DROPPED, drop_reason="expired", text="")
+        BotInboundEvent.objects.filter(received_at__lt=cutoff).exclude(text="").update(text="")
     if masked:
         logger.info("对话原文打码:scanned=%s masked=%s cutoff=%s dry_run=%s",
                     scanned, masked, cutoff.isoformat(), dry_run)

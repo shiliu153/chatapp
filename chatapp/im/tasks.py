@@ -1159,7 +1159,8 @@ def pair_remove_now(user_a_id: int, user_b_id: int) -> bool:
 
 
 def send_text_to_user_now_with_id(from_user_id: int, to_user_id: int,
-                                  text: str) -> tuple[bool, int | None]:
+                                  text: str,
+                                  client_msg_id: str | None = None) -> tuple[bool, int | None]:
     """同步给指定账号发一条文本,并把 imserver 的消息 id 一起带回来。
 
     参数说明:
@@ -1187,10 +1188,14 @@ def send_text_to_user_now_with_id(from_user_id: int, to_user_id: int,
     sender, receiver = _user(from_user_id), _user(to_user_id)
     if sender is None or receiver is None:
         return False, None
-    return im_client.send_text_with_id(sender.im_user_id, receiver.im_user_id, str(text))
+    if client_msg_id is None:
+        return im_client.send_text_with_id(sender.im_user_id, receiver.im_user_id, str(text))
+    return im_client.send_text_with_id(sender.im_user_id, receiver.im_user_id, str(text),
+                                       client_msg_id=client_msg_id)
 
 
-def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool:
+def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str,
+                          client_msg_id: str | None = None) -> bool:
     """同步给指定账号发一条文本,只要成败(bot 开场白等不落轮次的场景用)。
 
     参数说明:
@@ -1209,7 +1214,8 @@ def send_text_to_user_now(from_user_id: int, to_user_id: int, text: str) -> bool
         ``send_text_to_user_now_with_id`` 的薄包装(丢掉 id),两者是**同一次**发送,
         不是两条通道。要回填 ``BotTurn.bot_msg_id`` 的调用方用带 id 的那条。
     """
-    return send_text_to_user_now_with_id(from_user_id, to_user_id, text)[0]
+    return send_text_to_user_now_with_id(from_user_id, to_user_id, text,
+                                         client_msg_id=client_msg_id)[0]
 
 
 def typing_now(from_user_id: int, to_user_id: int) -> bool:

@@ -17,7 +17,8 @@ from langchain_core.messages import SystemMessage
 
 from config import metrics
 
-from ... import crypto
+from ... import crypto, recovery
+from ...failures import FailureCode, classify_exception
 from ...mcp import authorization
 from ...models import BotModelConfig, BotToolRun, BotTurn
 from .. import prompts
@@ -118,17 +119,8 @@ def _is_deferred_error(exc: BaseException) -> bool:
     使用示例:
         ``if _is_deferred_error(exc): return {... "status": DEFERRED}``
     """
-    if isinstance(exc, (OutboundGuardError, ModelUnavailable, TimeoutError, OSError)):
-        return True
-    try:
-        import httpx
-        from openai import APIError as OpenAIAPIError
-
-        if isinstance(exc, (httpx.HTTPError, OpenAIAPIError)):
-            return True
-    except Exception:  # noqa: BLE001  openai 导入失败不影响分类
-        return False
-    return False
+    info = classify_exception(exc)
+    return bool(info.transient)
 
 
 def _failure(exc: BaseException) -> dict:
@@ -143,15 +135,54 @@ def _failure(exc: BaseException) -> dict:
     使用示例:
         ``return _failure(exc)``
     """
-    if isinstance(exc, crypto.BotSecretError):
-        logger.error("模型密钥不可用")
-        return {"status": FAILED, "error": str(exc)[:200], "route": "end"}
-    if _is_deferred_error(exc):
-        logger.warning("模型不可用,进 deferred:%s", type(exc).__name__)
-        return {"status": DEFERRED, "error": f"{type(exc).__name__}: {exc}"[:200],
-                "route": "end"}
-    logger.warning("模型调用异常:%s", type(exc).__name__)
-    return {"status": FAILED, "error": f"{type(exc).__name__}: {exc}"[:200], "route": "end"}
+    info = classify_exception(exc, phase="model")
+    payload = {
+        "status": DEFERRED if info.transient and not info.stop else FAILED,
+        "error": info.code,
+        "failure_code": info.code,
+        "failure_status": info.status_code,
+        "failure_phase": info.phase,
+        "retry_after": info.retry_after,
+        "route": "end",
+    }
+    if payload["status"] == DEFERRED:
+        logger.warning("模型暂不可用,进 deferred code=%s", info.code)
+    else:
+        logger.warning("模型永久失败 code=%s status=%s", info.code, info.status_code)
+    return payload
+
+
+def _lease_ok(state: dict) -> bool:
+    """外呼前检查并续租;没有令牌的兼容/单测路径直接放行。"""
+    token = state.get("claim_token")
+    if not token:
+        return True
+    return recovery.renew_claim(int(state.get("turn_id")), str(token))
+
+
+def _lost() -> dict:
+    """失去租约/令牌后的统一终止增量。"""
+    return {"status": STALE, "skip_reason": "lease_lost", "lost_ownership": True,
+            "bubbles": [], "route": "end"}
+
+
+def _has_tool_effects(state: dict) -> bool:
+    """本轮是否已经发生工具请求或外呼(包括结果不明)。"""
+    if any(state.get(key) for key in ("tool_run", "tool_history", "mcp_step", "tool_step")):
+        return True
+    turn_id = state.get("turn_id")
+    return bool(turn_id and BotToolRun.objects.filter(turn_id=turn_id).exists())
+
+
+def _tool_failure_code(state: dict) -> str:
+    """工具已执行后模型失败时的固定兜底类别。"""
+    if state.get("mcp_step"):
+        return "mcp_summary"
+    turn_id = state.get("turn_id")
+    if turn_id and BotToolRun.objects.filter(
+            turn_id=turn_id, executor_type="mcp").exists():
+        return "mcp_summary"
+    return "tool_summary"
 
 
 def _config_for(state: dict):
@@ -348,60 +379,101 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
     budget = state.get("budget")
     if budget is None:
         return {"status": STALE, "skip_reason": "memory_changed", "route": "end"}
-    used_mcp = bool(state.get("mcp_step"))
-    if not budget.take_model_call():
-        if state.get("tool_run") is not None:
-            # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
-            logger.info("工具已执行但模型额度用尽 binding=%s", state.get("binding_id"))
-            return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
-                    "model_calls": budget.model_calls, "route": "end"}
-        return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
-                "model_calls": budget.model_calls, "route": "end"}
-    if not _mcp_current(state):
-        return _revoked()
+    turn_id = state.get("turn_id")
+    if turn_id:
+        history_len = len(state.get("tool_history") or [])
+        if BotToolRun.objects.filter(turn_id=turn_id).count() > history_len:
+            logger.warning("发现本图之外的工具执行记录,禁止重新生成 turn=%s", turn_id)
+            return {"status": FINAL, "bubbles": [_tool_failure_bubble(_tool_failure_code(state))],
+                    "degraded": True, "degraded_code": FailureCode.TOOL_OUTCOME_UNKNOWN.value,
+                    "failure_code": FailureCode.TOOL_OUTCOME_UNKNOWN.value,
+                    "failure_phase": "model", "model_calls": budget.model_calls,
+                    "route": "end"}
+    retry_used = bool(state.get("model_retry_used"))
     typed = bool(state.get("typed"))
-    if not typed:
-        if on_model_start is not None:
-            on_model_start()
-        typed = True
-    config = _config_for(state)
-    tool_defs = list(state.get("tool_defs") or [])
-    if not budget.can_call_model():
-        tool_defs = []
-    stats = dict(state.get("stats") or {})
-    if tool_defs:
-        stats["tool_definition_tokens"] = (stats.get("tool_definition_tokens", 0)
-                                           + agent_tools.definition_tokens(tool_defs))
-    started = time.monotonic()
-    try:
-        chat = model if model is not None else build_chat_model(config, budget)
-        if tool_defs and hasattr(chat, "bind_tools"):
-            chat = chat.bind_tools(tool_defs, parallel_tool_calls=False)
-        response = chat.invoke(list(state.get("messages") or []))
-    except Exception as exc:  # noqa: BLE001  模型异常一律映射成终态
-        if used_mcp:
-            # 已经执行过外呼的轮次不能进入 deferred 合并补发和再次生成。
-            return {"status": FINAL, "bubbles": [_tool_failure_bubble("mcp_summary")],
+    while True:
+        if not budget.take_model_call():
+            if state.get("tool_run") is not None:
+                # 工具已跑过但没额度组织答复:回固定提示,不编造、不把结果当气泡
+                logger.info("工具已执行但模型额度用尽 binding=%s", state.get("binding_id"))
+                return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
+                        "model_calls": budget.model_calls, "route": "end"}
+            return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                     "model_calls": budget.model_calls, "route": "end"}
-        return {**_failure(exc), "typed": typed}
+        if not _mcp_current(state):
+            return _revoked()
+        if not _lease_ok(state):
+            return {**_lost(), "model_calls": budget.model_calls, "typed": typed}
+        if not typed:
+            if on_model_start is not None:
+                on_model_start()
+            typed = True
+        config = _config_for(state)
+        tool_defs = list(state.get("tool_defs") or [])
+        if not budget.can_call_model():
+            tool_defs = []
+        stats = dict(state.get("stats") or {})
+        if tool_defs:
+            stats["tool_definition_tokens"] = (stats.get("tool_definition_tokens", 0)
+                                               + agent_tools.definition_tokens(tool_defs))
+        started = time.monotonic()
+        try:
+            chat = model if model is not None else build_chat_model(config, budget)
+            if tool_defs and hasattr(chat, "bind_tools"):
+                chat = chat.bind_tools(tool_defs, parallel_tool_calls=False)
+            response = chat.invoke(list(state.get("messages") or []))
+            break
+        except Exception as exc:  # noqa: BLE001  模型异常统一归一成有限枚举
+            info = classify_exception(exc, phase="model")
+            if _has_tool_effects(state):
+                return {
+                    "status": FINAL,
+                    "bubbles": [_tool_failure_bubble(_tool_failure_code(state))],
+                    "degraded": True,
+                    "degraded_code": FailureCode.TOOL_OUTCOME_UNKNOWN.value,
+                    "failure_code": FailureCode.TOOL_OUTCOME_UNKNOWN.value,
+                    "failure_status": info.status_code,
+                    "failure_phase": "model",
+                    "model_calls": budget.model_calls,
+                    "typed": typed,
+                    "model_retry_used": retry_used,
+                    "route": "end",
+                }
+            if info.retry_once and not retry_used and budget.can_call_model():
+                retry_used = True
+                logger.warning("模型瞬时故障,同轮立即重试一次 code=%s", info.code)
+                continue
+            return {
+                "status": DEFERRED if info.transient and not info.stop else FAILED,
+                "error": info.code,
+                "failure_code": info.code,
+                "failure_status": info.status_code,
+                "failure_phase": info.phase,
+                "retry_after": info.retry_after,
+                "model_calls": budget.model_calls,
+                "typed": typed,
+                "model_retry_used": retry_used,
+                "route": "end",
+            }
     usage = _accumulate(dict(state.get("usage") or {}), _usage_delta(response, config))
     usage["latency_ms"] = int((time.monotonic() - started) * 1000)
-    turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
+    turn = BotTurn.objects.filter(pk=turn_id).first()
     if turn is not None and not revision_matches(turn):
         logger.info("记忆版本在生成中变化,丢弃候选输出 binding=%s", state.get("binding_id"))
         if budget.can_call_model():
             return {"usage": usage, "model_calls": budget.model_calls, "typed": typed,
-                    "route": "reload"}
+                    "model_retry_used": retry_used, "route": "reload"}
         return {"status": STALE, "skip_reason": "memory_changed", "bubbles": [],
                 "usage": usage, "model_calls": budget.model_calls, "typed": typed,
-                "route": "end"}
+                "model_retry_used": retry_used, "route": "end"}
     if not _mcp_current(state):
-        return {**_revoked(), "usage": usage, "model_calls": budget.model_calls}
+        return {**_revoked(), "usage": usage, "model_calls": budget.model_calls,
+                "model_retry_used": retry_used}
     tool_calls = list(getattr(response, "tool_calls", None) or [])
     # LangChain 将参数解析失败的调用单列。混合返回同样属于多调用，整批拒绝。
     tool_calls.extend(getattr(response, "invalid_tool_calls", None) or [])
     delta = {"usage": usage, "model_calls": budget.model_calls, "typed": typed,
-             "tool_defs": tool_defs, "stats": stats}
+             "model_retry_used": retry_used, "tool_defs": tool_defs, "stats": stats}
     if tool_calls:
         return {**delta, "tool_calls_raw": tool_calls, "route": "gate_tool"}
     return {**delta, "raw": _content_text(response), "route": "finalize"}
@@ -426,6 +498,8 @@ def regenerate(state: dict, *, model=None) -> dict:
     budget = state.get("budget")
     usage = dict(state.get("usage") or {})
     raw = str(state.get("raw") or "")
+    if not _lease_ok(state):
+        return {**_lost(), "regenerated": True}
     if not _mcp_current(state):
         return {"regenerated": True, "raw": "", "route": "finalize"}
     if budget is None or not budget.take_model_call():
@@ -437,9 +511,13 @@ def regenerate(state: dict, *, model=None) -> dict:
             chat = build_chat_model(config, budget)
         except Exception:  # noqa: BLE001  配置问题按「仍命中」处理
             return {"regenerated": True, "route": "finalize"}
+    note = str(state.get("regenerate_note") or REGENERATE_NUDGE)
     messages = [*list(state.get("messages") or []),
-                SystemMessage(content=REGENERATE_NUDGE)]
+                SystemMessage(content=note)]
     try:
+        tool_defs = list(state.get("tool_defs") or [])
+        if tool_defs and hasattr(chat, "bind_tools") and budget.can_call_model():
+            chat = chat.bind_tools(tool_defs, parallel_tool_calls=False)
         response = chat.invoke(messages)
     except Exception as exc:  # noqa: BLE001  重生成失败 → 仍按命中走安全句
         logger.warning("重生成失败,改用安全句:%s", type(exc).__name__)
@@ -517,7 +595,8 @@ def gate_tool(state: dict) -> dict:
         bubble = _tool_failure_bubble(checked.error_category)
         return {"tool_run": summary, "status": FINAL, "bubbles": [bubble], "route": "fixed"}
     return {"tool_step": {"call": call, "spec": checked.spec,
-                          "arguments": dict(checked.arguments)}, "route": "run_tool"}
+                          "arguments": dict(checked.arguments),
+                          "raw_arguments": dict(call.arguments)}, "route": "run_tool"}
 
 
 def run_tool(state: dict) -> dict:
@@ -537,9 +616,12 @@ def run_tool(state: dict) -> dict:
     call = tool_step.get("call")
     spec = tool_step.get("spec")
     arguments = dict(tool_step.get("arguments") or {})
+    raw_arguments = dict(tool_step.get("raw_arguments") or arguments)
     if call is None or spec is None:
         return {"status": FINAL, "bubbles": [agent_tools.FALLBACK_NOT_COMPUTED],
                 "route": "fixed"}
+    if not _lease_ok(state):
+        return _lost()
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     history = state.get("tool_history") or []
     step = len(history) + 1
@@ -570,7 +652,22 @@ def run_tool(state: dict) -> dict:
         timeout = min(timeout, remaining)
     claimed.executor_type = spec.executor_type
     claimed.server_key = spec.server_key
+    if not _lease_ok(state):
+        return _lost()
     result = agent_tools.execute(spec, arguments, timeout_seconds=timeout, run=claimed)
+    date_results = list(state.get("date_results") or [])
+    date_failures = list(state.get("date_failures") or [])
+    if spec.name == "date_diff":
+        if result.ok and isinstance(result.value, dict):
+            date_results.append({
+                "start": str(result.value.get("start") or ""),
+                "end": str(result.value.get("end") or ""),
+                "days": int(result.value.get("days") or 0),
+                "query_start": str(raw_arguments.get("start") or ""),
+                "query_end": str(raw_arguments.get("end") or ""),
+            })
+        else:
+            date_failures.append(str(result.error_category or "failed"))
     if not result.ok:
         status = BotToolRun.Status.TIMEOUT if result.timeout else BotToolRun.Status.FAILED
         label_result = "timeout" if result.timeout else "failed"
@@ -597,9 +694,11 @@ def run_tool(state: dict) -> dict:
             return {"tool_run": summary, "tool_defs": [], "route": "call_model",
                     "tool_history": [*history, (call.call_id, call.name, arguments)],
                     "messages": [*state["messages"], *exchange],
-                    "tool_exchange": [*state["tool_exchange"], *exchange]}
+                    "tool_exchange": [*state["tool_exchange"], *exchange],
+                    "date_results": date_results, "date_failures": date_failures}
         return {"tool_run": summary, "status": FINAL,
-                "bubbles": [_tool_failure_bubble(category)], "route": "fixed"}
+                "bubbles": [_tool_failure_bubble(category)], "route": "fixed",
+                "date_results": date_results, "date_failures": date_failures}
     agent_tools.finish_step(claimed, status=BotToolRun.Status.SUCCEEDED,
                             latency_ms=result.latency_ms, queue_ms=queue_ms,
                             result_tokens=result.result_tokens)
@@ -618,7 +717,8 @@ def run_tool(state: dict) -> dict:
         if claimed.fallback_type == "stale_cache":
             bubble = spec.render_cached(result.value, claimed.cached_at)
             return {"tool_run": summary, "mcp_step": step, "status": FINAL,
-                    "bubbles": [bubble], "route": "fixed"}
+                    "bubbles": [bubble], "route": "fixed",
+                    "date_results": date_results, "date_failures": date_failures}
     mcp_step = step if spec.executor_type == "mcp" else state.get("mcp_step", 0)
     # 远程授权只消费一次，后续仍可使用本地纯函数。
     registry = state.get("tool_registry") or agent_tools.ToolRegistry.snapshot()
@@ -644,6 +744,8 @@ def run_tool(state: dict) -> dict:
         "tool_defs": definitions,
         "stats": stats,
         "tool_run": summary,
+        "date_results": date_results,
+        "date_failures": date_failures,
         "route": "call_model",
     }
 

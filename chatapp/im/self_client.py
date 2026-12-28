@@ -226,7 +226,7 @@ def send_custom_elem(from_identifier: str, to_identifier: str, data: dict,
 
 
 def send_text_with_id(from_identifier: str, to_identifier: str,
-                      text: str) -> tuple[bool, int | None]:
+                      text: str, client_msg_id: str | None = None) -> tuple[bool, int | None]:
     """发送文本消息,并把 imserver 落库后的消息 id 一起带回来。
 
     参数说明:
@@ -250,11 +250,11 @@ def send_text_with_id(from_identifier: str, to_identifier: str,
         用户就会收到两条一模一样的消息。
         与 ``send_text`` 是同一次请求、同一份 HMAC 与 ``im_calls_total`` 口径,不是第二条通道。
     """
-    body = _post_json(
-        "/internal/send",
-        {"from": _uid(from_identifier), "to": _uid(to_identifier),
-         "kind": "text", "text": text},
-    )
+    payload = {"from": _uid(from_identifier), "to": _uid(to_identifier),
+               "kind": "text", "text": text}
+    if client_msg_id is not None:
+        payload["client_msg_id"] = str(client_msg_id)
+    body = _post_json("/internal/send", payload)
     if body is None:
         return False, None
     try:
@@ -264,7 +264,8 @@ def send_text_with_id(from_identifier: str, to_identifier: str,
         return True, None
 
 
-def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
+def send_text(from_identifier: str, to_identifier: str, text: str,
+              client_msg_id: str | None = None) -> bool:
     """发送文本消息(手测/联调用)。
 
     参数说明:
@@ -284,7 +285,8 @@ def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
         第二个返回值 —— ``im/client.py``、``im/management/commands/im_send.py`` 与既有用例
         都按 ``bool`` 用它。
     """
-    return send_text_with_id(from_identifier, to_identifier, text)[0]
+    return send_text_with_id(from_identifier, to_identifier, text,
+                             client_msg_id=client_msg_id)[0]
 
 
 def send_typing(from_identifier: str, to_identifier: str) -> bool:

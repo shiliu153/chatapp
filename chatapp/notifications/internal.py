@@ -200,7 +200,11 @@ def new_message(request):
     from bot import internal as bot_internal
 
     if bot_internal.is_bot_recipient(payload["to_user_id"]):
-        result = bot_internal.handle_new_message(payload)
+        try:
+            result = bot_internal.handle_new_message(payload)
+        except bot_internal.InboundStorageError:
+            logger.error("bot 事件未能落库 to=%s", payload["to_user_id"])
+            return _error(503, "消息暂时无法接收，请稍后重试")
         logger.info("bot 事件 to=%s result=%s", payload["to_user_id"], result)
         return JsonResponse({"ok": True, "bot": result}, status=202)
     # 推送路径仍然只取 200 字:解析时放宽是为了 bot 分支能拿到完整输入

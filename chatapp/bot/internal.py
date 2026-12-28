@@ -34,18 +34,35 @@ imserver 的「对端不在线」分支,用现成的 HMAC 内部事件回调 Dja
 import logging
 
 from django.conf import settings
+from django.db import DatabaseError, IntegrityError, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from config import metrics
 
 from . import services
-from .models import BotBinding
+from .models import BotBinding, BotInboundEvent
 from .tasks import handle_turn
 
 logger = logging.getLogger(__name__)
 
 # imserver 把非文本消息的预览替换成这些占位符(见 docs/ops/push.md)
 NON_TEXT_MARKERS = ("[图片]", "[语音]", "[视频]", "[文件]", "[位置]", "[表情]")
+
+
+class InboundStorageError(RuntimeError):
+    """入站事件无法写入 MySQL 时抛给入口,由视图返回可识别的 503。"""
+
+
+def _wake(binding_id: int) -> None:
+    """提交后尝试用 Redis 去抖唤醒;失败留给数据库扫描找回。"""
+    try:
+        if not services.claim_tick(binding_id):
+            return
+        countdown = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
+        handle_turn.apply_async(args=[binding_id], countdown=countdown)
+    except Exception:  # noqa: BLE001  排队失败不影响已落库事件
+        logger.warning("bot 入站唤醒失败 binding=%s", binding_id, exc_info=True)
 
 
 def is_bot_recipient(user_id: int) -> bool:
@@ -105,30 +122,55 @@ def handle_new_message(payload: dict) -> str:
         bot 在会话列表里显示离线,恢复后不补发。
     """
     to_user_id = int(payload["to_user_id"])
+    from_user_id = int(payload["from_user_id"])
     binding = (BotBinding.objects.filter(instance__user_id=to_user_id,
                                          status=BotBinding.Status.ACTIVE)
                .select_related("instance").first())
-    if binding is None:
+    if binding is None or not services.globally_enabled():
         metrics.BOT_EVENTS.labels(result="ignored").inc()
         return "ignored"
-    if not services.globally_enabled():
+    raw_key = str(payload.get("dedupe_key") or "").strip()
+    if not raw_key or len(raw_key) > 64:
+        logger.info("bot 事件丢弃:消息 id 非法 binding=%s", binding.pk)
         metrics.BOT_EVENTS.labels(result="ignored").inc()
         return "ignored"
-    if not services.mark_seen(payload["dedupe_key"]):
+    im_msg_id = raw_key
+    text = str(payload.get("preview") or "")[:int(getattr(settings, "BOT_MAX_INPUT_CHARS", 2000))]
+    kind = kind_of(text)
+    result = "accepted"
+    try:
+        with transaction.atomic():
+            locked = (BotBinding.objects.select_for_update()
+                      .filter(pk=binding.pk, status=BotBinding.Status.ACTIVE).first())
+            if locked is None:
+                metrics.BOT_EVENTS.labels(result="ignored").inc()
+                return "ignored"
+            if BotInboundEvent.objects.filter(im_msg_id=im_msg_id).exists():
+                metrics.BOT_EVENTS.labels(result="duplicate").inc()
+                return "duplicate"
+            last = (BotInboundEvent.objects.filter(binding=locked)
+                    .aggregate(last=Max("arrival_seq"))["last"] or 0)
+            owner_matches = int(locked.user_id) == from_user_id
+            event = BotInboundEvent.objects.create(
+                im_msg_id=im_msg_id, binding=locked, from_user_id=from_user_id,
+                arrival_seq=int(last) + 1, kind=kind,
+                text=text if owner_matches else "",
+                status=(BotInboundEvent.Status.PENDING if owner_matches
+                        else BotInboundEvent.Status.DROPPED),
+                drop_reason="" if owner_matches else "sender_mismatch",
+            )
+            if not owner_matches:
+                result = "dropped"
+                logger.info("bot 事件丢弃:发送人不属于当前绑定 binding=%s msg_id=%s",
+                            locked.pk, im_msg_id)
+            else:
+                transaction.on_commit(lambda: _wake(locked.pk))
+    except IntegrityError:
         metrics.BOT_EVENTS.labels(result="duplicate").inc()
         return "duplicate"
-
-    text = str(payload.get("preview") or "")[:int(getattr(settings, "BOT_MAX_INPUT_CHARS", 2000))]
-    services.push_pending(binding.pk, {
-        "msg_id": str(payload["dedupe_key"]),
-        "from_user_id": int(payload["from_user_id"]),
-        "text": text,
-        "kind": kind_of(text),
-        "at": timezone.now().isoformat(),
-    })
-    metrics.BOT_EVENTS.labels(result="accepted").inc()
-
-    if services.claim_tick(binding.pk):
-        countdown = max(0.0, float(getattr(settings, "BOT_DEBOUNCE_MS", 1200)) / 1000.0)
-        handle_turn.apply_async(args=[binding.pk], countdown=countdown)
-    return "accepted"
+    except DatabaseError as exc:
+        logger.error("bot 入站事件落库失败 binding=%s msg_id=%s", binding.pk, im_msg_id,
+                     exc_info=True)
+        raise InboundStorageError("入站事件落库失败") from exc
+    metrics.BOT_EVENTS.labels(result=result).inc()
+    return result

@@ -23,10 +23,10 @@
 from django.core.management.base import BaseCommand, CommandError
 
 from bot import tasks
-from bot.models import BotBinding, BotTurn
+from bot.models import BotBinding, BotTurn, BotTurnDelivery
 
-#: 允许重发的终态:``failed`` 是主场景;``sent`` 只在 ``--force`` 下允许(用户没收到时补发)
-RETRYABLE = (BotTurn.Status.FAILED,)
+#: 允许重发的失败/待恢复状态:``failed`` 与 ``deferred``;``sent`` 只在 ``--force`` 下允许
+RETRYABLE = (BotTurn.Status.FAILED, BotTurn.Status.DEFERRED)
 
 
 class Command(BaseCommand):
@@ -83,8 +83,9 @@ class Command(BaseCommand):
             raise CommandError(f"绑定 #{binding.pk} 已结束({binding.status}),重发没有意义")
         if turn.status not in RETRYABLE and not force:
             raise CommandError(
-                f"轮次状态是 {turn.status},只重发 failed(要强制重发加 --force)")
-        if not str(turn.bot_text or "").strip():
+                f"轮次状态是 {turn.status},只重发 failed/deferred(要强制重发加 --force)")
+        has_deliveries = BotTurnDelivery.objects.filter(turn=turn).exists()
+        if not str(turn.bot_text or "").strip() and not has_deliveries:
             raise CommandError("这一轮没有可复用的正文:重发会变成一次新的生成,"
                                "请用 imserver 的事件重投或等用户再发一条")
 
