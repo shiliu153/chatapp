@@ -1,69 +1,122 @@
 {% extends "ops/base.html" %}
 {% block page_title %}{% if tool %}编辑工具 {{ tool.name }}{% else %}新建本地工具{% endif %}{% endblock %}
 {% block content %}
+<div class="ops-config-form-head">
+  <div>
+    <h2>{% if tool %}编辑工具{% else %}新建本地工具{% endif %}</h2>
+    <p class="ops-hint">工具定义保存后下一个轮次生效；MCP 工具的来源与 Schema 由已审核目录锁定，后台只读。</p>
+  </div>
+  <a class="ops-config-btn secondary" href="{% url 'ops:bot_tools' %}">返回列表</a>
+</div>
+
 {% if error %}<p class="ops-notice error">{{ error }}</p>{% endif %}
-<form method="post" action="{% url 'ops:bot_tools_save' %}">
+
+<form method="post" action="{% url 'ops:bot_tools_save' %}" class="ops-config-form">
   {% csrf_token %}
   {% if tool %}<input type="hidden" name="tool_id" value="{{ tool.pk }}">{% endif %}
-  <p>
-    <label>工具名 (name)<br>
-      {% if tool %}
-        <input type="text" value="{{ tool.name }}" readonly>
-      {% else %}
-        <input type="text" name="name" required maxlength="64">
-      {% endif %}
-    </label>
-  </p>
-  <p>
-    <label>显示名<br><input type="text" name="display_name" value="{{ tool.display_name|default:'' }}" maxlength="80"></label>
-  </p>
-  <p>
-    <label>给模型的说明<br><textarea name="description" rows="3" required>{{ tool.description|default:'' }}</textarea></label>
-  </p>
-  {% if tool and tool.executor_type == "mcp" %}
-  <p>
-    所属服务:<code>{{ tool.server.key|default:"—" }}</code>；
-    远端工具:<code>{{ tool.remote_tool }}</code>；
-    输入/输出 Schema 从已审核目录锁定，后台只读。
-  </p>
-  {% else %}
-  <p>
-    <label>本地处理器 (handler_key)<br>
-      <select name="handler_key" required>
-        {% for key in handlers %}
-        <option value="{{ key }}" {% if tool and tool.handler_key == key %}selected{% endif %}>{{ key }}</option>
-        {% endfor %}
-      </select>
-    </label>
-  </p>
-  {% endif %}
-  <p>
-    场景:
-    {% for scenario in scenarios %}
-    <label><input type="checkbox" name="scenarios" value="{{ scenario }}"
-      {% if tool and scenario in tool.scenarios %}checked{% endif %}> {{ scenario }}</label>
-    {% endfor %}
-  </p>
-  <p><label>数据范围 (data_scope)<br><input type="text" name="data_scope" value="{{ tool.data_scope|default:'' }}" required maxlength="80"></label></p>
-  <p><label>使用纪律 (guidance)<br><textarea name="guidance" rows="2">{{ tool.guidance|default:'' }}</textarea></label></p>
-  <p>
-    <label>超时秒<br><input type="text" name="timeout_seconds" value="{{ tool.timeout_seconds|default:'1' }}" required></label>
-    <label>结果 token 上限<br><input type="text" name="max_result_tokens" value="{{ tool.max_result_tokens|default:'128' }}" required></label>
+
+  <section class="ops-config-section">
+    <h3>基本信息</h3>
+    <div class="ops-config-grid">
+      <label>工具名（name）
+        {% if tool %}
+          <input type="text" value="{{ tool.name }}" readonly>
+          <small class="ops-config-note">创建后不可修改</small>
+        {% else %}
+          <input type="text" name="name" required maxlength="64" placeholder="模型可见的唯一工具名">
+        {% endif %}
+      </label>
+      <label>显示名
+        <input type="text" name="display_name" value="{{ tool.display_name|default:'' }}" maxlength="80" placeholder="运营台可读名称">
+      </label>
+      <label class="ops-config-span-2">给模型的说明
+        <textarea name="description" rows="3" required>{{ tool.description|default:'' }}</textarea>
+      </label>
+    </div>
     {% if tool and tool.executor_type == "mcp" %}
-    <label>缓存新鲜期(秒)<br><input type="text" name="cache_ttl" value="{{ tool.cache_ttl|default:'0' }}"></label>
-    <label>旧缓存可用期(秒)<br><input type="text" name="stale_seconds" value="{{ tool.stale_seconds|default:'0' }}"></label>
+    <dl class="ops-config-meta ops-config-meta-inset">
+      <div><dt>所属服务</dt><dd><code>{{ tool.server.key|default:"—" }}</code></dd></div>
+      <div><dt>远端工具</dt><dd><code>{{ tool.remote_tool }}</code></dd></div>
+      <div><dt>输入 / 输出 Schema</dt><dd>从已审核目录锁定，后台只读</dd></div>
+    </dl>
+    {% else %}
+    <div class="ops-config-grid">
+      <label class="ops-config-span-2">本地处理器（handler_key）
+        <select name="handler_key" required>
+          {% for key in handlers %}
+          <option value="{{ key }}" {% if tool and tool.handler_key == key %}selected{% endif %}>{{ key }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
     {% endif %}
-  </p>
-  {% if tool and tool.executor_type == "mcp" %}
-  <h3>输入 Schema（只读）</h3><pre>{{ input_schema_text }}</pre>
-  <h3>输出 Schema（只读）</h3><pre>{{ output_schema_text }}</pre>
-  <input type="hidden" name="input_schema" value="{{ input_schema_text }}">
-  <input type="hidden" name="output_schema" value="{{ output_schema_text }}">
-  {% else %}
-  <p><label>输入 Schema (JSON)<br><textarea name="input_schema" rows="8">{{ input_schema_text }}</textarea></label></p>
-  <p><label>输出 Schema (JSON)<br><textarea name="output_schema" rows="8">{{ output_schema_text }}</textarea></label></p>
-  {% endif %}
-  <button type="submit">保存</button>
-  <a href="{% url 'ops:bot_tools' %}">返回列表</a>
+  </section>
+
+  <section class="ops-config-section">
+    <h3>使用范围与限额</h3>
+    <fieldset class="ops-config-fieldset">
+      <legend>场景</legend>
+      <div class="ops-config-checks">
+        {% for scenario in scenarios %}
+        <label><input type="checkbox" name="scenarios" value="{{ scenario }}"
+          {% if tool and scenario in tool.scenarios %}checked{% endif %}> {{ scenario }}</label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    <div class="ops-config-grid">
+      <label>数据范围（data_scope）
+        <input type="text" name="data_scope" value="{{ tool.data_scope|default:'' }}" required maxlength="80">
+      </label>
+      <label>使用纪律（guidance）
+        <input type="text" name="guidance" value="{{ tool.guidance|default:'' }}" placeholder="可空">
+      </label>
+      <label>超时秒
+        <input type="text" name="timeout_seconds" value="{{ tool.timeout_seconds|default:'1' }}" required>
+      </label>
+      <label>结果 token 上限
+        <input type="text" name="max_result_tokens" value="{{ tool.max_result_tokens|default:'128' }}" required>
+      </label>
+      {% if tool and tool.executor_type == "mcp" %}
+      <label>缓存新鲜期（秒）
+        <input type="text" name="cache_ttl" value="{{ tool.cache_ttl|default:'0' }}">
+      </label>
+      <label>旧缓存可用期（秒）
+        <input type="text" name="stale_seconds" value="{{ tool.stale_seconds|default:'0' }}">
+      </label>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="ops-config-section">
+    <h3>输入 / 输出 Schema</h3>
+    {% if tool and tool.executor_type == "mcp" %}
+    <div class="ops-config-schemas">
+      <div>
+        <h4>输入 Schema（只读）</h4>
+        <pre class="ops-config-code">{{ input_schema_text }}</pre>
+      </div>
+      <div>
+        <h4>输出 Schema（只读）</h4>
+        <pre class="ops-config-code">{{ output_schema_text }}</pre>
+      </div>
+    </div>
+    <input type="hidden" name="input_schema" value="{{ input_schema_text }}">
+    <input type="hidden" name="output_schema" value="{{ output_schema_text }}">
+    {% else %}
+    <div class="ops-config-schemas">
+      <label>输入 Schema（JSON）
+        <textarea name="input_schema" rows="8" class="ops-config-code">{{ input_schema_text }}</textarea>
+      </label>
+      <label>输出 Schema（JSON）
+        <textarea name="output_schema" rows="8" class="ops-config-code">{{ output_schema_text }}</textarea>
+      </label>
+    </div>
+    {% endif %}
+  </section>
+
+  <div class="ops-config-form-actions">
+    <button type="submit">保存配置</button>
+    <a class="ops-config-btn secondary" href="{% url 'ops:bot_tools' %}">返回列表</a>
+  </div>
 </form>
 {% endblock %}

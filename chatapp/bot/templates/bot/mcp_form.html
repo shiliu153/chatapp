@@ -1,27 +1,61 @@
 {% extends "ops/base.html" %}
 {% block page_title %}{% if server %}编辑 MCP 服务 {{ server.key }}{% else %}新增 MCP 服务{% endif %}{% endblock %}
 {% block content %}
-<form method="post" action="{% url 'ops:bot_mcp_save' %}">
+<div class="ops-config-form-head">
+  <div>
+    <h2>{% if server %}编辑 MCP 服务{% else %}新增 MCP 服务{% endif %}</h2>
+    <p class="ops-hint">服务地址保存后需重新探测并审核目录；凭据引用只填服务器环境变量名，不填明文密钥。</p>
+  </div>
+  <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp' %}">返回列表</a>
+</div>
+
+<form method="post" action="{% url 'ops:bot_mcp_save' %}" class="ops-config-form">
   {% csrf_token %}
   {% if server %}<input type="hidden" name="server_id" value="{{ server.pk }}">{% endif %}
-  <p><label>服务 key (slug)<br>
-    {% if server %}
-      <input type="text" value="{{ server.key }}" readonly>
-    {% else %}
-      <input type="text" name="key" required maxlength="50" pattern="[a-z0-9][a-z0-9_-]*">
-    {% endif %}
-  </label></p>
-  <p><label>显示名<br><input type="text" name="name" value="{{ server.name|default:'' }}" required maxlength="80"></label></p>
-  <p><label>HTTPS 地址 (endpoint)<br><input type="text" name="endpoint" value="{{ server.endpoint|default:'' }}" required></label></p>
-  <p><label>凭据引用 (credential_ref，可空；必须是 BOT_MCP_TOKEN_* 环境变量名)<br>
-    <input type="text" name="credential_ref" value="{{ server.credential_ref|default:'' }}" maxlength="64"></label></p>
-  <p><label>协议版本<br><input type="text" value="2025-11-25" readonly>
-    <input type="hidden" name="protocol_version" value="2025-11-25"></label></p>
-  <p>
-    <label>超时(毫秒)<br><input type="text" name="timeout_ms" value="{{ server.timeout_ms|default:'3000' }}" required></label>
-    <label>最大并发<br><input type="text" name="max_concurrency" value="{{ server.max_concurrency|default:'2' }}" required></label>
-  </p>
-  <button type="submit">保存</button>
-  <a href="{% url 'ops:bot_mcp' %}">返回列表</a>
+
+  <section class="ops-config-section">
+    <h3>基本信息</h3>
+    <div class="ops-config-grid">
+      <label>服务 key（slug）
+        {% if server %}
+          <input type="text" value="{{ server.key }}" readonly>
+          <small class="ops-config-note">创建后不可修改</small>
+        {% else %}
+          <input type="text" name="key" required maxlength="50" pattern="[a-z0-9][a-z0-9_-]*" placeholder="如 calendar">
+        {% endif %}
+      </label>
+      <label>显示名
+        <input type="text" name="name" value="{{ server.name|default:'' }}" required maxlength="80" placeholder="便于识别的服务名称">
+      </label>
+      <label class="ops-config-span-2">HTTPS 地址（endpoint）
+        <input type="text" name="endpoint" value="{{ server.endpoint|default:'' }}" required placeholder="https://...">
+      </label>
+      <label class="ops-config-span-2">凭据引用（credential_ref，可空）
+        <input type="text" name="credential_ref" value="{{ server.credential_ref|default:'' }}" maxlength="64" placeholder="BOT_MCP_TOKEN_* 环境变量名">
+        <small class="ops-config-note">必须是服务器上的 BOT_MCP_TOKEN_* 环境变量名，明文密钥永不入库</small>
+      </label>
+    </div>
+  </section>
+
+  <section class="ops-config-section">
+    <h3>调用参数</h3>
+    <div class="ops-config-grid">
+      <label>协议版本
+        <input type="text" value="2025-11-25" readonly>
+        <input type="hidden" name="protocol_version" value="2025-11-25">
+      </label>
+      <label>超时（毫秒）
+        <input type="text" name="timeout_ms" value="{{ server.timeout_ms|default:'3000' }}" required>
+      </label>
+      <label>最大并发
+        <input type="text" name="max_concurrency" value="{{ server.max_concurrency|default:'2' }}" required>
+      </label>
+    </div>
+  </section>
+
+  <div class="ops-config-form-actions">
+    <button type="submit">保存配置</button>
+    <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp' %}">返回列表</a>
+  </div>
 </form>
 {% endblock %}
