@@ -752,8 +752,33 @@ def tool_policy(now: datetime | None = None, guidance=None) -> str:
     return "\n".join(blocks)
 
 
+def mcp_result_text(result: dict) -> str:
+    """把 MCP 调用结果转成给模型看的文本：structuredContent 优先，其次拼接 text 块，其余按 JSON 原样给出。
+
+    参数说明:
+        result: ``client.call`` 返回的 ``{"content", "structuredContent", "isError"}``。
+
+    返回参数:
+        给模型查看的文本。
+
+    使用示例:
+        ``text = mcp_result_text({"content": [{"type": "text", "text": "晴"}],
+        "structuredContent": None, "isError": False})``
+    """
+    structured = result.get("structuredContent")
+    if structured is not None:
+        return json.dumps(structured, ensure_ascii=False, sort_keys=True)
+    content = result.get("content") or []
+    texts = [str(block.get("text") or "") for block in content
+             if isinstance(block, dict) and block.get("type") == "text"]
+    if texts:
+        return "\n".join(texts)
+    return json.dumps(content, ensure_ascii=False, sort_keys=True)
+
+
 def tool_result_messages(call_id: str, name: str, arguments: dict,
-                         result: dict) -> list[BaseMessage]:
+                         result: dict, *, content: str | None = None,
+                         status: str = "success") -> list[BaseMessage]:
     """拼工具结果回填的两条消息:助手原调用 + ``ToolMessage``(按原调用 ID 关联)。
 
     参数说明:
@@ -761,6 +786,8 @@ def tool_result_messages(call_id: str, name: str, arguments: dict,
         name: 工具名。
         arguments: 模型给出的参数(原样放回助手消息的 ``tool_calls``,协议要求)。
         result: 执行器的输出字典。
+        content: 直接给模型的文本；为空时把 ``result`` 序列化成 JSON。
+        status: ``ToolMessage`` 状态（``success`` / ``error``）。
 
     返回参数:
         两条 LangChain 消息(``AIMessage`` + ``ToolMessage``)。
@@ -774,8 +801,9 @@ def tool_result_messages(call_id: str, name: str, arguments: dict,
     return [
         AIMessage(content="", tool_calls=[{"id": call_id, "name": name,
                                            "args": dict(arguments or {})}]),
-        ToolMessage(content=json.dumps(result, ensure_ascii=False, sort_keys=True),
-                    tool_call_id=call_id, name=name),
+        ToolMessage(content=(json.dumps(result, ensure_ascii=False, sort_keys=True)
+                             if content is None else content),
+                    tool_call_id=call_id, name=name, status=status),
     ]
 
 

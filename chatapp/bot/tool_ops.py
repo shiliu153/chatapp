@@ -23,7 +23,7 @@ def _available_reason(tool):
     if tool.status == "draft":
         return "草稿（未审核）"
     if tool.status == "disabled":
-        return "已停用"
+        return "远端工具已移除（自动停用）" if getattr(tool, "remote_missing", False) else "已停用"
     if tool.executor_type == "local" and handlers.get(tool.handler_key) is None:
         return "处理器缺失"
     if tool.executor_type == "mcp":

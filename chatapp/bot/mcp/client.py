@@ -14,7 +14,7 @@ from django.conf import settings
 from mcp import types
 
 from ..agent.tools.registry import ToolError
-from .authorization import digest, ensure_server_current
+from .authorization import ensure_server_current
 
 DRIFT = "mcp_definition_changed"
 PROTOCOL = "mcp_protocol"
@@ -113,8 +113,8 @@ async def _rpc(client, endpoint, method, request_id=None, params=None):
         return await _result(response, request_id, settings.BOT_MCP_MAX_RESPONSE_BYTES)
 
 
-async def _discover(client, server):
-    """只获取候选定义。至多四页，拒绝重名、超长列表和定义漂移。"""
+async def _initialize(client, server):
+    """握手：initialize + notifications/initialized，不获取工具目录。"""
     init = await _rpc(client, server.endpoint, "initialize", "init", {
         "protocolVersion": server.protocol_version, "capabilities": {},
         "clientInfo": {"name": "HeyChance", "version": "1"}})
@@ -123,6 +123,11 @@ async def _discover(client, server):
         raise ToolError(DRIFT)
     client.headers["MCP-Protocol-Version"] = server.protocol_version
     await _rpc(client, server.endpoint, "notifications/initialized")
+
+
+async def _discover(client, server):
+    """只获取候选定义。至多四页，拒绝重名与超长列表。"""
+    await _initialize(client, server)
     catalog = {}
     cursor = None
     for page in range(4):
@@ -139,17 +144,21 @@ async def _discover(client, server):
     raise ToolError(DRIFT)
 
 
+def _serialize_result(result):
+    """把 MCP 调用结果原样转成可缓存、可回填的字典：content / structuredContent / isError。"""
+    return {
+        "content": [item.model_dump(mode="json", exclude_none=True) for item in result.content],
+        "structuredContent": result.structuredContent,
+        "isError": bool(result.isError),
+    }
+
+
 async def _session(run, server, spec, arguments, timeout):
-    """初始化、发现、复核、调用和读完响应共享一个可取消的硬时限。"""
+    """初始化、调用和读完响应共享一个可取消的硬时限；结果原样返回，不重新解析。"""
     with anyio.fail_after(timeout):
         await _public_host(httpx.URL(server.endpoint).host)
         async with _http_client(server.endpoint, server.credential_ref) as client:
-            catalog = await _discover(client, server)
-            remote = catalog.get(spec.remote_tool, {})
-            if (digest(catalog) != server.definition_hash
-                    or remote.get("inputSchema") != spec.input_schema
-                    or remote.get("outputSchema") != spec.output_schema):
-                raise ToolError(DRIFT)
+            await _initialize(client, server)
             current = await sync_to_async(ensure_server_current)(run)
             if (current.endpoint, current.credential_ref, current.definition_hash) != (
                     server.endpoint, server.credential_ref, server.definition_hash):
@@ -157,12 +166,7 @@ async def _session(run, server, spec, arguments, timeout):
             data = await _rpc(client, server.endpoint, "tools/call", "query",
                               {"name": spec.remote_tool, "arguments": arguments})
             result = types.CallToolResult.model_validate(data, strict=True)
-            if result.isError:
-                raise ToolError("mcp_tool_error")
-            if result.structuredContent is None or any(item.type != "text" for item in result.content):
-                raise ToolError("invalid_output")
-            # 不向模型提供 content、元数据、链接、服务说明或异常正文。
-            return result.structuredContent
+            return _serialize_result(result)
 
 
 def call(run, server, spec, arguments, timeout):

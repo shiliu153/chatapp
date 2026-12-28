@@ -139,7 +139,7 @@ class ToolSpec:
 
 
 def validate_schema(schema) -> None:
-    """校验 JSON Schema 属于网关支持的子集；不合法抛 ToolError(ERR_INVALID_ARGUMENTS)。
+    """校验本地工具的 JSON Schema 属于网关支持的子集；不合法抛 ToolError(ERR_INVALID_ARGUMENTS)。
 
     参数说明:
         schema: 待校验的 JSON Schema 字典。
@@ -286,13 +286,17 @@ class ToolRegistry:
                   data_scope, timeout_seconds, max_result_tokens, server=None, remote_tool="",
                   require_handler: bool = True):
         """保存前校验字段与处理器/服务可用性；失败抛 ToolError。"""
-        validate_schema(input_schema)
-        validate_schema(output_schema)
+        if executor_type not in ("local", "mcp"):
+            raise ToolError(ERR_INVALID_ARGUMENTS)
+        if executor_type == "local":
+            validate_schema(input_schema)
+            validate_schema(output_schema)
+        elif not isinstance(input_schema, dict) or not isinstance(output_schema, dict):
+            # MCP 工具的 Schema 由远端服务定义，原样透传，不做子集校验。
+            raise ToolError(ERR_INVALID_ARGUMENTS)
         if not scenarios or any(item not in (SCENARIO_CHAT, SCENARIO_EVIDENCE) for item in scenarios):
             raise ToolError(ERR_INVALID_ARGUMENTS)
         if not data_scope or not timeout_seconds or float(timeout_seconds) <= 0 or int(max_result_tokens) <= 0:
-            raise ToolError(ERR_INVALID_ARGUMENTS)
-        if executor_type not in ("local", "mcp"):
             raise ToolError(ERR_INVALID_ARGUMENTS)
         if executor_type == "local" and require_handler and handlers.get(handler_key) is None:
             raise ToolError(ERR_UNKNOWN_TOOL)
@@ -389,6 +393,7 @@ class ToolRegistry:
                 raise ToolError(ERR_TOOLS_UNAVAILABLE)
             tool.approved_by, tool.approved_at = actor, timezone.now()
         tool.status = status
+        tool.remote_missing = False
         tool.updated_by = actor
         tool.save()
         cls._touch(actor)

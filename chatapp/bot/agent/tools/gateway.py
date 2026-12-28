@@ -6,6 +6,8 @@
        并行 / 多个 / 嵌套 / 参数不是合法 JSON 一律判协议错误,不给出可执行的调用;
     3. 校验顺序固定:未登记 → 场景 → 结构 → 禁用字段 → 必填 / 未知字段 / 类型 / 格式 /
        范围 → 意图;每步失败只返回短码,不回显参数值。
+    4. 远程 MCP 工具只做基础校验:工具存在(登记/启用/场景)、必填字段齐全与敏感字段拦截;
+       参数类型 / 枚举 / 格式等对错由 MCP 服务器判定并返回。
 """
 
 import json
@@ -230,6 +232,83 @@ def _has_forbidden_field(value) -> bool:
     return False
 
 
+def _resolve_ref(root, node):
+    """解析本地 JSON Pointer ``$ref``（``#/...``）；非 ``$ref`` 原样返回，解析失败返回 None。
+
+    参数说明:
+        root: 根 Schema（``$defs`` / ``definitions`` 所在处）。
+        node: 待解析的 Schema 节点。
+
+    返回参数:
+        解析后的 Schema 字典；非 ``$ref`` 返回原节点；无法解析返回 ``None``。
+
+    使用示例:
+        ``_resolve_ref(spec.input_schema, {"$ref": "#/$defs/range"})``
+    """
+    if not isinstance(node, dict) or not isinstance(node.get("$ref"), str):
+        return node
+    ref = node["$ref"]
+    if not ref.startswith("#/"):
+        return None
+    current = root
+    for part in ref[2:].split("/"):
+        key = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(current, dict) or key not in current:
+            return None
+        current = current[key]
+    return current if isinstance(current, dict) else None
+
+
+def _missing_required(schema, value, root, depth: int = 0) -> bool:
+    """只按 Schema 的 ``required`` 判断必填字段是否齐全，不校验类型 / 枚举 / 格式。
+
+    参数说明:
+        schema: 当前节点的 Schema。
+        value: 模型给出的参数值。
+        root: 根 Schema（解析 ``$ref`` 用）。
+        depth: 递归深度（防止自引用死循环）。
+
+    返回参数:
+        True 表示有必填字段缺失。
+
+    使用示例:
+        ``if _missing_required(spec.input_schema, arguments, spec.input_schema): ...``
+    """
+    if depth > 8 or not isinstance(schema, dict):
+        return False
+    resolved = schema
+    hops = 0
+    while isinstance(resolved, dict) and isinstance(resolved.get("$ref"), str):
+        resolved = _resolve_ref(root, resolved)
+        hops += 1
+        if resolved is None or hops > 8:
+            return False
+    branches = resolved.get("allOf")
+    if isinstance(branches, list):
+        if any(_missing_required(item, value, root, depth + 1) for item in branches):
+            return True
+    for key in ("anyOf", "oneOf"):
+        branches = resolved.get(key)
+        if isinstance(branches, list) and branches:
+            if all(_missing_required(item, value, root, depth + 1) for item in branches):
+                return True
+    properties = resolved.get("properties")
+    required = resolved.get("required")
+    if isinstance(required, list) and isinstance(value, dict):
+        for key in required:
+            if key not in value:
+                return True
+    if isinstance(value, dict) and isinstance(properties, dict):
+        for key, sub_schema in properties.items():
+            if key in value and _missing_required(sub_schema, value[key], root, depth + 1):
+                return True
+    items = resolved.get("items")
+    if isinstance(value, list) and isinstance(items, dict):
+        if any(_missing_required(items, item, root, depth + 1) for item in value):
+            return True
+    return False
+
+
 def validate(name: str, arguments, *, user_text: str, scenario: str, spec=None) -> GatewayResult:
     """校验登记、场景、禁用字段、Schema 和用户原始意图。
 
@@ -259,6 +338,14 @@ def validate(name: str, arguments, *, user_text: str, scenario: str, spec=None) 
         return GatewayResult(False, ERR_SCENARIO_DENIED)
     if not isinstance(arguments, dict):
         return GatewayResult(False, ERR_INVALID_ARGUMENTS)
+    if spec.executor_type == "mcp":
+        # 远程 MCP 工具只做基础校验：工具存在（上面已判）、必填字段齐全、敏感字段拦截；
+        # 参数类型 / 枚举 / 格式等对错由 MCP 服务器判定并返回。
+        if _has_forbidden_field(arguments):
+            return GatewayResult(False, ERR_FORBIDDEN_FIELD)
+        if _missing_required(spec.input_schema, arguments, spec.input_schema):
+            return GatewayResult(False, ERR_MISSING_FIELD)
+        return GatewayResult(True, "", spec, dict(arguments))
     if _has_forbidden_field(arguments):
         return GatewayResult(False, ERR_FORBIDDEN_FIELD)
     error = _check_object(spec.input_schema, arguments)

@@ -763,14 +763,26 @@ def handle_turn(binding_id: int) -> str:
 
 @shared_task
 def probe_mcp(server_id):
-    """运营后台异步发现日历工具并复核服务健康状态。
+    """运营后台异步探测 MCP 服务目录并同步工具（新增 / 更新 / 消失停用）。
 
     参数说明:
-        server_id: 白名单服务主键。
+        server_id: MCP 服务主键。
     """
     from .mcp.operations import probe
 
     return probe(server_id)
+
+
+@shared_task
+def probe_mcp_servers():
+    """周期探测所有已审核启用的 MCP 服务并自动同步工具目录。
+
+    返回参数:
+        ``{server_key: health}`` 字典（由 ``bot.mcp.operations.probe_all`` 返回）。
+    """
+    from .mcp.operations import probe_all
+
+    return probe_all()
 
 
 @shared_task
