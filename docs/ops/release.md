@@ -2054,6 +2054,39 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 **留给人验**:① 新版 APK 在安卓模拟器/真机逐页手测;② 真实 MCP 供应商接入与 4 个新本地处理器在运营台录入启用;
 ③ 旧客户端 `/api/v1/bots/mcp*` 兼容层在本版 APK 推送后删除(后续 PR)。
 
+## 6.40 2026-12-28 生产部署 `origin/main`（`69b2c73e`，后端：Ops 端 MCP 与工具配置页面美化，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1042（`69b2c73e`）
+——运营台 `/ops/bots/mcp/`、`/ops/bots/tools/` 的列表与配置表单模板重构（`mcp.html`、`mcp_form.html`、
+`tools.html`、`tool_form.html`）及 `chatapp/ops/static/ops/ops.css` 新增作用域样式，共 5 个文件
++493/−178；无迁移、无依赖、无 `.env`、无 Web dist / APK / imserver 变更。
+
+- **目标**：`origin/main` `69b2c73e9d60c6e7c23546e448c41c8abcef2cc3`（#1042 squash；父 `abd1755d`）。
+  `python3 scripts/deploy_gate.py --sha 69b2c73e…`（WSL 母体）→「属于 origin/main ✓ / 改动面 5 个文件；
+  必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `abd1755d45b184def859ce0d2db914de02b49c61`（线上当时已含 #1039–#1041）；`.env` 备份
+  `/www/backup/chatapp-env-pre-opsmcp-ui-20261228-203656.bak`；记录文件
+  `/www/backup/chatapp-rollback-pre-opsmcp-ui-20261228-203656.txt`；`.env` 未改。回退：
+  `cd /www/wwwroot/chatapp && git reset --hard abd1755d45b184def859ce0d2db914de02b49c61 && /www/wwwroot/chatapp-venv/bin/python chatapp/manage.py collectstatic --noinput && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`。
+- **部署过程**（20:37 CST）：`git fetch origin --prune` → `git reset --hard 69b2c73e` → `manage.py check`
+  0 issues（仅既有 W036 警告）→ `migrate --check` rc=0（无待执行；`bot.0017` 已在上一轮部署应用）→
+  `collectstatic --noinput` 1 static file copied / 159 unmodified → 重启 `chatapp-web:*`（pid 1944740）与
+  `chatapp-celery:*`（pid 1944743），均 RUNNING。
+- **冒烟（全绿）**：
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/health` `/api/v1/readyz` | 200 `{"status":"ok"}` / 200 `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| `/api/v1/app/config` | 200，`latest_version=1.0.32`（不升版本） |
+| `/ops/bots/mcp/` `/ops/bots/tools/` | 302（跳登录，符合预期） |
+| `/static/ops/ops.css` | 200，25438 字节，SHA-256 `e0e30348799984ba78fcfb1f98be995f06af759d9e218702243b4cd7321e454a`（与 git blob 及 `staticfiles` 一致，含新 `.ops-config-*` 样式） |
+| 模板编译 | `mcp.html` / `mcp_form.html` / `tool_form.html` / `tools.html` 4 个模板 `get_template` 通过 |
+| supervisor | `chatapp-web` pid 1944740、`chatapp-celery` pid 1944743 均 RUNNING |
+| 日志 | `app.log` 最近 300 行 0 ERROR/Traceback；web/celery err 日志无 ERROR |
+
+**留给人验**:① 超级管理员登录 `/ops/bots/mcp/` 与 `/ops/bots/tools/`,在桌面与窄屏下目视检查列表/表单页新样式
+(本次部署验证到登录跳转、静态资源与模板编译,未做登录态截图);② 真实 MCP 供应商接入与工具录入启用(沿 §6.39 遗留)。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
