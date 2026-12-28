@@ -1,0 +1,52 @@
+{% extends "ops/base.html" %}
+{% load static %}
+{% block workspace %}
+<script defer src="{% static 'ops/tool-settings.js' %}"></script>
+<div class="settings">
+  <header class="settings-title">
+    <h1>{% block page_title %}工具与 MCP{% endblock %}</h1>
+    {% block actions %}{% endblock %}
+  </header>
+  {% for message in messages %}<p class="ops-notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}
+  {% if error %}<p class="ops-error" role="alert">{{ error }}</p>{% endif %}
+  {% block editor %}
+    <nav class="ops-tabs" aria-label="工具与 MCP">
+      <a href="{% url 'ops:bot_tools' %}" {% if not is_mcp %}class="active" aria-current="page"{% endif %}>工具管理</a>
+      <a href="{% url 'ops:bot_mcp' %}" {% if is_mcp %}class="active" aria-current="page"{% endif %}>MCP 服务</a>
+    </nav>
+    <div class="runtime">
+      {% if not is_mcp %}
+        <span class="signal {% if bot_enabled %}good{% endif %}">搭子{% if bot_enabled %}已开启{% else %}已关闭{% endif %}</span>
+        <span class="signal {% if agent_enabled %}good{% endif %}">Agent {% if agent_enabled %}已开启{% else %}已关闭{% endif %}</span>
+        <span>已验证模型 {{ verified_models }}</span>
+      {% endif %}
+      <span class="signal {% if mcp_enabled %}good{% endif %}">MCP {% if mcp_enabled %}已开启{% else %}已关闭{% endif %}</span>
+      {% if is_mcp %}
+        <span class="signal {% if proxy_configured %}good{% else %}warn{% endif %}">出口代理{% if proxy_configured %}已配置{% else %}未配置{% endif %}</span>
+      {% endif %}
+    </div>
+    {% if rows %}
+      <div class="find" hidden>
+        <input type="search" aria-label="搜索" placeholder="{% if is_mcp %}搜索服务、地址或工具名{% else %}搜索工具名、说明或服务{% endif %}" autocomplete="off">
+        <div class="segments" role="group" aria-label="筛选">
+          <button type="button" data-filter="" aria-pressed="true">全部</button>
+          {% if is_mcp %}
+            <button type="button" data-filter="review">待审核</button>
+            <button type="button" data-filter="issue">异常</button>
+          {% else %}
+            <button type="button" data-filter="local">本地</button>
+            <button type="button" data-filter="mcp">MCP</button>
+          {% endif %}
+          <button type="button" data-filter="off">未启用</button>
+        </div>
+        <output aria-live="polite">{{ rows|length }} 项</output>
+      </div>
+      <div class="settings-list">{% block entries %}{% endblock %}</div>
+      <div class="empty" hidden>没有匹配项。<button class="quiet" type="button" data-reset>清除筛选</button></div>
+      {% block footnote %}{% endblock %}
+    {% else %}
+      <div class="empty">{% block empty %}{% endblock %}</div>
+    {% endif %}
+  {% endblock %}
+</div>
+{% endblock %}

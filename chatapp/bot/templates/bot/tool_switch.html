@@ -1,0 +1,10 @@
+<form method="post" action="{% url 'ops:bot_tool_status' tool.pk %}">
+  {% csrf_token %}
+  {% if is_mcp %}<input type="hidden" name="source" value="mcp">{% endif %}
+  <input type="hidden" name="status" value="{% if tool.status == 'active' %}disabled{% else %}active{% endif %}">
+  <button class="switch" type="submit" role="switch" aria-label="{{ tool.name }} 启用状态"
+          aria-checked="{% if tool.status == 'active' %}true{% else %}false{% endif %}"
+          {% if tool.remote_missing %}disabled title="远端工具已移除"
+          {% elif tool.executor_type == 'mcp' and tool.status != 'active' and tool.server.status != 'active' %}disabled title="请先审核启用所属服务"
+          {% else %}title="{% if tool.status == 'active' %}停用{% else %}启用{% endif %} {{ tool.name }}"{% endif %}></button>
+</form>

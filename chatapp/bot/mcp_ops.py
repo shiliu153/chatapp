@@ -1,11 +1,13 @@
 """MCP 服务管理运营页（仅 bot.manage_tools）：服务 CRUD、探测、审核、导入工具与停用删除。"""
 
-import json
+import re
 
 from django.conf import settings
 from django.contrib import messages
-from django.db.models import Count
+from django.db import IntegrityError
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from ops.decorators import staff_permission
@@ -15,6 +17,7 @@ from .mcp import operations
 from .models import BotMcpServer
 from .ops_views import _audit
 from .tasks import probe_mcp
+from .tool_ops import _available_reason
 
 PERM_MANAGE_TOOLS = "bot.manage_tools"
 
@@ -23,7 +26,8 @@ def _page_context(rows, **extra):
     """拼 MCP 服务管理页上下文。"""
     context = {
         "rows": rows,
-        "can_manage": True,
+        "is_mcp": True,
+        "settings_route": "bot_mcp",
         "mcp_enabled": bool(getattr(settings, "BOT_MCP_ENABLED", False)),
         "proxy_configured": bool(getattr(settings, "BOT_MCP_PROXY", "")),
     }
@@ -39,16 +43,17 @@ def bot_mcp(request):
         request: 具备 ``bot.manage_tools`` 的后台请求。
     """
     rows = []
-    servers = (BotMcpServer.objects.annotate(tool_count=Count("tools"))
-               .prefetch_related("tools").order_by("key"))
+    servers = BotMcpServer.objects.prefetch_related("tools").order_by("key")
     for server in servers:
-        catalog = server.candidate or {}
+        tools = sorted(server.tools.all(), key=lambda tool: tool.name)
+        review = bool(server.candidate and server.candidate_digest and server.status != "active")
         rows.append({
             "server": server,
-            "tool_count": server.tool_count,
+            "enabled_count": sum(tool.status == "active" for tool in tools),
+            "review": review,
+            "unhealthy": server.health not in ("ok", "", "unknown"),
             "summary": operations.summary(server),
-            "remote_tools": list(catalog.keys()) if isinstance(catalog, dict) else [],
-            "tools": list(server.tools.all()),
+            "tools": [{"tool": tool, "reason": _available_reason(tool)} for tool in tools],
         })
     return render(request, "bot/mcp.html", _page_context(rows))
 
@@ -62,7 +67,12 @@ def server_form(request, server_id=None):
         server_id: 编辑的服务主键；为空表示新建。
     """
     server = get_object_or_404(BotMcpServer, pk=server_id) if server_id else None
-    return render(request, "bot/mcp_form.html", _page_context([], server=server))
+    return render(request, "bot/mcp_form.html", _page_context([], server=server, values=server))
+
+
+def _server_list(server):
+    """返回服务所在行，便于接着探测或审核。"""
+    return redirect(f'{reverse("ops:bot_mcp")}#server-{server.pk}')
 
 
 @staff_permission(PERM_MANAGE_TOOLS)
@@ -75,28 +85,55 @@ def server_save(request):
     """
     data = request.POST
     server_id = data.get("server_id")
+    if server_id and not re.fullmatch(r"[0-9]{1,19}", server_id):
+        raise Http404
+    server = get_object_or_404(BotMcpServer, pk=server_id) if server_id else None
+    key = server.key if server else data.get("key", "").strip()
+    ref = data.get("credential_ref", "").strip()
+    endpoint = data.get("endpoint", "").strip()
+    error = "请检查超时和并发数，均需填写正整数。"
     try:
         fields = {
-            "name": data.get("name", ""), "endpoint": data.get("endpoint", ""),
-            "credential_ref": data.get("credential_ref", ""),
+            "name": data.get("name", "").strip() or key, "endpoint": endpoint,
+            "credential_ref": ref,
             "protocol_version": data.get("protocol_version", "2025-11-25"),
             "timeout_ms": int(data.get("timeout_ms") or 3000),
             "max_concurrency": int(data.get("max_concurrency") or 2),
         }
-        if server_id:
-            server = operations.update_server(int(server_id), request.user, **fields)
+        if not (0 < fields["timeout_ms"] <= 2147483647 and 0 < fields["max_concurrency"] <= 32767):
+            raise ValueError
+        if len(fields["name"]) > 80 or not re.fullmatch("[a-z0-9][a-z0-9_-]{0,49}", key):
+            error = "请填写显示名和有效的服务标识。"
+            raise ValueError
+        if ref and not re.fullmatch(r"BOT_MCP_TOKEN_[A-Z0-9_]{1,50}", ref):
+            error = "凭据只能填写 BOT_MCP_TOKEN_ 开头的环境变量名，请勿填写密钥。"
+            raise ValueError
+        if not server and BotMcpServer.objects.filter(key=key).exists():
+            error = "服务标识已存在，请换一个标识或编辑已有服务。"
+            raise ValueError
+        error = "请检查公网 HTTPS 地址、协议版本及出口代理配置。"
+        if len(endpoint) > 200:
+            raise ValueError
+        if server:
+            server = operations.update_server(server.pk, request.user, **fields)
             action = "mcp-update"
         else:
-            server = operations.create_server(request.user, key=data.get("key", ""), **fields)
+            server = operations.create_server(request.user, key=key, **fields)
             action = "mcp-create"
-    except (KeyError, ValueError, TypeError, ToolError) as exc:
+    except (KeyError, ValueError, TypeError, ToolError, IntegrityError) as exc:
         reason = exc.category if isinstance(exc, ToolError) else type(exc).__name__
         _audit(request, "mcp-save-rejected", None, reason=reason, perm=PERM_MANAGE_TOOLS)
-        messages.error(request, "保存失败：请检查服务地址、凭据引用、代理与超时配置。")
-        return redirect("ops:bot_mcp")
+        values = data.dict()
+        values["key"] = key
+        if not re.fullmatch(r"BOT_MCP_TOKEN_[A-Z0-9_]{1,50}", ref):
+            values["credential_ref"] = ""
+        if any(char in endpoint for char in "?@#"):
+            values["endpoint"] = ""
+        return render(request, "bot/mcp_form.html", _page_context(
+            [], server=server, values=values, error=error), status=400)
     _audit(request, action, None, f"server={server.pk}", perm=PERM_MANAGE_TOOLS)
-    messages.success(request, "服务配置已保存。")
-    return redirect("ops:bot_mcp")
+    messages.success(request, "配置已保存，请探测服务并审核目录。" if server.status == "draft" else "服务配置已保存。")
+    return _server_list(server)
 
 
 @staff_permission(PERM_MANAGE_TOOLS)
@@ -112,7 +149,7 @@ def server_probe(request, server_id):
     probe_mcp.delay(server.pk)
     _audit(request, "mcp-probe", None, f"server={server.pk}", perm=PERM_MANAGE_TOOLS)
     messages.info(request, "已提交服务检查，请稍后刷新查看结果。")
-    return redirect("ops:bot_mcp")
+    return _server_list(server)
 
 
 @staff_permission(PERM_MANAGE_TOOLS)
@@ -132,8 +169,8 @@ def server_approve(request, server_id):
         messages.error(request, "审核失败：摘要不一致或目录格式不合法。")
         return redirect("ops:bot_mcp")
     _audit(request, "mcp-approve", None, f"server={server.pk}", perm=PERM_MANAGE_TOOLS)
-    messages.success(request, "服务已审核启用，远端工具已自动导入并启用。")
-    return redirect("ops:bot_mcp")
+    messages.success(request, "服务已启用，工具目录已同步。")
+    return _server_list(server)
 
 
 @staff_permission(PERM_MANAGE_TOOLS)
@@ -148,7 +185,7 @@ def server_disable(request, server_id):
     server = operations.disable(server_id, request.user)
     _audit(request, "mcp-disable", None, f"server={server.pk}", perm=PERM_MANAGE_TOOLS)
     messages.success(request, "服务已停用。")
-    return redirect("ops:bot_mcp")
+    return _server_list(server)
 
 
 @staff_permission(PERM_MANAGE_TOOLS)

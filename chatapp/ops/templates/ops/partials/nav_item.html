@@ -1,4 +1,5 @@
-{% with current=request.resolver_match.url_name route="ops:"|add:route_name %}
+{% firstof settings_route request.resolver_match.url_name as current %}
+{% with route="ops:"|add:route_name %}
 <a href="{% url route %}" {% if current == route_name or current == detail %}aria-current="page"{% endif %}>
   {% if current == route_name or current == detail %}
     {% include "ops/partials/icon.html" with icon=route_name size=24 filled=True only %}
