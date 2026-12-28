@@ -588,6 +588,10 @@ def scan_due(now=None, *, bot_user_id: int | None = None,
         ids.append(int(row))
     bindings = list(dict.fromkeys(ids))[:max(1, batch)]
     dispatched = dispatch_wakeups(bindings) if dispatch else 0
+    if dispatch and bot_user_id is None:
+        from . import anomalies
+
+        anomalies.note_scan(bindings, now=current)
     return {"bindings": bindings, "dispatched": dispatched}
 
 

@@ -321,6 +321,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "bot.eval_tasks.scan_eval_runs",
         "schedule": float(os.getenv("BOT_EVAL_SCAN_INTERVAL", "30")),
     },
+    # P1-C 运行追踪明细保留 14 天;每小时清一次超过保留期的匿名元数据。
+    # 没起 beat 时用 ``manage.py bot_prune_turn_traces`` 挂 cron,两者同一函数。
+    "bot-prune-turn-traces": {
+        "task": "bot.tasks.prune_turn_traces",
+        "schedule": 3600.0,
+    },
     # 关系对账(S3):IM 侧的配对 / 黑名单与库双向差集,补缺 + 删多余。每天一次,
     # 差异会打 logger.warning(有差异 = 信号链漏过,需要人看)。
     # (没起 beat 时用 ``manage.py im_reconcile`` 挂 cron,两者调同一个函数)
@@ -935,6 +941,8 @@ BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "3000")
 BOT_TOOL_TIMEOUT_SECONDS = float(os.getenv("BOT_TOOL_TIMEOUT_SECONDS", "5"))
 BOT_TOOL_RESULT_MAX_TOKENS = int(os.getenv("BOT_TOOL_RESULT_MAX_TOKENS", "600"))
 BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
+# P1-C 运行追踪元数据保留天数(建议明细 14 天;0 以下拒绝执行)
+BOT_TRACE_RETENTION_DAYS = int(os.getenv("BOT_TRACE_RETENTION_DAYS", "14"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 

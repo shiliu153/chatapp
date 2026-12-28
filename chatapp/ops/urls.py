@@ -18,6 +18,7 @@ from django.urls import path
 from bot import ops_views as bot_views
 from bot import eval_ops_views as bot_eval_views
 from bot import mcp_ops as bot_mcp_views
+from bot import trace_ops_views as bot_trace_views
 from bot import tool_ops as bot_tool_views
 
 from . import views
@@ -125,4 +126,10 @@ urlpatterns = [
          name="bot_eval_cancel"),
     path("bots/evaluations/<int:run_id>/export", bot_eval_views.eval_export,
          name="bot_eval_export"),
+    path("bots/traces/", bot_trace_views.trace_home, name="bot_traces"),
+    path("bots/traces/<str:trace_id>/", bot_trace_views.trace_detail,
+         name="bot_trace_detail"),
+    path("bots/anomalies/", bot_trace_views.anomalies, name="bot_anomalies"),
+    path("bots/anomalies/turn/<int:turn_id>/action",
+         bot_trace_views.anomaly_turn_action, name="bot_anomaly_turn_action"),
 ]

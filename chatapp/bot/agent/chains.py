@@ -14,6 +14,7 @@
 """
 
 import logging
+from contextvars import ContextVar
 from typing import NamedTuple
 
 from langchain_core.exceptions import OutputParserException
@@ -31,6 +32,8 @@ logger = logging.getLogger(__name__)
 EXTRACT_TEMPERATURE = 0.2
 #: 摘要同样要低温度(要的是压缩,不是创作)
 SUMMARY_TEMPERATURE = 0.2
+#: 最近一次链调用的用量与结果(P1-C 辅助成本记账用;同线程 / 同任务上下文)
+_LAST_USAGE: ContextVar = ContextVar("bot_chain_last_usage", default=None)
 
 EXTRACT_SYSTEM_PROMPT = """你在做「对话记忆抽取」。从下面这一轮对话里挑出**值得长期记住**的东西,
 以及需要更新的画像字段。
@@ -92,6 +95,46 @@ class TextReply(NamedTuple):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     model: str = ""
+    usage_known: bool = True
+
+
+def reset_usage() -> None:
+    """清空最近一次链调用用量(辅助记账前调用)。
+
+    返回参数:
+        无返回值。
+    """
+    _LAST_USAGE.set(None)
+
+
+def pop_last_usage() -> dict | None:
+    """取出并清空最近一次链调用的用量字典(没有时返回 None)。
+
+    返回参数:
+        ``{"prompt_tokens", "completion_tokens", "usage_known", "failed"}`` 或 None。
+    """
+    value = _LAST_USAGE.get()
+    _LAST_USAGE.set(None)
+    if isinstance(value, dict):
+        return dict(value)
+    return None
+
+
+def _usage_from_response(response, config) -> dict:
+    """从模型响应提取用量并标记上游是否返回了 usage。
+
+    参数说明:
+        response: LangChain 的 ``AIMessage``(或兼容对象)。
+        config: ``BotModelConfig``(模型名兜底)。
+
+    返回参数:
+        用量字典(含 ``usage_known`` / ``failed``)。
+    """
+    prompt_tokens, completion_tokens, model = _reply_usage(response, config)
+    usage_meta = getattr(response, "usage_metadata", None)
+    known = isinstance(usage_meta, dict) and bool(usage_meta)
+    return {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+            "model": model, "usage_known": bool(known), "failed": False}
 
 
 class PreferenceScope(BaseModel):
@@ -212,10 +255,15 @@ def complete_text(config, messages, *, temperature: float | None = None,
         response = model.invoke(list(messages))
     except Exception as exc:  # noqa: BLE001  链失败不冒泡到轮次
         logger.warning("模型链调用失败:%s", type(exc).__name__)
+        _LAST_USAGE.set({"prompt_tokens": 0, "completion_tokens": 0,
+                         "model": "", "usage_known": False, "failed": True})
         return None
-    prompt_tokens, completion_tokens, model_name = _reply_usage(response, config)
-    return TextReply(text=_reply_text(response).strip(), prompt_tokens=prompt_tokens,
-                     completion_tokens=completion_tokens, model=model_name)
+    info = _usage_from_response(response, config)
+    _LAST_USAGE.set(info)
+    return TextReply(text=_reply_text(response).strip(),
+                     prompt_tokens=info["prompt_tokens"],
+                     completion_tokens=info["completion_tokens"],
+                     model=info["model"], usage_known=info["usage_known"])
 
 
 def extract_turn(config, *, user_text: str, bot_text: str,
@@ -241,15 +289,27 @@ def extract_turn(config, *, user_text: str, bot_text: str,
     messages = extraction_messages(user_text, bot_text, card_text)
     try:
         chain = build_chat_model(config, temperature=EXTRACT_TEMPERATURE).with_structured_output(
-            ExtractionResult)
+            ExtractionResult, include_raw=True)
         result = chain.invoke(messages)
     except (NotImplementedError, BadRequestError, ValueError, OutputParserException) as exc:
         logger.info("抽取结构化输出不可用,回退纯文本解析:%s", type(exc).__name__)
         result = None
     except Exception as exc:  # 网络故障和出站拒绝不再发送第二个请求
         logger.warning("抽取请求失败:%s", type(exc).__name__)
+        _LAST_USAGE.set({"prompt_tokens": 0, "completion_tokens": 0,
+                         "model": "", "usage_known": False, "failed": True})
         return None
+    raw = None
+    if isinstance(result, dict) and ("parsed" in result or "raw" in result):
+        raw = result.get("raw")
+        result = result.get("parsed")
     if isinstance(result, ExtractionResult):
+        if raw is not None:
+            _LAST_USAGE.set(_usage_from_response(raw, config))
+        else:
+            _LAST_USAGE.set({"prompt_tokens": 0, "completion_tokens": 0,
+                             "model": str(getattr(config, "chat_model", "") or ""),
+                             "usage_known": False, "failed": False})
         return extraction_payload(result)
     reply = complete_text(config, messages, temperature=EXTRACT_TEMPERATURE)
     if reply is None:
@@ -320,4 +380,5 @@ def proactive_retry(config, messages) -> TextReply | None:
 __all__ = ["EXTRACT_SYSTEM_PROMPT", "EXTRACT_TEMPERATURE", "ExtractedMemory", "ExtractionResult",
            "PROACTIVE_RETRY_NUDGE", "SUMMARY_SYSTEM_PROMPT", "SUMMARY_TEMPERATURE", "TextReply",
            "complete_text", "extract_turn", "extraction_messages", "extraction_payload",
-           "proactive_message", "proactive_retry", "summarize_transcript"]
+           "pop_last_usage", "proactive_message", "proactive_retry", "reset_usage",
+           "summarize_transcript"]

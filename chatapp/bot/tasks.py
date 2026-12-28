@@ -49,7 +49,7 @@ from config import metrics
 from im import tasks as im_tasks
 
 from . import (delivery, knowledge, memory, preferences, purge, recovery, revisions,
-               safety, selection, services)
+               safety, selection, services, trace as turn_trace)
 from .agent import chains
 from .agent import prompts as agent_prompts
 from .agent import tools as agent_tools
@@ -445,7 +445,8 @@ def _record_usage_once(binding, turn: BotTurn) -> None:
     """按轮次去重记一次用量。"""
     if BotTurn.objects.filter(pk=turn.pk, usage_recorded=False).update(usage_recorded=True):
         turn.usage_recorded = True
-        services.record_usage(binding.instance, turn.prompt_tokens, turn.completion_tokens)
+        services.record_usage(binding.instance, turn.prompt_tokens,
+                              turn.completion_tokens)
 
 
 def _schedule_memory_once(turn: BotTurn) -> None:
@@ -618,11 +619,17 @@ def _send_delivery_rows(binding, turn: BotTurn, rows: list[BotTurnDelivery], *,
                               BotTurnDelivery.Status.FAILED):
             continue
         if can_send is not None and not can_send():
+            turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                    reason="stale")
             return False, "stale", _confirmed_msg_ids(turn)
         if token and not recovery.renew_claim(turn.pk, token):
+            turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                    reason="lease_lost")
             return False, "lease_lost", _confirmed_msg_ids(turn)
         reason = delivery.send_validity(binding, turn, row, guard=guard)
         if reason:
+            turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                    reason=reason)
             fresh_rows = delivery.deliveries(turn)
             delivery.cancel_rows([item for item in fresh_rows
                                   if item.status != BotTurnDelivery.Status.SENT
@@ -632,22 +639,39 @@ def _send_delivery_rows(binding, turn: BotTurn, rows: list[BotTurnDelivery], *,
                else _bubble_gap(row.ordinal - 2))
         for attempt in range(1, SEND_ATTEMPTS + 1):
             if token and not recovery.renew_claim(turn.pk, token):
+                turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                        reason="lease_lost")
                 return False, "lease_lost", _confirmed_msg_ids(turn)
             if can_send is not None and not can_send():
+                turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                        reason="stale")
                 return False, "stale", _confirmed_msg_ids(turn)
             reason = delivery.send_validity(binding, turn, row, guard=guard)
             if reason:
+                turn_trace.record_stage("send", "blocked", ordinal=int(row.ordinal),
+                                        reason=reason)
                 fresh_rows = delivery.deliveries(turn)
                 delivery.cancel_rows([item for item in fresh_rows
                                       if item.status != BotTurnDelivery.Status.SENT
                                       and item.ordinal >= row.ordinal], reason)
                 return False, reason, _confirmed_msg_ids(turn)
             delivery.mark_attempt(row)
+            call_started = time.monotonic()
             ok, msg_id = im_tasks.send_text_to_user_now_with_id(
                 bot_user_id, binding.user_id, row.text,
                 client_msg_id=row.client_msg_id)
+            recorder = turn_trace.current()
+            if recorder is not None:
+                recorder.record(
+                    "send", "ok" if ok else "fail",
+                    duration_ms=int((time.monotonic() - call_started) * 1000),
+                    ordinal=int(row.ordinal), attempt=int(attempt),
+                    reason="" if ok else "im")
             if ok:
                 delivery.mark_sent(row, msg_id)
+                if recorder is not None:
+                    recorder.record("confirm", "ok", ordinal=int(row.ordinal))
+                    recorder.flush()
                 break
             logger.warning("bot 回复发送失败 binding=%s turn=%s ordinal=%s attempt=%s",
                            binding.pk, turn.pk, row.ordinal, attempt)
@@ -658,6 +682,8 @@ def _send_delivery_rows(binding, turn: BotTurn, rows: list[BotTurnDelivery], *,
             reason = ("unbound" if fresh is None
                       or fresh.status != BotBinding.Status.ACTIVE else "im")
             delivery.mark_failed(row, reason)
+            turn_trace.record_stage("send", "fail", ordinal=int(row.ordinal),
+                                    reason=reason)
             return False, reason, _confirmed_msg_ids(turn)
     return True, "", _confirmed_msg_ids(turn)
 
@@ -875,7 +901,52 @@ def _handle_failed_result(turn: BotTurn, token: str, result) -> str:
 
 def _respond(binding, turn: BotTurn, prefix: str = "",
              started_at: float | None = None, claim_token: str | None = None,
-             recovery_mode: bool = False) -> str:
+             recovery_mode: bool = False, lock_wait_ms: int | None = None) -> str:
+    """一轮执行的追踪包装:采集阶段事件与耗时,收尾时刷新追踪终态。
+
+    参数说明:
+        binding: ``BotBinding`` 实例。
+        turn: 目标 ``BotTurn``。
+        prefix: 延迟说明(透传给核心流程)。
+        started_at: 拿锁时刻(``time.monotonic()``)。
+        claim_token: 已认领令牌。
+        recovery_mode: 是否到期恢复。
+        lock_wait_ms: 本次绑定锁等待毫秒数(可空)。
+
+    返回参数:
+        同 ``_respond_core``(``sent`` / ``skipped`` / ``deferred`` / ``failed`` / ``busy`` / ``lost``)。
+    """
+    recorder = turn_trace.TraceRecorder(turn, lock_wait_ms=lock_wait_ms)
+    with turn_trace.using(recorder):
+        try:
+            return _respond_core(binding, turn, prefix=prefix, started_at=started_at,
+                                 claim_token=claim_token, recovery_mode=recovery_mode)
+        except Exception:
+            recorder.record("error", "fail", error="exception")
+            raise
+        finally:
+            try:
+                recorder.finish()
+            except Exception:  # noqa: BLE001 追踪收尾失败不影响主流程
+                logger.warning("运行追踪收尾失败 turn=%s",
+                               getattr(turn, "pk", None), exc_info=True)
+            try:
+                services.record_call_counters(
+                    binding.instance,
+                    failed_calls=(recorder.failed_calls
+                                  - recorder.initial_failed_calls),
+                    unknown_usage_calls=(recorder.unknown_usage_calls
+                                         - recorder.initial_unknown_usage_calls),
+                    switch_calls=recorder.switch_calls
+                    - recorder.initial_switch_calls)
+            except Exception:  # noqa: BLE001 记账失败不影响主流程
+                logger.warning("调用计数记账失败 turn=%s",
+                               getattr(turn, "pk", None), exc_info=True)
+
+
+def _respond_core(binding, turn: BotTurn, prefix: str = "",
+                  started_at: float | None = None, claim_token: str | None = None,
+                  recovery_mode: bool = False) -> str:
     """一轮的核心:认领 → 复用正文/恢复投递/生成 → 逐气泡确认发送 → 记账。
 
     参数说明:
@@ -1050,11 +1121,28 @@ def _respond(binding, turn: BotTurn, prefix: str = "",
         if not recovery.update_claimed(turn.pk, token, retry_count=F("retry_count") + 1):
             return "lost"
         turn.retry_count = int(turn.retry_count or 0) + 1
-    result = run_turn(
-        binding, turn, config=config, budget=budget, model_ready=model_ready,
-        on_model_start=lambda: im_tasks.typing_now(
-            binding.instance.user_id, binding.user_id),
-        claim_token=token)
+    generation_started = time.monotonic()
+    try:
+        result = run_turn(
+            binding, turn, config=config, budget=budget, model_ready=model_ready,
+            on_model_start=lambda: im_tasks.typing_now(
+                binding.instance.user_id, binding.user_id),
+            claim_token=token, trace=turn_trace.current())
+    except Exception as exc:
+        turn_trace.record_stage(
+            "generate", "fail",
+            duration_ms=int((time.monotonic() - generation_started) * 1000),
+            error=type(exc).__name__)
+        raise
+    turn_trace.record_stage(
+        "generate",
+        {"final": "ok", "stale": "skipped", "deferred": "fail",
+         "failed": "fail"}.get(result.status, "ok"),
+        duration_ms=int((time.monotonic() - generation_started) * 1000),
+        status=str(result.status or ""),
+        degraded=bool(getattr(result, "degraded", False)),
+        reason=str(getattr(result, "failure_code", "")
+                   or getattr(result, "skip_reason", "") or ""))
     if result.guard in ("crisis", "probe"):
         return _send_guard_reply(binding, turn, result, token=token)
     if result.status == DEFERRED:
@@ -1184,6 +1272,7 @@ def handle_turn(binding_id: int) -> str:
         ``busy`` / ``empty`` / ``duplicate`` / ``non_text`` / ``disabled`` /
         ``sent`` / ``skipped`` / ``deferred`` / ``failed`` / ``lost``。
     """
+    task_started = time.monotonic()
     if not services.globally_enabled():
         return "disabled"
     if not BotBinding.objects.filter(pk=binding_id, status=BotBinding.Status.ACTIVE).exists():
@@ -1191,6 +1280,7 @@ def handle_turn(binding_id: int) -> str:
     lock_token = services.acquire_lock(binding_id)
     if not lock_token:
         return "busy"
+    lock_wait_ms = int((time.monotonic() - task_started) * 1000)
     try:
         services.release_tick(binding_id)
         now = timezone.now()
@@ -1353,9 +1443,11 @@ def handle_turn(binding_id: int) -> str:
             im_tasks.mark_read_now(binding.instance.user_id, binding.user_id)
             metrics.BOT_TURNS.labels(status="pending").inc()
             return _respond(binding, turn, started_at=time.monotonic(),
-                            claim_token=claim_token, recovery_mode=False)
+                            claim_token=claim_token, recovery_mode=False,
+                            lock_wait_ms=lock_wait_ms)
         return _respond(binding, turn, started_at=time.monotonic(),
-                        claim_token=claim_token, recovery_mode=True)
+                        claim_token=claim_token, recovery_mode=True,
+                        lock_wait_ms=lock_wait_ms)
     finally:
         services.release_lock(binding_id, lock_token)
         if _has_pending_for_binding(binding_id) and services.claim_tick(binding_id):
@@ -1618,6 +1710,42 @@ def bot_memory_purge(purge_id: int) -> str:
 
 @shared_task
 def extract_memory(turn_id: int) -> str:
+    """记忆抽取任务的追踪 / 成本包装:执行核心逻辑并记阶段耗时、token 与失败。
+
+    参数说明:
+        turn_id: ``BotTurn`` 主键(任务参数只传 id,任务体内自己查库)。
+
+    返回参数:
+        与 ``_extract_memory_core`` 相同的结果短码。
+    """
+    started = time.monotonic()
+    chains.reset_usage()
+    outcome = _extract_memory_core(turn_id)
+    usage = chains.pop_last_usage() or {}
+    elapsed = int((time.monotonic() - started) * 1000)
+    turn = (BotTurn.objects.select_related("binding__instance")
+            .filter(pk=turn_id).first())
+    if turn is not None:
+        had_call = "failed" in usage
+        prompt_tokens = int(usage.get("prompt_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or 0)
+        usage_known = bool(usage.get("usage_known", True)) if had_call else True
+        failed_call = bool(usage.get("failed")) or outcome == "failed"
+        try:
+            turn_trace.record_extract(
+                int(turn_id), outcome, elapsed, prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens, usage_known=usage_known,
+                failed=failed_call)
+        except Exception:  # noqa: BLE001 追踪写库失败不影响抽取结果
+            logger.warning("抽取追踪写库失败 turn=%s", turn_id, exc_info=True)
+        if had_call:
+            services.record_aux_usage(
+                turn.binding.instance, "extract", prompt_tokens,
+                completion_tokens, usage_known=usage_known, failed=failed_call)
+    return outcome
+
+
+def _extract_memory_core(turn_id: int) -> str:
     """从一轮对话里抽取记忆与画像更新,写入 Qdrant(设计稿 §6.3)。
 
     参数说明:
@@ -1891,13 +2019,25 @@ def summarize_session(session_id: int) -> str:
     if not services.llm_available(config):
         logger.info("会话摘要跳过:模型不可用 session=%s", session_id)
         return "unavailable"
+    chains.reset_usage()
     reply = chains.summarize_transcript(config, _transcript(turns))
+    chains.pop_last_usage()
     if reply is None:
         logger.warning("会话摘要调用失败 session=%s", session_id)
+        services.record_aux_usage(session.binding.instance, "summary", 0, 0,
+                                  usage_known=False, failed=True)
         return "failed"
     text = str(reply.text or "").strip()[:SUMMARY_MAX_CHARS]
     if not text:
+        services.record_aux_usage(
+            session.binding.instance, "summary", reply.prompt_tokens,
+            reply.completion_tokens,
+            usage_known=bool(getattr(reply, "usage_known", True)), failed=True)
         return "failed"
+    services.record_aux_usage(
+        session.binding.instance, "summary", reply.prompt_tokens,
+        reply.completion_tokens,
+        usage_known=bool(getattr(reply, "usage_known", True)), failed=False)
     session.summary = text
     session.save(update_fields=["summary"])
     return "ok"
@@ -2421,6 +2561,36 @@ def prune_tool_runs(dry_run: bool = False, days: int | None = None) -> dict:
     logger.info("工具运行记录清理:deleted=%s cutoff=%s dry_run=%s",
                 deleted, cutoff.isoformat(), dry_run)
     return {"deleted": deleted, "cutoff": cutoff}
+
+
+@shared_task
+def prune_turn_traces(dry_run: bool = False, days: int | None = None) -> dict:
+    """删除超过保留期的匿名运行追踪(P1-C 建议 14 天)。
+
+    参数说明:
+        dry_run: True 时只统计不删除。
+        days: 覆盖 ``BOT_TRACE_RETENTION_DAYS`` 的保留期(天);为空时读配置。
+
+    返回参数:
+        ``{"deleted": 本次(或将)删除的追踪行数, "cutoff": 分界时刻}``。
+
+    备注信息:
+        只删 ``BotTurnTrace`` 元数据,不动 ``BotTurn``;账号注销 / 轮次删除由外键
+        CASCADE 一并带走追踪行。保留期必须为正整数天,给 0 直接报错(不静默清空)。
+    """
+    from .models import BotTurnTrace
+
+    retention = int(days if days is not None
+                    else getattr(settings, "BOT_TRACE_RETENTION_DAYS", 14))
+    if retention <= 0:
+        raise ValueError(f"追踪保留期必须是正整数天,拿到 {retention}")
+    cutoff = timezone.now() - timedelta(days=retention)
+    queryset = BotTurnTrace.objects.filter(created_at__lt=cutoff)
+    if dry_run:
+        return {"deleted": queryset.count(), "cutoff": cutoff}
+    deleted, _detail = queryset.delete()
+    logger.info("运行追踪清理:deleted=%s cutoff=%s", deleted, cutoff.isoformat())
+    return {"deleted": int(deleted), "cutoff": cutoff}
 
 
 @shared_task

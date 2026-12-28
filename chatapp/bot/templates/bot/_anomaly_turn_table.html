@@ -1,0 +1,37 @@
+{% if title %}<h4>{{ title }}</h4>{% endif %}
+<table class="ops-table">
+  <thead><tr>
+    <th>轮次</th><th>状态</th><th>原因</th><th>等待</th><th>下次重试 / 租约</th>
+    <th>气泡（确认/总）</th><th>追踪</th><th>下一次动作</th><th>不可重试原因</th><th>操作</th>
+  </tr></thead>
+  <tbody>
+  {% for item in rows %}
+    <tr id="turn-{{ item.turn_id }}">
+      <td>#{{ item.turn_id }}</td>
+      <td>{{ item.status_label }}</td>
+      <td>{{ item.reason_text|default:"—" }}{% if item.reason_text and item.partial_reason %} / {{ item.partial_reason }}{% endif %}</td>
+      <td>{{ item.wait_text }}</td>
+      <td>{% if item.next_retry_at %}重试 {{ item.next_retry_at|date:"m-d H:i:s" }}{% endif %}{% if item.lease_until %} 租约 {{ item.lease_until|date:"m-d H:i:s" }}{% endif %}{% if not item.next_retry_at and not item.lease_until %}—{% endif %}</td>
+      <td>{{ item.delivery_confirmed }} / {{ item.delivery_total }}{% if item.delivery_pending %}（待续 {{ item.delivery_pending }}）{% endif %}</td>
+      <td>{% if item.trace_id %}<a href="{% url 'ops:bot_trace_detail' item.trace_id %}"><code>{{ item.trace_id }}</code></a>{% else %}—{% endif %}</td>
+      <td>{{ item.next_action }}</td>
+      <td>{{ item.blocked_reason|default:"—" }}</td>
+      <td>
+        {% if item.action and can_handle %}
+        <form method="post" action="{% url 'ops:bot_anomaly_turn_action' item.turn_id %}">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="{{ item.action }}">
+          <button type="submit">{{ item.action_label }}</button>
+        </form>
+        {% elif item.action %}
+        <span class="ops-hint">需要 bot.handle_eval 权限</span>
+        {% else %}
+        —
+        {% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10">{{ empty|default:"没有记录。" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>

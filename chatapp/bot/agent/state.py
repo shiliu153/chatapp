@@ -112,6 +112,7 @@ class TurnState(TypedDict, total=False):
     structured_retried: bool
     structured_error: str
     regenerate_note: str
+    trace: object
 
 
 @dataclass

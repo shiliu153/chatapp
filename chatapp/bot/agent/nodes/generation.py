@@ -68,7 +68,7 @@ def _usage_delta(response, config=None) -> dict:
         config: ``BotModelConfig``(模型名兜底)。
 
     返回参数:
-        ``{"prompt_tokens", "completion_tokens", "model"}``。
+        ``{"prompt_tokens", "completion_tokens", "model", "usage_known"}``。
 
     使用示例:
         ``delta = _usage_delta(response, config)``
@@ -82,6 +82,7 @@ def _usage_delta(response, config=None) -> dict:
         "prompt_tokens": int(usage.get("input_tokens") or 0),
         "completion_tokens": int(usage.get("output_tokens") or 0),
         "model": model_name,
+        "usage_known": bool(isinstance(usage, dict) and usage),
     }
 
 
@@ -104,6 +105,9 @@ def _accumulate(usage_state: dict, delta: dict) -> dict:
         delta.get("completion_tokens") or 0)
     if delta.get("model"):
         usage_state["model"] = str(delta["model"])
+    if delta.get("usage_known") is False:
+        usage_state["unknown_usage_calls"] = int(
+            usage_state.get("unknown_usage_calls") or 0) + 1
     return usage_state
 
 

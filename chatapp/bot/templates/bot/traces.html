@@ -1,0 +1,78 @@
+{% extends "ops/base.html" %}
+{% block page_title %}运行追踪{% endblock %}
+{% block content %}
+<p class="ops-hint">
+  每轮只保存匿名追踪号与阶段元数据（保留 {{ window_days }} 天）：排队、锁等待、生成、每次模型 / 工具调用、输出检查、发送与逐气泡确认、异步抽取。
+  不展示用户原文、模型正文、提示全文、工具参数或结果。模拟 IM 的发送耗时只代表服务端调用，不代表客户端实际体验。
+  <a href="{% url 'ops:bot_anomalies' %}">异常管理</a>
+</p>
+
+<article>
+<form method="get" class="ops-filters">
+  <label>起<input type="date" name="start" value="{{ start|date:'Y-m-d' }}"></label>
+  <label>止<input type="date" name="end" value="{{ end|date:'Y-m-d' }}"></label>
+  <label>追踪号<input type="text" name="trace_id" value="{{ filters.trace_id }}" placeholder="完整或前缀"></label>
+  <label>阶段
+    <select name="stage">
+      <option value="">全部</option>
+      {% for value, label in stage_choices %}
+      <option value="{{ value }}" {% if filters.stage == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>模型<input type="text" name="model" value="{{ filters.model }}" placeholder="模型名片段"></label>
+  <label>原因<input type="text" name="reason" value="{{ filters.reason }}" placeholder="失败 / 跳过 / 降级短码"></label>
+  <label>状态
+    <select name="status">
+      <option value="">全部</option>
+      {% for value, label in outcome_choices %}
+      <option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button type="submit">筛选</button>
+  <a href="{% url 'ops:bot_traces' %}">重置</a>
+</form>
+</article>
+
+<article>
+<h3>追踪列表 <small>{{ start|date:"Y-m-d" }} ~ {{ end|date:"Y-m-d" }}</small></h3>
+<table class="ops-table">
+  <thead><tr>
+    <th>时间</th><th>追踪号</th><th>轮次</th><th>状态</th><th>原因</th><th>模型</th>
+    <th>排队</th><th>锁等待</th><th>生成</th><th>发送</th><th>总耗时</th>
+    <th>模型 / 工具调用</th><th>气泡</th><th>降级 / 部分</th><th>经过阶段</th>
+  </tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td>{{ row.created_at|date:"m-d H:i:s" }}</td>
+      <td><a href="{% url 'ops:bot_trace_detail' row.trace_id %}"><code>{{ row.trace_id }}</code></a></td>
+      <td>#{{ row.turn_id }}</td>
+      <td>{{ row.outcome_label }}</td>
+      <td>{{ row.reason|default:"—" }}</td>
+      <td>{{ row.model|default:"—" }}</td>
+      <td>{{ row.queue_text }}</td>
+      <td>{{ row.lock_text }}</td>
+      <td>{{ row.generate_text }}</td>
+      <td>{{ row.send_text }}</td>
+      <td>{{ row.total_text }}</td>
+      <td>{{ row.model_calls }} / {{ row.tool_calls }}{% if row.failed_calls %}（失败 {{ row.failed_calls }}）{% endif %}{% if row.unknown_usage_calls %}（未知用量 {{ row.unknown_usage_calls }}）{% endif %}</td>
+      <td>{{ row.delivery_text }}</td>
+      <td>{% if row.degraded %}降级{% if row.degrade_reason %}：{{ row.degrade_reason }}{% endif %}{% endif %}{% if row.partial_sent %} 部分发送{% endif %}{% if not row.degraded and not row.partial_sent %}—{% endif %}</td>
+      <td>{{ row.stages|join:" / " }}{% if row.has_extract %} · 含异步抽取{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="15">这个时间窗口内还没有运行追踪记录。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if page_obj.paginator.count %}
+<p class="ops-pager">
+  共 {{ page_obj.paginator.count }} 条，每页 {{ page_size }} 条，第 {{ page_obj.number }} / {{ page_obj.paginator.num_pages }} 页
+  {% if page_obj.has_previous %}· <a href="{% querystring page=page_obj.previous_page_number %}">上一页</a>{% endif %}
+  {% if page_obj.has_next %}· <a href="{% querystring page=page_obj.next_page_number %}">下一页</a>{% endif %}
+</p>
+{% endif %}
+</article>
+{% endblock %}

@@ -741,6 +741,16 @@ class BotUsageDaily(models.Model):
     completion_tokens = models.PositiveIntegerField("输出 token", default=0)
     failures = models.PositiveIntegerField("失败数", default=0)
     cost_micros = models.BigIntegerField("成本(微单位)", default=0)
+    # P1-C 用量明细:失败模型调用、上游未返回用量的调用、主备切换(预留给 P1-E)、
+    # 以及异步记忆抽取 / 会话摘要这两类辅助调用(turns 不重复累加,成本单列)。
+    failed_calls = models.PositiveIntegerField("失败模型调用", default=0)
+    unknown_usage_calls = models.PositiveIntegerField("上游未返回用量的调用", default=0)
+    switch_calls = models.PositiveIntegerField("主备切换调用", default=0)
+    extract_prompt_tokens = models.PositiveIntegerField("抽取输入 token", default=0)
+    extract_completion_tokens = models.PositiveIntegerField("抽取输出 token", default=0)
+    summary_prompt_tokens = models.PositiveIntegerField("摘要输入 token", default=0)
+    summary_completion_tokens = models.PositiveIntegerField("摘要输出 token", default=0)
+    aux_cost_micros = models.BigIntegerField("抽取/摘要成本(微单位)", default=0)
 
     class Meta:
         ordering = ["-date", "instance_id"]
@@ -1453,3 +1463,76 @@ class BotEvalReviewPayload(models.Model):
     def __str__(self):
         """后台与日志中的可读表示(不含气泡正文)。"""
         return f"evalpayload#{self.pk}(run={self.run_id},{self.case_key}#{self.turn_index})"
+
+
+class BotTurnTrace(models.Model):
+    """一轮对话的匿名运行追踪元数据(P1-C)。
+
+    设计要点:
+        1. **只存元数据**:阶段、耗时、模型版本、调用数、降级与终态;不存用户原文、
+           模型正文、提示全文、工具参数 / 结果或异常正文;
+        2. **匿名追踪号**:``trace_id`` 随机生成、不含用户或绑定信息;只在受控 Ops
+           明细中查询,不进入日志、导出或对外指标标签;
+        3. **一轮一条**:与 ``BotTurn`` 一对一;重试 / 续发向同一行追加事件并刷新终态,
+           保留首次排队与首次发送时间,便于区分排队、首次发送、最后确认与异步抽取;
+        4. **14 天清理 + 注销联动**:过期由 ``bot.tasks.prune_turn_traces`` 删除;
+           ``turn`` 外键 CASCADE,轮次被清理 / 账号注销时一并带走。
+
+    Attributes:
+        stages: 逗号分隔的阶段集合(如 ``",receive,queue,guard,model,send,"``),用于筛选。
+        events: 有序事件列表,每条只含 ``at`` / ``stage`` / ``outcome`` / ``duration_ms``
+            与受控 ``meta``(字段名、枚举、数值)。
+        queue_ms / lock_wait_ms / generate_ms / send_ms / total_ms: 各阶段毫秒数。
+        outcome: 与 ``BotTurn.status`` 一致的最终状态;运行中为当前状态。
+        reason: 失败原因码 / 跳过原因 / 降级原因的可筛选摘要。
+    """
+
+    trace_id = models.CharField("匿名追踪号", max_length=32, unique=True)
+    turn = models.OneToOneField(BotTurn, on_delete=models.CASCADE, related_name="trace")
+    received_at = models.DateTimeField("事件接收时间", null=True, blank=True)
+    started_at = models.DateTimeField("首次开始时间", null=True, blank=True)
+    finished_at = models.DateTimeField("最近结束时间", null=True, blank=True)
+    first_sent_at = models.DateTimeField("首次确认发送", null=True, blank=True)
+    confirmed_at = models.DateTimeField("最后确认发送", null=True, blank=True)
+    extract_at = models.DateTimeField("异步抽取时间", null=True, blank=True)
+    queue_ms = models.PositiveIntegerField("排队时长(毫秒)", default=0)
+    lock_wait_ms = models.PositiveIntegerField("绑定锁等待(毫秒)", null=True, blank=True)
+    generate_ms = models.PositiveIntegerField("生成时长(毫秒)", default=0)
+    send_ms = models.PositiveIntegerField("发送时长(毫秒)", default=0)
+    total_ms = models.PositiveIntegerField("总时长(毫秒)", default=0)
+    extract_ms = models.PositiveIntegerField("异步抽取时长(毫秒)", null=True, blank=True)
+    extract_outcome = models.CharField("异步抽取结果", max_length=24, blank=True, default="")
+    model = models.CharField("模型", max_length=120, blank=True, default="")
+    outcome = models.CharField("最终状态", max_length=16, choices=BotTurn.Status.choices,
+                               default=BotTurn.Status.PENDING)
+    reason = models.CharField("原因短码", max_length=64, blank=True, default="")
+    failure_code = models.CharField("失败原因码", max_length=64, blank=True, default="")
+    failure_phase = models.CharField("失败阶段", max_length=32, blank=True, default="")
+    skip_reason = models.CharField("跳过原因", max_length=32, blank=True, default="")
+    degraded = models.BooleanField("降级", default=False)
+    degrade_reason = models.CharField("降级原因", max_length=64, blank=True, default="")
+    partial_sent = models.BooleanField("部分发送", default=False)
+    delivery_total = models.PositiveSmallIntegerField("气泡总数", default=0)
+    delivery_confirmed = models.PositiveSmallIntegerField("已确认气泡数", default=0)
+    model_calls = models.PositiveSmallIntegerField("模型调用数", default=0)
+    tool_calls = models.PositiveSmallIntegerField("工具调用数", default=0)
+    failed_calls = models.PositiveSmallIntegerField("失败调用数", default=0)
+    unknown_usage_calls = models.PositiveSmallIntegerField("上游未返回用量的调用数", default=0)
+    switch_calls = models.PositiveSmallIntegerField("主备切换调用数", default=0)
+    stages = models.CharField("经过阶段", max_length=512, blank=True, default=",")
+    events = models.JSONField("分阶段事件", default=list, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["created_at", "id"], name="bot_turntrace_created_idx"),
+            models.Index(fields=["outcome", "created_at"], name="bot_turntrace_outcome_idx"),
+            models.Index(fields=["model", "created_at"], name="bot_turntrace_model_idx"),
+            models.Index(fields=["reason", "created_at"], name="bot_turntrace_reason_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示(不含追踪号之外的敏感信息)。"""
+        return f"turntrace#{self.pk}(turn={self.turn_id},{self.outcome})"
