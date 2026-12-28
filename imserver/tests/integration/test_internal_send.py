@@ -70,7 +70,7 @@ def call(path: str, payload=None, method: str = "POST"):
         return json.loads(response.read())
 
 
-def send(target: int, client_msg_id=None, kind="custom", custom=None) -> dict:
+def send(target: int, client_msg_id=None, kind="custom", custom=None, text=None) -> dict:
     """向 ``/internal/send`` 发一条系统灰条,可按需带稳定 ``client_msg_id``。
 
     Args:
@@ -87,11 +87,13 @@ def send(target: int, client_msg_id=None, kind="custom", custom=None) -> dict:
         payload["client_msg_id"] = client_msg_id
     if kind == "custom":
         payload["custom"] = custom or {"type": "match_notice", "desc": "互相喜欢", "data": {}}
+    if kind == "text":
+        payload["text"] = text or "一条文本"
     return call("/internal/send", payload)
 
 
 def main() -> None:
-    """跑三组用例:同 key 幂等 / 不带 key 每次新行 / 并发同 key 只落一行。"""
+    """跑四组用例:custom 幂等 / 不带 key 每次新行 / 并发同 key / text 同 key 幂等。"""
     target = 400000 + (int(time.time() * 1000) + os.getpid()) % 100000
     call("/internal/accounts/ensure", {"uid": target, "nickname": "N"})
 
@@ -128,6 +130,13 @@ def main() -> None:
     assert len(results) == 8, results
     msg_ids = {item["msg_id"] for item in results}
     assert len(msg_ids) == 1, msg_ids
+
+    # 4) 文本消息同样按 (from, client_msg_id) 幂等:HTTP 回包丢失后重试不新增第二行。
+    text_key = f"text-{target}-{int(time.time() * 1000)}"
+    text_first = send(target, client_msg_id=text_key, kind="text", text="你好")
+    text_second = send(target, client_msg_id=text_key, kind="text", text="你好")
+    assert text_first["msg_id"] == text_second["msg_id"], (text_first, text_second)
+    assert text_second.get("deduped") is True, text_second
 
     print("test_internal_send: ok")
 

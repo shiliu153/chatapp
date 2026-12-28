@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {"migrations", "__pycache__"}
+SKIP_DIRS = {"migrations", "__pycache__", ".venv", "venv"}
 
 DECORATION_RE = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u26A0]")
 # 单字口语词仅在其前一字为「踩」时豁免 —— 「踩坑记录:docs/pitfalls/...」是规范模板要求的写法

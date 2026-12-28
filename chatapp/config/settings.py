@@ -300,6 +300,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "bot.tasks.close_idle_sessions",
         "schedule": 600.0,
     },
+    # P0 恢复扫描:到期 deferred / 租约过期卡死 / 入队失败待处理入站事件。
+    "bot-scan-due-turns": {
+        "task": "bot.tasks.scan_due_turns",
+        "schedule": float(os.getenv("BOT_SCAN_INTERVAL", "30")),
+    },
     # 主动消息扫描:每 30 分钟挑一遍「沉默够久」的绑定并逐条排队(设计稿 §5.9);
     # 静默时段整轮跳过,不跨天补发 —— 顺延交给下一次扫描,不排定时器。
     # (没起 beat 时用 ``manage.py bot_proactive_checkin`` 挂 cron,两者同一函数)
@@ -964,6 +969,17 @@ BOT_TURN_RETENTION_DAYS = int(os.getenv("BOT_TURN_RETENTION_DAYS", "180"))
 BOT_PROBE_INTERVAL = int(os.getenv("BOT_PROBE_INTERVAL", "60"))
 # 模型恢复后最多补发多久之前的 deferred 轮次;超过就标 expired 不补。
 BOT_DEFER_MAX_HOURS = int(os.getenv("BOT_DEFER_MAX_HOURS", "24"))
+# P0 可靠恢复:统一认领的租约、恢复次数、退避间隔、扫描批量与离线复查。
+BOT_TURN_LEASE_SECONDS = int(os.getenv("BOT_TURN_LEASE_SECONDS", "90"))
+BOT_TURN_MAX_RETRIES = int(os.getenv("BOT_TURN_MAX_RETRIES", "3"))
+BOT_TURN_RETRY_DELAYS = tuple(
+    int(item) for item in os.getenv("BOT_TURN_RETRY_DELAYS", "30,120,600").split(",")
+    if item.strip())
+BOT_TURN_RETRY_JITTER_SECONDS = float(os.getenv("BOT_TURN_RETRY_JITTER_SECONDS", "2"))
+BOT_TURN_OFFLINE_POLL_SECONDS = float(os.getenv("BOT_TURN_OFFLINE_POLL_SECONDS", "30"))
+BOT_RATE_LIMIT_DEFAULT_SECONDS = float(os.getenv("BOT_RATE_LIMIT_DEFAULT_SECONDS", "60"))
+BOT_SCAN_BATCH = int(os.getenv("BOT_SCAN_BATCH", "50"))
+BOT_DELIVERY_MAX_RECOVERIES = int(os.getenv("BOT_DELIVERY_MAX_RECOVERIES", "3"))
 
 # 主动消息(P3):多久没聊触发一次、每天上限、静默时段。
 # 静默时段默认留空 = 24 小时在线(2026-12-22 主人拍板:搭子全天可发,夜间不再静默);

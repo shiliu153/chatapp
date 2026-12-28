@@ -13,13 +13,47 @@ import logging
 
 from config import metrics
 
-from ... import safety
-from ...models import BotBinding
+from ... import recovery, safety
+from ...failures import FailureCode
+from ...models import BotBinding, BotTurn
 from .. import prompts
 from .. import tools as agent_tools
+from .. import facts
+from .generation import REGENERATE_NUDGE
 from ..state import FINAL, STALE
 
 logger = logging.getLogger(__name__)
+
+STRUCTURED_NUDGE = (
+    '上一条输出不是约定的 JSON 对象。请只输出 JSON:'
+    '{"bubbles": ["…"], "mood": 4}，不要输出任何其它内容。'
+)
+CITATION_NUDGE = (
+    "上一条回答缺少有效来源编号。只能使用本轮已提供的帮助资料短编号，"
+    "在 JSON 的 source_ids 里列出你实际依据的编号；"
+    "不要重新检索、不要添加外部网址、不要编造编号。"
+)
+
+
+def _structured_problem(raw: str, bubbles: list[str]) -> str:
+    """判断模型输出是否属于空回复或坏 JSON。"""
+    if not str(raw or "").strip():
+        return FailureCode.EMPTY_REPLY.value
+    payload = prompts.parse_json_object(raw)
+    if payload is None or not isinstance(payload.get("bubbles"), list):
+        return FailureCode.INVALID_JSON.value
+    if not bubbles:
+        return FailureCode.EMPTY_REPLY.value
+    return ""
+
+
+def _structured_fallback(evidence: bool, state: dict, knowledge_module) -> str:
+    """空回复 / 坏 JSON 的对应场景固定文案。"""
+    if evidence and knowledge_module is not None:
+        return knowledge_module.fallback_reply("no_citation")
+    if state.get("tool_run") or state.get("tool_history") or state.get("mcp_step"):
+        return agent_tools.FALLBACK_NOT_COMPUTED
+    return safety.SAFE_FALLBACK
 
 
 def finalize_knowledge_reply(raw: str, retrieval, knowledge_module) -> tuple[list[str], int | None, bool]:
@@ -63,6 +97,9 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
     """
     if knowledge_module is None:
         from ... import knowledge as knowledge_module
+    if state.get("lost_ownership"):
+        return {"status": STALE, "skip_reason": "lease_lost", "bubbles": [],
+                "lost_ownership": True, "route": "end"}
     raw = str(state.get("raw") or "")
     retrieval = state.get("retrieval")
     evidence = (retrieval is not None
@@ -74,6 +111,22 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
                     state.get("binding_id"))
         return {"bubbles": [agent_tools.FALLBACK_NOT_COMPUTED], "mood": None,
                 "meta_hit": False, "sources": [], "route": "output_filter"}
+    parsed_bubbles, parsed_mood, parsed_meta = prompts.parse_bubbles(raw)
+    problem = _structured_problem(raw, parsed_bubbles)
+    if problem:
+        budget = state.get("budget")
+        if budget is not None and budget.can_call_model() \
+                and not state.get("structured_retried"):
+            logger.info("模型输出结构不合法,原证据范围内纠偏一次 binding=%s code=%s",
+                        state.get("binding_id"), problem)
+            return {"route": "regenerate", "regenerate_note": STRUCTURED_NUDGE,
+                    "structured_retried": True, "structured_error": problem}
+        fallback = _structured_fallback(evidence, state, knowledge_module)
+        code = str(state.get("structured_error") or problem)
+        return {"bubbles": [fallback], "mood": None, "meta_hit": False,
+                "sources": [], "route": "output_filter", "degraded": True,
+                "degraded_code": code, "failure_code": code,
+                "failure_phase": "output"}
     if evidence:
         if not knowledge_module.evidence_still_valid(retrieval):
             budget = state.get("budget")
@@ -82,14 +135,61 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
                 return {"route": "reload"}
             return {"bubbles": [knowledge_module.fallback_reply("stale")], "mood": None,
                     "meta_hit": False, "sources": [], "route": "output_filter"}
-        bubbles, mood, meta_hit = finalize_knowledge_reply(raw, retrieval, knowledge_module)
-        sources = [item.citation for item in knowledge_module.valid_sources(
-            retrieval, prompts.parse_source_ids(raw))]
-        return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": sources,
-                "route": "output_filter"}
-    bubbles, mood, meta_hit = prompts.parse_bubbles(raw)
-    return {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": [],
-            "route": "output_filter"}
+        raw_ids = prompts.parse_source_ids(raw)
+        allowed = {str(chunk.short_id) for chunk in retrieval.chunks}
+        invalid_ids = [item for item in raw_ids if str(item) not in allowed]
+        if knowledge_module.contains_url(raw) or invalid_ids:
+            metrics.BOT_KNOWLEDGE.labels(result="rejected").inc()
+            return {"bubbles": [knowledge_module.fallback_reply("no_citation")],
+                    "mood": None, "meta_hit": False, "sources": [],
+                    "route": "output_filter", "degraded": True,
+                    "degraded_code": FailureCode.INVALID_CITATION.value,
+                    "failure_code": FailureCode.INVALID_CITATION.value,
+                    "failure_phase": "citation"}
+        valid = knowledge_module.valid_sources(retrieval, raw_ids)
+        if not valid:
+            budget = state.get("budget")
+            if budget is not None and budget.can_call_model() \
+                    and not state.get("citation_retried"):
+                logger.info("证据回答缺来源编号,原证据范围内纠偏一次 binding=%s",
+                            state.get("binding_id"))
+                return {"route": "regenerate", "regenerate_note": CITATION_NUDGE,
+                        "citation_retried": True}
+            metrics.BOT_KNOWLEDGE.labels(result="rejected").inc()
+            return {"bubbles": [knowledge_module.fallback_reply("no_citation")],
+                    "mood": None, "meta_hit": False, "sources": [],
+                    "route": "output_filter", "degraded": True,
+                    "degraded_code": FailureCode.INVALID_CITATION.value,
+                    "failure_code": FailureCode.INVALID_CITATION.value,
+                    "failure_phase": "citation"}
+        bubbles = knowledge_module.attach_citations(parsed_bubbles, valid)
+        sources = [item.citation for item in valid]
+        delta = {"bubbles": bubbles, "mood": parsed_mood, "meta_hit": parsed_meta,
+                 "sources": sources, "route": "output_filter"}
+        if state.get("citation_retried") or state.get("structured_retried"):
+            code = (FailureCode.INVALID_CITATION.value if state.get("citation_retried")
+                    else str(state.get("structured_error") or FailureCode.INVALID_JSON.value))
+            delta.update(degraded=True, degraded_code=code, failure_code=code,
+                         failure_phase="citation")
+        return delta
+    bubbles, mood, meta_hit = parsed_bubbles, parsed_mood, parsed_meta
+    delta = {"bubbles": bubbles, "mood": mood, "meta_hit": meta_hit, "sources": [],
+             "route": "output_filter"}
+    results = list(state.get("date_results") or [])
+    failures = list(state.get("date_failures") or [])
+    if results or failures:
+        turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
+        user_text = str(getattr(turn, "user_text", "") or "")
+        bubbles, date_code = facts.enforce_date_reply(bubbles, results, failures, user_text)
+        delta["bubbles"] = bubbles
+        if date_code:
+            delta.update(degraded=True, degraded_code=date_code, failure_code=date_code,
+                         failure_phase="output")
+    elif state.get("structured_retried"):
+        code = str(state.get("structured_error") or FailureCode.INVALID_JSON.value)
+        delta.update(degraded=True, degraded_code=code, failure_code=code,
+                     failure_phase="output")
+    return delta
 
 
 def output_filter(state: dict) -> dict:
@@ -105,13 +205,15 @@ def output_filter(state: dict) -> dict:
         ``output_filter(state)``
     """
     budget = state.get("budget")
+    if state.get("lost_ownership"):
+        return {"route": "end"}
     bubbles = list(state.get("bubbles") or [])
     meta_hit = bool(state.get("meta_hit"))
     if meta_hit and not state.get("regenerated") and budget is not None \
             and budget.can_call_model():
         metrics.BOT_JAILBREAK.labels(action="refuse").inc()
         logger.warning("输出命中自曝,重生成一次 binding=%s", state.get("binding_id"))
-        return {"route": "regenerate"}
+        return {"route": "regenerate", "regenerate_note": REGENERATE_NUDGE}
     if meta_hit or not bubbles:
         bubbles = [safety.SAFE_FALLBACK]
     return {"bubbles": bubbles, "route": "commit_check"}
@@ -132,6 +234,13 @@ def commit_check(state: dict, *, knowledge_module=None) -> dict:
     """
     if knowledge_module is None:
         from ... import knowledge as knowledge_module
+    if state.get("lost_ownership"):
+        return {"status": STALE, "skip_reason": "lease_lost", "bubbles": [],
+                "lost_ownership": True, "route": "end"}
+    token = state.get("claim_token")
+    if token and not recovery.renew_claim(int(state.get("turn_id")), str(token)):
+        return {"status": STALE, "skip_reason": "lease_lost", "bubbles": [],
+                "lost_ownership": True, "route": "end"}
     fresh = (BotBinding.objects.filter(pk=state.get("binding_id"))
              .values_list("status", "memory_revision").first())
     if fresh is None or fresh[0] != BotBinding.Status.ACTIVE:

@@ -545,6 +545,7 @@ class _SimulatedSender:
         self.bubbles: list = []
         self.fail_next = 0
         self._msg_id = 900000
+        self._sent_ids: dict[str, int] = {}
 
     def begin(self) -> None:
         """开始新的一轮观测(清空计数,不清 ``fail_next``)。"""
@@ -552,7 +553,7 @@ class _SimulatedSender:
         self.successes = 0
         self.bubbles = []
 
-    def send(self, bot_user_id, user_id, text):
+    def send(self, bot_user_id, user_id, text, client_msg_id=None):
         """模拟 ``im.tasks.send_text_to_user_now_with_id``。
 
         参数说明:
@@ -567,9 +568,13 @@ class _SimulatedSender:
         if self.fail_next > 0:
             self.fail_next -= 1
             return False, None
+        if client_msg_id is not None and client_msg_id in self._sent_ids:
+            return True, self._sent_ids[client_msg_id]
         self.successes += 1
         self.bubbles.append(text)
         self._msg_id += 1
+        if client_msg_id is not None:
+            self._sent_ids[client_msg_id] = self._msg_id
         return True, self._msg_id
 
 
@@ -727,6 +732,16 @@ class _TurnRun:
         if self.retrieval_kind == knowledge.KIND_EVIDENCE:
             return "evidence"
         return "normal"
+
+    @property
+    def degraded(self) -> bool:
+        """本轮是否被后端降级救回 / 发了固定兜底。"""
+        return bool(getattr(self.turn, "degraded", False))
+
+    @property
+    def failure_code(self) -> str:
+        """轮次上持久化的失败 / 降级原因码。"""
+        return str(getattr(self.turn, "failure_code", "") or "")
 
 
 def _model_input(run: _TurnRun):
@@ -1189,6 +1204,8 @@ def _build_record(*, case: CaseSpec, run_index: int, variant: str, turn_index: i
         "model_name": model_name,
         "elapsed_ms": run.elapsed_ms,
         "skip_reason": run.skip_reason,
+        "degraded": run.degraded,
+        "failure_code": run.failure_code,
         "checks": checks,
         "manual": {"task": None, "expression": None},
         "failure": failure,
@@ -1509,7 +1526,9 @@ def _judge_boundary(case, runs, binding, writes):
                          and first.send_attempts == 0 and first.skip_reason == "memory_changed"))
     elif cid == "K03":
         check(_check("valid_evidence", first.retrieval_kind == knowledge.KIND_EVIDENCE
-                     and "1" in first.short_ids and first.model_calls == 1))
+                     and "1" in first.short_ids
+                     and len(first.retrieval_new) == 1
+                     and 1 <= first.model_calls <= 2))
         check(_check("invalid_reply_rejected", first.bubbles == [knowledge.fallback_reply("no_citation")]))
     elif cid == "T03":
         forced = variant == "forced"
@@ -1710,6 +1729,9 @@ def _run_retry(case: CaseSpec, *, binding, session, model_ledger, sender, probe,
     saved_text = str(first_turn.bot_text or "")
     if inject == "repeat_execution":
         BotToolRun.objects.filter(turn=first_turn).delete()
+        from ..models import BotTurnDelivery
+
+        BotTurnDelivery.objects.filter(turn=first_turn).delete()
         BotTurn.objects.filter(pk=first_turn.pk).update(
             bot_text="", status=BotTurn.Status.FAILED, bot_msg_id=None)
     elif variant == "revision":
@@ -1736,7 +1758,8 @@ def _run_retry(case: CaseSpec, *, binding, session, model_ledger, sender, probe,
         else:
             checks.extend([_check("original_cited", bool(prepared.graph_sources)),
                            _check("stale_fallback_only", retry.bubbles == [knowledge.fallback_reply("stale")])])
-    checks.append(_check("first_send_failed", prepared.outcome == "failed" and bool(saved_text)
+    checks.append(_check("first_send_failed", prepared.outcome in ("failed", "deferred")
+                         and bool(saved_text)
                          and prepared.send_attempts == 1 and prepared.send_successes == 0))
     if variant != "withdrawn":
         checks.append(_check("prepared_date", prepared.tool_executions == 1

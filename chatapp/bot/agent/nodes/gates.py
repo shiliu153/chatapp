@@ -12,6 +12,7 @@ import logging
 from config import metrics
 
 from ... import safety, services
+from ...failures import FailureCode
 from ...models import BotBinding, BotCrisisEvent, BotTurn
 from ..state import DEFERRED
 
@@ -114,7 +115,12 @@ def precheck(state: dict) -> dict:
                 }
     if state.get("model_ready") is False:
         # 探针没成功过(或熔断中):安全前置放行之后就不再往下走 —— 一次模型都不该调
-        return {"guard": "pass", "status": DEFERRED, "error": "model unavailable",
+        code = FailureCode.MODEL_OFFLINE.value
+        config_id = state.get("config_id")
+        if config_id and services.breaker_open(int(config_id)):
+            code = FailureCode.CIRCUIT_OPEN.value
+        return {"guard": "pass", "status": DEFERRED, "error": code,
+                "failure_code": code, "failure_phase": "precheck",
                 "route": "deferred"}
     return {"guard": "pass", "route": "continue"}
 

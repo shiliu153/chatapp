@@ -260,12 +260,16 @@ class ReplayBoundaryTests(_ReplayCase):
         self.assertEqual(checks["no_self_preference_stored"], replay.CHECK_UNTESTED)
 
     def test_complete_dates_accept_iso_but_not_missing_start_year(self):
+        """完整日期直接通过;缺起始年份由后端按可信工具结果重建(降级记为成功)。"""
         call = replay._tool_message({"start": "today", "end": "05-20"})
         for text, expected in (("2026-12-24 到 2027-05-20 还有 147 天", True),
-                               ("12月24号到2027年5月20号还有147天", False)):
+                               ("12月24号到2027年5月20号还有147天", True)):
             with patch.object(replay, "_script_specs", return_value=[call, replay._reply([text])]):
                 doc = _run_replay("T02")
             self.assertEqual(doc["summary"]["all_passed"], expected)
+        record = doc["cases"][0]["turns"][0]
+        self.assertTrue(record["degraded"])
+        self.assertEqual(record["failure_code"], "date_rebuilt")
 
     def test_no_observation_does_not_count_as_pass(self):
         run = replay._TurnRun(turn=None, outcome="failed", turn_status="failed")

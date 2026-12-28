@@ -15,7 +15,7 @@ from django.conf import settings
 from config import metrics
 
 from .context import fresh_binding
-from ... import preferences
+from ... import preferences, recovery
 from ...models import BotTurn
 
 logger = logging.getLogger(__name__)
@@ -38,6 +38,10 @@ def retrieve_memory(state: dict, *, memory_fn=None) -> dict:
         from ... import memory as memory_module
 
         memory_fn = memory_module.retrieve
+    token = state.get("claim_token")
+    if token and not recovery.renew_claim(int(state.get("turn_id")), str(token)):
+        return {"status": "stale", "skip_reason": "lease_lost",
+                "lost_ownership": True, "bubbles": [], "route": "end"}
     binding = fresh_binding(state.get("binding_id"))
     if binding is None:
         return {"status": "stale", "skip_reason": "unbound", "route": "end"}
@@ -98,6 +102,10 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
         from ... import knowledge as knowledge_module
     if retriever is None:
         retriever = knowledge_module.retrieve
+    token = state.get("claim_token")
+    if token and not recovery.renew_claim(int(state.get("turn_id")), str(token)):
+        return {"status": "stale", "skip_reason": "lease_lost",
+                "lost_ownership": True, "bubbles": [], "route": "end"}
     if not state.get("enhanced"):
         return {"retrieval": None, "route": "continue"}
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()

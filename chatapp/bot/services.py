@@ -693,8 +693,9 @@ def acquire_lock(binding_id: int) -> str:
         TTL 90 秒自愈:进程崩溃也不会把某个 binding 永久锁死。
     """
     token = uuid.uuid4().hex
+    ttl = max(1, int(getattr(settings, "BOT_TURN_LEASE_SECONDS", LOCK_TTL)))
     try:
-        if cache.add(lock_key(binding_id), token, LOCK_TTL):
+        if cache.add(lock_key(binding_id), token, ttl):
             return token
     except Exception:  # noqa: BLE001
         logger.warning("抢轮次锁失败 binding=%s", binding_id, exc_info=True)

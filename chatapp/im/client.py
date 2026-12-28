@@ -514,7 +514,8 @@ def send_post_replied(to_identifier: str, replier_nickname: str, snippet: str) -
                             {"type": "post_replied"}, desc)
 
 
-def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
+def send_text(from_identifier: str, to_identifier: str, text: str,
+              client_msg_id: str | None = None) -> bool:
     """发一条普通文本消息;手测/联调用(业务消息都从 App 端走 WS)。
 
     参数说明:
@@ -532,11 +533,14 @@ def send_text(from_identifier: str, to_identifier: str, text: str) -> bool:
     备注信息:
         业务消息由 App 端经 WS 发送,本函数只供手测与联调;失败只记日志,不抛异常。
     """
-    return self_client.send_text(from_identifier, to_identifier, text)
+    if client_msg_id is None:
+        return self_client.send_text(from_identifier, to_identifier, text)
+    return self_client.send_text(from_identifier, to_identifier, text,
+                                 client_msg_id=client_msg_id)
 
 
 def send_text_with_id(from_identifier: str, to_identifier: str,
-                      text: str) -> tuple[bool, int | None]:
+                      text: str, client_msg_id: str | None = None) -> tuple[bool, int | None]:
     """发一条普通文本消息,并把 imserver 的消息 id 一起带回来(bot 回复回填用)。
 
     参数说明:
@@ -556,7 +560,10 @@ def send_text_with_id(from_identifier: str, to_identifier: str,
         ``BotTurn.bot_msg_id`` 要落的是 imserver 那条消息的主键,所以这条路径与
         ``send_text`` 是同一份报文,只是多带一个返回值;失败仍只记日志、不抛异常。
     """
-    return self_client.send_text_with_id(from_identifier, to_identifier, text)
+    if client_msg_id is None:
+        return self_client.send_text_with_id(from_identifier, to_identifier, text)
+    return self_client.send_text_with_id(from_identifier, to_identifier, text,
+                                         client_msg_id=client_msg_id)
 
 
 def set_profile_nick(identifier: str, nickname: str) -> bool:

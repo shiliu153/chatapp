@@ -317,6 +317,21 @@ class BotTurn(models.Model):
     # 本轮回答依据的帮助知识版本指纹(spec §3.1、§7.1):空串 = 这一轮没用知识库。
     # 取回片段时写下,发送前与重试前都要跟当前发布版本比对 —— 撤回后旧正文不许再发。
     knowledge_version = models.CharField("知识版本快照", max_length=64, blank=True)
+    # 可靠恢复:P0 方案第一批。租约与令牌只在认领后非空,终态写库前必须用条件更新。
+    next_retry_at = models.DateTimeField("下次重试时间", null=True, blank=True)
+    lease_until = models.DateTimeField("认领租约到期", null=True, blank=True)
+    claim_token = models.CharField("认领令牌", max_length=64, null=True, blank=True)
+    failure_code = models.CharField("失败原因码", max_length=64, null=True, blank=True)
+    failure_status = models.IntegerField("上游状态码", null=True, blank=True)
+    failure_phase = models.CharField("失败阶段", max_length=32, blank=True, default="")
+    failure_at = models.DateTimeField("失败时间", null=True, blank=True)
+    retry_count = models.PositiveSmallIntegerField("恢复生成次数", default=0)
+    delivery_retry_count = models.PositiveSmallIntegerField("投递恢复次数", default=0)
+    degraded = models.BooleanField("降级回答", default=False)
+    partial_sent = models.BooleanField("部分发送", default=False)
+    partial_reason = models.CharField("部分发送原因", max_length=32, blank=True, default="")
+    usage_recorded = models.BooleanField("用量已记账", default=False)
+    memory_scheduled = models.BooleanField("记忆抽取已排期", default=False)
     created_at = models.DateTimeField("创建时间", auto_now_add=True)
     updated_at = models.DateTimeField("更新时间", auto_now=True)
 
@@ -327,6 +342,10 @@ class BotTurn(models.Model):
             models.Index(fields=["binding", "-created_at"], name="bot_turn_binding_recent_idx"),
             # 清理卡在 generating 的轮次
             models.Index(fields=["status", "created_at"], name="bot_turn_status_created_idx"),
+            # 到期恢复扫描:status + next_retry_at + id
+            models.Index(fields=["status", "next_retry_at", "id"], name="bot_turn_retry_due_idx"),
+            # 卡死回收扫描:status + lease_until + id
+            models.Index(fields=["status", "lease_until", "id"], name="bot_turn_lease_due_idx"),
         ]
 
     def __str__(self):
@@ -339,6 +358,159 @@ class BotTurn(models.Model):
             用户原文与回复可能含隐私内容,不放进可读表示。
         """
         return f"turn#{self.pk}(binding={self.binding_id},{self.status})"
+
+    @property
+    def failure_status_code(self):
+        """兼容别名:上游 HTTP 状态码。"""
+        return self.failure_status
+
+    @property
+    def failed_at(self):
+        """兼容别名:失败时间。"""
+        return self.failure_at
+
+
+class BotInboundEvent(models.Model):
+    """上游 IM 离线消息在 MySQL 的入站事实(接收端唯一事实来源)。
+
+    Attributes:
+        im_msg_id: 上游 IM 消息 ID,全表唯一;重复投递命中它只返回已有结果。
+        binding: 事件归属的绑定;发送人必须与绑定用户一致才允许落库。
+        arrival_seq: 同绑定内的到达顺序(在绑定行锁内递增)。
+        text: 受限正文;处理提交后清空,只留最小去重记录。
+        turn: 事件归入的轮次;合并轮次时关联会一起改到承接轮。
+    """
+
+    class Status(models.TextChoices):
+        """入站事件处理状态。"""
+
+        PENDING = "pending", "待处理"
+        PROCESSED = "processed", "已处理"
+        DROPPED = "dropped", "已丢弃"
+
+    class Kind(models.TextChoices):
+        """消息类型。"""
+
+        TEXT = "text", "文本"
+        NON_TEXT = "non_text", "非文本"
+
+    im_msg_id = models.CharField("IM 消息 ID", max_length=64, unique=True)
+    binding = models.ForeignKey(BotBinding, on_delete=models.CASCADE,
+                                related_name="inbound_events")
+    from_user_id = models.BigIntegerField("发送人账号 id", null=True, blank=True)
+    arrival_seq = models.PositiveBigIntegerField("到达顺序")
+    kind = models.CharField("消息类型", max_length=16, choices=Kind.choices,
+                            default=Kind.TEXT)
+    text = models.TextField("受限正文", blank=True)
+    status = models.CharField("处理状态", max_length=12, choices=Status.choices,
+                              default=Status.PENDING)
+    drop_reason = models.CharField("丢弃原因", max_length=32, blank=True)
+    received_at = models.DateTimeField("接收时间", auto_now_add=True)
+    turn = models.ForeignKey(BotTurn, null=True, blank=True, on_delete=models.SET_NULL,
+                             related_name="inbound_events")
+
+    class Meta:
+        ordering = ["binding_id", "arrival_seq", "id"]
+        constraints = [
+            models.UniqueConstraint(fields=["binding", "arrival_seq"],
+                                    name="uniq_bot_inbound_binding_seq"),
+        ]
+        indexes = [
+            models.Index(fields=["status", "binding", "arrival_seq"],
+                         name="bot_inbound_status_seq_idx"),
+            models.Index(fields=["status", "received_at"],
+                         name="bot_inbound_status_recv_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示(不含正文)。"""
+        return f"inbound#{self.im_msg_id}(binding={self.binding_id},{self.status})"
+
+    @property
+    def msg_id(self):
+        """兼容别名:上游消息 ID。"""
+        return self.im_msg_id
+
+    @property
+    def seq(self):
+        """兼容别名:绑定内到达顺序。"""
+        return self.arrival_seq
+
+    @property
+    def body(self):
+        """兼容别名:受限正文。"""
+        return self.text
+
+
+class BotTurnDelivery(models.Model):
+    """一轮回复中每个有序气泡的持久投递进度。
+
+    Attributes:
+        client_msg_id: 稳定投递 ID(随机生成,不含用户信息);重试保持同一个值,
+            由 IM 按发送者与它去重。
+        status: 待发送 / 已确认 / 失败 / 已取消;已确认允许 ``im_msg_id`` 为空。
+        memory_revision / knowledge_version / tool_revision: 首次发送前的版本快照。
+        attempts: 实际发起 IM 调用次数(含响应丢失后的同 ID 重试)。
+    """
+
+    class Status(models.TextChoices):
+        """单个气泡的投递状态。"""
+
+        PENDING = "pending", "待发送"
+        SENT = "sent", "已确认"
+        FAILED = "failed", "发送失败"
+        CANCELLED = "cancelled", "已取消"
+
+    turn = models.ForeignKey(BotTurn, on_delete=models.CASCADE, related_name="deliveries")
+    ordinal = models.PositiveSmallIntegerField("气泡序号")
+    client_msg_id = models.CharField("稳定投递 ID", max_length=64, unique=True)
+    text = models.TextField("气泡正文")
+    status = models.CharField("投递状态", max_length=12, choices=Status.choices,
+                              default=Status.PENDING)
+    attempts = models.PositiveSmallIntegerField("尝试次数", default=0)
+    im_msg_id = models.BigIntegerField("IM 消息 id", null=True, blank=True)
+    memory_revision = models.PositiveIntegerField("记忆版本快照", default=0)
+    knowledge_version = models.CharField("知识版本快照", max_length=64, blank=True)
+    tool_revision = models.BigIntegerField("工具版本快照", default=0)
+    error_code = models.CharField("失败原因码", max_length=32, blank=True, default="")
+    sent_at = models.DateTimeField("确认时间", null=True, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["turn_id", "ordinal"]
+        constraints = [
+            models.UniqueConstraint(fields=["turn", "ordinal"],
+                                    name="uniq_bot_delivery_turn_ordinal"),
+        ]
+        indexes = [
+            models.Index(fields=["status", "turn_id"], name="bot_delivery_status_turn_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示(不含正文)。"""
+        return (f"delivery#{self.pk}(turn={self.turn_id},{self.ordinal},"
+                f"{self.status})")
+
+    @property
+    def delivery_id(self):
+        """兼容别名:稳定投递 ID(与 IM 幂等键相同)。"""
+        return self.client_msg_id
+
+    @property
+    def msg_id(self):
+        """兼容别名:IM 落库后的消息 ID。"""
+        return self.im_msg_id
+
+    @property
+    def tool_version(self):
+        """兼容别名:工具注册表版本快照。"""
+        return self.tool_revision
+
+    @property
+    def attempt_count(self):
+        """兼容别名:已发起投递次数。"""
+        return self.attempts
 
 
 class BotMcpServer(models.Model):

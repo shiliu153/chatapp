@@ -615,7 +615,7 @@ class ToolFlowTests(TestCase):
         """模型直接回复时不会执行工具，缺少引用仍按知识库规则拒答。"""
         model = FakeToolChatModel('{"bubbles":["未经引用的回答"]}')
         result = self._run_with_evidence(model, "清空记忆会删聊天记录吗？")
-        self.assertEqual(model.calls, 1)
+        self.assertEqual(model.calls, 2)
         self.assertFalse(BotToolRun.objects.exists())
         self.assertEqual(result.bubbles, [knowledge.fallback_reply("no_citation")])
 

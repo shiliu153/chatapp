@@ -95,7 +95,7 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
                                 {"continue": "retrieve_knowledge", "end": END})
     graph.add_conditional_edges("retrieve_knowledge",
                                 retrieval.route_after_retrieve_knowledge,
-                                {"fixed": "fixed_reply", "continue": "compose"})
+                                {"fixed": "fixed_reply", "continue": "compose", "end": END})
     graph.add_conditional_edges("compose", generation.route_after_compose,
                                 {"reload": "load_context", "call_model": "call_model",
                                  "end": END})
@@ -107,9 +107,11 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
     graph.add_conditional_edges("run_tool", generation.route_after_run_tool,
                                 {"call_model": "call_model", "fixed": "fixed_reply", "end": END})
     graph.add_conditional_edges("finalize", finalize.route_after_finalize,
-                                {"output_filter": "output_filter", "reload": "load_context"})
+                                {"output_filter": "output_filter", "reload": "load_context",
+                                 "regenerate": "regenerate", "end": END})
     graph.add_conditional_edges("output_filter", finalize.route_after_output_filter,
-                                {"regenerate": "regenerate", "commit_check": "commit_check"})
+                                {"regenerate": "regenerate", "commit_check": "commit_check",
+                                 "end": END})
     graph.add_edge("regenerate", "finalize")
     graph.add_conditional_edges("commit_check", finalize.route_after_commit_check,
                                 {"reload": "load_context", "end": END})
@@ -189,12 +191,20 @@ def _to_result(state: dict, started: float) -> TurnResult:
         used_mcp=bool(state.get("mcp_step")),
         guard=str(state.get("guard") or ""),
         guard_event=state.get("guard_event"),
+        failure_code=str(state.get("failure_code") or ""),
+        failure_status=state.get("failure_status"),
+        failure_phase=str(state.get("failure_phase") or ""),
+        retry_after=state.get("retry_after"),
+        degraded=bool(state.get("degraded")),
+        degraded_code=str(state.get("degraded_code") or ""),
+        lost_ownership=bool(state.get("lost_ownership")),
     )
 
 
 def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
              memory_fn=None, knowledge_module=None,
-             model_ready: bool | None = None, on_model_start=None) -> TurnResult:
+             model_ready: bool | None = None, on_model_start=None,
+             claim_token: str | None = None) -> TurnResult:
     """执行一轮生成:构造初始状态 → 编译并运行状态图 → 转成 ``TurnResult``。
 
     参数说明:
@@ -209,6 +219,7 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
         knowledge_module: 可注入的知识领域模块(测试用);为空用 ``bot.knowledge``。
         model_ready: 任务层给的模型可用性结论(``services.llm_available``);
             ``False`` 时安全前置放行后直接 ``deferred``(一次模型都不调)。
+        claim_token: 本轮的认领令牌;为空表示直接调用(测试 / 兼容路径)。
 
     返回参数:
         ``TurnResult``:``final`` / ``stale`` / ``deferred`` / ``failed``。
@@ -219,6 +230,8 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
     budget = budget or TurnBudget.for_binding(binding)
     started = time.monotonic()
     state = _initial_state(binding, turn, config, budget, model_ready=model_ready)
+    if claim_token:
+        state["claim_token"] = str(claim_token)
     graph = build_graph(retriever=retriever, memory_fn=memory_fn, model=model,
                         knowledge_module=knowledge_module, on_model_start=on_model_start)
     try:

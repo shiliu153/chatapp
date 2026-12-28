@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import TypedDict
 
 from django.conf import settings
+from django.utils import timezone
 
 from .. import services
 
@@ -96,6 +97,21 @@ class TurnState(TypedDict, total=False):
     revision: int
     knowledge_version: str
     sources: list
+    claim_token: str
+    failure_code: str
+    failure_status: int | None
+    failure_phase: str
+    retry_after: float | None
+    degraded: bool
+    degraded_code: str
+    lost_ownership: bool
+    model_retry_used: bool
+    date_results: list
+    date_failures: list
+    citation_retried: bool
+    structured_retried: bool
+    structured_error: str
+    regenerate_note: str
 
 
 @dataclass
@@ -117,6 +133,7 @@ class TurnBudget:
     reserve_seconds: float = 15.0
     max_model_calls: int = 4
     model_calls: int = 0
+    enforce_deadline: bool = False
 
     @classmethod
     def for_binding(cls, binding, *, started_at: float | None = None) -> "TurnBudget":
@@ -157,9 +174,33 @@ class TurnBudget:
         备注信息:
             整轮硬限减去留给发送的尾巴:超过它就算模型回来了也来不及打完字发出去。
         """
-        if not self.enhanced:
+        if not self.enhanced and not self.enforce_deadline:
             return None
         return self.started_at + max(0.0, self.deadline_seconds - self.reserve_seconds)
+
+    @classmethod
+    def for_recovery(cls, binding, *, expires_at=None,
+                     started_at: float | None = None) -> "TurnBudget":
+        """构造一次恢复生成的预算:即使基础路径也必须有明确时限与调用上限。
+
+        参数说明:
+            binding: ``BotBinding`` 实例。
+            expires_at: 逻辑轮的原始到期时刻;为空不额外收紧。
+            started_at: 本次恢复拿锁时刻(``time.monotonic()``)。
+
+        返回参数:
+            带硬时限的 ``TurnBudget``(不改变工具灰度开关)。
+        """
+        budget = cls.for_binding(binding, started_at=started_at)
+        deadline = float(getattr(settings, "BOT_TURN_DEADLINE_SECONDS", 60))
+        if expires_at is not None:
+            remaining = (expires_at - timezone.now()).total_seconds()
+            deadline = min(deadline, max(0.0, remaining))
+        budget.deadline_seconds = deadline
+        budget.enforce_deadline = True
+        cap = int(settings.BOT_TURN_MAX_MODEL_CALLS)
+        budget.max_model_calls = max(1, min(cap, 4))
+        return budget
 
     def remaining(self) -> float | None:
         """生成阶段还剩多少秒;增强关时返回 ``None``。
@@ -293,3 +334,10 @@ class TurnResult:
     used_mcp: bool = False
     guard: str = ""
     guard_event: dict | None = None
+    failure_code: str = ""
+    failure_status: int | None = None
+    failure_phase: str = ""
+    retry_after: float | None = None
+    degraded: bool = False
+    degraded_code: str = ""
+    lost_ownership: bool = False
