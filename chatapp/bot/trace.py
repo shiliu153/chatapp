@@ -53,6 +53,7 @@ TRACE_STAGES = (
     ("knowledge", "知识"),
     ("generate", "生成"),
     ("model", "模型调用"),
+    ("route", "主备路由"),
     ("tool", "工具调用"),
     ("output", "输出检查"),
     ("check", "版本复核"),

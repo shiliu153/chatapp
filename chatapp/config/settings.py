@@ -1000,6 +1000,13 @@ BOT_RATE_LIMIT_DEFAULT_SECONDS = float(os.getenv("BOT_RATE_LIMIT_DEFAULT_SECONDS
 BOT_SCAN_BATCH = int(os.getenv("BOT_SCAN_BATCH", "50"))
 BOT_DELIVERY_MAX_RECOVERIES = int(os.getenv("BOT_DELIVERY_MAX_RECOVERIES", "3"))
 
+# P1-E 主备模型路由:按模型配置分别累计符合条件的失败,连续 3 次暂停 60 秒;
+# 冷却结束后的半开期只允许一个探测请求。路由总开关在各用途的 BotModelRoute.mode。
+BOT_ROUTE_FAILURE_THRESHOLD = int(os.getenv("BOT_ROUTE_FAILURE_THRESHOLD", "3"))
+BOT_ROUTE_COOLDOWN_SECONDS = int(os.getenv("BOT_ROUTE_COOLDOWN_SECONDS", "60"))
+BOT_ROUTE_PROBE_LOCK_SECONDS = int(os.getenv("BOT_ROUTE_PROBE_LOCK_SECONDS", "60"))
+BOT_ROUTE_FAILURE_TTL_SECONDS = int(os.getenv("BOT_ROUTE_FAILURE_TTL_SECONDS", "86400"))
+
 # 主动消息(P3):多久没聊触发一次、每天上限、静默时段。
 # 静默时段默认留空 = 24 小时在线(2026-12-22 主人拍板:搭子全天可发,夜间不再静默);
 # 要恢复夜间静默就在 ``.env`` 里写 ``BOT_QUIET_HOURS=00:00-08:00``(``HH:MM-HH:MM``,可跨零点)。

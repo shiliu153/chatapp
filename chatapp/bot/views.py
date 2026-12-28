@@ -140,7 +140,9 @@ def _instance_payload(binding) -> dict:
 def _preview_payload(user, persona, day: date) -> dict:
     """整理发现页卡片结构。"""
     preview = selection.build_preview(user, persona, day)
-    config = services.default_config()
+    from . import routing
+
+    config = routing.primary_config(routing.PURPOSE_CHAT)
     return {
         "persona_slug": preview["persona_slug"],
         "name": preview["name"],

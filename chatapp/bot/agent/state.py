@@ -106,6 +106,7 @@ class TurnState(TypedDict, total=False):
     degraded_code: str
     lost_ownership: bool
     model_retry_used: bool
+    route_switch_used: bool
     date_results: list
     date_failures: list
     citation_retried: bool

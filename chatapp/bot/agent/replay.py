@@ -61,7 +61,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models as qdrant_models
 
-from .. import eval_data, eval_snapshot, knowledge, memory, revisions, safety, services
+from .. import (eval_data, eval_snapshot, knowledge, memory, revisions, routing, safety,
+                services)
 from .. import tasks as bot_tasks
 from ..models import (BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession,
                       BotToolRun, BotTurn, BotCrisisEvent)
@@ -1638,6 +1639,7 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
     writes = {"generation_mode": generation_mode, "controlled_response": controlled}
 
     with ExitStack() as stack:
+        stack.enter_context(routing.evaluation_locked())
         stack.enter_context(_fixed_settings(model_mode=model_mode))
         stack.enter_context(patch.object(date_diff_module, "_utcnow",
                                         return_value=DEFAULT_CLOCK_UTC))

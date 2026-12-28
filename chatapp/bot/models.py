@@ -862,6 +862,10 @@ class BotModelConfig(models.Model):
     enabled = models.BooleanField("启用", default=True)
     is_default = models.BooleanField("默认配置", default=False)
     tools_verified = models.BooleanField("原生工具能力已验证", default=False)
+    data_scope = models.CharField(
+        "数据处理范围", max_length=80, default="chat,extract,summary",
+        help_text="逗号分隔的允许用途：chat / extract / summary",
+    )
     updated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="bot_model_configs_updated",
@@ -888,6 +892,81 @@ class BotModelConfig(models.Model):
             密钥是密文,绝不进可读表示;排障时只需要看模型与地址。
         """
         return f"{self.chat_model}({self.chat_base_url},{'启用' if self.enabled else '停用'})"
+
+
+class BotModelRoute(models.Model):
+    """按用途配置主用/备用模型的可关闭路由(P1-E)。
+
+    设计要点:
+        1. **按用途分开**:聊天(``chat``)、记忆抽取(``extract``)、会话摘要(``summary``)
+           各一行;首期只开放聊天的主备切换,抽取/摘要可配置主用与备用但不会自动切换;
+        2. **可关闭**:``mode=off`` 时完全回退现有默认配置与 P0 路径;``observe`` 只记录
+           是否符合切换条件,不发送备用请求;``gray`` 只对 ``gray_bindings`` 白名单生效;
+           ``all`` 对所有绑定生效;
+        3. **候选资格不在保存时固化**:运行时每次重新校验启用、健康、出站允许、
+           数据处理范围相容、对应真实评测通过且版本未变与工具能力;
+        4. **费用上限可选**:``max_turn_cost_micros`` 为空时不额外限制单轮费用,
+           配置后按已用 token 与备用输出上限估算,超限不切换。
+
+    Attributes:
+        purpose: ``chat`` / ``extract`` / ``summary``;唯一。
+        primary: 该用途的主用模型配置;为空回退现有默认配置。
+        backup: 主用失败时尝试切换的备用模型配置。
+        mode: ``off`` / ``observe`` / ``gray`` / ``all``。
+        gray_bindings: 按绑定灰度白名单;仅聊天 ``gray`` 模式生效。
+        max_turn_cost_micros: 单轮费用上限(元百万分之一);为空不额外限制。
+    """
+
+    class Purpose(models.TextChoices):
+        """路由用途。"""
+
+        CHAT = "chat", "聊天"
+        EXTRACT = "extract", "记忆抽取"
+        SUMMARY = "summary", "会话摘要"
+
+    class Mode(models.TextChoices):
+        """路由切换模式。"""
+
+        OFF = "off", "关闭"
+        OBSERVE = "observe", "仅记录"
+        GRAY = "gray", "按绑定灰度"
+        ALL = "all", "全部启用"
+
+    purpose = models.CharField("用途", max_length=16, choices=Purpose.choices, unique=True)
+    primary = models.ForeignKey(
+        BotModelConfig, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="route_primaries",
+    )
+    backup = models.ForeignKey(
+        BotModelConfig, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="route_backups",
+    )
+    mode = models.CharField("路由模式", max_length=12, choices=Mode.choices, default=Mode.OFF)
+    gray_bindings = models.ManyToManyField(
+        BotBinding, blank=True, related_name="model_routes",
+    )
+    max_turn_cost_micros = models.BigIntegerField("单轮费用上限(元百万分之一)", null=True, blank=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="bot_model_routes_updated",
+    )
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["purpose"]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``route(用途,模式,主用 id,备用 id)``。
+
+        备注信息:
+            不包含密钥或 base_url。
+        """
+        return (f"route({self.purpose},{self.mode},"
+                f"primary={self.primary_id or '-'},backup={self.backup_id or '-'})")
 
 
 class BotEmbeddingConfig(models.Model):

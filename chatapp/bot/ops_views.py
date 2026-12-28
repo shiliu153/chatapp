@@ -53,7 +53,7 @@ from django.views.decorators.http import require_POST
 from ops import charts
 from ops.decorators import staff_permission, staff_required
 
-from . import crypto, outbound, services
+from . import crypto, outbound, routing, services
 from .models import BotEmbeddingConfig, BotModelConfig
 from .tasks import probe_embedding, probe_llm
 
@@ -200,6 +200,13 @@ def bot_model_save(request):
     if api_key and not crypto.has_secret_key():
         messages.error(request, "BOT_SECRET_KEY 未配置,无法加密密钥;请先在 .env 里配好")
         return redirect("ops:bot_models")
+    raw_scope = str(request.POST.get("data_scope", "")).strip()
+    normalized_scope = ""
+    if raw_scope:
+        normalized_scope, scope_error = routing.normalize_data_scope(raw_scope)
+        if scope_error:
+            messages.error(request, scope_error)
+            return redirect("ops:bot_models")
 
     with transaction.atomic():
         config = (BotModelConfig.objects
@@ -211,6 +218,8 @@ def bot_model_save(request):
         config.provider = str(request.POST.get("provider") or "openai_compatible").strip()
         if api_key:
             config.chat_api_key_cipher = crypto.encrypt_secret(api_key)
+        if raw_scope:
+            config.data_scope = normalized_scope
         for field in EDITABLE_NUMBERS:
             raw = str(request.POST.get(field, "")).strip()
             if raw:

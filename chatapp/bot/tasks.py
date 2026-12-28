@@ -49,7 +49,7 @@ from config import metrics
 from im import tasks as im_tasks
 
 from . import (delivery, knowledge, memory, preferences, purge, recovery, revisions,
-               safety, selection, services, trace as turn_trace)
+               routing, safety, selection, services, trace as turn_trace)
 from .agent import chains
 from .agent import prompts as agent_prompts
 from .agent import tools as agent_tools
@@ -89,28 +89,33 @@ def probe_llm(config_id: int | None = None) -> str:
         无论结果如何都会重算 ``bot:online``,否则模型恢复后 bot 仍然显示离线。
     """
     if config_id is None:
-        config = services.default_config()
+        targets = routing.probe_targets()
     else:
         config = BotModelConfig.objects.filter(pk=config_id).first()
-    if config is None:
+        targets = [config] if config is not None else []
+    if not targets:
         logger.info("模型健康探针跳过:还没有 BotModelConfig")
         return "no-config"
-    was_available = services.llm_available(config)
-    ok, reason = probe_chat_model(config)
-    metrics.BOT_PROBE.labels(result="ok" if ok else "fail").inc()
-    available = services.record_probe(config.pk, ok)
+    recovered = False
+    for config in targets:
+        was_available = services.llm_available(config)
+        ok, reason = probe_chat_model(config)
+        metrics.BOT_PROBE.labels(result="ok" if ok else "fail").inc()
+        available = services.record_probe(config.pk, ok)
+        if available and not was_available:
+            recovered = True
+        if not ok:
+            logger.warning("模型探针失败 config=%s model=%s reason=%s",
+                           config.pk, config.chat_model, reason)
     services.refresh_online()
-    if available and not was_available:
+    if recovered:
         # 0 → 1:模型刚恢复只提早唤醒到期轮次;不早于 next_retry_at / Retry-After。
         for bot_uid in services.bot_uids():
             try:
                 resume_deferred.apply_async(args=[bot_uid])
             except Exception:  # noqa: BLE001  周期扫描仍会接管
                 logger.warning("模型恢复唤醒入队失败 bot=%s", bot_uid, exc_info=True)
-    if not ok:
-        logger.warning("模型探针失败 config=%s model=%s reason=%s",
-                       config.pk, config.chat_model, reason)
-    return "ok" if available else "down"
+    return "ok" if services.llm_available(targets[0]) else "down"
 
 
 @shared_task
@@ -998,7 +1003,7 @@ def _respond_core(binding, turn: BotTurn, prefix: str = "",
                                       started_at=started_at)
               if is_recovery
               else TurnBudget.for_binding(binding, started_at=started_at))
-    config = services.default_config()
+    config = routing.primary_config(routing.PURPOSE_CHAT)
     guard_mode = str(turn.skip_reason or "") in ("crisis", "probe")
     rows = delivery.deliveries(turn)
     existing = str(turn.bot_text or "").strip()
@@ -1115,8 +1120,18 @@ def _respond_core(binding, turn: BotTurn, prefix: str = "",
     if is_recovery and not prefix:
         waited_min = int((timezone.now() - turn.created_at).total_seconds() // 60)
         prefix = _late_note(waited_min)
-    model_ready = services.llm_available(config)
-    will_generate = bool(model_ready and budget.can_call_model())
+    primary_ready = services.llm_available(config)
+    route = routing.active_route(routing.PURPOSE_CHAT)
+    backup_ready = False
+    observe_ready = False
+    if not primary_ready and route is not None:
+        if route.mode == "observe":
+            observe_ready = True
+        elif route.mode in ("gray", "all") and routing.binding_in_gray(route, binding):
+            backup_ready = bool(routing.evaluate_backup(
+                route, purpose=routing.PURPOSE_CHAT, require_health=True)["ok"])
+    model_ready = bool(primary_ready or backup_ready or observe_ready)
+    will_generate = bool((primary_ready or backup_ready) and budget.can_call_model())
     if is_recovery and will_generate:
         if not recovery.update_claimed(turn.pk, token, retry_count=F("retry_count") + 1):
             return "lost"
@@ -1784,7 +1799,7 @@ def _extract_memory_core(turn_id: int) -> str:
     if int(turn.memory_revision or 0) != int(binding.memory_revision or 0):
         logger.info("记忆抽取作废:记忆版本已变 turn=%s", turn.pk)
         return "stale"
-    config = services.default_config()
+    config = routing.primary_config(routing.PURPOSE_EXTRACT)
     if not services.llm_available(config):
         logger.info("记忆抽取跳过:模型不可用 turn=%s", turn.pk)
         return "unavailable"
@@ -2015,7 +2030,7 @@ def summarize_session(session_id: int) -> str:
                  .order_by("created_at", "id"))
     if not turns:
         return "empty"
-    config = services.default_config()
+    config = routing.primary_config(routing.PURPOSE_SUMMARY)
     if not services.llm_available(config):
         logger.info("会话摘要跳过:模型不可用 session=%s", session_id)
         return "unavailable"
@@ -2183,7 +2198,7 @@ def evaluate_proactive(binding, *, config=None, now=None) -> tuple[str, str]:
     if any(cue in latest for cue in ("别打扰", "不要打扰", "别再提", "别主动找我", "计划取消了", "先别联系")):
         return "no-topic", PROACTIVE_REASONS["no-topic"]
     if config is None:
-        config = services.default_config()
+        config = routing.primary_config(routing.PURPOSE_CHAT)
     if not services.llm_available(config):
         return "model-down", "模型不可用(主动消息不补发,直接跳过)"
     return "", "可以发"
@@ -2369,7 +2384,7 @@ def proactive_checkin(binding_id: int | None = None) -> str:
     if not token:
         return "skipped:busy"
     try:
-        config = services.default_config()
+        config = routing.primary_config(routing.PURPOSE_CHAT)
         reason, detail = evaluate_proactive(binding, config=config, now=now)
         if reason:
             label = PROACTIVE_SKIP_LABELS.get(reason)

@@ -18,6 +18,7 @@ from django.urls import path
 from bot import ops_views as bot_views
 from bot import eval_ops_views as bot_eval_views
 from bot import mcp_ops as bot_mcp_views
+from bot import route_ops_views as bot_route_views
 from bot import trace_ops_views as bot_trace_views
 from bot import tool_ops as bot_tool_views
 
@@ -95,6 +96,13 @@ urlpatterns = [
          name="bot_model_default"),
     path("bots/models/<int:config_id>/test", bot_views.bot_model_test,
          name="bot_model_test"),
+    # P1-E 主备模型路由:查看需要 view_eval，修改需要 route_eval
+    path("bots/routes/", bot_route_views.bot_routes, name="bot_routes"),
+    path("bots/routes/save", bot_route_views.bot_routes_save, name="bot_routes_save"),
+    path("bots/routes/disable-all", bot_route_views.bot_routes_disable_all,
+         name="bot_routes_disable_all"),
+    path("bots/routes/<str:purpose>/disable", bot_route_views.bot_route_disable,
+         name="bot_route_disable"),
     # embedding 配置(向量检索的 4C8G 入口;权限与模型配置同一套 bot.manage_model)
     path("bots/embedding/", bot_views.bot_embedding, name="bot_embedding"),
     path("bots/embedding/save", bot_views.bot_embedding_save, name="bot_embedding_save"),

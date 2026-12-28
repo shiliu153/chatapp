@@ -368,7 +368,12 @@ def refresh_online() -> list[int]:
         在线 = 总开关打开 ∧ 默认配置可用;不满足就写空列表 —— bot 全部显示离线,
         用户再发消息不会得到回复(与「离线」语义一致,恢复后不补发)。
     """
-    config = default_config()
+    try:
+        from . import routing
+
+        config = routing.primary_config(routing.PURPOSE_CHAT)
+    except Exception:  # noqa: BLE001 服务层不因路由模块异常阻断在线状态
+        config = default_config()
     online: list[int] = []
     if llm_available(config):
         online = bot_uids() or rebuild_uids()

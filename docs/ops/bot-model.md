@@ -193,9 +193,9 @@ python manage.py bot_agent_replay --model real --case D01
 - 断言复用同目录 `persona_dialogue.json` 与 `knowledge.json` 的口径；M01 / M02 关闭增强灰度（原话含「推荐」会被产品知识门短路），开关取值写进用例记录。
 - 三种注入错误（错数字 T01 / 错引用 K01 / 重复执行 R01）与判定实现见 `bot/agent/replay.py`；不接入 CI 门禁。
 
-## 10. 模型测评中心、运行追踪与异常管理（Ops）
+## 10. 模型测评中心、运行追踪、异常管理与主备路由（Ops）
 
-搭子 P1-A–C 把「可比较的测评报告、可定位的慢回复、可处置的异常」搬进运营台；页面都是
+搭子 P1-A–E 把「可比较的测评报告、可定位的慢回复、可处置的异常与有条件的主备切换」搬进运营台；页面都是
 Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发起外部请求。
 
 | 页面 | 用途 | 权限点 |
@@ -203,6 +203,7 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 | `/ops/bots/evaluations/` | 新建 / 查看评测任务、进度与取消、版本对比、人工盲评、匿名 JSON/CSV 导出 | `bot.view_eval` / `bot.run_eval` / `bot.handle_eval` / `bot.review_eval` |
 | `/ops/bots/traces/` | 按时间、追踪号、阶段、模型、原因、终态筛选；详情按时间展开事件与逐气泡确认 | `bot.view_eval`（只读） |
 | `/ops/bots/anomalies/` | 待恢复、过期租约、部分投递、配置故障、MCP 熔断、连续扫描无进展与人工处置 | `bot.view_eval` 查看；`bot.handle_eval` 处置 |
+| `/ops/bots/routes/` | 按聊天 / 记忆抽取 / 会话摘要配置主备、仅记录 / 灰度 / 全量、灰度绑定与费用上限；查看候选资格、每配置熔断状态与最近切换 / 路由判定记录；一键停用 | `bot.view_eval` 查看；`bot.route_eval` 保存 / 停用 |
 
 **评测执行器与测评中心（P1-A/B）**
 - 评测任务走专用 Celery 队列 `bot_eval`（路由 `bot.eval_tasks.*`），由独立子进程
@@ -224,7 +225,7 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
   `bot.tasks.prune_turn_traces` / 命令 `bot_prune_turn_traces`，Beat 每小时一次）；
   `turn` 外键 CASCADE，轮次清理 / 账号注销一并删除。
 - 用量看板（`/ops/bots/usage/`）补列失败模型调用、上游未返回用量的调用、主备切换调用
-  （预留给 P1-E）与异步抽取 / 摘要的 token 与辅助成本；调用计数按尝试增量写入，因此失败 /
+  （P1-E 已接入 `switch_calls`）与异步抽取 / 摘要的 token 与辅助成本；调用计数按尝试增量写入，因此失败 /
   deferred 轮次也会计数。`BOT_EVAL_CHILD=1` 的评测隔离子进程不写用户用量表，测评与用户
   业务分账。
 
@@ -239,6 +240,46 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
   与投递记录执行，不开放任意重放工具；失效绑定、记忆版本变化（含已清空）、原文 / 气泡已
   打码清空、已有工具外呼记录、已有更新回复、超过有效恢复期、尚未到重试窗口等一律拒绝并
   给出原因。
-- 新增迁移 `0020`–`0024` 上线前需在评测库 / 生产库执行 `migrate`；Celery Beat 条目
+
+**主备模型路由（P1-E）**
+- 配置页 `/ops/bots/routes/` 按用途各一行 `BotModelRoute`（`chat` / `extract` / `summary`）：
+  - `off`：完全回退现有默认配置与 P0 路径；**一键停用**（`POST /ops/bots/routes/disable-all`）
+    会关闭全部用途并清除路由熔断状态，下一轮立即恢复原路径。
+  - `observe`：按路由主用选择模型，只记录本轮是否符合切换条件（trace `route` 事件
+    `outcome=observe`、`eligible` 与原因码），**不发送备用请求**。
+  - `gray`：仅 `gray_bindings` 白名单内的绑定实际切换；`all`：全部绑定。**首期仅聊天开放
+    `gray` / `all` 实际切换**；抽取与摘要可保存主用 / 备用配置，只允许 `off` / `observe`。
+- 候选资格每次运行时重新校验，缺一不可：备用已启用、探针健康（`llm_available` 且未打开
+  5 分钟探针熔断）、出站地址通过白名单 / 公网校验、数据处理范围（`BotModelConfig.data_scope`，
+  迁移 `0025` 默认 `chat,extract,summary`）同时包含该用途、通过对应**真实对话评测**
+  （`mode=real`、`kind=chat`、已完成、全部通过且无未测项）且评测快照仍匹配当前配置版本
+  （`config:{id}:{updated_at}`、模型名、温度、输出上限、`tools_verified`）；本轮向模型提供工具时
+  备用还必须 `tools_verified=True`。修改模型配置会改变版本，原评测自动失效，需重跑评测后再启用。
+  聊天 `gray` / `all` 保存前会预检启用、出站、数据范围与评测结构资格；健康、工具能力、
+  阶段、预算与熔断仍在运行时检查。
+- 主模型遇到允许恢复的故障（连接失败、超时、5xx、429）或探针熔断 / 路由熔断打开时，先检查
+  执行阶段、剩余时间、调用次数与单轮费用上限（`max_turn_cost_micros`，按已用 token 与备用
+  输出上限估算），通过后用**一次备用请求替代 P0 的一次重试**；同轮最多切换一次，顺序调用，
+  不并发抢答。**禁止切换**：危机 / 破甲固定路径、鉴权 / 策略拒绝、上下文版本变化、已发气泡、
+  已有工具执行或结果不明、预算 / 时间 / 费用耗尽。主备都失败时按备用失败进入 P0 的
+  `deferred` / `failed` 流程。
+- 按模型配置分别记录符合条件的失败（`bot:route:fail:<config_id>`）：连续
+  `BOT_ROUTE_FAILURE_THRESHOLD`（默认 3）次后暂停该配置 `BOT_ROUTE_COOLDOWN_SECONDS`（默认 60 秒，
+  `bot:route:pause:<config_id>`）；冷却结束进入半开，只允许一个探测请求
+  （`bot:route:probe:<config_id>`，锁 TTL `BOT_ROUTE_PROBE_LOCK_SECONDS` 默认 60 秒）。探测成功清零；
+  探测失败重新暂停。主备故障互不影响；主用恢复后灰度内下一轮重新用主用。两边都不可用则进入
+  P0 恢复 / 到期重试。周期 `probe_llm` 会同时探测默认配置与路由主用 / 备用（`routing.probe_targets`）。
+- 评测任务锁定被测版本：`BOT_EVAL_CHILD=1` 的隔离子进程与 `bot_agent_replay` 回放上下文都通过
+  `routing.evaluation_locked()` 关闭路由，不参与自动切换，也不会被路由主用替换。切换次数记入
+  `BotTurnTrace.switch_calls` 与 `BotUsageDaily.switch_calls`；trace 新增 `route` 阶段事件
+  （`switch` / `observe` / `blocked`），只存受控枚举与配置 id，不存提示、正文、密钥或地址。
+- 常用配置：`BOT_ROUTE_FAILURE_THRESHOLD`、`BOT_ROUTE_COOLDOWN_SECONDS`、
+  `BOT_ROUTE_PROBE_LOCK_SECONDS`、`BOT_ROUTE_FAILURE_TTL_SECONDS`。迁移 `0025` 上线前需执行
+  `migrate`；改动 worker 调用链后重启跑对话链的 worker / beat。`bot.route_eval` 权限点由
+  `0022` 创建，普通运营账号需显式授予。
+- 排障：页面候选未通过按原因码（`eval_missing` / `eval_stale` / `data_scope_mismatch` /
+  `outbound_blocked` / `tools_unverified` / `backup_unhealthy` 等）逐项处理；运行追踪详情
+  按 `route` 阶段查看本轮 `switch` / `observe` / `blocked` 判定与原因。
+- 新增迁移 `0020`–`0025` 上线前需在评测库 / 生产库执行 `migrate`；Celery Beat 条目
   `bot-eval-scan-runs` 与 `bot-prune-turn-traces` 生效需要重启 beat。涉及迁移与权限的改动
   按仓库规则由人审合并。
