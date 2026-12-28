@@ -943,6 +943,8 @@ BOT_TOOL_RESULT_MAX_TOKENS = int(os.getenv("BOT_TOOL_RESULT_MAX_TOKENS", "600"))
 BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
 # P1-C 运行追踪元数据保留天数(建议明细 14 天;0 以下拒绝执行)
 BOT_TRACE_RETENTION_DAYS = int(os.getenv("BOT_TRACE_RETENTION_DAYS", "14"))
+# P1-D MCP 真实只读专项:单次运行最多向一个已审核工具发起几次小样本外呼
+BOT_TOOL_EVAL_REAL_MAX_CALLS = int(os.getenv("BOT_TOOL_EVAL_REAL_MAX_CALLS", "1"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 

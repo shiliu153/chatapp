@@ -1203,6 +1203,14 @@ class BotEvalRun(models.Model):
         SCRIPTED = "scripted", "脚本模式"
         REAL = "real", "真实生成"
 
+    class Kind(models.TextChoices):
+        """评测场景类型(P1-D 工具 / MCP 专项与默认对话测评分开)。"""
+
+        CHAT = "chat", "对话测评"
+        TOOL_SIM = "tool_sim", "工具专项（模拟）"
+        MCP_SIM = "mcp_sim", "MCP 专项（模拟）"
+        MCP_REAL = "mcp_real", "MCP 真实只读小样本"
+
     class Status(models.TextChoices):
         """任务生命周期状态(与质量结论分开)。"""
 
@@ -1216,6 +1224,8 @@ class BotEvalRun(models.Model):
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="+")
     mode = models.CharField("模式", max_length=12, choices=Mode.choices, default=Mode.SCRIPTED)
+    kind = models.CharField("场景类型", max_length=12, choices=Kind.choices,
+                            default=Kind.CHAT)
     status = models.CharField("状态", max_length=12, choices=Status.choices,
                               default=Status.QUEUED)
     case_ids = models.JSONField("用例列表", default=list, blank=True)

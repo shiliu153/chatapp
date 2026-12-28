@@ -62,9 +62,12 @@
   <label style="flex:1 1 100%"><input type="checkbox" name="confirm_real_model" value="1">
     我确认真实模型模式会消耗模型调用与费用，且任务只使用合成夹具与模拟 IM
   </label>
+  <label style="flex:1 1 100%"><input type="checkbox" name="confirm_real_mcp" value="1">
+    我确认「MCP 真实只读小样本」会使用合成公开参数向已审核服务发起少量外部只读调用（未配置服务时记未测）
+  </label>
   <button type="submit">创建任务</button>
 </form>
-<p class="ops-hint">默认脚本模式不出网；真实模型需要显式勾选确认。向量检索与 MCP 专项评测在后续批次开放，本期保持模拟 / 关闭。重复点击同一提交只创建一份任务。</p>
+<p class="ops-hint">默认脚本模式不出网；真实模型需要显式勾选确认。工具专项与 MCP 专项为独立运行，模拟与真实结果按类型分表；真实 MCP 需已审核启用的服务，未配置时结果记「未测」。重复点击同一提交只创建一份任务。</p>
 {% else %}
 <p class="ops-hint">当前账号没有 <code>bot.run_eval</code> 权限：只能查看，不能发起任务。</p>
 {% endif %}
@@ -82,11 +85,12 @@
   <button type="submit">筛选</button>
 </form>
 <table class="ops-table">
-  <thead><tr><th>#</th><th>模式</th><th>模型</th><th>状态</th><th>完成/计划轮次</th><th>创建</th><th>题库摘要</th><th>导出</th></tr></thead>
+  <thead><tr><th>#</th><th>场景</th><th>模式</th><th>模型</th><th>状态</th><th>完成/计划轮次</th><th>创建</th><th>题库摘要</th><th>导出</th></tr></thead>
   <tbody>
   {% for run in runs %}
     <tr>
       <td><a href="{% url 'ops:bot_eval_detail' run.pk %}">#{{ run.pk }}</a></td>
+      <td>{{ run.get_kind_display }}</td>
       <td>{{ run.get_mode_display }}</td>
       <td>{{ run.model_name }}</td>
       <td>{{ run.get_status_display }}{% if run.failure_code %}（{{ run.failure_code }}）{% endif %}</td>
@@ -101,7 +105,7 @@
       </td>
     </tr>
   {% empty %}
-    <tr><td colspan="8">还没有评测运行。用上面的表单创建第一条任务。</td></tr>
+    <tr><td colspan="9">还没有评测运行。用上面的表单创建第一条任务。</td></tr>
   {% endfor %}
   </tbody>
 </table>

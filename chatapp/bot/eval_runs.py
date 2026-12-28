@@ -202,6 +202,11 @@ def unit_expected_turns(run: BotEvalRun) -> dict:
     返回参数:
         ``{unit_key: 轮次数}``;单元键与回放事件一致(``题库:用例:变体:重复序号``)。
     """
+    if getattr(run, "kind", BotEvalRun.Kind.CHAT) != BotEvalRun.Kind.CHAT:
+        from . import tool_eval
+
+        ids = list(run.case_ids or tool_eval.CASE_IDS.get(run.kind, ()))
+        return {f"{case_key}:base:1": 1 for case_key in ids}
     ids = list(run.case_ids or [])
     if not ids:
         ids = list(replay._resolve_case_ids(None))
@@ -274,7 +279,8 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
                case_ids=None, repeat: int = 1, inject: str | None = None,
                max_requests=None, max_tokens=None, max_seconds=None,
                max_cost_micros=None, request_key: str | None = None,
-               baseline_run=None, include_variants: bool | None = None) -> tuple:
+               baseline_run=None, include_variants: bool | None = None,
+               kind: str = "chat") -> tuple:
     """创建一个评测任务并在事务提交后投递解析结果。
 
     参数说明:
@@ -291,6 +297,7 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
         request_key: 幂等键(同键重复调用复用同一任务，不重复投递)。
         baseline_run: 对照基线运行(可选)。
         include_variants: 是否展开全部变体;``None`` 沿用回放口径。
+        kind: 场景类型:``chat``(默认)或 ``tool_sim`` / ``mcp_sim`` / ``mcp_real``。
 
     返回参数:
         ``(run, created)``;``created`` 为 False 表示命中幂等已存在任务。
@@ -305,6 +312,11 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
     mode = str(model_mode or "").strip()
     if mode not in (BotEvalRun.Mode.SCRIPTED, BotEvalRun.Mode.REAL):
         raise EvalRunError("模式只能是脚本或真实生成", "invalid_mode")
+    from . import tool_eval
+
+    run_kind = str(kind or BotEvalRun.Kind.CHAT).strip() or BotEvalRun.Kind.CHAT
+    if run_kind not in tool_eval.ALL_KINDS:
+        raise EvalRunError("未知的评测场景类型", "invalid_kind")
     try:
         repeat = int(repeat)
     except (TypeError, ValueError) as exc:
@@ -313,22 +325,37 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
         raise EvalRunError(f"重复次数必须在 1..{MAX_REPEAT} 之间", "invalid_repeat")
     if inject is not None and str(inject).strip() == "":
         inject = None
-    if inject is not None and mode != BotEvalRun.Mode.SCRIPTED:
-        raise EvalRunError("故障注入只在脚本模式可用", "invalid_inject")
-    ids, expand = _resolve_case_selection(case_ids, include_variants)
-    if inject is not None:
-        if len(ids) != 1:
-            raise EvalRunError("故障注入只能选一个用例", "invalid_inject")
-        faults = replay.case_spec(ids[0]).fault_ids
-        if inject not in faults:
-            raise EvalRunError(f"{ids[0]} 不支持注入 {inject}", "invalid_inject")
-    planned_cases, planned_turns = _plan_counts(ids, expand, repeat)
+    if run_kind != BotEvalRun.Kind.CHAT:
+        if mode != BotEvalRun.Mode.SCRIPTED:
+            raise EvalRunError("工具 / MCP 专项只使用脚本模式(不调用对话模型)", "invalid_mode")
+        if config_id not in (None, ""):
+            raise EvalRunError("工具 / MCP 专项不能指定模型配置", "config_not_allowed")
+        inject = None
+        repeat = 1
+        ids = list(tool_eval.CASE_IDS[run_kind])
+        expand = False
+        plan = tool_eval.preview_plan(run_kind)
+        planned_cases, planned_turns = int(plan["planned_cases"]), int(plan["planned_turns"])
+        default_requests = max(DEFAULT_MIN_REQUESTS, int(plan["max_requests"]))
+        default_tokens = max(DEFAULT_MIN_TOKENS, int(plan["max_tokens"]))
+        default_seconds = max(DEFAULT_MIN_SECONDS, int(plan["max_seconds"]))
+    else:
+        if inject is not None and mode != BotEvalRun.Mode.SCRIPTED:
+            raise EvalRunError("故障注入只在脚本模式可用", "invalid_inject")
+        ids, expand = _resolve_case_selection(case_ids, include_variants)
+        if inject is not None:
+            if len(ids) != 1:
+                raise EvalRunError("故障注入只能选一个用例", "invalid_inject")
+            faults = replay.case_spec(ids[0]).fault_ids
+            if inject not in faults:
+                raise EvalRunError(f"{ids[0]} 不支持注入 {inject}", "invalid_inject")
+        planned_cases, planned_turns = _plan_counts(ids, expand, repeat)
+        default_requests = max(DEFAULT_MIN_REQUESTS, planned_turns * 5)
+        default_tokens = max(DEFAULT_MIN_TOKENS, planned_turns * 6000)
+        default_seconds = max(DEFAULT_MIN_SECONDS, planned_turns * 30)
     if planned_cases > MAX_PLANNED_CASES:
         raise EvalRunError(f"计划会话数 {planned_cases} 超过上限 {MAX_PLANNED_CASES}",
                            "too_many_cases")
-    default_requests = max(DEFAULT_MIN_REQUESTS, planned_turns * 5)
-    default_tokens = max(DEFAULT_MIN_TOKENS, planned_turns * 6000)
-    default_seconds = max(DEFAULT_MIN_SECONDS, planned_turns * 30)
     limits = {
         "max_requests": _coerce_positive("请求上限", max_requests, default_requests),
         "max_tokens": _coerce_positive("token 上限", max_tokens, default_tokens),
@@ -358,7 +385,7 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
                 raise EvalRunError(f"没有找到模型配置 #{config_id}", "model_missing")
         if not bool(config.enabled):
             raise EvalRunError(f"模型配置 #{config.pk} 已停用", "model_disabled")
-    elif config_id not in (None, ""):
+    elif run_kind == BotEvalRun.Kind.CHAT and config_id not in (None, ""):
         raise EvalRunError("脚本模式不能指定模型配置", "config_not_allowed")
     baseline = None
     if baseline_run is not None:
@@ -372,7 +399,8 @@ def create_run(*, operator=None, model_mode: str = "scripted", config_id=None,
     try:
         with transaction.atomic():
             run = BotEvalRun.objects.create(
-                created_by=creator, mode=mode, case_ids=ids, include_variants=expand,
+                created_by=creator, mode=mode, kind=run_kind, case_ids=ids,
+                include_variants=expand,
                 repeat=repeat, inject=inject or "", model_config=config,
                 baseline_run=baseline, snapshot=snapshot,
                 snapshot_digest=snapshot.get("snapshot_digest") or "",
@@ -875,6 +903,10 @@ def execute_run(run: BotEvalRun, *, emit=None, guard=None, fresh: bool | None = 
         is_fresh = (os.environ.get("BOT_EVAL_CHILD") == "1") if fresh is None else bool(fresh)
         guard = LiveGuard(run, skip_units=skip_units, pending_units=pending_units,
                           fresh=is_fresh)
+    if getattr(run, "kind", BotEvalRun.Kind.CHAT) != BotEvalRun.Kind.CHAT:
+        from . import tool_eval
+
+        return tool_eval.execute_run(run, emit=emit, guard=guard)
     config_id = None
     if run.mode == BotEvalRun.Mode.REAL:
         config_id = ((run.snapshot or {}).get("model") or {}).get("config_id")
@@ -991,16 +1023,17 @@ def persist_result(run: BotEvalRun, event: dict) -> BotEvalResult:
         defaults=values,
     )
     now = timezone.now()
-    BotEvalReviewPayload.objects.update_or_create(
-        run=run, case_key=str(event.get("case_key") or ""),
-        variant=str(event.get("variant") or "base"),
-        repeat_index=int(event.get("repeat_index") or 1),
-        turn_index=int(event.get("turn_index") or 1),
-        defaults={
-            "prompt": str(event.get("prompt") or "")[:4000],
-            "bubbles": list(record.get("bubbles") or []),
-            "expires_at": now + timedelta(days=REVIEW_PAYLOAD_TTL_DAYS),
-        })
+    if str(event.get("prompt") or "").strip() or record.get("bubbles"):
+        BotEvalReviewPayload.objects.update_or_create(
+            run=run, case_key=str(event.get("case_key") or ""),
+            variant=str(event.get("variant") or "base"),
+            repeat_index=int(event.get("repeat_index") or 1),
+            turn_index=int(event.get("turn_index") or 1),
+            defaults={
+                "prompt": str(event.get("prompt") or "")[:4000],
+                "bubbles": list(record.get("bubbles") or []),
+                "expires_at": now + timedelta(days=REVIEW_PAYLOAD_TTL_DAYS),
+            })
     refresh_progress(run.pk)
     return row
 

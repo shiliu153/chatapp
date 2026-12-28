@@ -45,6 +45,7 @@ from ops.decorators import staff_permission
 from . import eval_compare as compare_service
 from . import eval_reviews as review_service
 from . import eval_runs
+from . import tool_eval
 from .agent import replay
 from .models import BotEvalResult, BotEvalReview, BotEvalRun, BotModelConfig
 
@@ -78,6 +79,12 @@ SCENARIO_DEFS = {
                "include_variants": True},
     "all": {"label": "全部题库（含本地全部变体与公开改编）",
             "case_ids": list(replay.ALL_CASE_IDS), "include_variants": True},
+    "tool_sim": {"label": "工具专项 · 本地工具矩阵与多步组合（模拟）",
+                 "case_ids": None, "include_variants": False, "kind": "tool_sim"},
+    "mcp_sim": {"label": "MCP 专项 · 缓存 / 故障隔离 / 拒绝与降级（模拟）",
+                "case_ids": None, "include_variants": False, "kind": "mcp_sim"},
+    "mcp_real": {"label": "MCP 真实只读小样本（需已审核服务；未配置记未测）",
+                 "case_ids": None, "include_variants": False, "kind": "mcp_real"},
 }
 
 #: 导出 JSON / CSV 的统一字段白名单
@@ -110,10 +117,13 @@ def _scenario_options() -> list:
     """按当前题库与单价计算场景表的预计会话 / 轮次 / 默认预算 / 费用范围。"""
     rows = []
     for key, item in SCENARIO_DEFS.items():
-        preview = eval_runs.preview_plan(item["case_ids"], item["include_variants"], 1)
+        scenario_kind = str(item.get("kind") or "chat")
+        preview = (tool_eval.preview_plan(scenario_kind)
+                   if scenario_kind != "chat"
+                   else eval_runs.preview_plan(item["case_ids"], item["include_variants"], 1))
         cost_text = ("0 ~ " + _yuan(preview["max_cost_micros"])
                      if preview["price_known"] else "未知（未配置单价）")
-        rows.append({"key": key, "label": item["label"], **preview,
+        rows.append({"key": key, "label": item["label"], "kind": scenario_kind, **preview,
                      "cost_text": cost_text})
     return rows
 
@@ -219,17 +229,29 @@ def eval_create(request):
             raise eval_runs.EvalRunError("缺少请求幂等令牌，请刷新页面后重试", "missing_token")
         if scenario not in SCENARIO_DEFS:
             raise eval_runs.EvalRunError("请选择有效的测评场景", "invalid_scenario")
-        if mode == BotEvalRun.Mode.REAL and not confirm_real:
+        definition = SCENARIO_DEFS[scenario]
+        scenario_kind = str(definition.get("kind") or "chat")
+        if scenario_kind == "chat" and mode == BotEvalRun.Mode.REAL and not confirm_real:
             raise eval_runs.EvalRunError(
                 "真实模型模式会消耗模型调用与费用，请勾选确认后再提交", "confirm_required")
         max_cost_micros = _budget_yuan_to_micros(request.POST.get("max_cost_yuan"))
-        definition = SCENARIO_DEFS[scenario]
+        if scenario_kind != "chat":
+            if (scenario_kind == "mcp_real"
+                    and str(request.POST.get("confirm_real_mcp") or "") != "1"):
+                raise eval_runs.EvalRunError(
+                    "真实只读 MCP 小样本会使用合成公开参数发起外部只读调用，请勾选确认后再提交",
+                    "confirm_required")
+            mode = BotEvalRun.Mode.SCRIPTED
+        else:
+            mode = str(request.POST.get("mode") or BotEvalRun.Mode.SCRIPTED).strip()
         run, created = eval_runs.create_run(
-            operator=request.user, model_mode=mode,
+            operator=request.user, model_mode=mode, kind=scenario_kind,
             config_id=(int(config_id) if config_id and config_id.isdigit() else None)
-            if mode == BotEvalRun.Mode.REAL else None,
-            case_ids=definition["case_ids"], include_variants=definition["include_variants"],
-            repeat=request.POST.get("repeat") or 1,
+            if mode == BotEvalRun.Mode.REAL and scenario_kind == "chat" else None,
+            case_ids=(definition["case_ids"] if scenario_kind == "chat" else None),
+            include_variants=(definition["include_variants"]
+                              if scenario_kind == "chat" else False),
+            repeat=(request.POST.get("repeat") or 1) if scenario_kind == "chat" else 1,
             max_requests=request.POST.get("max_requests") or None,
             max_tokens=request.POST.get("max_tokens") or None,
             max_seconds=request.POST.get("max_seconds") or None,

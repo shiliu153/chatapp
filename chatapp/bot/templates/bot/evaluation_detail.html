@@ -12,6 +12,7 @@
 <p class="ops-hint">
   状态：<strong>{{ run.get_status_display }}</strong>
   {% if run.failure_code %}（{{ run.failure_code }}{% if run.failure_field %} @ {{ run.failure_field }}{% endif %}）{% endif %}
+  · 场景：<strong>{{ run.get_kind_display }}</strong>
   · 模式：<strong>{{ run.get_mode_display }}</strong>
   · 模型：<strong>{{ model_name }}</strong>
   {% if model_meta.config_id %}（配置 #{{ model_meta.config_id }}）{% endif %}
