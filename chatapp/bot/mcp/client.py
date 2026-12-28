@@ -107,9 +107,13 @@ async def _rpc(client, endpoint, method, request_id=None, params=None):
             raise ToolError(PROTOCOL)
         session = response.headers.get("Mcp-Session-Id")
         if session:
-            if method != "initialize" or not re.fullmatch("[!-~]{1,256}", session):
+            if not re.fullmatch("[!-~]{1,256}", session):
                 raise ToolError(PROTOCOL)
-            client.headers["Mcp-Session-Id"] = session
+            if method == "initialize":
+                client.headers["Mcp-Session-Id"] = session
+            elif session != client.headers.get("Mcp-Session-Id"):
+                # 允许服务端在每个响应里回显同一个会话号；换号或凭空冒出新会话仍按协议错误处理。
+                raise ToolError(PROTOCOL)
         return await _result(response, request_id, settings.BOT_MCP_MAX_RESPONSE_BYTES)
 
 

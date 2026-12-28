@@ -89,7 +89,7 @@ class McpRegistryRefactorTests(TestCase):
         """最小 MCP 服务：initialize / initialized / tools/list / tools/call。"""
         packet = json.loads(request.content)
         method = packet["method"]
-        headers = {}
+        headers = {"Mcp-Session-Id": "mock-session"}
         if method == "initialize":
             if self.mode == "slow":
                 await asyncio.sleep(5)
@@ -101,11 +101,12 @@ class McpRegistryRefactorTests(TestCase):
                 return httpx.Response(401)
             data = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
                     "serverInfo": {"name": "mock", "version": "1"}}
-            headers["Mcp-Session-Id"] = "mock-session"
         else:
             if method == "notifications/initialized":
                 return httpx.Response(202)
             if method == "tools/list":
+                if self.mode == "session_change":
+                    headers["Mcp-Session-Id"] = "other-session"
                 data = {"tools": self.catalog}
             elif method == "tools/call":
                 if self.mode == "callback":
@@ -210,6 +211,15 @@ class McpRegistryRefactorTests(TestCase):
             operations.create_server(self.admin, key="bad", name="坏", endpoint=URL,
                                      credential_ref="PLAIN_TOKEN", protocol_version="2025-11-25",
                                      timeout_ms=3000, max_concurrency=2)
+
+    def test_echoed_session_id_is_accepted_but_changed_rejected(self):
+        """服务端在每个响应回显同一会话号可正常调用；中途换会话号按 mcp_protocol 拒绝。"""
+        server = operations.create_server(self.admin, key="calendar", name="日历服务", endpoint=URL,
+                                          credential_ref="", protocol_version="2025-11-25",
+                                          timeout_ms=3000, max_concurrency=2)
+        self.assertEqual(operations.probe(server.pk), "ok")
+        self.mode = "session_change"
+        self.assertEqual(operations.probe(server.pk), client.PROTOCOL)
 
     def test_old_mcp_authorization_routes_removed(self):
         """v1.0.32 发版后旧 MCP 用户授权兼容层已删除。"""
