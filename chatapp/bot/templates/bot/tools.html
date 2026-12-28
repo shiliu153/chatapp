@@ -1,108 +1,41 @@
-{% extends "ops/base.html" %}
-{% block page_title %}工具管理{% endblock %}
-{% block content %}
-{% for message in messages %}
-  <p class="ops-notice {{ message.tags }}">{{ message }}</p>
+{% extends "bot/config_base.html" %}
+{% block actions %}<a class="start" href="{% url 'ops:bot_tool_new' %}">＋ 新建本地工具</a>{% endblock %}
+{% block entries %}
+{% for row in rows %}
+{% with tool=row.tool %}
+<div class="setting" data-tags="{{ tool.executor_type }} {% if tool.status != 'active' %}off{% endif %}" data-search="{{ tool.name }} {{ tool.display_name }} {{ tool.description }} {{ tool.handler_key }} {{ tool.server.key }} {{ tool.server.name }} {{ tool.scenarios|join:' ' }}">
+  <details id="tool-{{ tool.pk }}">
+    <summary>
+      <span class="identity">
+        <strong>{{ tool.display_name|default:tool.name }}</strong>
+        {% if tool.display_name and tool.display_name != tool.name %}<code>{{ tool.name }}</code>{% endif %}
+        <span class="origin">{% if tool.executor_type == 'mcp' %}MCP · {{ tool.server.key|default:"未绑定" }}{% else %}本地{% endif %}</span>
+        <span class="subline">{{ tool.description|default:"暂无说明" }}</span>
+      </span>
+      <span class="signal {% if not row.reason %}good{% elif tool.status == 'active' or tool.remote_missing %}bad{% elif tool.status == 'draft' %}warn{% endif %}">{{ row.reason|default:"已启用" }}</span>
+    </summary>
+    <div class="setting-body">
+      <p>{{ tool.description }}</p>
+      <dl class="facts">
+        <div><dt>版本与状态</dt><dd>v{{ tool.version }} · {{ tool.get_status_display }}</dd></div>
+        <div><dt>使用场景</dt><dd>{{ tool.scenarios|join:" / "|default:"未选择" }}</dd></div>
+        <div><dt>数据范围</dt><dd>{{ tool.data_scope|default:"未设置" }}</dd></div>
+        <div><dt>执行来源</dt><dd>{% if tool.server_id %}<a href="{% url 'ops:bot_mcp' %}#server-{{ tool.server_id }}">{{ tool.server.name }}</a> / {{ tool.remote_tool }}{% else %}{{ tool.handler_key|default:"未绑定" }}{% endif %}</dd></div>
+        <div><dt>超时与结果上限</dt><dd>{{ tool.timeout_seconds }} 秒 · {{ tool.max_result_tokens }} tokens</dd></div>
+        <div><dt>最近修改</dt><dd>{{ tool.updated_by.phone|default:"系统" }} · {{ tool.updated_at|date:"Y-m-d H:i" }}</dd></div>
+      </dl>
+      <form method="post" action="{% url 'ops:bot_tool_delete' tool.pk %}">
+        {% csrf_token %}<button class="quiet remove" data-confirm="永久删除工具「{{ tool.name }}」？{% if tool.server_id %}下次同步可能会重新导入。如需持续禁用，请改用停用。{% endif %}">删除工具</button>
+      </form>
+    </div>
+  </details>
+  <div class="row-actions">
+    <a href="{% url 'ops:bot_tool_edit' tool.pk %}" aria-label="编辑 {{ tool.name }}">编辑</a>
+    {% include "bot/tool_switch.html" %}
+  </div>
+</div>
+{% endwith %}
 {% endfor %}
-
-<div class="ops-config-head">
-  <div class="ops-config-heading">
-    <h2>工具注册表</h2>
-    <p class="ops-hint">拥有 <code>bot.manage_tools</code> 的超级管理员可在此新增、编辑、启停与物理删除工具；删除下一个轮次立即生效。</p>
-  </div>
-  <div class="ops-config-nav">
-    <a class="ops-config-btn" href="{% url 'ops:bot_tool_new' %}">新建本地工具</a>
-    <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp' %}">MCP 服务管理</a>
-  </div>
-</div>
-
-<div class="ops-stats ops-config-stats">
-  <div class="ops-stat">
-    <div class="ops-stat-label">bot 总开关</div>
-    <div class="ops-stat-value ops-config-flag {% if bot_enabled %}is-on{% else %}is-off{% endif %}">{% if bot_enabled %}已开启{% else %}已关闭{% endif %}</div>
-  </div>
-  <div class="ops-stat">
-    <div class="ops-stat-label">Agent 增强</div>
-    <div class="ops-stat-value ops-config-flag {% if agent_enabled %}is-on{% else %}is-off{% endif %}">{% if agent_enabled %}已开启{% else %}已关闭{% endif %}</div>
-  </div>
-  <div class="ops-stat">
-    <div class="ops-stat-label">MCP 总开关</div>
-    <div class="ops-stat-value ops-config-flag {% if mcp_enabled %}is-on{% else %}is-off{% endif %}">{% if mcp_enabled %}已开启{% else %}已关闭{% endif %}</div>
-  </div>
-  <div class="ops-stat">
-    <div class="ops-stat-label">已验证模型配置</div>
-    <div class="ops-stat-value">{{ verified_models }}</div>
-  </div>
-</div>
-
-<article class="ops-config-table-wrap">
-  <div class="ops-config-table-scroll">
-    <table class="ops-config-table">
-      <thead>
-        <tr>
-          <th>显示名（工具名）</th>
-          <th>版本</th>
-          <th>类型 / 服务</th>
-          <th>场景</th>
-          <th>配置状态</th>
-          <th>实际可用</th>
-          <th>最近修改</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-      {% for row in rows %}
-        <tr>
-          <td data-label="显示名（工具名）">
-            <div class="ops-config-tool-name">{{ row.tool.display_name|default:row.tool.name }}</div>
-            {% if row.tool.display_name %}<code class="ops-config-subcode">{{ row.tool.name }}</code>{% endif %}
-          </td>
-          <td data-label="版本">v{{ row.tool.version }}</td>
-          <td data-label="类型 / 服务">
-            {% if row.tool.executor_type == "mcp" %}
-              <span class="tag tag-blue">MCP</span>
-              {% if row.tool.server %}<code>{{ row.tool.server.key }}</code>{% endif %}
-            {% else %}
-              <span class="tag tag-gray">本地</span>
-              <code>{{ row.tool.handler_key }}</code>
-            {% endif %}
-          </td>
-          <td data-label="场景">{{ row.tool.scenarios|join:", " }}</td>
-          <td data-label="配置状态">
-            {% if row.tool.status == "active" %}<span class="tag tag-green">{{ row.tool.get_status_display }}</span>
-            {% elif row.tool.status == "draft" %}<span class="tag tag-orange">{{ row.tool.get_status_display }}</span>
-            {% else %}<span class="tag tag-gray">{{ row.tool.get_status_display }}</span>{% endif %}
-          </td>
-          <td data-label="实际可用">
-            {% if row.reason %}
-              <span class="tag tag-red">{{ row.reason }}</span>
-            {% else %}
-              <span class="tag tag-green">生效中</span>
-            {% endif %}
-          </td>
-          <td data-label="最近修改" class="ops-config-meta-cell">{{ row.tool.updated_by.phone|default:"—" }}<br>{{ row.tool.updated_at|date:"m-d H:i" }}</td>
-          <td data-label="操作" class="ops-config-actions">
-            <a class="ops-config-btn secondary" href="{% url 'ops:bot_tool_edit' row.tool.pk %}">编辑</a>
-            <form method="post" action="{% url 'ops:bot_tool_status' row.tool.pk %}">
-              {% csrf_token %}
-              {% if row.tool.status == "active" %}
-              <input type="hidden" name="status" value="disabled"><button type="submit" class="warn">停用</button>
-              {% else %}
-              <input type="hidden" name="status" value="active"><button type="submit" class="ok">启用</button>
-              {% endif %}
-            </form>
-            <form method="post" action="{% url 'ops:bot_tool_delete' row.tool.pk %}"
-                  onsubmit="return confirm('确认物理删除该工具？下一个轮次立即从模型移除。')">
-              {% csrf_token %}<button type="submit" class="danger">删除</button>
-            </form>
-          </td>
-        </tr>
-      {% empty %}
-        <tr><td colspan="8" class="ops-config-empty-cell">还没有工具。点击「新建本地工具」，或从 MCP 服务页审核后自动导入。</td></tr>
-      {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <p class="ops-hint ops-config-footnote">当前部署的本地处理器：{% for key in handlers %}<code>{{ key }}</code>{% if not forloop.last %}、{% endif %}{% endfor %}</p>
-</article>
 {% endblock %}
+{% block footnote %}<p class="settings-note">已部署的本地处理器 · <code>{{ handlers|join:"、" }}</code></p>{% endblock %}
+{% block empty %}<h2>还没有工具</h2>新建本地工具，或<a href="{% url 'ops:bot_mcp' %}">审核 MCP 服务</a>后自动导入。{% endblock %}

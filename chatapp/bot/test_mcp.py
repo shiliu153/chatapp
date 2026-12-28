@@ -559,6 +559,48 @@ class McpRegistryRefactorTests(TestCase):
             probe.assert_called_once_with(server.pk)
         self.assertFalse(self.calls)
 
+    def test_ops_editor_save_and_redact_invalid_credentials(self):
+        """凭据校验失败时保留安全字段，成功后跳回草稿并等待探测。"""
+        self.client.force_login(self.admin)
+        path = "/ops/bots/mcp/"
+        self.assertContains(self.client.get(path + "new"), "mcp.json")
+        data = {"key": "calendar", "endpoint": URL, "credential_ref": "plain-secret"}
+        rejected = self.client.post(path + "save", data)
+        self.assertContains(rejected, "环境变量名", status_code=400)
+        self.assertContains(rejected, URL, status_code=400)
+        self.assertNotContains(rejected, "plain-secret", status_code=400)
+        self.assertFalse(BotMcpServer.objects.filter(key="calendar").exists())
+        data["credential_ref"] = "BOT_MCP_TOKEN_CALENDAR"
+        response = self.client.post(path + "save", data)
+        server = BotMcpServer.objects.get(key="calendar")
+        self.assertEqual(response.url, f"{path}#server-{server.pk}")
+        self.assertEqual((server.name, server.status), ("calendar", "draft"))
+        self.assertEqual(server.credential_ref, data["credential_ref"])
+        self.assertFalse(self.calls)
+
+    def test_ops_review_and_toggle_from_server(self):
+        """待审核目录按摘要启用，切换工具后仍回到原服务且锁定远端定义。"""
+        self.client.force_login(self.admin)
+        path = "/ops/bots/mcp/"
+        server = operations.create_server(self.admin, key="calendar", name="日历", endpoint=URL)
+        operations.probe(server.pk)
+        server.refresh_from_db()
+        page = self.client.get(path)
+        self.assertContains(page, "审核通过并启用")
+        self.assertContains(page, server.candidate_digest)
+        self.client.post(f"{path}{server.pk}/approve", {"digest": server.candidate_digest})
+        page = self.client.get(path)
+        self.assertNotContains(page, "审核通过并启用")
+        self.assertContains(page, "查看当前目录 JSON")
+        tool = BotTool.objects.get(server=server, remote_tool="holiday_lookup")
+        editor = self.client.get(f"/ops/bots/tools/{tool.pk}/edit")
+        self.assertNotContains(editor, 'name="input_schema"')
+        response = self.client.post(f"/ops/bots/tools/{tool.pk}/status",
+                                    {"status": "disabled", "source": "mcp"})
+        self.assertEqual(response.url, f"{path}#server-{server.pk}")
+        tool.refresh_from_db()
+        self.assertEqual(tool.status, "disabled")
+
     def test_bot_mcp_commands(self):
         """管理命令可列出、探测、审核、停用与删除服务。"""
         from io import StringIO

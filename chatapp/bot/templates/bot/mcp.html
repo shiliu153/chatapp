@@ -1,128 +1,87 @@
-{% extends "ops/base.html" %}
-{% block page_title %}MCP 服务管理{% endblock %}
-{% block content %}
-{% for message in messages %}
-  <p class="ops-notice {{ message.tags }}">{{ message }}</p>
-{% endfor %}
-
-<div class="ops-config-head">
-  <div class="ops-config-heading">
-    <h2>远端服务登记</h2>
-    <p class="ops-hint">仅拥有 <code>bot.manage_tools</code> 的超级管理员可管理服务；新增或修改地址后需重新探测并审核。</p>
-  </div>
-  <div class="ops-config-nav">
-    <a class="ops-config-btn" href="{% url 'ops:bot_mcp_new' %}">新增 MCP 服务</a>
-    <a class="ops-config-btn secondary" href="{% url 'ops:bot_tools' %}">工具管理</a>
-  </div>
-</div>
-
-<div class="ops-stats ops-config-stats">
-  <div class="ops-stat">
-    <div class="ops-stat-label">MCP 总开关</div>
-    <div class="ops-stat-value ops-config-flag {% if mcp_enabled %}is-on{% else %}is-off{% endif %}">{% if mcp_enabled %}已开启{% else %}已关闭{% endif %}</div>
-  </div>
-  <div class="ops-stat">
-    <div class="ops-stat-label">出口代理</div>
-    <div class="ops-stat-value ops-config-flag {% if proxy_configured %}is-on{% else %}is-warn{% endif %}">{% if proxy_configured %}已配置{% else %}未配置{% endif %}</div>
-  </div>
-  <div class="ops-stat">
-    <div class="ops-stat-label">登记服务</div>
-    <div class="ops-stat-value">{{ rows|length }}</div>
-  </div>
-</div>
-
+{% extends "bot/config_base.html" %}
+{% block actions %}<a class="start" href="{% url 'ops:bot_mcp_new' %}">＋ 新增 MCP 服务</a>{% endblock %}
+{% block entries %}
 {% for row in rows %}
-<article class="ops-config-card">
-  <header class="ops-config-card-head">
-    <div class="ops-config-card-title">
-      <h3>{{ row.server.name }}</h3>
-      <code class="ops-config-key">{{ row.server.key }}</code>
-      {% if row.server.status == "active" %}
-        <span class="tag tag-green">{{ row.server.get_status_display }}</span>
-      {% elif row.server.status == "draft" %}
-        <span class="tag tag-orange">{{ row.server.get_status_display }}</span>
-      {% else %}
-        <span class="tag tag-gray">{{ row.server.get_status_display }}</span>
+{% with server=row.server %}
+<div class="setting server" data-tags="{% if row.review %}review {% endif %}{% if row.unhealthy %}issue {% endif %}{% if server.status != 'active' %}off{% endif %}"
+     data-search="{{ server.name }} {{ server.key }} {{ server.endpoint }} {% for item in row.tools %}{{ item.tool.name }} {{ item.tool.display_name }} {% endfor %}{{ server.candidate.keys|join:' ' }}">
+  <details id="server-{{ server.pk }}">
+    <summary>
+      <span class="identity">
+        <strong>{{ server.name }}</strong>
+        {% if server.name != server.key %}<code>{{ server.key }}</code>{% endif %}
+        <span class="origin">{% if row.review %}{{ server.candidate|length }} 个待审核工具{% elif row.tools %}{{ row.enabled_count }} / {{ row.tools|length }} 个工具已启用{% else %}尚未导入工具{% endif %}</span>
+        <code class="subline">{{ server.endpoint }}</code>
+      </span>
+      <span class="signal {% if row.unhealthy %}bad{% elif row.review or server.status == 'draft' %}warn{% elif server.status == 'active' and server.health == 'ok' %}good{% endif %}">
+        {% if row.unhealthy %}探测异常{% elif row.review %}{% if server.status == 'disabled' %}已停用 · {% endif %}待审核{% elif server.status == "disabled" %}已停用{% elif server.status == "draft" %}待探测{% elif server.health == "ok" %}连接正常{% else %}尚未探测{% endif %}
+      </span>
+    </summary>
+    <div class="setting-body">
+      {% if row.unhealthy %}<p class="ops-error">{{ server.health }} · 请检查服务地址、代理和凭据后重新探测。</p>{% endif %}
+      {% if row.review %}
+        <h3>审核工具目录</h3>
+        <p>请核对以下工具及参数。通过后将启用服务，新增工具默认可用于聊天。</p>
+        <pre tabindex="0">{{ row.summary.catalog }}</pre>
+        <p class="settings-note">目录摘要 <code>{{ row.summary.checksum }}</code></p>
+        <form method="post" action="{% url 'ops:bot_mcp_approve' server.pk %}">
+          {% csrf_token %}
+          <input type="hidden" name="digest" value="{{ row.summary.checksum }}">
+          <button>审核通过并启用</button>
+        </form>
+      {% elif server.status != 'active' and not row.unhealthy %}
+        <p>{% if server.health == "ok" %}未发现可审核的工具，请检查远端目录后重新探测。{% else %}先探测服务，刷新本页后即可审核工具目录。{% endif %}</p>
       {% endif %}
-      {% if row.server.health == "ok" %}
-        <span class="tag tag-green">健康正常</span>
-      {% elif row.server.health %}
-        <span class="tag tag-red">健康：{{ row.server.health }}</span>
-      {% else %}
-        <span class="tag tag-gray">健康：unknown</span>
+      {% if row.tools %}
+        <h3>已导入的工具</h3>
+        {% for item in row.tools %}
+          <div class="remote-tool">
+            <a href="{% url 'ops:bot_tool_edit' item.tool.pk %}">{{ item.tool.display_name|default:item.tool.name }}{% if item.tool.display_name and item.tool.name != item.tool.display_name %} · {{ item.tool.name }}{% endif %}</a>
+            <small>{{ item.reason|default:"已启用" }}</small>
+            {% include "bot/tool_switch.html" with tool=item.tool %}
+          </div>
+        {% endfor %}
       {% endif %}
-    </div>
-    <div class="ops-config-actions">
-      <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp_edit' row.server.pk %}">编辑</a>
-      <form method="post" action="{% url 'ops:bot_mcp_probe' row.server.pk %}">
-        {% csrf_token %}<button type="submit" class="secondary">探测 / 健康检查</button>
-      </form>
-      {% if row.server.status == "active" %}
-      <form method="post" action="{% url 'ops:bot_mcp_disable' row.server.pk %}">
-        {% csrf_token %}<button type="submit" class="warn">停用</button>
-      </form>
+      {% if server.status == "active" and row.summary.checksum %}
+        <details class="advanced">
+          <summary>查看当前目录 JSON</summary>
+          <pre tabindex="0">{{ row.summary.catalog }}</pre>
+          <code>{{ row.summary.checksum }}</code>
+        </details>
       {% endif %}
-      <form method="post" action="{% url 'ops:bot_mcp_delete' row.server.pk %}"
-            onsubmit="return confirm('确认物理删除该服务？其绑定的全部工具也会一并删除。')">
-        {% csrf_token %}<button type="submit" class="danger">删除</button>
-      </form>
-    </div>
-  </header>
-
-  <dl class="ops-config-meta">
-    <div><dt>地址</dt><dd><code>{{ row.server.endpoint }}</code></dd></div>
-    <div><dt>凭据引用</dt><dd><code>{{ row.server.credential_ref|default:"无" }}</code></dd></div>
-    <div><dt>最近探测 / 审核</dt><dd>{{ row.server.last_verified_at|default:"无" }}</dd></div>
-    <div><dt>已导入工具</dt><dd>{{ row.tool_count }} 个</dd></div>
-    <div><dt>协议版本</dt><dd>{{ row.server.protocol_version }}</dd></div>
-    <div><dt>超时</dt><dd>{{ row.server.timeout_ms }} ms</dd></div>
-    <div><dt>最大并发</dt><dd>{{ row.server.max_concurrency }}</dd></div>
-  </dl>
-
-  {% if row.summary.checksum %}
-  <details class="ops-config-details">
-    <summary>待审核目录摘要 <code>{{ row.summary.checksum|truncatechars:24 }}</code></summary>
-    <div class="ops-config-review">
-      <pre class="ops-config-code">{{ row.summary.catalog }}</pre>
-      {% if row.server.status != "active" %}
-      <form method="post" action="{% url 'ops:bot_mcp_approve' row.server.pk %}">
-        {% csrf_token %}
-        <input type="hidden" name="digest" value="{{ row.summary.checksum }}">
-        <button type="submit">审核通过并启用</button>
-      </form>
-      {% endif %}
+      <dl class="facts">
+        <div><dt>配置状态</dt><dd>{{ server.get_status_display }}</dd></div>
+        <div><dt>上次探测成功或审核</dt><dd>{{ server.last_verified_at|date:"Y-m-d H:i"|default:"暂无记录" }}</dd></div>
+        <div><dt>凭据引用</dt><dd><code>{{ server.credential_ref|default:"无" }}</code></dd></div>
+        <div><dt>协议版本</dt><dd>{{ server.protocol_version }}</dd></div>
+        <div><dt>超时</dt><dd>{{ server.timeout_ms }} 毫秒</dd></div>
+        <div><dt>最大并发</dt><dd>{{ server.max_concurrency }}</dd></div>
+      </dl>
+      <div class="settings-actions">
+        {% if server.status == "active" %}
+          <form method="post" action="{% url 'ops:bot_mcp_disable' server.pk %}">
+            {% csrf_token %}<button class="secondary" data-confirm="停用「{{ server.name }}」后，该服务的全部工具将不可用。确认停用？">停用服务</button>
+          </form>
+        {% endif %}
+        <form method="post" action="{% url 'ops:bot_mcp_delete' server.pk %}">
+          {% csrf_token %}<button class="quiet remove" data-confirm="永久删除「{{ server.name }}」及绑定的 {{ row.tools|length }} 个工具？此操作无法撤销。">删除服务</button>
+        </form>
+      </div>
     </div>
   </details>
-  {% endif %}
-
-  {% if row.tools %}
-  <div class="ops-config-tools">
-    <h4>已自动导入的工具 <span class="ops-config-count">{{ row.tools|length }}</span></h4>
-    <p class="ops-hint">审核通过或周期探测后自动加载，可编辑参数或停用。</p>
-    <ul class="ops-config-tool-list">
-      {% for tool in row.tools %}
-      <li>
-        <a href="{% url 'ops:bot_tool_edit' tool.pk %}">{{ tool.name }}</a>
-        {% if tool.remote_missing %}
-          <span class="tag tag-red">远端已移除</span>
-        {% elif tool.status == "active" %}
-          <span class="tag tag-green">已启用</span>
-        {% elif tool.status == "draft" %}
-          <span class="tag tag-orange">草稿</span>
-        {% else %}
-          <span class="tag tag-gray">已停用</span>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
+  <div class="row-actions">
+    <a href="{% url 'ops:bot_mcp_edit' server.pk %}" aria-label="编辑 {{ server.key }}">编辑</a>
+    <form method="post" action="{% url 'ops:bot_mcp_probe' server.pk %}">
+      {% csrf_token %}<button class="secondary" aria-label="探测 {{ server.key }}">探测</button>
+    </form>
   </div>
-  {% endif %}
-</article>
-{% empty %}
-<article class="ops-config-empty">
-  <h3>还没有 MCP 服务</h3>
-  <p class="ops-hint">点击「新增 MCP 服务」录入地址、代理与凭据引用，保存后探测并审核目录。</p>
-  <a class="ops-config-btn" href="{% url 'ops:bot_mcp_new' %}">新增 MCP 服务</a>
-</article>
+</div>
+{% endwith %}
 {% endfor %}
+{% endblock %}
+{% block footnote %}<p class="settings-note">展开服务可审核目录、管理工具或停用服务。探测在后台执行，<a href="{% url 'ops:bot_mcp' %}">刷新结果</a>。</p>{% endblock %}
+{% block empty %}
+  <h2>还没有 MCP 服务</h2>
+  <p>填写远端 HTTPS 地址，或从 mcp.json 导入。探测并审核后，工具会自动同步。</p>
+  <a href="{% url 'ops:bot_mcp_new' %}#json">从 mcp.json 导入</a>
 {% endblock %}

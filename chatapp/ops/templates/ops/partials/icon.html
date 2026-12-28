@@ -1,1 +1,12 @@
-{% load static %}<svg class="icon" aria-hidden="true" width="{{ size|default:20 }}" height="{{ size|default:20 }}"><use href="{% static 'ops/vendor/phosphor.svg' %}#{{ icon }}{% if filled %}-fill{% endif %}"></use></svg>
+{% load static %}{% if icon == 'bot_tools' or icon == 'bot_mcp' %}
+<svg class="icon" aria-hidden="true" width="{{ size|default:20 }}" height="{{ size|default:20 }}" viewBox="0 0 24 24">
+  <g fill="none" stroke="currentColor" stroke-width="{% if filled %}2.2{% else %}1.7{% endif %}" stroke-linecap="round" stroke-linejoin="round">
+    {% if icon == 'bot_tools' %}
+      <path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h3m4 0h11"/>
+      <circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>
+    {% else %}
+      <path d="M9 3v5m6-5v5M5 8h14m-2 0v4a5 5 0 0 1-10 0V8m5 9v4"/>
+    {% endif %}
+  </g>
+</svg>
+{% else %}<svg class="icon" aria-hidden="true" width="{{ size|default:20 }}" height="{{ size|default:20 }}"><use href="{% static 'ops/vendor/phosphor.svg' %}#{{ icon }}{% if filled %}-fill{% endif %}"></use></svg>{% endif %}

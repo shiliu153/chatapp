@@ -137,7 +137,25 @@ class ToolOpsTests(TestCase):
                    "max_result_tokens": "10", "input_schema": "{", "output_schema": "{}"}
         resp = self.client.post(reverse("ops:bot_tools_save"), payload)
         self.assertEqual(resp.status_code, 400)
+        self.assertContains(resp, "输入 Schema 有误", status_code=400)
+        self.assertContains(resp, 'value="bad_schema"', status_code=400)
+        self.assertContains(resp, 'value="chat" checked', status_code=400)
         self.assertFalse(BotTool.objects.filter(name="bad_schema").exists())
+
+    def test_new_tool_defaults_and_status(self):
+        """新建表单给出对象 Schema，列表区分本地与远端并可切换状态。"""
+        self.client.force_login(self.admin)
+        editor = self.client.get(reverse("ops:bot_tool_new"))
+        self.assertContains(editor, '&quot;properties&quot;: {}', count=2)
+        self.assertContains(editor, 'value="chat" checked')
+        page = self.client.get(reverse("ops:bot_tools"))
+        self.assertContains(page, 'data-filter="local"')
+        self.assertContains(page, 'data-filter="mcp"')
+        tool = BotTool.objects.get(name="date_diff")
+        self.assertContains(page, 'aria-label="date_diff 启用状态"')
+        self.client.post(reverse("ops:bot_tool_status", args=[tool.pk]), {"status": "disabled"})
+        tool.refresh_from_db()
+        self.assertEqual(tool.status, "disabled")
 
 
 class CleanupTests(TestCase):

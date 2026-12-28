@@ -1,61 +1,58 @@
-{% extends "ops/base.html" %}
-{% block page_title %}{% if server %}编辑 MCP 服务 {{ server.key }}{% else %}新增 MCP 服务{% endif %}{% endblock %}
-{% block content %}
-<div class="ops-config-form-head">
-  <div>
-    <h2>{% if server %}编辑 MCP 服务{% else %}新增 MCP 服务{% endif %}</h2>
-    <p class="ops-hint">服务地址保存后需重新探测并审核目录；凭据引用只填服务器环境变量名，不填明文密钥。</p>
-  </div>
-  <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp' %}">返回列表</a>
-</div>
-
-<form method="post" action="{% url 'ops:bot_mcp_save' %}" class="ops-config-form">
+{% extends "bot/config_base.html" %}
+{% block page_title %}{% if server %}编辑服务 · {{ server.key }}{% else %}新增 MCP 服务{% endif %}{% endblock %}
+{% block actions %}<a href="{% url 'ops:bot_mcp' %}">返回 MCP 服务</a>{% endblock %}
+{% block editor %}
+{% if not proxy_configured %}<p class="ops-warn">尚未配置出口代理。保存服务前，请在服务器配置 BOT_MCP_PROXY。</p>{% endif %}
+<form method="post" action="{% url 'ops:bot_mcp_save' %}" class="editor" id="mcp-editor">
   {% csrf_token %}
   {% if server %}<input type="hidden" name="server_id" value="{{ server.pk }}">{% endif %}
-
-  <section class="ops-config-section">
-    <h3>基本信息</h3>
-    <div class="ops-config-grid">
-      <label>服务 key（slug）
-        {% if server %}
-          <input type="text" value="{{ server.key }}" readonly>
-          <small class="ops-config-note">创建后不可修改</small>
-        {% else %}
-          <input type="text" name="key" required maxlength="50" pattern="[a-z0-9][a-z0-9_-]*" placeholder="如 calendar">
-        {% endif %}
+  <div class="segments" hidden>
+    <button type="button" aria-pressed="true" data-mode="fields">表单配置</button>
+    <button type="button" aria-pressed="false" data-mode="json">mcp.json</button>
+  </div>
+  <div class="fields connection-grid">
+    <section data-connection>
+      <label>服务标识
+        <input name="key" value="{{ values.key|default:'' }}" {% if server %}readonly{% else %}required{% endif %} maxlength="50" pattern="[a-z0-9][a-z0-9_\-]*" placeholder="calendar" title="以小写字母或数字开头，可包含下划线和连字符">
+        <small>创建后不可修改</small>
       </label>
-      <label>显示名
-        <input type="text" name="name" value="{{ server.name|default:'' }}" required maxlength="80" placeholder="便于识别的服务名称">
+      <label class="wide">服务地址
+        <input name="endpoint" type="url" value="{{ values.endpoint|default:'' }}" required maxlength="200" placeholder="https://calendar.example.com/mcp">
+        <small>公网 HTTPS 地址，仅限 443 端口，不含查询参数或密钥。</small>
       </label>
-      <label class="ops-config-span-2">HTTPS 地址（endpoint）
-        <input type="text" name="endpoint" value="{{ server.endpoint|default:'' }}" required placeholder="https://...">
+      <label class="wide">凭据引用（可选）
+        <input name="credential_ref" value="{{ values.credential_ref|default:'' }}" maxlength="64" pattern="BOT_MCP_TOKEN_[A-Z0-9_]+" title="请填写以 BOT_MCP_TOKEN_ 开头的服务器环境变量名" placeholder="BOT_MCP_TOKEN_CALENDAR" autocomplete="off">
+        <small>只填服务器环境变量名，请勿填写明文密钥。</small>
       </label>
-      <label class="ops-config-span-2">凭据引用（credential_ref，可空）
-        <input type="text" name="credential_ref" value="{{ server.credential_ref|default:'' }}" maxlength="64" placeholder="BOT_MCP_TOKEN_* 环境变量名">
-        <small class="ops-config-note">必须是服务器上的 BOT_MCP_TOKEN_* 环境变量名，明文密钥永不入库</small>
-      </label>
+    </section>
+    <section class="wide" hidden data-json>
+      <div class="settings-actions">
+        <label for="json">远端服务配置</label>
+        {% if not server %}<button class="quiet" type="button" data-example>填入示例</button>{% endif %}
+        <button class="quiet" type="button" data-format>格式化</button>
+        <button class="quiet" type="button" data-copy>复制 JSON</button>
+      </div>
+      <textarea id="json" spellcheck="false" autocomplete="off" rows="11" placeholder='{ "mcpServers": { "calendar": { "url": "https://calendar.example.com/mcp" } } }'></textarea>
+      <p class="settings-note">可粘贴 Cursor 的 mcp.json，每次保存一个 HTTPS 服务。仅支持可选的 Authorization 请求头，值为 <code>Bearer ${env:BOT_MCP_TOKEN_CALENDAR}</code>。</p>
+      <label hidden>选择要导入的服务<select id="server-choice"></select></label>
+      <p role="status" id="json-status"></p>
+    </section>
+    <label class="service-name">显示名
+      <input name="name" value="{{ values.name|default:'' }}" maxlength="80" placeholder="默认使用服务标识">
+    </label>
+  </div>
+  <details class="advanced" {% if error %}open{% endif %}>
+    <summary>高级设置 <small>协议版本 2025-11-25</small></summary>
+    <input type="hidden" name="protocol_version" value="2025-11-25">
+    <div class="fields">
+      <label>超时（毫秒）<input name="timeout_ms" type="number" min="1" max="2147483647" value="{{ values.timeout_ms|default:'3000' }}" required></label>
+      <label>最大并发<input name="max_concurrency" type="number" min="1" max="32767" value="{{ values.max_concurrency|default:'2' }}" required></label>
     </div>
-  </section>
-
-  <section class="ops-config-section">
-    <h3>调用参数</h3>
-    <div class="ops-config-grid">
-      <label>协议版本
-        <input type="text" value="2025-11-25" readonly>
-        <input type="hidden" name="protocol_version" value="2025-11-25">
-      </label>
-      <label>超时（毫秒）
-        <input type="text" name="timeout_ms" value="{{ server.timeout_ms|default:'3000' }}" required>
-      </label>
-      <label>最大并发
-        <input type="text" name="max_concurrency" value="{{ server.max_concurrency|default:'2' }}" required>
-      </label>
-    </div>
-  </section>
-
-  <div class="ops-config-form-actions">
-    <button type="submit">保存配置</button>
-    <a class="ops-config-btn secondary" href="{% url 'ops:bot_mcp' %}">返回列表</a>
+  </details>
+  <p class="settings-note">{% if server %}更改地址或凭据后，服务会退回草稿，需重新探测和审核。{% else %}保存后请探测服务，审核目录后自动导入工具。{% endif %}</p>
+  <div class="settings-actions">
+    <button type="submit">{% if server %}保存更改{% else %}保存草稿{% endif %}</button>
+    <a href="{% url 'ops:bot_mcp' %}">取消</a>
   </div>
 </form>
 {% endblock %}
