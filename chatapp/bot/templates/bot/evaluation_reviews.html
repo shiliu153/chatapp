@@ -1,0 +1,71 @@
+{% extends "ops/base.html" %}
+{% block page_title %}人工盲评{% endblock %}
+{% block content %}
+{% if messages %}{% for message in messages %}<p class="ops-notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% endif %}
+<p><a href="{% url 'ops:bot_evaluations' %}">← 返回模型测评</a></p>
+{% if error %}<p class="ops-notice error" role="alert">{{ error }}</p>{% endif %}
+
+{% if revealed %}
+<div class="ops-notice">
+  <strong>评分已锁定，已揭示模型版本</strong>：
+  <code>{{ revealed.review.case_key }}/{{ revealed.review.variant }}#{{ revealed.review.turn_index }}</code><br>
+  左侧：{{ revealed.reveal.left_version }} · 任务分 {{ revealed.reveal.left_scores.0 }} / 表达分 {{ revealed.reveal.left_scores.1 }}<br>
+  右侧：{{ revealed.reveal.right_version }} · 任务分 {{ revealed.reveal.right_scores.0 }} / 表达分 {{ revealed.reveal.right_scores.1 }}<br>
+  偏好：{{ revealed.reveal.preference }}（{{ revealed.reveal.reason }}）
+</div>
+{% endif %}
+
+<h3>选择基线与候选运行</h3>
+<form method="get" class="ops-filters">
+  <label>基线运行
+    <select name="baseline" required>
+      <option value="">请选择</option>
+      {% for item in runs %}<option value="{{ item.pk }}" {% if baseline_id == item.pk|stringformat:"s" %}selected{% endif %}>#{{ item.pk }} {{ item.get_mode_display }} {{ item.created_at|date:"m-d H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>候选运行
+    <select name="candidate" required>
+      <option value="">请选择</option>
+      {% for item in runs %}<option value="{{ item.pk }}" {% if candidate_id == item.pk|stringformat:"s" %}selected{% endif %}>#{{ item.pk }} {{ item.get_mode_display }} {{ item.created_at|date:"m-d H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">列出可评配对</button>
+</form>
+
+{% if run_a and run_b %}
+<h3>可评配对（{{ run_a.pk }} → {{ run_b.pk }}）</h3>
+<table class="ops-table">
+  <thead><tr><th>配对用例</th><th>变体</th><th>重复</th><th>轮次</th><th>状态</th><th>操作</th></tr></thead>
+  <tbody>
+  {% for pair in pairs %}
+    <tr>
+      <td><code>{{ pair.case_key }}</code></td><td>{{ pair.variant }}</td><td>{{ pair.repeat_index }}</td><td>{{ pair.turn_index }}</td>
+      <td>{% if pair.reviewed %}已评{% else %}未评{% endif %}</td>
+      <td><a href="{{ pair.item_url }}">{% if pair.reviewed %}查看揭示结果{% else %}开始盲评{% endif %}</a></td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">没有两条运行都未过期的可评载荷（盲评样本最长保留 7 天）。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h3>我的评审记录</h3>
+<table class="ops-table">
+  <thead><tr><th>时间</th><th>配对</th><th>左侧版本 / 分数</th><th>右侧版本 / 分数</th><th>偏好</th></tr></thead>
+  <tbody>
+  {% for item in my_reviews %}
+    <tr>
+      <td>{{ item.review.locked_at|date:"m-d H:i" }}</td>
+      <td><code>{{ item.review.case_key }}/{{ item.review.variant }}#{{ item.review.turn_index }}</code></td>
+      <td>{{ item.reveal.left_version }}（{{ item.reveal.left_scores.0 }}/{{ item.reveal.left_scores.1 }}）</td>
+      <td>{{ item.reveal.right_version }}（{{ item.reveal.right_scores.0 }}/{{ item.reveal.right_scores.1 }}）</td>
+      <td>{{ item.reveal.preference }}（{{ item.reveal.reason }}）</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">还没有盲评记录。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="ops-hint">未提交前页面只展示匿名左右气泡，提交锁定后才揭示模型版本；同一人同一配对只计一次。</p>
+{% endblock %}

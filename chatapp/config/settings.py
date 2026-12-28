@@ -272,6 +272,9 @@ CELERY_TASK_ROUTES = {
     # 用通配把 ``bot.tasks.*`` 整族收进来:新增 bot 任务不必回来改这张表,也就不会漏配。
     # 部署侧必须在 worker 启动参数里加 ``-Q bot``(deploy/** 由主人改,见实施计划 §8)。
     "bot.tasks.*": {"queue": "bot"},
+    # P1 评测执行器:评测放在专用队列 bot_eval，由独立 worker 以隔离子进程执行，
+    # 不与真实对话共进程;初始并发 1(该队列只开一个 worker/并发)。
+    "bot.eval_tasks.*": {"queue": "bot_eval"},
 }
 # notify 队列的消费速率上限(条/秒)。imserver 单机实测天花板 ~215 msg/s,
 # 配对高峰(一次活动 500 对)瞬间产生 1000 条灰条,不限速会把 imserver 打满、
@@ -311,6 +314,12 @@ CELERY_BEAT_SCHEDULE = {
     "bot-proactive-checkin": {
         "task": "bot.tasks.proactive_checkin",
         "schedule": 1800.0,
+    },
+    # P1 评测队列扫描:补投递「已创建但未成功入队」的排队任务，回收心跳失联的运行。
+    # 没起 beat 时用 ``manage.py bot_eval_scan`` 挂 cron，两者同一函数。
+    "bot-eval-scan-runs": {
+        "task": "bot.eval_tasks.scan_eval_runs",
+        "schedule": float(os.getenv("BOT_EVAL_SCAN_INTERVAL", "30")),
     },
     # 关系对账(S3):IM 侧的配对 / 黑名单与库双向差集,补缺 + 删多余。每天一次,
     # 差异会打 logger.warning(有差异 = 信号链漏过,需要人看)。

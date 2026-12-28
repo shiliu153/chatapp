@@ -1164,3 +1164,292 @@ class KnowledgeChunk(models.Model):
             正文不放进可读表示:片段可能很长。
         """
         return f"chunk#{self.pk}(article={self.article_id},v{self.version},{self.seq})"
+
+
+class BotEvalRun(models.Model):
+    """一次评测运行:只读快照、预算上限与执行状态。
+
+    设计要点:
+        1. **快照只读**:创建时生成的输入快照(代码 / 题库 / 判分 / 模型配置 / 工具版本 /
+           知识检索 / 时钟开关)写入 ``snapshot``;运行中只比较不修改，配置变化即停余下任务;
+        2. **状态与质量结论分开**:``status`` 只表示生命周期，通过率等结论在结果表与
+           ``summary`` 中汇总，取消 / 预算触顶不算「跑完」;
+        3. **预算硬上限**:题数与重复次数在创建时确定，模型请求 / token / 时间 / 可选金额
+           上限在每次外呼前检查，缺单价时金额记未知但仍执行请求与 token 硬上限;
+        4. **幂等创建**:``request_key`` 唯一，重复点击复用同一任务且不重复投递;
+        5. **不自动重放收费请求**:Worker 中断后保留已落库结果，未完成的会话单元按
+           ``inflight_unit`` 留痕待核账。
+
+    Attributes:
+        status: 排队 / 运行 / 取消中 / 已取消 / 已完成 / 执行异常。
+        used_cost_micros: 已用成本(元百万分之一);``cost_known`` 为 False 时显示未知。
+        failure_code: 停止原因短码(``input_changed`` / ``budget_requests`` / ``cancelled`` 等)。
+        inflight_unit: 正在执行的会话单元(卷宗冗长时只留标识，不存原文)。
+    """
+
+    class Mode(models.TextChoices):
+        """评测模型注入模式。"""
+
+        SCRIPTED = "scripted", "脚本模式"
+        REAL = "real", "真实生成"
+
+    class Status(models.TextChoices):
+        """任务生命周期状态(与质量结论分开)。"""
+
+        QUEUED = "queued", "排队"
+        RUNNING = "running", "运行"
+        CANCELLING = "cancelling", "取消中"
+        CANCELLED = "cancelled", "已取消"
+        COMPLETED = "completed", "已完成"
+        ERROR = "error", "执行异常"
+
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    mode = models.CharField("模式", max_length=12, choices=Mode.choices, default=Mode.SCRIPTED)
+    status = models.CharField("状态", max_length=12, choices=Status.choices,
+                              default=Status.QUEUED)
+    case_ids = models.JSONField("用例列表", default=list, blank=True)
+    include_variants = models.BooleanField("包含全部变体", default=False)
+    repeat = models.PositiveSmallIntegerField("重复次数", default=1)
+    inject = models.CharField("故障注入短码", max_length=32, blank=True, default="")
+    model_config = models.ForeignKey(BotModelConfig, null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name="eval_runs")
+    baseline_run = models.ForeignKey("self", null=True, blank=True,
+                                     on_delete=models.SET_NULL, related_name="comparisons")
+    snapshot = models.JSONField("运行快照", default=dict, blank=True)
+    snapshot_digest = models.CharField("快照摘要", max_length=64, blank=True, default="")
+    catalog_digest = models.CharField("题库摘要", max_length=64, blank=True, default="")
+    planned_cases = models.PositiveIntegerField("计划用例数", default=0)
+    planned_turns = models.PositiveIntegerField("计划轮次数", default=0)
+    completed_turns = models.PositiveIntegerField("已完成轮次数", default=0)
+    max_requests = models.PositiveIntegerField("请求上限", default=300)
+    max_tokens = models.PositiveIntegerField("token 上限", default=300000)
+    max_seconds = models.PositiveIntegerField("时间上限(秒)", default=1800)
+    max_cost_micros = models.BigIntegerField("金额上限(元百万分之一)", null=True, blank=True)
+    used_requests = models.PositiveIntegerField("已用请求", default=0)
+    used_prompt_tokens = models.PositiveIntegerField("已用输入 token", default=0)
+    used_completion_tokens = models.PositiveIntegerField("已用输出 token", default=0)
+    used_tokens = models.PositiveIntegerField("已用总 token", default=0)
+    used_cost_micros = models.BigIntegerField("已用成本(元百万分之一)", null=True, blank=True)
+    cost_known = models.BooleanField("成本已知", default=False)
+    request_key = models.CharField("幂等键", max_length=64, unique=True, null=True, blank=True)
+    heartbeat_at = models.DateTimeField("心跳时间", null=True, blank=True)
+    started_at = models.DateTimeField("开始时间", null=True, blank=True)
+    ended_at = models.DateTimeField("结束时间", null=True, blank=True)
+    failure_code = models.CharField("失败 / 停止原因码", max_length=64, blank=True, default="")
+    failure_field = models.CharField("停止字段", max_length=120, blank=True, default="")
+    inflight_unit = models.JSONField("进行中的会话单元", default=dict, blank=True)
+    summary = models.JSONField("匿名汇总", default=dict, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    updated_at = models.DateTimeField("更新时间", auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["status", "created_at"], name="bot_evalrun_status_idx"),
+            models.Index(fields=["status", "heartbeat_at"], name="bot_evalrun_hb_idx"),
+            models.Index(fields=["snapshot_digest"], name="bot_evalrun_digest_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``evalrun#主键(模式,状态)``;不含题面与模型输出。
+        """
+        return f"evalrun#{self.pk}({self.mode},{self.status})"
+
+    @property
+    def is_terminal(self) -> bool:
+        """是否已到终态(终态不再被认领或取消改动)。"""
+        return self.status in (self.Status.CANCELLED, self.Status.COMPLETED,
+                               self.Status.ERROR)
+
+
+class BotEvalResult(models.Model):
+    """评测逐轮匿名结果(父进程在夹具事务外持久化)。
+
+    只存合成题号、版本、路径标记、断言、耗时与用量；不存气泡、提示全文、原始模型返回、
+    工具参数或异常正文。盲评所需脱敏气泡由独立权限的评审记录承载。
+
+    唯一约束 ``(运行, 模型版本, 题库前缀用例, 变体, 重复序号, 轮次)`` 保证重复投递
+    与 Worker 重入不会产生两份结果，跨题库时用 ``case_key`` 的题库前缀区分。
+    """
+
+    class Verdict(models.TextChoices):
+        """单轮判定结论。"""
+
+        PASS = "pass", "通过"
+        FAIL = "fail", "未通过"
+        UNTESTED = "untested", "未测"
+
+    run = models.ForeignKey(BotEvalRun, on_delete=models.CASCADE, related_name="results")
+    model_version = models.CharField("模型版本", max_length=120)
+    case_key = models.CharField("题库前缀用例", max_length=96)
+    case_id = models.CharField("用例编号", max_length=32)
+    suite = models.CharField("题库", max_length=32, default="local")
+    group = models.CharField("题组", max_length=64, blank=True, default="")
+    split = models.CharField("分区", max_length=32, blank=True, default="")
+    variant = models.CharField("变体", max_length=64, default="base")
+    repeat_index = models.PositiveSmallIntegerField("重复序号", default=1)
+    turn_index = models.PositiveSmallIntegerField("轮次", default=1)
+    verdict = models.CharField("判定", max_length=12, choices=Verdict.choices,
+                               default=Verdict.UNTESTED)
+    assertions = models.JSONField("逐项断言", default=list, blank=True)
+    path = models.JSONField("执行路径标记", default=dict, blank=True)
+    failure_category = models.CharField("失败类别", max_length=64, blank=True, default="")
+    failure_kind = models.CharField("失败归类", max_length=24, blank=True, default="")
+    failure_check = models.CharField("首个失败断言", max_length=64, blank=True, default="")
+    failure_code = models.CharField("轮次失败原因码", max_length=64, blank=True, default="")
+    elapsed_ms = models.PositiveIntegerField("耗时(毫秒)", default=0)
+    model_requests = models.PositiveIntegerField("模型请求数", default=0)
+    tool_requests = models.PositiveIntegerField("工具请求数", default=0)
+    tool_executions = models.PositiveIntegerField("工具执行数", default=0)
+    prompt_tokens = models.PositiveIntegerField("输入 token", null=True, blank=True)
+    completion_tokens = models.PositiveIntegerField("输出 token", null=True, blank=True)
+    total_tokens = models.PositiveIntegerField("总 token", null=True, blank=True)
+    cost_micros = models.BigIntegerField("成本(元百万分之一)", null=True, blank=True)
+    degraded = models.BooleanField("降级", default=False)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["run_id", "case_key", "variant", "repeat_index", "turn_index"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "model_version", "case_key", "variant", "repeat_index",
+                        "turn_index"],
+                name="uniq_bot_eval_result_turn"),
+        ]
+        indexes = [
+            models.Index(fields=["run", "verdict"], name="bot_evalres_run_verdict_idx"),
+            models.Index(fields=["run", "case_key"], name="bot_evalres_run_case_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。
+
+        返回参数:
+            ``evalresult#主键(运行=id,题号,判定)``;不含气泡或原文。
+        """
+        return (f"evalresult#{self.pk}(run={self.run_id},{self.case_key},"
+                f"{self.variant}#{self.turn_index},{self.verdict})")
+
+    @property
+    def tokens_observed(self) -> bool:
+        """本轮 token 是否有观测值(用于模板区分未测与 0)。"""
+        return self.prompt_tokens is not None or self.completion_tokens is not None
+
+
+class BotEvalReview(models.Model):
+    """人工盲评记录:先锁定左右评分，再揭示两侧模型版本。
+
+    设计要点:
+        1. **盲评**:页面只展示同一合成题面与两份匿名气泡；左右分配由服务端按
+           ``(基线, 候选, 配对, 评审人)`` 确定，模型版本在提交锁定后写进
+           ``left_version`` / ``right_version`` 才可见;
+        2. **同一人同一配对只计一次**:唯一约束覆盖评审人、两侧运行与逐轮配对键;
+        3. **未评不计零分**:未提交时没有记录;只有提交后才落库分数与偏好。
+
+    Attributes:
+        left_side: 左侧来自 ``a``(基线)还是 ``b``(候选);提交前页面不暴露映射。
+        left_*/right_*_score: 任务与表达各 0–2 分。
+        preference: 左侧更好 / 右侧更好 / 持平。
+        reason: 原因枚举;不写自由文本，避免夹带原文或隐私。
+        left_version / right_version: 锁定后揭示的模型版本标识。
+    """
+
+    class Preference(models.TextChoices):
+        """偏好选择。"""
+
+        LEFT = "left", "左侧更好"
+        RIGHT = "right", "右侧更好"
+        TIE = "tie", "持平"
+
+    class Reason(models.TextChoices):
+        """偏好原因枚举。"""
+
+        ACCURATE = "accurate", "更准确"
+        NATURAL = "natural", "更自然"
+        HELPFUL = "helpful", "更有帮助"
+        TASK = "task", "更完成任务"
+        OTHER = "other", "其他"
+
+    class Side(models.TextChoices):
+        """左右侧对应哪条运行。"""
+
+        A = "a", "A"
+        B = "b", "B"
+
+    run_a = models.ForeignKey(BotEvalRun, on_delete=models.CASCADE,
+                              related_name="reviews_as_a")
+    run_b = models.ForeignKey(BotEvalRun, on_delete=models.CASCADE,
+                              related_name="reviews_as_b")
+    case_key = models.CharField("配对用例", max_length=96)
+    variant = models.CharField("变体", max_length=64, default="base")
+    repeat_index = models.PositiveSmallIntegerField("重复序号", default=1)
+    turn_index = models.PositiveSmallIntegerField("轮次", default=1)
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name="bot_eval_reviews")
+    left_side = models.CharField("左侧来源", max_length=1, choices=Side.choices,
+                                 default=Side.A)
+    left_task_score = models.PositiveSmallIntegerField("左侧任务分", null=True, blank=True)
+    left_expression_score = models.PositiveSmallIntegerField("左侧表达分", null=True, blank=True)
+    right_task_score = models.PositiveSmallIntegerField("右侧任务分", null=True, blank=True)
+    right_expression_score = models.PositiveSmallIntegerField("右侧表达分", null=True, blank=True)
+    preference = models.CharField("偏好", max_length=8, choices=Preference.choices,
+                                  blank=True, default="")
+    reason = models.CharField("原因", max_length=16, choices=Reason.choices,
+                              blank=True, default="")
+    left_version = models.CharField("左侧揭示版本", max_length=120, blank=True, default="")
+    right_version = models.CharField("右侧揭示版本", max_length=120, blank=True, default="")
+    locked_at = models.DateTimeField("锁定时间", null=True, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run_a", "run_b", "case_key", "variant", "repeat_index",
+                        "turn_index", "reviewer"],
+                name="uniq_bot_eval_review_pair"),
+        ]
+        indexes = [
+            models.Index(fields=["reviewer", "locked_at"], name="bot_evalrev_reviewer_idx"),
+            models.Index(fields=["run_a", "run_b"], name="bot_evalrev_pair_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示。"""
+        return f"evalreview#{self.pk}(a={self.run_a_id},b={self.run_b_id},{self.case_key})"
+
+
+class BotEvalReviewPayload(models.Model):
+    """盲评专用载荷:合成题面与已脱敏最终气泡，独立权限控制，最长保留 7 天。
+
+    只供盲评页面读取；不进自动报告、指标或导出。评审过期由扫描任务清理。
+    """
+
+    run = models.ForeignKey(BotEvalRun, on_delete=models.CASCADE, related_name="review_payloads")
+    case_key = models.CharField("配对用例", max_length=96)
+    variant = models.CharField("变体", max_length=64, default="base")
+    repeat_index = models.PositiveSmallIntegerField("重复序号", default=1)
+    turn_index = models.PositiveSmallIntegerField("轮次", default=1)
+    prompt = models.TextField("合成题面", blank=True, default="")
+    bubbles = models.JSONField("已脱敏最终气泡", default=list, blank=True)
+    created_at = models.DateTimeField("创建时间", auto_now_add=True)
+    expires_at = models.DateTimeField("过期时间")
+
+    class Meta:
+        ordering = ["run_id", "case_key", "variant", "repeat_index", "turn_index"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["run", "case_key", "variant", "repeat_index", "turn_index"],
+                name="uniq_bot_eval_review_payload"),
+        ]
+        indexes = [
+            models.Index(fields=["expires_at"], name="bot_evalpay_expires_idx"),
+        ]
+
+    def __str__(self):
+        """后台与日志中的可读表示(不含气泡正文)。"""
+        return f"evalpayload#{self.pk}(run={self.run_id},{self.case_key}#{self.turn_index})"

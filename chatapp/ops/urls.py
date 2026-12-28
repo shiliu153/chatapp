@@ -16,6 +16,7 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from bot import ops_views as bot_views
+from bot import eval_ops_views as bot_eval_views
 from bot import mcp_ops as bot_mcp_views
 from bot import tool_ops as bot_tool_views
 
@@ -112,4 +113,16 @@ urlpatterns = [
     path("bots/probes/", bot_views.bot_probes, name="bot_probes"),
     # 成本看板:只读 bot_usagedaily,不改任何 bot 行为
     path("bots/usage/", bot_views.bot_usage, name="bot_usage"),
+    path("bots/evaluations/", bot_eval_views.eval_home, name="bot_evaluations"),
+    path("bots/evaluations/create", bot_eval_views.eval_create, name="bot_eval_create"),
+    path("bots/evaluations/compare", bot_eval_views.eval_compare, name="bot_eval_compare"),
+    path("bots/evaluations/reviews/", bot_eval_views.eval_reviews, name="bot_eval_reviews"),
+    path("bots/evaluations/reviews/item", bot_eval_views.eval_review_item,
+         name="bot_eval_review_item"),
+    path("bots/evaluations/<int:run_id>/", bot_eval_views.eval_detail,
+         name="bot_eval_detail"),
+    path("bots/evaluations/<int:run_id>/cancel", bot_eval_views.eval_cancel,
+         name="bot_eval_cancel"),
+    path("bots/evaluations/<int:run_id>/export", bot_eval_views.eval_export,
+         name="bot_eval_export"),
 ]

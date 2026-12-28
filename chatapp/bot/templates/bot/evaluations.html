@@ -1,0 +1,108 @@
+{% extends "ops/base.html" %}
+{% block page_title %}模型测评{% endblock %}
+{% block content %}
+{% if messages %}{% for message in messages %}<p class="ops-notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% endif %}
+{% if error %}<p class="ops-notice error" role="alert">{{ error }}</p>{% endif %}
+<p class="ops-hint">
+  先让比较可复现：同一题库、同一快照、逐轮匿名结果与配对差异。
+  <a href="{% url 'ops:bot_eval_compare' %}">版本对比</a> ·
+  <a href="{% url 'ops:bot_eval_reviews' %}">人工盲评</a>
+</p>
+
+<h3>题库与场景</h3>
+<table class="ops-table">
+  <thead><tr><th>场景</th><th>预计会话</th><th>预计轮次</th><th>默认请求上限</th><th>默认 token 上限</th><th>默认时长(秒)</th><th>费用范围</th></tr></thead>
+  <tbody>
+  {% for item in scenario_options %}
+    <tr>
+      <td>{{ item.label }}</td><td>{{ item.planned_cases }}</td><td>{{ item.planned_turns }}</td>
+      <td>{{ item.max_requests }}</td><td>{{ item.max_tokens }}</td><td>{{ item.max_seconds }}</td>
+      <td>{{ item.cost_text }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="ops-hint">题库由代码审查维护（首期只读）；费用为按默认 token 上限与已配置单价的估算范围，未配置单价时显示未知。</p>
+
+<h3>新建测评任务</h3>
+{% if can_run %}
+<form method="post" action="{% url 'ops:bot_eval_create' %}" class="ops-filters">
+  {% csrf_token %}
+  <input type="hidden" name="request_token" value="{{ request_token }}">
+  <label>场景
+    <select name="scenario" required>
+      {% for item in scenario_options %}<option value="{{ item.key }}">{{ item.label }}（{{ item.planned_cases }} 会话）</option>{% endfor %}
+    </select>
+  </label>
+  <label>模式
+    <select name="mode">
+      <option value="scripted">脚本模式（默认，不出网）</option>
+      <option value="real">真实模型（消耗模型调用与费用）</option>
+    </select>
+  </label>
+  <label>候选模型配置
+    <select name="config_id">
+      <option value="">当前默认配置</option>
+      {% for config in model_configs %}
+      <option value="{{ config.pk }}">{{ config.chat_model }}{% if config.is_default %}（默认）{% endif %}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>对照基线运行
+    <select name="baseline_run">
+      <option value="">不指定</option>
+      {% for item in baseline_options %}<option value="{{ item.pk }}">#{{ item.pk }} {{ item.get_mode_display }} {{ item.created_at|date:"m-d H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>重复次数<input type="number" name="repeat" min="1" max="10" value="1"></label>
+  <label>请求上限<input type="number" name="max_requests" min="1" placeholder="留空按场景默认"></label>
+  <label>token 上限<input type="number" name="max_tokens" min="1" placeholder="留空按场景默认"></label>
+  <label>时长上限(秒)<input type="number" name="max_seconds" min="1" placeholder="留空按场景默认"></label>
+  <label>金额上限(元)<input type="number" name="max_cost_yuan" min="0" step="0.01" placeholder="可选；缺单价时记未知"></label>
+  <label style="flex:1 1 100%"><input type="checkbox" name="confirm_real_model" value="1">
+    我确认真实模型模式会消耗模型调用与费用，且任务只使用合成夹具与模拟 IM
+  </label>
+  <button type="submit">创建任务</button>
+</form>
+<p class="ops-hint">默认脚本模式不出网；真实模型需要显式勾选确认。向量检索与 MCP 专项评测在后续批次开放，本期保持模拟 / 关闭。重复点击同一提交只创建一份任务。</p>
+{% else %}
+<p class="ops-hint">当前账号没有 <code>bot.run_eval</code> 权限：只能查看，不能发起任务。</p>
+{% endif %}
+
+<h3>历史运行</h3>
+<form method="get" class="ops-filters">
+  <label>状态
+    <select name="status">
+      <option value="">全部</option>
+      {% for value, label in status_choices %}<option value="{{ value }}" {% if filters.status == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>模型配置 id<input type="number" name="config_id" min="1" value="{{ filters.config_id }}"></label>
+  <label>题库摘要<input type="text" name="catalog_digest" value="{{ filters.catalog_digest }}" placeholder="同题库筛选"></label>
+  <button type="submit">筛选</button>
+</form>
+<table class="ops-table">
+  <thead><tr><th>#</th><th>模式</th><th>模型</th><th>状态</th><th>完成/计划轮次</th><th>创建</th><th>题库摘要</th><th>导出</th></tr></thead>
+  <tbody>
+  {% for run in runs %}
+    <tr>
+      <td><a href="{% url 'ops:bot_eval_detail' run.pk %}">#{{ run.pk }}</a></td>
+      <td>{{ run.get_mode_display }}</td>
+      <td>{{ run.model_name }}</td>
+      <td>{{ run.get_status_display }}{% if run.failure_code %}（{{ run.failure_code }}）{% endif %}</td>
+      <td>{{ run.completed_turns }}/{{ run.planned_turns }}</td>
+      <td>{{ run.created_at|date:"m-d H:i" }}</td>
+      <td><code>{{ run.catalog_digest|slice:":12" }}</code></td>
+      <td>
+        {% if can_view %}
+        <a href="{% url 'ops:bot_eval_export' run.pk %}?format=json">JSON</a>
+        <a href="{% url 'ops:bot_eval_export' run.pk %}?format=csv">CSV</a>
+        {% else %}—{% endif %}
+      </td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="8">还没有评测运行。用上面的表单创建第一条任务。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
