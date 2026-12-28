@@ -2087,6 +2087,52 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 **留给人验**:① 超级管理员登录 `/ops/bots/mcp/` 与 `/ops/bots/tools/`,在桌面与窄屏下目视检查列表/表单页新样式
 (本次部署验证到登录跳转、静态资源与模板编译,未做登录态截图);② 真实 MCP 供应商接入与工具录入启用(沿 §6.39 遗留)。
 
+## 6.41 2026-12-29 生产部署 `origin/main`（`9d3d3e2a`，后端：搭子 P0 可靠性方案 1-3 批，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1045（`9d3d3e2a`，父 `48deec8d`）
+——搭子 P0 可靠性方案第一、二、三批：异常分类与租约/到期恢复扫描（`bot/failures.py`、`bot/recovery.py`、
+`bot_scan_turns` 管理命令与 `bot.tasks.scan_due_turns`）；`BotInboundEvent` 入站事件表与
+`BotTurnDelivery` 逐气泡投递表、稳定 `client_msg_id`；`bot/agent/facts.py` 日期事实核对与收尾引用纠偏；
+迁移 `bot.0018`、`bot.0019`。
+
+- **目标**：`origin/main` `9d3d3e2a03eaa39496078586896cfe27c3c3da5e`（#1045 squash；父
+  `48deec8d48a6df322bb5e992bb1ba041da13045b`）。WSL 母体 `python3 scripts/deploy_gate.py --sha 9d3d3e2a…`
+  →「属于 origin/main ✓ / 改动面 33 个文件；必跑:contract、backend / 必跑轨全绿 ✓ 可以部署」。
+- **回滚点（先记后动）**：旧 SHA `48deec8d48a6df322bb5e992bb1ba041da13045b`；`.env` 备份
+  `/www/backup/chatapp-env-pre-p0-reliability-20261229-001231.bak`；原 crontab 备份
+  `/www/backup/chatapp-crontab-pre-p0-reliability-20261229-001231.txt`；记录文件
+  `/www/backup/chatapp-rollback-pre-p0-reliability-20261229-001231.txt`；无依赖 / Web dist / APK /
+  imserver 变更；`.env` 未改。回退：
+  `cd /www/wwwroot/chatapp && git reset --hard 48deec8d48a6df322bb5e992bb1ba041da13045b && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`
+  （回滚代码不撤销已应用的 `bot.0018` / `bot.0019`；旧代码忽略新增表与字段，不删数据）。
+- **部署过程**（00:13 CST）：`git fetch origin --prune` → `git reset --hard 9d3d3e2a` →
+  `manage.py check` 0 issues（仅既有 W036 警告）→ `migrate --noinput` 应用 `bot.0018`（`BotInboundEvent`、
+  `BotTurnDelivery` 与 `BotTurn` 新字段/索引）与 `bot.0019` → `migrate --check` 通过 →
+  `collectstatic --noinput` 0 copied / 161 unmodified → 重启 `chatapp-web:*`（pid 1969825）与
+  `chatapp-celery:*`（pid 1969830）；worker 启动日志任务列表含 `bot.tasks.scan_due_turns` /
+  `bot.tasks.handle_turn`，队列 `critical,default,notify,bulk,bot`。
+- **定时扫描**：服务器无常驻 Celery Beat（与 `config/settings.py` 注释一致），按现网惯例在 root crontab
+  增加两行（第 27–28 行），每分钟第 0 / 30 秒各跑一次
+  `flock -xn /tmp/chatapp-bot-scan.lock -c "cd /www/wwwroot/chatapp/chatapp && /www/wwwroot/chatapp-venv/bin/python manage.py bot_scan_turns" >> /www/wwwlogs/chatapp-cron.log 2>&1`；
+  00:15 实测两次落日志 `{'bindings': [], 'dispatched': 0}`；无 beat 进程，调度只生效一次。
+- **冒烟（全绿）**：
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/health` `/api/v1/readyz` | 200 `{"status":"ok"}` / 200 `{"status":"ok","checks":{"db":"ok","redis":"ok"}}` |
+| `/api/v1/app/config` | 200，`latest_version=1.0.32`（不升版本） |
+| 站点根 | 200 |
+| 未认证探针 | `/api/v1/devices`、`/api/v1/stats/me`、`/im/api/conversations` 均 **401** |
+| imserver `internal/readyz` | 200（未动） |
+| supervisor | `chatapp-web:chatapp-web_00` RUNNING(pid 1969825)；`chatapp-celery:chatapp-celery_00` RUNNING(pid 1969830) |
+| 存量盘点 | `BotTurn` 29 条全为 `sent`；deferred / 过期租约 / 历史无租约 / 部分投递 / 入站事件 / 投递记录均为 0；`bot_scan_turns --no-dispatch` 返回空 |
+| 日志 | nginx 最近 1000 行 0 个 5xx；web 重启后无 ERROR/Traceback；celery `ready.` 后无 ERROR/Traceback |
+
+**留给人验**：① 观察真实聊天链路（发消息、多气泡、失败重试）与 `/www/wwwlogs/chatapp-cron.log` 中的
+`bot_scan_turns` 输出，关注待恢复数量、最长等待、过期租约、部分投递及原因；② 按方案灰度口径（先观察
+再放开合成绑定 / 小范围白名单）决定是否扩展真实用户范围——本次未新增开关，P0 流程随部署即生效；
+③ 模拟上游超时 / 429 后确认自动恢复路径与停止条件，出现重复可见回复、失效内容发送或积压持续增长时回滚。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
