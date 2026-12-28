@@ -1,4 +1,4 @@
-"""MCP 服务后台管理：新增/修改/删除、探测目录、审核启用、停用与导入远端工具。
+"""MCP 服务后台管理：新增/修改/删除、探测目录、审核启用、停用、自动导入与周期同步工具。
 
 文件信息:
     文件名称          bot/mcp/operations.py
@@ -11,9 +11,11 @@
     修改记录
     2026-12-27        新增 MCP 授权与运维
     2026-12-28        改为后台服务管理与工具导入，去掉日历硬编码
+    2026-12-28        审核后自动导入全部远端工具；探测时自动同步新增 / 消失的工具
 """
 
 import json
+import logging
 import re
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -26,15 +28,136 @@ from django.db import transaction
 from django.utils import timezone
 
 from ..agent.tools.registry import (ERR_INVALID_ARGUMENTS, ERR_UNKNOWN_TOOL, ToolError,
-                                    ToolRegistry, validate_schema)
+                                    ToolRegistry)
 from ..models import BotMcpServer, BotTool, BotToolRegistryState
 from . import authorization, client
+
+logger = logging.getLogger(__name__)
 
 
 def _bump_registry() -> None:
     """递增注册表版本并清空进程内快照。"""
     BotToolRegistryState.bump()
     ToolRegistry.reset_cache()
+
+
+def _input_schema(raw):
+    """整理远端 ``inputSchema``：非 dict 或为空时给最小对象 Schema。"""
+    schema = raw.get("inputSchema") if isinstance(raw, dict) else None
+    if not isinstance(schema, dict) or not schema:
+        return {"type": "object", "properties": {}}
+    return schema
+
+
+@transaction.atomic
+def _sync_tools(server, actor=None):
+    """按候选目录同步绑定工具：新工具自动启用、已有工具更新定义、消失的工具自动停用。
+
+    参数说明:
+        server: 已审核启用的 ``BotMcpServer``（读 ``candidate`` 与 ``timeout_ms``）。
+        actor: 操作人（后台审核时传管理员，周期探测传 ``None``）。
+
+    返回参数:
+        True 表示注册表快照有变化（已 bump revision）。
+
+    备注信息:
+        - 新工具默认 ``scenarios=["chat"]``、不限缓存、超时取服务超时的 1~5 秒；
+        - 已有工具的远端定义变化时 ``version+1``，管理员改过的场景 / 限额 / 缓存 / 启停保持不变；
+        - 只自动停用从目录里消失的 active 工具并标 ``remote_missing``，重新出现时自动恢复；
+          管理员手动停用的工具不会被自动重新启用。
+    """
+    candidate = server.candidate or {}
+    remote_names = {str(name) for name, raw in candidate.items() if isinstance(raw, dict)}
+    changed = False
+    now = timezone.now()
+    for remote_name in sorted(remote_names):
+        raw = candidate[remote_name]
+        description = str(raw.get("description") or remote_name)
+        input_schema = _input_schema(raw)
+        output_schema = raw.get("outputSchema") if isinstance(raw.get("outputSchema"), dict) else {}
+        tool = BotTool.objects.filter(server=server, remote_tool=remote_name).first()
+        if tool is None:
+            default_scope = f"public_mcp:{server.key}:{remote_name}"[:80]
+            default_timeout = max(0.1, min(5.0, server.timeout_ms / 1000))
+            legacy = BotTool.objects.filter(
+                name=remote_name, executor_type="mcp", remote_tool=remote_name,
+                server__isnull=True, status="draft").first()
+            if legacy is not None:
+                legacy.server = server
+                legacy.display_name = legacy.display_name or remote_name[:80]
+                legacy.description = description
+                legacy.input_schema = input_schema
+                legacy.output_schema = output_schema
+                legacy.scenarios = ["chat"]
+                legacy.data_scope = default_scope
+                legacy.timeout_seconds = default_timeout
+                legacy.max_result_tokens = 600
+                legacy.cache_ttl = 0
+                legacy.stale_seconds = 0
+                legacy.remote_missing = False
+                legacy.status = "active"
+                legacy.approved_by = actor
+                legacy.approved_at = now
+                legacy.updated_by = actor
+                legacy.version += 1
+                legacy.save()
+                changed = True
+                continue
+            name = remote_name
+            if BotTool.objects.filter(name=name).exists():
+                name = f"{server.key}_{remote_name}"[:64]
+                if BotTool.objects.filter(name=name).exists():
+                    logger.warning("MCP 工具名冲突，跳过自动导入 server=%s tool=%s",
+                                   server.key, remote_name)
+                    continue
+            BotTool.objects.create(
+                name=name[:64], display_name=remote_name[:80], description=description,
+                input_schema=input_schema, output_schema=output_schema, scenarios=["chat"],
+                data_scope=default_scope,
+                executor_type="mcp", server=server, remote_tool=remote_name,
+                timeout_seconds=default_timeout,
+                max_result_tokens=600, cache_ttl=0, stale_seconds=0, status="active",
+                approved_by=actor, approved_at=now, created_by=actor, updated_by=actor,
+            )
+            changed = True
+            continue
+        fields = {}
+        if tool.description != description:
+            fields["description"] = description
+        if tool.input_schema != input_schema:
+            fields["input_schema"] = input_schema
+        if tool.output_schema != output_schema:
+            fields["output_schema"] = output_schema
+        if tool.remote_missing and tool.status == "disabled":
+            tool.status = "active"
+            tool.remote_missing = False
+            tool.approved_by = actor
+            tool.approved_at = now
+            fields.update(status="active", remote_missing=False,
+                          approved_by=actor, approved_at=now)
+        if not fields:
+            continue
+        for key, value in fields.items():
+            setattr(tool, key, value)
+        if {"description", "input_schema", "output_schema"} & set(fields):
+            tool.version += 1
+        if actor is not None:
+            tool.updated_by = actor
+            fields["updated_by"] = actor
+        tool.save(update_fields=[*fields, "version", "updated_at"])
+        changed = True
+    for tool in BotTool.objects.filter(server=server).exclude(remote_tool__in=remote_names):
+        if tool.status != "active":
+            continue
+        tool.status = "disabled"
+        tool.remote_missing = True
+        if actor is not None:
+            tool.updated_by = actor
+        tool.save(update_fields=["status", "remote_missing", "updated_by", "updated_at", "version"])
+        changed = True
+    if changed:
+        _bump_registry()
+    return changed
 
 
 async def _inspect(server):
@@ -143,7 +266,7 @@ def delete_server(server_id, actor):
 
 
 def probe(server_id):
-    """探测 MCP 服务目录并复核已审核版本，不自动启用服务。
+    """探测 MCP 服务目录；已启用的服务自动同步工具（新增 / 更新 / 消失停用），不自动启用服务。
 
     参数说明:
         server_id: 服务主键。
@@ -168,15 +291,21 @@ def probe(server_id):
     fields = {"candidate": catalog, "candidate_digest": checksum, "health": "ok",
               "last_verified_at": timezone.now()}
     if server.definition_hash and checksum != server.definition_hash:
-        fields.update(status="disabled", health=client.DRIFT)
-    rows.update(**fields)
+        logger.warning("MCP 目录摘要变化（自动同步工具）server=%s", server.key)
+        if server.status == "active":
+            fields["definition_hash"] = checksum
+    updated = rows.update(**fields)
     _bump_registry()
+    if updated and server.status == "active":
+        fresh = BotMcpServer.objects.filter(pk=server.pk, status="active").first()
+        if fresh is not None:
+            _sync_tools(fresh)
     return fields["health"]
 
 
 @transaction.atomic
 def approve(server_id, checksum, actor):
-    """审核启用：提交的摘要必须与最近一次探测目录一致，且目录 Schema 可被网关解析。
+    """审核启用并自动导入全部远端工具为已启用（默认 chat 场景、不限缓存）；Schema 原样透传。
 
     参数说明:
         server_id: 服务主键。
@@ -195,16 +324,31 @@ def approve(server_id, checksum, actor):
     for raw in candidate.values():
         if not isinstance(raw, dict):
             raise ToolError(client.DRIFT)
-        validate_schema(raw.get("inputSchema"))
-        validate_schema(raw.get("outputSchema"))
     server.definition_hash = checksum
     server.last_verified_at = timezone.now()
     server.status = "active"
     server.health = "ok"
     server.updated_by = actor
     server.save()
+    _sync_tools(server, actor)
     _bump_registry()
     return server
+
+
+def probe_all():
+    """周期探测所有已启用（active）的 MCP 服务并自动同步工具目录。
+
+    返回参数:
+        ``{server_key: health}`` 字典；单个服务异常只记日志，不中断其余服务。
+    """
+    result = {}
+    for server in BotMcpServer.objects.filter(status="active").only("pk", "key").order_by("key"):
+        try:
+            result[server.key] = probe(server.pk)
+        except Exception as exc:  # noqa: BLE001  单服务故障不能打断整轮同步
+            logger.warning("MCP 周期探测异常 server=%s err=%s", server.key, type(exc).__name__)
+            result[server.key] = "mcp_unavailable"
+    return result
 
 
 @transaction.atomic

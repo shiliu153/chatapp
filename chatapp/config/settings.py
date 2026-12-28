@@ -288,6 +288,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "bot.tasks.probe_llm",
         "schedule": float(os.getenv("BOT_PROBE_INTERVAL", "60")),
     },
+    # MCP 服务周期探测 + 工具自动同步:新增/变化的远端工具补进 BotTool,消失的自动停用
+    # (没起 beat 时用 ``manage.py bot_probe_mcp`` 挂 cron,两者同一函数)
+    "bot-probe-mcp-servers": {
+        "task": "bot.tasks.probe_mcp_servers",
+        "schedule": float(os.getenv("BOT_MCP_PROBE_INTERVAL", "600")),
+    },
     # 关空闲会话并排摘要:用户聊完就走时,会话永远等不到下一次切换
     # (没起 beat 时用 ``manage.py bot_close_idle_sessions`` 挂 cron,两者同一函数)
     "bot-close-idle-sessions": {

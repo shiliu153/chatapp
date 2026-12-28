@@ -11,7 +11,8 @@
 
 > 工具定义与 MCP 服务配置全部在数据库 / 运营台维护，不再写死在 Python 里。
 > 代码只保留本地处理器插件（`handler_key`）与通用执行机制。MCP 调用不向用户确认，
-> 由拥有 `bot.manage_tools` 的超级管理员审核启用。
+> 由拥有 `bot.manage_tools` 的超级管理员审核启用。MCP 工具参数只做**三项基础校验**
+> （工具存在、Schema 必填字段齐全、敏感字段拦截），其余原样转发、远端结果原样回填给模型（见 §5、§8）。
 
 ## 1. 开关、权限与生效条件
 
@@ -47,7 +48,8 @@
   可编辑显示名、描述、场景、`data_scope`、`guidance`、超时、结果 token 上限、缓存 TTL / 旧缓存期。
 - 模型可见字段（description / input_schema / output_schema / guidance / scenarios / data_scope）
   变化时 `version` 自动 +1；保存即生效（下一个轮次读到新快照）。
-- 启用前校验：Schema 属于网关支持子集、`scenarios` 非空且取值合法、`data_scope` 非空、
+- 启用前校验：本地工具的 Schema 属于网关支持子集；MCP 工具的 Schema 原样透传不校验
+  （`output_schema` 可空）；`scenarios` 非空且取值合法、`data_scope` 非空、
   超时与 token 上限 > 0、本地处理器存在、MCP 服务已审核启用。
 - 删除是物理删除（页面二次确认），立即 bump 注册表版本；已启动轮次继续用开始时快照，
   下一个轮次起不可见。历史 `BotToolRun` 只保留名称/版本字符串，不受影响。
@@ -85,11 +87,18 @@ python manage.py bot_tools verify --config-id 3
 
 ## 5. 网关、多步 ReAct 与结果回填
 
-网关（`agent.tools.validate`）独立校验，任何一步失败都**不执行**：
+本地工具由网关（`agent.tools.validate`）独立校验，任何一步失败都**不执行**：
 未登记/未启用 → `unknown_tool`；场景不允许 → `scenario_denied`；参数不是对象 →
 `invalid_arguments`；禁用字段（账号/绑定/凭据/目的地址/手机号/邮箱等）→ `forbidden_field`；
 Schema 校验 → `unknown_field` / `missing_field` / `invalid_type` / `invalid_format` /
-`invalid_value`；本地工具 `intent` / `normalize` 失败按短码拒绝。
+`invalid_value`；`intent` / `normalize` 失败按短码拒绝。
+
+MCP 工具只做三项基础校验：① 工具存在（已登记、启用、当前场景允许、参数是对象）；
+② 远端 `inputSchema` 的 `required` 字段齐全（含嵌套对象 / `$ref` / `anyOf` / `allOf`）
+→ `missing_field`；③ 敏感字段拦截（`FORBIDDEN_FIELDS` 递归检查，如账号 / 凭据 / 手机号 / 邮箱等）
+→ `forbidden_field`。**不做类型 / 枚举 / 格式 / 未知字段校验**，通过后参数原样发往 MCP 服务器，
+成功与否由服务器返回（`isError: true` 的错误文本作为 `status="error"` 的 `ToolMessage` 原样交给模型，
+由模型自行处理或解释）。
 
 - 每次模型响应只接受一个原生调用；并行、嵌套、非法参数不执行。重复调用 ID 或相同工具的
   相同归一参数被拒绝。失败与拒绝也按步骤记账。
@@ -99,9 +108,9 @@ Schema 校验 → `unknown_field` / `missing_field` / `invalid_type` / `invalid_
   重读和纠偏也占额度。整轮时限与发送预留不变。
 - 工具含排队最多 `BOT_TOOL_TIMEOUT_SECONDS`（默认 5 秒）；结果最多
   `BOT_TOOL_RESULT_MAX_TOKENS`（默认 600 token）与工具自身 `max_result_tokens` 取小，超限判失败。
-- 固定兜底：`ambiguous_date` 回澄清；`mcp_rate` 回限流提示；`mcp_denied` 回
-  「这个查询现在用不了，稍后再试试吧。」；其余 `mcp_*` 回「这次没能查到可靠的信息，稍后再试试吧。」；
-  其余回 `FALLBACK_NOT_COMPUTED`。不泄露参数、远端文本或内部异常。
+- 固定兜底（仅本地校验失败与传输层失败）：`ambiguous_date` 回澄清；`mcp_rate` 回限流提示；`mcp_denied` 回
+  「这个查询现在用不了，稍后再试试吧。」；其余传输类 `mcp_*` 回「这次没能查到可靠的信息，稍后再试试吧。」；
+  其余回 `FALLBACK_NOT_COMPUTED`。不泄露参数或内部异常。
 
 ## 6. `BotToolRun` 与保留期
 
@@ -138,20 +147,25 @@ python manage.py bot_prune_tool_runs --days 30
   必须重新探测并审核。
 - **探测 / 健康检查**：入队 Celery 任务 `probe_mcp`（仅 `initialize` + `tools/list`，
   不发送用户参数），保存完整候选目录、`candidate_digest`、`health` 与最近探测时间；
-  目录与已审核 `definition_hash` 不一致 → `health=mcp_definition_changed` 且服务自动 `disabled`；
-  重定向/内网目标/凭据错误也自动 `disabled`。
-- **审核启用**：提交的摘要必须等于最近一次探测的 `candidate_digest`，且目录内每个工具的
-  `inputSchema` / `outputSchema` 可被网关子集解析；通过后写 `definition_hash`、
-  `last_verified_at`、`status=active`、`health=ok`。
-- **导入远端工具**：从候选目录选择工具生成 `BotTool` 草稿（名称默认远端工具名；
-  `server`/`remote_tool`/Schema 锁定；`timeout_seconds=min(5, timeout_ms/1000)`、
-  `max_result_tokens=128`），跳到工具编辑页补全场景、数据范围、限额与缓存后启用。
-  同一服务同一远端工具只能导入一次。
+  对已审核启用（`status=active`）的服务，目录摘要变化时更新 `definition_hash` 并**自动同步工具**：
+  新工具自动导入并启用、已有工具的描述 / Schema 变化时更新并 `version+1`、从目录消失的 active
+  工具自动停用并标 `remote_missing`（重新出现时自动恢复；管理员手动停用的不会被自动重新启用）。
+  重定向/内网目标/凭据错误自动 `disabled`。
+- **审核启用**：提交的摘要必须等于最近一次探测的 `candidate_digest`；远端 Schema 原样透传、
+  不做子集校验（允许无 `outputSchema`）；通过后写 `definition_hash`、
+  `last_verified_at`、`status=active`、`health=ok`，并**自动导入候选目录里的全部远端工具**为
+  `status=active`（默认 `scenarios=["chat"]`、`data_scope=public_mcp:<key>:<remote_tool>`、
+  `timeout_seconds=min(5, max(0.1, timeout_ms/1000))`、`max_result_tokens=600`、
+  `cache_ttl=0`、`stale_seconds=0`；名称已被占用时用 `<key>_<remote_tool>` 前缀，仍冲突则跳过并记日志；
+  迁移遗留的未绑定 `draft` 工具会被接管）。运营台只保留编辑参数 / 停用入口。
+- **周期探测与自动同步**：`CELERY_BEAT_SCHEDULE["bot-probe-mcp-servers"]` 调
+  `bot.tasks.probe_mcp_servers` 扫所有 `active` 服务，间隔 `BOT_MCP_PROBE_INTERVAL`（默认 600 秒）；
+  服务器无常驻 beat 时用 crontab 挂 `python manage.py bot_probe_mcp`（同一个 `operations.probe_all`）。
 - **停用**：立即 `status=disabled`，下一个轮次工具不可见；正在执行的远程调用不中断。
 - **删除**：二次确认后物理删除服务并级联删除其绑定工具，立即 bump 注册表版本。
 - 运行时每次调用前复查：`BOT_MCP_ENABLED=1`、工具仍 active 且版本未变、服务仍
-  `status=active`、`definition_hash` 未变且目标合规；每次调用先 `tools/list` 校验完整目录摘要
-  与本地锁存 Schema，漂移抛 `mcp_definition_changed` 并自动停用服务。
+  `status=active`、`definition_hash` 未变且目标合规；调用只做 `initialize` + `tools/call`，
+  不再拉取 `tools/list`、不比对目录摘要；凭据错误/目标违规/协议错误仍自动停用服务。
 
 命令行（主入口仍是运营台，命令行用于脚本/排障）：
 
@@ -175,6 +189,7 @@ python manage.py bot_mcp delete --server calendar
 - `BOT_MCP_MAX_RESPONSE_BYTES`（常量 65536）
 - `BOT_MCP_CACHE_ENABLED`（默认 1）、`BOT_MCP_FAILURE_THRESHOLD`（5）、
   `BOT_MCP_COOLDOWN_SECONDS`（60）、`BOT_MCP_USER_RATE`（10）
+- `BOT_MCP_PROBE_INTERVAL`（周期探测秒数，默认 600）
 - `BOT_MCP_TOKEN_*`（具体服务凭据，由后台 `credential_ref` 引用；明文不落库/不回显）
 
 已删除：`BOT_MCP_ENDPOINTS`、`BOT_MCP_CALENDAR_ENDPOINT`、`BOT_MCP_CALENDAR_CREDENTIAL_REF`
@@ -182,10 +197,13 @@ python manage.py bot_mcp delete --server calendar
 
 安全口径：
 - 管理员即审批人：只有 `bot.manage_tools` 可写工具/服务，写操作 POST + CSRF + `_audit`。
-- 出站字段白名单：只接受 `input_schema` 声明字段；`FORBIDDEN_FIELDS` 递归拒绝；
-  Schema 只应放公共查询字段（城市/日期/年份/金额/币种等），不得放自由文本、用户标识、定位。
-- 返回隔离：只取 `structuredContent`，按本地 `output_schema` 二次校验并回显输入参数；
-  禁止资源链接、反向请求、提示词进入 system；日志与 `BotToolRun` 不存参数/结果。
+- 参数基础校验 + 透传：MCP 工具只查工具存在、远端 `inputSchema` 的 `required` 字段齐全、
+  `FORBIDDEN_FIELDS` 递归拦截；不校验类型 / 枚举 / 格式 / 未知字段，通过后参数原样发往 MCP 服务器；
+  本地工具仍保留原校验。管理员应只注册可信 MCP 服务商并审核其 Schema。
+- 结果透传：`structuredContent` 优先序列化为 JSON，否则拼接 `content` 中的 text 块，其余按 JSON
+  给出；`isError: true` 作为 `status="error"` 的 `ToolMessage` 原样交给模型；不做 `output_schema`
+  校验与输入回显校验。禁止服务端主动请求（sampling 等）与提示词进入 system；
+  日志与 `BotToolRun` 不存参数/结果。
 - 旧缓存降级：仅 `public_` 数据范围可缓存；新鲜期 `cache_ttl` + 旧缓存期 `stale_seconds`，
   降级使用通用固定模板「暂时查不到最新信息。按 {UTC 时间} 的缓存结果为准，请以最新公告为准。」，
   不拼接远端自由文本。
@@ -197,10 +215,10 @@ python manage.py bot_mcp delete --server calendar
 - 网络和工具总耗时受本轮剩余预算、工具限额、服务限额与 `BOT_MCP_TIMEOUT_SECONDS` 共同约束；
   连接超时 1 秒，单个协议响应最多 64 KiB，工具结果再受 token 限额约束。
 - Redis 按用户每分钟限 10 次、按服务默认并发 2 次；连续 5 次服务故障熔断 60 秒，
-  半开仅允许一个探测调用；Redis 故障时禁止外呼（`mcp_redis`）。限流、`mcp_denied`、
-  `mcp_tool_error` 不计服务故障。
+  半开仅允许一个探测调用；Redis 故障时禁止外呼（`mcp_redis`）。限流、`mcp_denied`
+  不计服务故障；服务器返回 `isError: true` 不再算调用失败（`BotToolRun` 记成功，错误文本交给模型）。
 - 缓存键为 `[definition_hash, tool_name, version, arguments]`，只对 `public_` 数据范围开启；
-  停用服务/漂移后不读缓存。
+  停用服务后不读缓存。
 - 指标：`bot_tool_total{tool,result}`、`bot_tool_seconds{tool,result}`、
   `bot_tool_queue_seconds{tool}`、`bot_mcp_seconds{server,status}`、`bot_mcp_events_total{server,event}`
   （`cache_hit` / `stale_cache` / `mcp_open` / `mcp_rate` / `mcp_busy` / `fixed`）。
@@ -214,6 +232,6 @@ python manage.py bot_mcp delete --server calendar
 | 模型一直不调工具 | `BOT_AGENT_ENABLED` / `BotBinding.agent_enabled` / `tools_verified` / 工具 `status` |
 | 工具列表显示不可用 | “实际可用”列原因；MCP 服务状态、`health`、`BOT_MCP_ENABLED`、代理与凭据引用 |
 | 工具被拒（`rejected`） | `BotToolRun.error_category`：`intent_mismatch` / `ambiguous_date` / `mcp_denied` / `tools_unavailable` |
-| 远程工具突然消失 | 服务是否 `disabled`、`health=mcp_definition_changed`、是否刚改了 endpoint/凭据 |
+| 远程工具突然消失 | 服务是否 `disabled`、`health` 异常、是否刚改了 endpoint/凭据；远端目录变化不再自动停用 |
 | 工具超时 | `bot_tool_seconds` / `queue_ms`；`BOT_TOOL_TIMEOUT_SECONDS`、`BOT_MCP_TIMEOUT_SECONDS` 与服务 `timeout_ms` |
 | 用户只收到固定兜底 | 工具失败 / 协议错误 / 额度用尽都会回固定文案；看日志 `reason=` |

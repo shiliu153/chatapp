@@ -420,6 +420,7 @@ class BotTool(models.Model):
     max_result_tokens = models.PositiveIntegerField("结果 token 上限", default=600)
     cache_ttl = models.PositiveIntegerField("缓存新鲜期(秒)", default=0)
     stale_seconds = models.PositiveIntegerField("旧缓存可用期(秒)", default=0)
+    remote_missing = models.BooleanField("远端已移除（自动停用）", default=False)
     status = models.CharField("状态", max_length=12, choices=Status.choices,
                               default=Status.DRAFT)
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True,

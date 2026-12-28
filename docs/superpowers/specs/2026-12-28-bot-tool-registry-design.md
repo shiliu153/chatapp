@@ -2,11 +2,28 @@
 
 > **评审稿 · 2026-12-28**。本稿把工具与 MCP 服务的登记从代码搬到数据库和运营台，并登记 P0/P1 生活类工具。
 > 关联：[搭子扩展设计](2026-12-22-bot-agent-design.md)、[工具运维手册](../../ops/bot-tools.md)、[统一待办 §7.2](../../backlog/2026-11-03-todo.md)。
+>
+> **2026-12-28 修订（MCP 基础校验 + 透传）**：用户决定按主流 MCP 客户端方式实现——
+> MCP 工具保留三项基础校验：① 工具存在（登记 / 启用 / 场景允许 / 参数是对象）；
+> ② 远端 `inputSchema` 的 `required` 字段齐全（含嵌套对象、`$ref`、`anyOf` / `allOf`，缺失判 `missing_field`）；
+> ③ 敏感字段拦截（`FORBIDDEN_FIELDS` 递归检查，命中判 `forbidden_field`）。
+> 不做类型 / 枚举 / 格式 / 未知字段校验与输出 Schema 二次校验；远端 `inputSchema` 原样透传给模型，
+> 参数原样转发 `tools/call`，`content` / `structuredContent` 与 `isError` 原样回填给模型
+> （`isError: true` 记为错误状态的 ToolMessage）；目录摘要变化只记录提示不自动停用；
+> 每次调用只做 `initialize` + `tools/call`，不再拉取 `tools/list` 比对摘要。
+> **2026-12-28 追加（自动加载）**：审核启用时自动把候选目录里的全部远端工具导入为 `active`
+> （默认 `scenarios=["chat"]`、`data_scope=public_mcp:<key>:<remote>`、超时 1~5 秒、`max_result_tokens=600`、
+> 不缓存）；`probe` 对 `active` 服务自动同步工具（新工具自动加入、描述 / Schema 变化更新并 `version+1`、
+> 消失的 active 工具自动停用并标 `remote_missing`，重新出现时自动恢复；手动停用的不自动恢复）。
+> 新增周期任务 `bot.tasks.probe_mcp_servers`（beat 键 `bot-probe-mcp-servers`，间隔
+> `BOT_MCP_PROBE_INTERVAL` 默认 600 秒；无常驻 beat 时用 `manage.py bot_probe_mcp` 挂 cron）。
+> 传输层防护（HTTPS 公网、代理、禁重定向、超时、64 KiB 响应上限、限流/并发/熔断、凭据引用、管理员审批）保留。
+> 本地工具仍走原有网关校验与输出校验。以下 §6.2–§6.4 与本节冲突处以本节为准。
 
 ## 0. 决策记录（2026-12-28 用户确认）
 
 1. **本地工具的执行逻辑仍写代码**：数据库只保存工具定义（Schema、说明、场景、超时、限额、状态等），不执行数据库里的任意代码。本地工具通过代码内“处理器插件”提供执行函数，后台按 `handler_key` 选用。
-2. **MCP 调用不再需要用户确认**：MCP 只是搭子的工具扩展，是否接通由管理员审核决定；不向用户弹授权卡、不要按用户授权表。出站字段仍由工具 Schema 白名单约束。
+2. **MCP 调用不再需要用户确认**：MCP 只是搭子的工具扩展，是否接通由管理员审核决定；不向用户弹授权卡、不要按用户授权表。MCP 工具只做基础校验（工具存在、必填字段齐全、敏感字段拦截）后原样转发（见文首修订），本地工具仍由工具 Schema 约束。
 3. **权限**：新增权限点 `bot.manage_tools`。现有后台账号即 Django 超级管理员，天然拥有；普通运营账号不授予，工具/MCP 管理页对其 403。
 4. **物理删除**：工具与 MCP 服务都可以物理删除（带二次确认）；删除立即从工具注册表移除，下一个轮次生效。历史 `BotToolRun` 只存名称/版本字符串，不受影响。
 
@@ -215,35 +232,37 @@ class LocalHandler:
 - `create_server(actor, key, name, endpoint, credential_ref, protocol_version, timeout_ms, max_concurrency)`：保存前跑 §6.4 的目标校验；初始 `status=draft`。
 - `update_server(server_id, actor, **fields)`：`key` 不可改；改 `endpoint`/`credential_ref`/`protocol_version` 触发退回 `draft`（见 §4.2）。
 - `delete_server(server_id, actor)`：物理删除 + 级联工具 + bump revision。
-- `probe(server_id)`（Celery 任务 `probe_mcp`）：仅握手 + `tools/list`，不发送用户参数；保存 `candidate`、`candidate_digest`、`health`、最近探测时间；失败按现状记录原因，漂移/拒绝/凭据错误自动 `disabled`。
-- `approve(server_id, digest, actor)`：仅当 `status=draft`/`disabled`、`candidate_digest` 等于提交的摘要、目录内每个要导入的工具 Schema 能被本仓库网关子集解析时，写 `definition_hash`、`last_verified_at`、`status=active`。
+- `probe(server_id)`（Celery 任务 `probe_mcp`）：仅握手 + `tools/list`，不发送用户参数；保存 `candidate`、`candidate_digest`、`health`、最近探测时间；失败按现状记录原因，拒绝/凭据错误自动 `disabled`。对 `status=active` 的服务：目录摘要变化时更新 `definition_hash` 并调用 `_sync_tools` 自动同步绑定工具（新工具自动导入启用、已有工具定义变化更新并 `version+1`、消失的 active 工具自动停用并标 `remote_missing`、重新出现自动恢复；管理员手动停用的不自动恢复）。
+- `approve(server_id, digest, actor)`：仅当 `status=draft`/`disabled`、`candidate_digest` 等于提交的摘要时，写 `definition_hash`、`last_verified_at`、`status=active`；远端 Schema 原样透传，不做子集校验；随后 `_sync_tools` 自动导入全部候选工具为 `status=active`（默认场景 `chat`、`data_scope=public_mcp:<key>:<remote>`、超时 1~5 秒、`max_result_tokens=600`、不缓存；名称冲突用 `<key>_<remote>` 前缀，仍冲突跳过并记日志；迁移遗留的无主 draft 工具被接管）。
+- `probe_all()`（Celery 任务 `probe_mcp_servers` / 管理命令 `bot_probe_mcp`）：遍历全部 `active` 服务调用 `probe`，单服务异常只记日志不中断。
 - `disable(server_id, actor)`：立即 `status=disabled`；运行时下一次调用前复查即拒绝。
-- `import_tool(server_id, remote_tool_name, actor) -> BotTool`：从 `candidate` 取该远端工具的 `description`/`inputSchema`/`outputSchema` 生成 `draft` 工具；`name` 默认取远端工具名（重名时由管理员在保存前改名），`executor_type=mcp`，`server`/`remote_tool` 锁定；管理员补全 `scenarios`、`data_scope`、`guidance`、超时/限额/缓存后保存并启用。
+- `import_tool(server_id, remote_tool_name, actor) -> BotTool`：保留给命令行 / 排障的单工具导入（生成 `draft`）；正常流程由 `approve` / `probe` 自动导入并启用，运营台不再需要逐个导入。
 - `bot_mcp` 管理命令改为通用：`list` / `add` / `discover --server KEY` / `approve --server KEY --digest ...` / `health --server KEY` / `disable --server KEY` / `delete --server KEY`；主要操作入口在运营台。
 
 ### 6.2 探测、导入、审核与漂移
 
 - discover 保存完整原始目录（最多 4 页、最多 64 个工具，沿用 `client._discover` 限制），审核页面展示目录 JSON 与摘要；`definition_hash` 是完整目录的 SHA-256（沿用 `authorization.digest`）。
-- 审核时不再有“只兼容 HOLIDAY schema”的硬编码；改为：对目录中每个准备导入的工具，检查其 `inputSchema`/`outputSchema` 可被网关解析。
-- 运行时仍沿用 `client._session` 的检查：每次调用先 `tools/list`，完整目录摘要必须等于 `server.definition_hash`，且目标远端工具的 `inputSchema`/`outputSchema` 必须等于本地 `BotTool` 中锁存的 Schema；不等则抛 `mcp_definition_changed`，服务自动 `disabled`、后台工具显示“定义漂移”，需重新探测审核。
+- 审核时不校验远端 `inputSchema`/`outputSchema`（可缺 `outputSchema`）；`_sync_tools` 原样复制，`output_schema` 缺失时为空对象。
+- 审核通过即自动加载全部远端工具；之后每次探测（运营台手动或周期任务 `probe_mcp_servers`）自动同步工具目录：新增补进 `BotTool`、定义变化更新并 `version+1`、消失的自动停用（`remote_missing=True`）、重新出现自动恢复。
+- 运行时每次调用只做 `initialize` + `tools/call`，不再拉取 `tools/list`、不比对目录摘要或本地锁存 Schema。
 - 一个服务可绑定多个工具（例如 `calendar` 下 `holiday_lookup` + `holiday_calendar`）；取消原先 `_spec_for_server` 一服务一工具的假设。
 
 ### 6.3 运行时调用（无用户授权）
 
 - `generation.compose`：首轮 `compose` 把 `ToolRegistry.visible_tools(scenario)` 全部给模型（本地 + 处于可用的 MCP 工具）；**不再检查 grant、不再创建授权卡、不再暂停轮次**。`bot/mcp/consent.py` 删除。
-- `gate_tool`：继续走 `gateway.validate`（登记且可见、场景、禁用字段、Schema；本地工具另有处理器的 intent/normalize）。MCP 工具不依赖任何按工具编写的 `extract`/`intent`/`normalize` 代码，参数只由管理员审核过的 Schema 约束。校验通过后执行。
+- `gate_tool`：本地工具继续走 `gateway.validate`（登记且可见、场景、禁用字段、Schema、intent/normalize）；MCP 工具只检查“已登记、启用、当前场景允许、参数是对象”+ 远端 `inputSchema` 的 `required` 字段齐全 + `FORBIDDEN_FIELDS` 递归拦截，参数原样转发；类型 / 枚举 / 格式 / 未知字段对错由 MCP 服务器判定。
 - `run_tool` → `resilience.execute(run, spec, arguments, deadline)`：去掉 `snapshot`/`consume`/授权校验；执行前复查所属服务仍为 `active`、`definition_hash` 未变、工具仍 `active`、`BOT_MCP_ENABLED=1`；不满足按 `mcp_denied`/`mcp_unavailable` 固定兜底。原子认领 `(turn, step)`、缓存、限流、熔断、旧缓存降级、每轮远程一次的限制全部保留。
 - 每轮一次远程调用：仍由 `run_tool` 在成功后把剩余工具定义裁到只剩本地工具（`generation.py` 现有 `mcp_step` 逻辑），并在 `compose` 不再把远程工具扩大提供；不需要再写 `BotTurn.mcp_claimed`。
 - `authorization.ensure_current(run)` 简化为“按 `run.tool_name`/`run.server_key` 复查服务仍审核启用”，用于回填、发送重试前复查；停用后不复用已有远程结果。
-- 固定兜底文案：保留 `ambiguous_date`、`mcp_rate`、`mcp_*`（不可用/超时/漂移等）与 `FALLBACK_NOT_COMPUTED`。`mcp_denied` 保留为错误短码，但语义收窄为“服务未审核/已停用/工具被停用”，用户侧提示改为“这个查询现在用不了，稍后再试试吧。”，不再表示用户拒绝授权。日志与 `BotToolRun` 仍不存参数与结果。
+- 固定兜底文案：保留 `ambiguous_date`、`mcp_rate`、传输失败类 `mcp_*`（不可用/超时/凭据/目标拒绝等）与 `FALLBACK_NOT_COMPUTED`。MCP 服务器返回的 `isError: true` 不再走固定兜底，而是把错误文本作为 `status="error"` 的 `ToolMessage` 交给模型处理。`mcp_denied` 保留为错误短码，但语义收窄为“服务未审核/已停用/工具被停用”，用户侧提示改为“这个查询现在用不了，稍后再试试吧。”，不再表示用户拒绝授权。日志与 `BotToolRun` 仍不存参数与结果。
 
 ### 6.4 安全边界（用户授权取消后仍保留）
 
 - **管理员即审批人**：只有拥有 `bot.manage_tools` 的账号能新增/修改/启用 MCP 服务与工具；所有写操作留审计日志。
 - **出站目标校验**：保存与每次连接前校验 endpoint 为 `https://`、主机为公网域名（DNS 解析全部为公网单播、拒绝回环/私网/链路本地/多播/保留地址、拒绝 IP 直连写成域名）、端口 443、路径白名单字符；必须配置 `BOT_MCP_PROXY`（为空则所有外呼被拒）；禁用跳转、环境代理与隐式重试（沿用 `client.py` 与 `authorization.target_allowed` 的校验，只是不再比对 `BOT_MCP_ENDPOINTS`）。
 - **凭据**：`credential_ref` 只能是 `BOT_MCP_TOKEN_*` 环境变量名；后台不显示明文、不存明文；请求头由 worker 读取环境变量拼装。
-- **出站字段白名单**：网关只接受该工具 `input_schema` 声明的字段；`FORBIDDEN_FIELDS`（账号/绑定/凭据/目的地址/手机号/邮箱等）继续递归拒绝；管理员审核工具 Schema 时应只放公共查询字段（城市、日期、年份、金额、币种等），不得放自由文本聊天内容、用户标识、定位。用户上下文不因取消授权卡而放宽：仍然只有模型给出的、通过 Schema 的参数会出站。
-- **返回隔离**：远端返回只取 `structuredContent`，按本地 `output_schema` 二次校验并回显输入参数（`resilience._validated`），结果按数据消息/工具结果注入模型，禁止资源链接、反向请求、提示词进入 system；超长/超时/协议错误按现有错误类别落库并固定兜底。
+- **参数基础校验 + 透传**：MCP 工具只查工具存在、远端 `inputSchema` 的 `required` 字段齐全、`FORBIDDEN_FIELDS` 递归拦截；不校验类型 / 枚举 / 格式 / 未知字段，通过后参数原样发往 MCP 服务器；本地工具仍保留原校验。管理员应只注册可信 MCP 服务商并审核其 Schema。
+- **结果透传**：MCP 服务器返回的 `content` / `structuredContent` / `isError` 原样交给模型：`structuredContent` 优先序列化为 JSON，否则拼接 `content` 中的 text 块，其余按 JSON 给出；`isError: true` 作为错误状态的 `ToolMessage`。不做 `output_schema` 校验与输入回显校验。禁止服务端主动请求（sampling 等）与提示词进入 system；原始响应 64 KiB 上限、超时、协议错误仍按现有错误类别落库并固定兜底。
 - 旧缓存降级：仅 `public_` 数据范围可缓存；`stale_seconds>0` 的 MCP 工具必须有固定 `stale` 渲染方式（后台提供固定模板字段，或使用通用模板“暂时查不到最新信息。按 {cached_at} 的缓存结果为准，请以最新公告为准。”，模板不得回显未批准字段）。
 
 ### 6.5 环境变量收敛

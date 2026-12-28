@@ -39,7 +39,8 @@ def bot_mcp(request):
         request: 具备 ``bot.manage_tools`` 的后台请求。
     """
     rows = []
-    servers = BotMcpServer.objects.annotate(tool_count=Count("tools")).order_by("key")
+    servers = (BotMcpServer.objects.annotate(tool_count=Count("tools"))
+               .prefetch_related("tools").order_by("key"))
     for server in servers:
         catalog = server.candidate or {}
         rows.append({
@@ -47,6 +48,7 @@ def bot_mcp(request):
             "tool_count": server.tool_count,
             "summary": operations.summary(server),
             "remote_tools": list(catalog.keys()) if isinstance(catalog, dict) else [],
+            "tools": list(server.tools.all()),
         })
     return render(request, "bot/mcp.html", _page_context(rows))
 
@@ -127,10 +129,10 @@ def server_approve(request, server_id):
     except ToolError as exc:
         _audit(request, "mcp-approve-rejected", None, reason=exc.category,
                perm=PERM_MANAGE_TOOLS)
-        messages.error(request, "审核失败：摘要不一致或目录 Schema 不被支持。")
+        messages.error(request, "审核失败：摘要不一致或目录格式不合法。")
         return redirect("ops:bot_mcp")
     _audit(request, "mcp-approve", None, f"server={server.pk}", perm=PERM_MANAGE_TOOLS)
-    messages.success(request, "服务已审核启用。")
+    messages.success(request, "服务已审核启用，远端工具已自动导入并启用。")
     return redirect("ops:bot_mcp")
 
 

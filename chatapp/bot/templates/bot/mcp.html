@@ -48,16 +48,14 @@
     {% endif %}
   </details>
   {% endif %}
-  {% if row.remote_tools %}
-  <form method="post" action="{% url 'ops:bot_mcp_import' row.server.pk %}">
-    {% csrf_token %}
-    <label>导入远端工具:
-      <select name="remote_tool">
-        {% for name in row.remote_tools %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-      </select>
-    </label>
-    <button type="submit" class="secondary">导入为工具草稿</button>
-  </form>
+  {% if row.tools %}
+  <p>已自动导入的工具（审核后自动加载，可编辑参数或停用）:</p>
+  <ul>
+    {% for tool in row.tools %}
+    <li><a href="{% url 'ops:bot_tool_edit' tool.pk %}">{{ tool.name }}</a>
+      （{{ tool.get_status_display }}{% if tool.remote_missing %}，远端已移除{% endif %}）</li>
+    {% endfor %}
+  </ul>
   {% endif %}
 </div>
 {% empty %}

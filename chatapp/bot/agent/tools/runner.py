@@ -18,7 +18,7 @@ from django.utils import timezone as dj_timezone
 
 from .gateway import _check_object
 from .registry import (ERR_EXECUTION_FAILED, ERR_INVALID_OUTPUT, ERR_RESULT_TOO_LARGE,
-                       ERR_TIMEOUT, ERR_UNKNOWN_TOOL, POLICY_VERSION, ToolError)
+                       ERR_TIMEOUT, ERR_UNKNOWN_TOOL, POLICY_VERSION, ToolError, result_text)
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,10 @@ def execute(spec, arguments: dict, *, timeout_seconds: float | None = None,
                                timeout=True)
     if not isinstance(value, dict):
         return ExecutionResult(False, error_category=ERR_INVALID_OUTPUT, latency_ms=elapsed)
+    if spec.executor_type == "mcp":
+        # 远程结果原样交给模型：不做输出 Schema 校验，也不按 token 截断。
+        tokens = estimate_tokens(result_text(value))
+        return ExecutionResult(True, value=value, latency_ms=elapsed, result_tokens=tokens)
     error = _check_object(spec.output_schema, value)
     if error:
         return ExecutionResult(False, error_category=ERR_INVALID_OUTPUT, latency_ms=elapsed)

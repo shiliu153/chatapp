@@ -629,7 +629,13 @@ def run_tool(state: dict) -> dict:
             if tool_spec is None or tool_spec.executor_type != "local":
                 continue
         definitions.append(tool)
-    exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments, result.value)
+    if spec.executor_type == "mcp":
+        exchange = prompts.tool_result_messages(
+            call.call_id, call.name, call.arguments, result.value,
+            content=prompts.mcp_result_text(result.value),
+            status="error" if result.value.get("isError") else "success")
+    else:
+        exchange = prompts.tool_result_messages(call.call_id, call.name, call.arguments, result.value)
     return {
         "messages": [*list(state.get("messages") or []), *exchange],
         "tool_exchange": [*state.get("tool_exchange", []), *exchange],

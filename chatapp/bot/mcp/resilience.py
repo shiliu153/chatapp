@@ -8,8 +8,7 @@ from functools import lru_cache
 import redis
 from django.conf import settings
 
-from ..agent.tools.gateway import _check_object
-from ..agent.tools.registry import ToolError, result_text
+from ..agent.tools.registry import ToolError
 from . import authorization, client
 
 # 过期租约可回收；进入半开后只给一个探测者放行，迟到的普通请求不能重置已打开的熔断器。
@@ -56,34 +55,22 @@ def _pool(url):
                                     redis.backoff.NoBackoff(), 0))
 
 
-def _validated(spec, arguments, value):
-    """远端与缓存均按本地封闭输出契约和原查询条件验收。"""
-    from ..agent.prompts import estimate_tokens
-
-    if (_check_object(spec.output_schema, value)
-            or any(value.get(k) != v for k, v in arguments.items())):
-        raise ToolError("invalid_output")
-    if estimate_tokens(result_text(value)) > min(spec.max_result_tokens, settings.BOT_TOOL_RESULT_MAX_TOKENS):
-        raise ToolError("result_too_large")
-    return value
-
-
-def _cached(db, key, spec, arguments):
-    """返回通过二次校验的结果及其年龄，损坏或超期数据视为未命中。"""
+def _cached(db, key, spec):
+    """返回缓存结果及其年龄，损坏或超期数据视为未命中。"""
     raw = db.get(key)
     if raw:
         try:
             stamp, value = json.loads(raw)
             age = time.time() - stamp
             if 0 <= age < spec.cache_ttl + spec.stale_seconds:
-                return _validated(spec, arguments, value), stamp, age
-        except (TypeError, ValueError, ToolError):
+                return value, stamp, age
+        except (TypeError, ValueError):
             pass
     return None, None, None
 
 
 def _request(db, prefix, run, server, spec, arguments, deadline):
-    """按服务隔离并发与故障；拒绝参数或撤权不累计服务失败。"""
+    """按服务隔离并发与故障；撤权不累计服务失败。"""
     keys = [prefix + name for name in ("open", "active", "probe", "failures")]
     lease = uuid.uuid4().hex
     state = db.eval(_ENTER, 3, *keys[:3], lease, server.max_concurrency)
@@ -92,7 +79,6 @@ def _request(db, prefix, run, server, spec, arguments, deadline):
     outcome = "ignore"
     try:
         value = client.call(run, server, spec, arguments, deadline - time.monotonic())
-        value = _validated(spec, arguments, value)
         outcome = "ok"
         return value
     except ToolError as exc:
@@ -133,7 +119,7 @@ def execute(run, spec, arguments, deadline):
     try:
         if db.eval(_RATE, 1, f"bot:mcp:rate:{run.turn.binding.user_id}") > settings.BOT_MCP_USER_RATE:
             raise ToolError("mcp_rate")
-        value, stamp, age = _cached(db, key, spec, arguments) if cacheable else (None, None, None)
+        value, stamp, age = _cached(db, key, spec) if cacheable else (None, None, None)
         if value is not None and age < spec.cache_ttl:
             run.cache_hit = True
         else:
