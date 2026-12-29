@@ -2133,6 +2133,108 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 再放开合成绑定 / 小范围白名单）决定是否扩展真实用户范围——本次未新增开关，P0 流程随部署即生效；
 ③ 模拟上游超时 / 429 后确认自动恢复路径与停止条件，出现重复可见回复、失效内容发送或积压持续增长时回滚。
 
+## 6.42 2026-12-29 生产部署 `origin/main`（最终 `d1c56aa9`，后端：搭子 P1-A–E 评测中心、运行追踪与主备路由，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。最终在线 SHA
+`d1c56aa91c52b65e0636f640a08f6b5f1542fb9a`，由三段同日部署串成：
+`9d3d3e2a` → `37e6a739`（PR #1047，P1-A–E）→ `d8398acc`（PR #1048）→ `d1c56aa9`（PR #1049）。
+三次部署前都跑了 `deploy_gate.py`；后两次合并提交的 push CI（`contract` / `backend`）也全绿。
+
+### 6.42.1 上线内容与配置
+
+- **P1-A–E**（PR #1047，`37e6a739`）：模型测评中心（`/ops/bots/evaluations/`）、运行追踪与异常页
+  （`/ops/bots/traces/`、`/ops/bots/anomalies/`）、工具与 MCP 专项、主备路由（`/ops/bots/routes/`）；
+  迁移 `bot.0020`–`bot.0025` 全部 `OK`，`migrate --check` 通过；`collectstatic` 0 copied / 161 unmodified；
+  `manage.py check` 0 issues（仅既有 W036 警告）。
+- **权限**：唯一 staff 运营账号（`user id=10`）显式授予 `bot.view_eval` / `bot.run_eval` /
+  `bot.handle_eval` / `bot.review_eval` / `bot.route_eval`，`has_perm` 全部 True（此前 superuser 走
+  隐式全权，现补显式授权便于审计）。
+- **独立评测 worker**：新增 `/www/server/panel/plugin/supervisor/profile/chatapp-celery-eval.ini`
+  （并更新插件 `config.json`），命令
+  `/www/wwwroot/chatapp-venv/bin/celery -A config worker -Q bot_eval -l info --concurrency=1 -n chatapp-eval@%h`；
+  `supervisorctl reread && update` 后与 `chatapp-web`、`chatapp-celery` 一起重启，三者均 RUNNING。
+- **周期任务**（生产无常驻 Celery Beat，沿用 crontab）：新增
+  `bot_eval_scan` 每分钟第 0 / 30 秒各一次（`flock -xn /tmp/chatapp-bot-eval-scan.lock`）与
+  `bot_prune_turn_traces` 每小时第 17 分（`flock -xn /tmp/chatapp-bot-prune-traces.lock`），
+  日志都进 `/www/wwwlogs/chatapp-cron.log`；实测 `bot_eval_scan` 输出
+  `{"queued_dispatched": 0, "worker_lost": 0, "cancelling_closed": 0, "purged_payloads": 0}`，
+  `bot_prune_turn_traces --dry-run` 输出 `deleted=0 cutoff=2026-12-15`。
+
+### 6.42.2 上线期发现并修复的两个代码缺陷
+
+- **PR #1048（`d8398acc`）评测任务未注册**：`app.autodiscover_tasks()` 只找各 app 的
+  `tasks.py`，而评测任务在 `bot/eval_tasks.py`。单测直接调函数没暴露，真实 `bot_eval` worker
+  的 `[tasks]` 清单缺 `bot.eval_tasks.run_eval` / `scan_eval_runs`，会报 unregistered task。
+  修法：`BotConfig.ready()` 导入 `bot.eval_tasks`；新增 `config/tests.py` 注册断言。
+- **PR #1049（`d1c56aa9`）真实评测 UTC 时间格式不一致**：隔离评测子进程
+  `LiveGuard._live_config()` 用裸 SQL 读 `BotModelConfig.updated_at`，PyMySQL 返回 naive UTC
+  （如 `2026-12-26 15:08:45.880132`），而创建快照走 ORM 得到 aware UTC（带 `+00:00`）；
+  `model_snapshot()` 直接 `.isoformat()` 后两者不等，真实任务会被 `check_inputs()` 判成
+  `input_changed / model.updated_at`、0 轮报错。修法：`model_snapshot()` 对 naive `updated_at`
+  按 UTC 补齐时区；新增 `bot.test_eval_ops` 回归测试（裸 SQL 字典与 ORM aware 生成同一快照）。
+  两次修复后 `verify.sh backend` 分别为 2216 / 2217 tests OK、4/4 门禁通过。
+
+### 6.42.3 上线期环境修复（必须留档）
+
+- **评测 worker 的 git 安全目录**：supervisor 启动的 worker 环境没有 `HOME`，读不到
+  `/root/.gitconfig` 里的 `safe.directory`，测 `code_sha()` 时 git 报 dubious ownership 返回空串，
+  导致 run #1 报 `input_changed / code_sha`。已写系统级 `/etc/gitconfig`：
+  `directory = /www/wwwroot/chatapp`；`env -i PATH=... git -C ... rev-parse HEAD` 已验证可用。
+- **OOM 与 swap**：P1 首次部署前生产 2C2G 已出现 `mysqld` 被 OOM killer 杀掉（dmesg 记录
+  11:59、12:09 起多次），加入独立 eval worker 后 1GB `/www/swap` 满载并再次 OOM。处理：
+  临时停 eval worker、按 watchdog 拉起 MySQL，随后新增 2GB 持久 swapfile `/www/swap2`
+  并写入 `/etc/fstab`（原文件备份 `/etc/fstab.bak.20261229-122132`），总 swap 3GB。
+  之后 available 约 700MB–1GB、swap 余量约 1.4GB；12:19 后 dmesg 无新增 OOM。
+  `swapon --show` 当前两份：`/www/swap` 1G、`/www/swap2` 2G。
+
+### 6.42.4 回滚点（先记后动）
+
+- 整批回退点到旧 SHA `9d3d3e2a03eaa39496078586896cfe27c3c3da5e`；记录文件
+  `/www/backup/chatapp-rollback-pre-p1-20261229-121138.txt`；同时备份了 `.env`
+  `/www/backup/chatapp-env-pre-p1-20261229-121138.bak`、crontab
+  `/www/backup/chatapp-crontab-pre-p1-20261229-121138.txt`、supervisor 配置
+  `/www/backup/chatapp-supervisor-pre-p1-20261229-121138.tar.gz` 与应用库 dump
+  `/www/backup/chatapp-db-pre-p1-20261229-121138.sql.gz`（353K / 64 张表，`gzip -t` 与
+  `-- Dump completed` 校验通过，sha256 同目录）。
+- 两段修复的增量回滚记录：`/www/backup/chatapp-rollback-pre-p1fix-20261229-124209.txt`
+  （回 `37e6a739`）、`/www/backup/chatapp-rollback-pre-p1utc-20261229-130401.txt`（回 `d8398acc`）。
+- 迁移 `0020`–`0025` 都是加表 / 加列 / 加权限；回退代码不撤销已应用迁移，旧代码忽略新增
+  表列与新权限（不删数据）。
+
+### 6.42.5 冒烟与观察
+
+| 项 | 结果 |
+|---|---|
+| `/api/v1/health` `/api/v1/readyz` | 200 `{"status":"ok"}` / 200 db=ok redis=ok（部署后持续 ok） |
+| `/api/v1/app/config` | 200，`latest_version=1.0.32`（不升版本） |
+| Ops 页面（带 TOTP 已验证的 staff 会话） | `/ops/bots/evaluations/`、`/routes/`、`/traces/`、`/anomalies/`、`/models/` 均 200 |
+| supervisor | `chatapp-web` / `chatapp-celery` / `chatapp-celery-eval` RUNNING；eval worker 日志出现 `bot.eval_tasks.run_eval` 与 `scan_eval_runs` |
+| 周期模型探针 | crontab `模型探针:ok`（默认 #11 与路由备用 #2 均 healthy=True） |
+| 运行追踪 / 轮次 | 观察时点 24h 内 `BotTurnTrace` 0 条（部署后尚无新用户搭子对话）、`BotTurn` deferred/failed/pending 均为 0、`BotBinding` 3 |
+| 内存 / 磁盘 | available ~793MB（13:10），swap 已用 ~1.62G / 3G，新 swap 余 ~1.45G；磁盘 15G 可用 |
+
+### 6.42.6 测评结果（运营台 `/ops/bots/evaluations/`）
+
+| run | 模式 / 场景 | 模型配置 | 结果 | 备注 |
+|---|---|---|---|---|
+| #1 | scripted local | fake-model | error 0/40 | `input_changed/code_sha`（`/etc/gitconfig` 缺失时） |
+| #2 | scripted local | fake-model | **completed 40/40 通过** | 44 请求 / 771 tokens，约 15s；零外部费用 |
+| #3 | real core | #11 glm-5.3-flash | error 0/9 | `input_changed/model.updated_at`（#1049 修复前） |
+| #4 | real core | #11 glm-5.3-flash | **completed 8/9，1 失败** | 失败项 `R01 / local:R01 / send_attempts_two`；11 请求 / 22,798 tokens；约 81s |
+| #5 | real core | #2 glm-4-flash（基线 #4） | **completed 6/9，3 失败** | 失败项 `D01 keyword_early_request`、`K01 citation_expected`、`T02 tool_executions_one`；12 请求 / 21,252 tokens；约 30s |
+
+**主备路由**：`chat` 保存为 **`observe`**（仅记录、不发备用请求），主用 #11、备用 #2，
+更新人 `user id=10`。候选检查里启用 / 出站 / 数据范围 / 工具能力 / 健康 / 熔断均通过：
+`health=true`（周期探针覆盖后）、`circuit=closed`；唯一阻断是 `eval_not_passed`
+（#5 6/9）。因此 `gray` / `all` 的准入预检不允许保存，**实际主备切换尚未打开**，
+等换用或修好一个通过真实对话评测（全过且无未测）的备用模型后再开。
+
+**留给人验**：① 观察 24h `MemoryPressure` / `vmstat si/so` 与 dmesg，确认 2GB `/www/swap2`
+是否长期保留；② 处理 #4 的 R01 `send_attempts_two` 与 #5 的 D01/K01/T02 失败项，让备用模型
+通过真实评测后再从 `observe` 升级到 `gray` / `all`；③ 浏览器实机走查四类 Ops 页面（本次只用
+Django 测试客户端 + TOTP 会话验证 200）；④ 真实只读 MCP 小样本仍需先启用已审核服务；
+⑤ 观察 `/www/wwwlogs/chatapp-cron.log` 中 `bot_eval_scan`、`bot_prune_turn_traces` 与模型探针输出。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
