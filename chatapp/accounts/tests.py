@@ -46,6 +46,7 @@ from django.db.models import F
 from django.test import SimpleTestCase, TestCase, override_settings
 from django_redis import get_redis_connection
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import AccessToken
 
 from accounts import allowlist, services, sms_codes
@@ -941,6 +942,33 @@ class TokenRefreshTests(APITestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.json()["refresh"], new)
         self.assertIn("access", second.json())
+
+    def test_blacklist_race_before_rotate_reuses_new_pair(self):
+        """解码后、轮换前被并发先轮换拉黑:仍应落宽限缓存拿回同一对新令牌,不能 500。
+
+        参数说明:
+            无。
+        """
+        old = str(SessionRefreshToken.for_user(self.user))
+        original_is_valid = TokenRefreshSerializer.is_valid
+        raced = {"done": False, "refresh": ""}
+
+        def racing_is_valid(serializer, *args, **kwargs):
+            """首次进入外层序列化校验前,先让另一个请求完成同一个旧令牌的轮换。"""
+            if not raced["done"]:
+                raced["done"] = True
+                first = self.client.post(
+                    "/api/v1/auth/token/refresh", {"refresh": old}, format="json")
+                self.assertEqual(first.status_code, 200)
+                raced["refresh"] = first.json()["refresh"]
+            return original_is_valid(serializer, *args, **kwargs)
+
+        with patch.object(TokenRefreshSerializer, "is_valid", racing_is_valid):
+            resp = self.client.post(
+                "/api/v1/auth/token/refresh", {"refresh": old}, format="json")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["refresh"], raced["refresh"])
+        self.assertIn("access", resp.json())
 
     @override_settings(REFRESH_REUSE_GRACE=0)
     def test_reuse_after_grace_is_rejected(self):
