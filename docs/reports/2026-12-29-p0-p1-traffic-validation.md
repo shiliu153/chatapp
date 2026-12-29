@@ -6,8 +6,8 @@
 # 2026-12-29 P0/P1 持续流量验收异常报告
 
 > 环境：生产 `chat.shiliu153.cn`（阿里云轻量 2C2G），运行代码 `d1c56aa9`（P0 可靠性 1–3 批与 P1-A–E 已上线）。
-> 关联：[release.md §6.41–6.42](../ops/release.md)、[P0 方案](../../agent-audit/2026-12-28-agent-p0-reliability-plan.md)、
-> [P1 方案](../../agent-audit/2026-12-28-agent-p1-evaluation-ops-plan.md)。
+> 关联：[release.md §6.41–6.42](../ops/release.md)、P0 方案 `agent-audit/2026-12-28-agent-p0-reliability-plan.md`、
+> P1 方案 `agent-audit/2026-12-28-agent-p1-evaluation-ops-plan.md`。
 > 数据时点：**2026-12-29 14:03:55 +08:00**；持续流量仍在运行（13:44:55 起，计划 2 小时），以下数字是
 > 该时点的只读生产库快照，不是最终全量。
 >
@@ -238,5 +238,5 @@ P1-D 的模拟测试通过不等于生产工具/MCP 链路已验证；没有生�
 ## 6. 关联记录
 
 - 生产部署 2026-12-29（P0/P1）：[release.md §6.41–6.42](../ops/release.md)
-- P0 可靠性方案（F01–F10、T02/K01–K03）：[agent-audit P0 方案](../../agent-audit/2026-12-28-agent-p0-reliability-plan.md)
-- P1 评测/追踪/路由方案（A–E 与验收清单）：[agent-audit P1 方案](../../agent-audit/2026-12-28-agent-p1-evaluation-ops-plan.md)
+- P0 可靠性方案（F01–F10、T02/K01–K03）：`agent-audit/2026-12-28-agent-p0-reliability-plan.md`
+- P1 评测/追踪/路由方案（A–E 与验收清单）：`agent-audit/2026-12-28-agent-p1-evaluation-ops-plan.md`
