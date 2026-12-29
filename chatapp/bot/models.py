@@ -1591,6 +1591,7 @@ class BotTurnTrace(models.Model):
     total_ms = models.PositiveIntegerField("总时长(毫秒)", default=0)
     extract_ms = models.PositiveIntegerField("异步抽取时长(毫秒)", null=True, blank=True)
     extract_outcome = models.CharField("异步抽取结果", max_length=24, blank=True, default="")
+    extract_reason = models.CharField("异步抽取失败原因", max_length=24, blank=True, default="")
     model = models.CharField("模型", max_length=120, blank=True, default="")
     outcome = models.CharField("最终状态", max_length=16, choices=BotTurn.Status.choices,
                                default=BotTurn.Status.PENDING)

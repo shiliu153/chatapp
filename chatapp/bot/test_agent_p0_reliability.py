@@ -701,6 +701,56 @@ class ReliabilityFlowTests(TestCase):
         self.assertIsNone(code0)
         self.assertEqual(kept0, ["0天。"])
 
+    def test_date_guard_rebuilds_when_model_skips_date_tool(self):
+        """模型漏调 date_diff 时服务端仍核对/重建,不把 507 天发出去。"""
+        from datetime import datetime
+        from datetime import timezone as dt_timezone
+        from .agent.tools.handlers import date_diff as date_diff_module
+
+        fixed = datetime(2026, 12, 29, 6, 0, tzinfo=dt_timezone.utc)
+        turn = self._turn("帮我算一下从今天到 2027 年 5 月 20 日有多少天？")
+        state = {
+            "raw": '{"bubbles": ["从今天到 2027 年 5 月 20 日是 507 天。"], "mood": 4}',
+            "turn_id": turn.pk, "binding_id": self.binding.pk, "messages": [],
+        }
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            out = finalize_module.finalize(state)
+        self.assertEqual(out["route"], "output_filter")
+        self.assertEqual(
+            out["bubbles"],
+            ["从 2026 年 12 月 29 日到 2027 年 5 月 20 日，相差 142 天。"])
+        self.assertTrue(out["degraded"])
+        self.assertEqual(out["degraded_code"], "date_rebuilt")
+        self.assertEqual(BotToolRun.objects.filter(turn=turn).count(), 0)
+
+    def test_date_guard_refuses_ambiguous_or_invalid_dates(self):
+        """日期有歧义/非法时不猜:回固定拒答并标降级,不采用模型天数。"""
+        from datetime import datetime
+        from datetime import timezone as dt_timezone
+        from .agent.tools.handlers import date_diff as date_diff_module
+
+        fixed = datetime(2026, 12, 29, 6, 0, tzinfo=dt_timezone.utc)
+        for text in ("今年5月1日到5月20日相差几天？",
+                     "2027年2月30日到2027年3月1日相差几天？"):
+            turn = self._turn(text)
+            state = {"raw": '{"bubbles": ["19 天"], "mood": 4}',
+                     "turn_id": turn.pk, "binding_id": self.binding.pk, "messages": []}
+            with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+                out = finalize_module.finalize(state)
+            self.assertEqual(out["bubbles"], [facts.DATE_FALLBACK])
+            self.assertTrue(out["degraded"])
+            self.assertEqual(out["degraded_code"], "date_tool_failed")
+
+    def test_date_guard_leaves_ordinary_chat_untouched(self):
+        """普通聊天不触发日期守卫,原气泡原样通过。"""
+        turn = self._turn("今天好累啊")
+        state = {"raw": '{"bubbles": ["抱抱,今天辛苦了。"], "mood": 4}',
+                 "turn_id": turn.pk, "binding_id": self.binding.pk, "messages": []}
+        out = finalize_module.finalize(state)
+        self.assertEqual(out["bubbles"], ["抱抱,今天辛苦了。"])
+        self.assertNotIn("degraded", out)
+        self.assertEqual(out["route"], "output_filter")
+
     def test_f10_missing_citation_corrects_once_within_same_evidence(self):
         """缺来源编号只纠偏一次且不重新检索;第二次合法则后端拼引用并记降级。"""
         chunk = knowledge.EvidenceChunk(

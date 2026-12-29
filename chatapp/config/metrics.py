@@ -372,6 +372,14 @@ BOT_COST_MICROS = Counter(
     registry=REGISTRY,
 )
 
+# 异步记忆抽取:outcome 是任务结果短码,reason 只在失败时为有限原因码(timeout 等)。
+BOT_EXTRACT = Counter(
+    "bot_extract_total",
+    "搭子异步记忆抽取结果与失败原因",
+    ["outcome", "reason"],
+    registry=REGISTRY,
+)
+
 # --- 队列指标:积压是「削峰是否生效」的直接读数 ---
 CELERY_QUEUE_DEPTH = Gauge(
     "celery_queue_depth",

@@ -53,7 +53,8 @@ python manage.py bot_knowledge rollback --slug memory-settings --article-version
 - 只接受显式 `manifest.json` 列出的本地 `.md` / `.txt`(单文件 ≤ 200 KB);
   拒绝 URL、拒绝没有 manifest 的目录(不整仓扫描)、拒绝仓库根与 `docs/ops`、拒绝目录外路径。
 - manifest 每条需要 `slug` / `title` / `file`,可选 `aliases` / `language` / `audience`。
-- 真实帮助文章由主人 / 运营提供并审核;仓库里只放测试夹具(`bot/data/knowledge/corpus/`)。
+- 仓库 `bot/data/knowledge/corpus/` 放经审核的帮助语料(2026-12-29 已按 App/Web 真实界面复核更新);
+  生产发布仍必须走 `import → eval → publish` 门禁,不得绕过评测直接写库。
 - 只对已审核语料建索引，不导入聊天记录、记忆或运维手册。
 
 ## 3. 切分与检索口径
@@ -77,18 +78,22 @@ python manage.py bot_knowledge rollback --slug memory-settings --article-version
   - 条款冲突:`knowledge.FALLBACK_CONFLICT`
   - 缺引用 / 伪造编号 / 出现网址:`knowledge.FALLBACK_NO_CITATION`
   - 生成期间发布版本变了:`knowledge.FALLBACK_STALE`
+- 无证据固定回复同时标 `degraded=True` / `degraded_code=knowledge_no_evidence` /
+  `failure_phase=knowledge`，在运行追踪与异常页能区分「固定兜底」和正常模型回答。
 - 发送前与发送失败重试前都复查 `BotTurn.knowledge_version` 是否等于当前发布版本;不一致就丢弃旧正文。
 
 ## 5. 开关与灰度
 
-增强路径要求全局 `BOT_AGENT_ENABLED=1` 且 `BotBinding.agent_enabled=1`
-才进入检索。默认关;关着时不检索、不注入、不改变消息数组。
+帮助检索与增强灰度解耦(2026-12-29 起):只要用户问题命中产品词,`retrieve_knowledge`
+无论 `BOT_AGENT_ENABLED` / `BotBinding.agent_enabled` 是否开启都会检索;`no_evidence`
+直接回固定提示并标降级,不再让模型在无证据时自由发挥。增强开关仍控制工具定义、
+记忆增强等其他能力;普通陪聊不命中产品词,仍不触碰向量库、不注入知识段。
 
 ## 6. 固定评测集与放行线
 
 评测集:`chatapp/bot/data/eval/knowledge.json`(人工编写的中文问题 + 预期片段 /
 必要事实 / 是否应拒答),按原问题分组分 `tune`(调参)与 `holdout`(留出),同组不跨 split。
-夹具规模:共 46 题(可回答 24:调参 12 + 留出 12;应拒答 22:调参 10 + 留出 12)。
+语料评测规模:共 50 题(可回答 28:调参 14 + 留出 14;应拒答 22:调参 10 + 留出 12)。
 
 ```bash
 python manage.py bot_knowledge eval \
@@ -102,7 +107,7 @@ python manage.py bot_knowledge eval \
 - 无依据问题 **正确拒答或追问 ≥ 95%**;
 - 另打印必要事实覆盖率与检索最慢耗时(诊断项,不设自动门槛)。
 
-**真实向量检索评测（2026-12-22，4C8G TEI bge-m3 + Qdrant，夹具语料 46 题）**：
+**真实向量检索评测（2026-12-22，4C8G TEI bge-m3 + Qdrant，历史夹具语料 46 题）**：
 
 | split | 可回答 Recall@3 | 应拒答 拒答率 | 必要事实覆盖 | 最慢检索 |
 |---|---|---|---|---|
@@ -111,7 +116,8 @@ python manage.py bot_knowledge eval \
 
 - 放行判定（holdout）：通过。阈值 `BOT_KNOWLEDGE_MIN_SIMILARITY=0.66` 由调参集校准（应拒答最高分 0.628 < 0.66 < 可回答最低分 0.679），留出集只看不调。
 - 评测时修了一个真实链路 bug：`qdrant-client` 在 URL 不带端口时默认连 6333，4C8G 只经 443 反代对外 → `get_qdrant_client` 按协议显式补端口（含单测）。
-- 评测在本地评测库 + 4C8G 的 `bot_knowledge_bge_m3_1024` 集合上跑，跑完已删掉夹具集合（Qdrant 仍为空，等真实文章发布）。
+- 评测在本地评测库 + 4C8G 的 `bot_knowledge_bge_m3_1024` 集合上跑，跑完已删掉当时的夹具集合；2026-12-29 起改在
+  生产 bge-m3 + Qdrant 上先跑候选版本，达标后再 `publish` 切换真实帮助语料。
 - 内存 Qdrant 和假 embedding 仍只用于单测版本切换 / 过滤 / 引用逻辑，不能用于评估线上召回率。
 
 > 阈值随语料变化:换真实帮助文章后必须用 `bot_knowledge eval` 在**调参集**上重新校准,

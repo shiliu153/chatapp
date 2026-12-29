@@ -166,11 +166,13 @@ class McpRealTests(ToolEvalBase):
             "type": "object",
             "properties": {"region": {"type": "string", "enum": ["CN"]},
                            "date": {"type": "string", "format": "date"},
-                           "city": {"type": "string"}},
-            "required": ["region", "date"],
+                           "city": {"type": "string"},
+                           "url": {"type": "string"}},
+            "required": ["region", "date", "url"],
         }
         self.assertEqual(tool_eval._synthetic_args(schema),
-                         {"region": "CN", "date": "2027-01-01"})
+                         {"region": "CN", "date": "2027-01-01",
+                          "url": "https://example.com/"})
         self.assertIsNone(tool_eval._synthetic_args(
             {"type": "object", "properties": {"blob": {"type": "object"}},
              "required": ["blob"]}))

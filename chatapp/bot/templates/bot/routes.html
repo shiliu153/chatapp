@@ -5,7 +5,8 @@
 {% if error %}<p class="ops-notice error" role="alert">{{ error }}</p>{% endif %}
 <p class="ops-hint">
   按用途配置主用与备用模型：<code>off</code> 完全走现有默认路径，<code>observe</code> 只记录本轮是否符合切换条件、
-  不发备用请求，<code>gray</code> 只对灰度绑定生效，<code>all</code> 对全部绑定生效。首期仅聊天开放实际切换；
+  不发备用请求（主模型健康成功也记一条，原因为 <code>primary_ok</code>、<code>eligible=false</code>；
+  列表为空只表示没有进入路由的轮次，不代表没有流量），<code>gray</code> 只对灰度绑定生效，<code>all</code> 对全部绑定生效。首期仅聊天开放实际切换；
   抽取与摘要只支持关闭 / 仅记录。备用必须启用、健康、出站允许、数据处理范围相容，并通过对应真实对话评测；
   需要工具时还必须已验证原生工具能力。
   <a href="{% url 'ops:bot_models' %}">返回模型配置</a>

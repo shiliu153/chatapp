@@ -26,6 +26,20 @@ _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _YEAR_RE = re.compile(r"(?<!\d)(?:19|20|21)\d{2}(?!\d)")
 _RELATIVE_YEAR_RE = re.compile(r"去年|今年|明年|前年|后年")
 
+#: 日期题兜底提取用：只认明确的完整日期、月日、数字月日和少数相对「今天」词，
+#: 模糊说法（下个月 / 周五 / 年底）不猜。
+_DATE_TOKEN_RE = re.compile(
+    r"(?P<full>(?<!\d)\d{4}[年\-/.]\d{1,2}[月\-/.]\d{1,2}[日号]?)"
+    r"|(?P<md>(?<!\d)\d{1,2}月\d{1,2}[日号]?)"
+    r"|(?P<slash>(?<!\d)\d{1,2}[-/]\d{1,2}(?!\d))"
+    r"|(?P<rel>今天|今日|现在|明天|后天|昨天|today)",
+    re.IGNORECASE,
+)
+_RELATIVE_DAY_OFFSETS = {
+    "今天": 0, "今日": 0, "现在": 0, "today": 0,
+    "明天": 1, "后天": 2, "昨天": -1,
+}
+
 _DIFF_SCHEMA = {
     "type": "object",
     "properties": {
@@ -343,6 +357,97 @@ def _normalize_arguments(arguments: dict, text: str) -> dict:
         normalized[key] = _resolve_date(str(normalized[key]),
                                         year_hint=year_hint).isoformat()
     return normalized
+
+
+def _extract_date_tokens(compact: str) -> list[dict]:
+    """按出现顺序取出原话里的日期线索（不做年份归一，由现有归一器处理）。
+
+    参数说明:
+        compact: 去掉空白后的用户原话。
+
+    返回参数:
+        ``[{"ok", "arg", "query"}]``；非法日历日期标 ``ok=False``，
+        模糊说法不返回（因此不会被误判成可计算的日期差）。
+    """
+    tokens: list[dict] = []
+    for match in _DATE_TOKEN_RE.finditer(compact):
+        raw = match.group(0)
+        if match.group("full"):
+            numbers = re.findall(r"\d+", raw)
+            try:
+                value = date(int(numbers[0]), int(numbers[1]), int(numbers[2]))
+            except (IndexError, ValueError):
+                tokens.append({"ok": False, "arg": "", "query": raw})
+                continue
+            tokens.append({"ok": True, "arg": value.isoformat(), "query": raw})
+        elif match.group("md") or match.group("slash"):
+            numbers = re.findall(r"\d+", raw)
+            if len(numbers) < 2:
+                tokens.append({"ok": False, "arg": "", "query": raw})
+                continue
+            tokens.append({"ok": True,
+                           "arg": f"{int(numbers[0]):02d}-{int(numbers[1]):02d}",
+                           "query": raw})
+        else:
+            word = raw.lower()
+            offset = _RELATIVE_DAY_OFFSETS.get(word)
+            if word in ("今天", "今日", "现在", "today"):
+                tokens.append({"ok": True, "arg": "today", "query": "today"})
+            elif offset is not None:
+                resolved = today() + timedelta(days=offset)
+                if not (MIN_TOOL_DATE <= resolved <= MAX_TOOL_DATE):
+                    tokens.append({"ok": False, "arg": "", "query": raw})
+                else:
+                    tokens.append({"ok": True, "arg": resolved.isoformat(), "query": raw})
+    return tokens
+
+
+def detect_date_diff(user_text: str) -> dict:
+    """识别明确的日期差问题并给出服务端计算结果（不发外呼、不写库）。
+
+    参数说明:
+        user_text: 用户这一轮原话。
+
+    返回参数:
+        ``{"kind", "result", "reason"}``：
+        - ``kind="none"``：不是明确的「两个日期求差」问题；
+        - ``kind="result"``：``result`` 含 ``start/end/days/query_start/query_end``；
+        - ``kind="unparseable"``：有日期差意图但日期无法可靠解析/有歧义，
+          调用方应回固定拒答而不是采用模型编造的天数。
+
+    使用示例:
+        ``detected = detect_date_diff("从今天到 2027 年 5 月 20 日有多少天？")``
+
+    备注信息:
+        只在「有求差问法 + 明确日期线索 + 恰好两个日期」时接管，
+        模糊日期或多日期组合交给工具路径；解析/归一/计算全部复用
+        ``_normalize_arguments`` 与 ``_date_diff_tool``，与服务端时钟同口径。
+    """
+    compact = _WHITESPACE_RE.sub("", str(user_text or ""))
+    if not compact or not _DIFF_RE.search(compact) or not _DATE_HINT_RE.search(compact):
+        return {"kind": "none", "result": None, "reason": ""}
+    tokens = _extract_date_tokens(compact)
+    if len(tokens) != 2:
+        return {"kind": "none", "result": None, "reason": ""}
+    if not all(item.get("ok") for item in tokens):
+        return {"kind": "unparseable", "result": None, "reason": ERR_INVALID_VALUE}
+    arguments = {"start": tokens[0]["arg"], "end": tokens[1]["arg"]}
+    try:
+        normalized = _normalize_arguments(arguments, compact)
+        value = _date_diff_tool(str(normalized["start"]), str(normalized["end"]))
+    except ToolError as exc:
+        return {"kind": "unparseable", "result": None, "reason": str(exc)}
+    return {
+        "kind": "result",
+        "result": {
+            "start": str(value["start"]),
+            "end": str(value["end"]),
+            "days": int(value["days"]),
+            "query_start": str(tokens[0]["query"]),
+            "query_end": str(tokens[1]["query"]),
+        },
+        "reason": "",
+    }
 
 
 from . import LocalHandler, install  # noqa: E402

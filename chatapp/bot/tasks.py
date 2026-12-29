@@ -1678,7 +1678,8 @@ def _request_extraction(config, turn: BotTurn) -> dict | None:
     try:
         return chains.extract_turn(
             config, user_text=str(turn.user_text or ""), bot_text=str(turn.bot_text or ""),
-            card_text=_existing_card_text(turn))
+            card_text=_existing_card_text(turn),
+            timeout=float(getattr(settings, "BOT_EXTRACT_TIMEOUT", 60)))
     except Exception as exc:  # noqa: BLE001  抽取失败不能冒泡到轮次
         logger.warning("记忆抽取调用失败 turn=%s:%s", turn.pk, exc)
         return None
@@ -1738,6 +1739,16 @@ def extract_memory(turn_id: int) -> str:
     outcome = _extract_memory_core(turn_id)
     usage = chains.pop_last_usage() or {}
     elapsed = int((time.monotonic() - started) * 1000)
+    extract_reason = str(usage.get("failed_reason") or "")
+    if outcome == "failed" and not extract_reason:
+        extract_reason = "unknown"
+    try:
+        metrics.BOT_EXTRACT.labels(outcome=str(outcome or "unknown"),
+                                   reason=extract_reason or "none").inc()
+    except Exception:  # noqa: BLE001 指标失败不影响抽取任务
+        logger.warning("记忆抽取指标记录失败 turn=%s", turn_id)
+    if outcome == "failed":
+        logger.warning("记忆抽取失败 turn=%s reason=%s", turn_id, extract_reason)
     turn = (BotTurn.objects.select_related("binding__instance")
             .filter(pk=turn_id).first())
     if turn is not None:
@@ -1750,7 +1761,7 @@ def extract_memory(turn_id: int) -> str:
             turn_trace.record_extract(
                 int(turn_id), outcome, elapsed, prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens, usage_known=usage_known,
-                failed=failed_call)
+                failed=failed_call, reason=extract_reason)
         except Exception:  # noqa: BLE001 追踪写库失败不影响抽取结果
             logger.warning("抽取追踪写库失败 turn=%s", turn_id, exc_info=True)
         if had_call:

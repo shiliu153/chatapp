@@ -23,6 +23,7 @@ from langchain_core.output_parsers import JsonOutputParser
 from openai import BadRequestError
 from pydantic import BaseModel
 
+from .. import failures as failure_codes
 from . import prompts
 from .models import build_chat_model
 
@@ -34,6 +35,53 @@ EXTRACT_TEMPERATURE = 0.2
 SUMMARY_TEMPERATURE = 0.2
 #: 最近一次链调用的用量与结果(P1-C 辅助成本记账用;同线程 / 同任务上下文)
 _LAST_USAGE: ContextVar = ContextVar("bot_chain_last_usage", default=None)
+
+
+def _failure_usage(reason: str = "unknown") -> dict:
+    """记一次链调用的失败用量与原因码(只存短码,不存异常正文)。
+
+    参数说明:
+        reason: 失败原因短码(如 ``timeout`` / ``invalid_json``)。
+
+    返回参数:
+        写入 ``_LAST_USAGE`` 的用量字典。
+    """
+    return {"prompt_tokens": 0, "completion_tokens": 0, "model": "",
+            "usage_known": False, "failed": True,
+            "failed_reason": str(reason or "unknown")[:24]}
+
+
+def _failure_reason(exc: BaseException) -> str:
+    """把链调用异常归一成有限失败原因短码。
+
+    参数说明:
+        exc: 捕获到的异常。
+
+    返回参数:
+        失败原因短码;分类本身出错时返回 ``unknown``。
+    """
+    try:
+        return failure_codes.classify_exception(exc, phase="extract").code
+    except Exception:  # noqa: BLE001 分类失败不能影响链失败分支
+        return "unknown"
+
+
+def _mark_failed_reason(reason: str) -> None:
+    """把最近一次用量上下文标为失败并补上原因码。
+
+    参数说明:
+        reason: 失败原因短码(如解析失败 ``invalid_json``)。
+
+    返回参数:
+        无返回值。
+    """
+    current = _LAST_USAGE.get()
+    payload = dict(current) if isinstance(current, dict) else {
+        "prompt_tokens": 0, "completion_tokens": 0, "model": "",
+        "usage_known": False}
+    payload["failed"] = True
+    payload["failed_reason"] = str(reason or "unknown")[:24]
+    _LAST_USAGE.set(payload)
 
 EXTRACT_SYSTEM_PROMPT = """你在做「对话记忆抽取」。从下面这一轮对话里挑出**值得长期记住**的东西,
 以及需要更新的画像字段。
@@ -235,7 +283,8 @@ def _reply_usage(response, config) -> tuple[int, int, str]:
 
 
 def complete_text(config, messages, *, temperature: float | None = None,
-                  max_tokens: int | None = None) -> TextReply | None:
+                  max_tokens: int | None = None,
+                  timeout: float | None = None) -> TextReply | None:
     """调一次模型取纯文本(异常只记日志并返回 ``None``)。
 
     参数说明:
@@ -243,6 +292,7 @@ def complete_text(config, messages, *, temperature: float | None = None,
         messages: LangChain 消息数组。
         temperature: 温度覆盖;为空沿用配置里的温度。
         max_tokens: 输出上限覆盖;为空沿用配置里的上限。
+        timeout: 单次调用超时覆盖(秒);为空沿用 ``BOT_LLM_TIMEOUT``。
 
     返回参数:
         ``TextReply``(正文 + 用量);调用失败时返回 ``None``(不抛异常)。
@@ -251,12 +301,13 @@ def complete_text(config, messages, *, temperature: float | None = None,
         ``reply = complete_text(config, messages)``
     """
     try:
-        model = build_chat_model(config, temperature=temperature, max_tokens=max_tokens)
+        model = build_chat_model(config, temperature=temperature, max_tokens=max_tokens,
+                                 timeout=timeout)
         response = model.invoke(list(messages))
     except Exception as exc:  # noqa: BLE001  链失败不冒泡到轮次
-        logger.warning("模型链调用失败:%s", type(exc).__name__)
-        _LAST_USAGE.set({"prompt_tokens": 0, "completion_tokens": 0,
-                         "model": "", "usage_known": False, "failed": True})
+        reason = _failure_reason(exc)
+        logger.warning("模型链调用失败:%s reason=%s", type(exc).__name__, reason)
+        _LAST_USAGE.set(_failure_usage(reason))
         return None
     info = _usage_from_response(response, config)
     _LAST_USAGE.set(info)
@@ -267,7 +318,7 @@ def complete_text(config, messages, *, temperature: float | None = None,
 
 
 def extract_turn(config, *, user_text: str, bot_text: str,
-                 card_text: str = "") -> dict | None:
+                 card_text: str = "", timeout: float | None = None) -> dict | None:
     """抽取一轮对话里的记忆、画像补丁与危机标记。
 
     参数说明:
@@ -275,6 +326,8 @@ def extract_turn(config, *, user_text: str, bot_text: str,
         user_text: 用户这一轮说的话。
         bot_text: bot 这一轮的回复。
         card_text: 现有画像的纯文本渲染(可为空)。
+        timeout: 单次调用超时覆盖(秒);抽取任务传 ``BOT_EXTRACT_TIMEOUT``,为空沿用
+            ``BOT_LLM_TIMEOUT``。
 
     返回参数:
         ``{"memories", "card_patch", "crisis"}``;模型失败或输出解析不出对象时返回 ``None``。
@@ -288,16 +341,17 @@ def extract_turn(config, *, user_text: str, bot_text: str,
     """
     messages = extraction_messages(user_text, bot_text, card_text)
     try:
-        chain = build_chat_model(config, temperature=EXTRACT_TEMPERATURE).with_structured_output(
-            ExtractionResult, include_raw=True)
+        chain = build_chat_model(
+            config, temperature=EXTRACT_TEMPERATURE,
+            timeout=timeout).with_structured_output(ExtractionResult, include_raw=True)
         result = chain.invoke(messages)
     except (NotImplementedError, BadRequestError, ValueError, OutputParserException) as exc:
         logger.info("抽取结构化输出不可用,回退纯文本解析:%s", type(exc).__name__)
         result = None
     except Exception as exc:  # 网络故障和出站拒绝不再发送第二个请求
-        logger.warning("抽取请求失败:%s", type(exc).__name__)
-        _LAST_USAGE.set({"prompt_tokens": 0, "completion_tokens": 0,
-                         "model": "", "usage_known": False, "failed": True})
+        reason = _failure_reason(exc)
+        logger.warning("抽取请求失败:%s reason=%s", type(exc).__name__, reason)
+        _LAST_USAGE.set(_failure_usage(reason))
         return None
     raw = None
     if isinstance(result, dict) and ("parsed" in result or "raw" in result):
@@ -311,7 +365,7 @@ def extract_turn(config, *, user_text: str, bot_text: str,
                              "model": str(getattr(config, "chat_model", "") or ""),
                              "usage_known": False, "failed": False})
         return extraction_payload(result)
-    reply = complete_text(config, messages, temperature=EXTRACT_TEMPERATURE)
+    reply = complete_text(config, messages, temperature=EXTRACT_TEMPERATURE, timeout=timeout)
     if reply is None:
         return None
     try:
@@ -320,6 +374,7 @@ def extract_turn(config, *, user_text: str, bot_text: str,
         payload = prompts.parse_json_object(reply.text)
     if not isinstance(payload, dict):
         logger.warning("记忆抽取输出不是 JSON 对象")
+        _mark_failed_reason("invalid_json")
         return None
     return payload
 

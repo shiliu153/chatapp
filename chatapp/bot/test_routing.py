@@ -283,6 +283,38 @@ class RoutingFlowTests(RoutingFlowMixin, TestCase):
                             for event in observes))
         self.assertEqual(usage_switches(self.instance), 0)
 
+    def test_observe_mode_records_primary_ok_on_healthy_success(self):
+        """仅记录模式主模型健康成功也留一条 route 事件,不发备用请求。"""
+        self._route(mode="observe")
+        self._inbound("在吗")
+        primary = ScriptedChatModel(REPLY_OK, model="primary-model")
+        backup = ScriptedChatModel(REPLY_OK, model="backup-model")
+        outcome = self._run(primary, backup)
+        self.assertEqual(outcome, "sent")
+        self.assertEqual((primary.calls, backup.calls), (1, 0))
+        trace = self._latest_trace()
+        self.assertEqual(trace.switch_calls, 0)
+        events = [event for event in trace.events
+                  if event.get("stage") == "route"]
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0].get("outcome"), "observe")
+        meta = events[0].get("meta", {})
+        self.assertEqual(meta.get("reason"), "primary_ok")
+        self.assertIs(meta.get("eligible"), False)
+        self.assertEqual(meta.get("mode"), "observe")
+        self.assertEqual(usage_switches(self.instance), 0)
+
+    def test_route_off_healthy_success_records_no_route_event(self):
+        """路由关闭时不写 route 事件,保持无噪音。"""
+        self._inbound("在吗")
+        primary = ScriptedChatModel(REPLY_OK, model="primary-model")
+        backup = ScriptedChatModel(REPLY_OK, model="backup-model")
+        outcome = self._run(primary, backup)
+        self.assertEqual(outcome, "sent")
+        trace = self._latest_trace()
+        self.assertFalse([event for event in trace.events
+                          if event.get("stage") == "route"])
+
     def test_breaker_open_switches_without_calling_primary(self):
         """主配置连续三次符合条件失败后熔断,下一轮直接切换备用且不调用主模型。"""
         self._route()

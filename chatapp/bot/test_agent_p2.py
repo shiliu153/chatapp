@@ -289,12 +289,14 @@ class ToolSwitchTests(_ToolCase):
     """开关口径:绑定灰度关着时不向模型提供工具定义。"""
 
     def test_binding_rollout_off_offers_no_tools(self):
-        """绑定灰度关着:模型看不到工具定义,也没有工具纪律。"""
+        """绑定灰度关着:模型看不到工具定义,但日期差仍由服务端守卫核对重建。"""
         BotBinding.objects.filter(pk=self.binding.pk).update(agent_enabled=False)
         self.binding.refresh_from_db()
         model = ScriptedChatModel('{"bubbles": ["旧回答"], "mood": 4}')
         result = run_turn(self.binding, self.turn, config=self.config, model=model)
-        self.assertEqual(result.bubbles, ["旧回答"])
+        self.assertEqual(result.bubbles,
+                         ["从 2027 年 5 月 1 日到 2027 年 5 月 20 日，相差 19 天。"])
+        self.assertTrue(result.degraded)
         self.assertEqual(model.bound_tools, [])
         self.assertNotIn("【工具】", all_content(model.messages[0]))
         self.assertEqual(BotToolRun.objects.count(), 0)

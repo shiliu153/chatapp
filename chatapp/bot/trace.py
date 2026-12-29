@@ -362,6 +362,7 @@ class TraceRecorder:
         confirmed_at = max(sent_times) if sent_times else None
         existing = (BotTurnTrace.objects.filter(pk=self._row_pk)
                     .values("extract_at", "extract_ms", "extract_outcome",
+                            "extract_reason",
                             "received_at", "started_at")
                     .first() or {})
         received = existing.get("received_at") or self.received_at or self.started_at or now
@@ -391,6 +392,7 @@ class TraceRecorder:
             extract_at=existing.get("extract_at"),
             extract_ms=existing.get("extract_ms"),
             extract_outcome=str(existing.get("extract_outcome") or ""),
+            extract_reason=str(existing.get("extract_reason") or ""),
         )
 
 
@@ -474,7 +476,8 @@ def record_existing_event(turn_id: int, stage: str, outcome: str, *,
 
 def record_extract(turn_id: int, outcome: str, duration_ms: int, *,
                    prompt_tokens: int = 0, completion_tokens: int = 0,
-                   usage_known: bool = True, failed: bool = False) -> bool:
+                   usage_known: bool = True, failed: bool = False,
+                   reason: str = "") -> bool:
     """记录异步记忆抽取的阶段事件、耗时与 token 用量。
 
     参数说明:
@@ -485,6 +488,7 @@ def record_extract(turn_id: int, outcome: str, duration_ms: int, *,
         completion_tokens: 抽取输出 token。
         usage_known: 上游是否返回了用量;False 计入未知用量调用。
         failed: 本次模型调用是否失败。
+        reason: 失败原因短码(仅失败时有意义,如 ``timeout`` / ``invalid_json``)。
 
     返回参数:
         True 表示追踪行存在并已更新。
@@ -496,6 +500,8 @@ def record_extract(turn_id: int, outcome: str, duration_ms: int, *,
     meta = {"prompt_tokens": int(prompt_tokens or 0),
             "completion_tokens": int(completion_tokens or 0),
             "usage_known": bool(usage_known)}
+    if reason:
+        meta["reason"] = str(reason)[:24]
     event = {"at": format_stamp(), "stage": "extract", "outcome": str(outcome)[:24],
              "duration_ms": max(0, int(duration_ms)), "meta": _sanitize_meta(meta)}
     events.append(event)
@@ -506,6 +512,7 @@ def record_extract(turn_id: int, outcome: str, duration_ms: int, *,
         events=events, stages=stage_list(row.stages, "extract"),
         extract_at=now, extract_ms=max(0, int(duration_ms)),
         extract_outcome=str(outcome)[:24],
+        extract_reason=str(reason or "")[:24],
         failed_calls=int(row.failed_calls or 0) + (1 if failed else 0),
         unknown_usage_calls=(int(row.unknown_usage_calls or 0)
                              + (1 if not usage_known else 0)),

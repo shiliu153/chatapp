@@ -19,6 +19,7 @@ from ...models import BotBinding, BotTurn
 from .. import prompts
 from .. import tools as agent_tools
 from .. import facts
+from ..tools.handlers.date_diff import detect_date_diff
 from .generation import REGENERATE_NUDGE
 from ..state import FINAL, STALE
 
@@ -33,6 +34,30 @@ CITATION_NUDGE = (
     "在 JSON 的 source_ids 里列出你实际依据的编号；"
     "不要重新检索、不要添加外部网址、不要编造编号。"
 )
+
+
+def _record_date_guard(state: dict, *, ok: bool, reason: str = "") -> None:
+    """向本轮追踪记录器追加日期守卫事件(没有追踪器时静默跳过)。
+
+    参数说明:
+        state: 当前 ``TurnState``(优先取其中的 ``trace``)。
+        ok: 服务端是否算出了可信日期差。
+        reason: 无法计算时的类别短码(可空)。
+
+    返回参数:
+        无返回值。
+    """
+    recorder = state.get("trace") if isinstance(state, dict) else None
+    if recorder is None:
+        return
+    meta = {"name": "date_diff", "source": "date_guard", "ok": bool(ok)}
+    if reason:
+        meta["reason"] = str(reason)[:32]
+    try:
+        recorder.record("tool", "auto", **meta)
+    except Exception:  # noqa: BLE001 追踪写失败不影响回复
+        logger.warning("日期守卫追踪记录失败 binding=%s", state.get("binding_id"),
+                       exc_info=True)
 
 
 def _structured_problem(raw: str, bubbles: list[str]) -> str:
@@ -177,9 +202,23 @@ def finalize(state: dict, *, knowledge_module=None) -> dict:
              "route": "output_filter"}
     results = list(state.get("date_results") or [])
     failures = list(state.get("date_failures") or [])
+    turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
+    user_text = str(getattr(turn, "user_text", "") or "")
+    if not results and not failures:
+        # 模型漏调 date_diff 时的最后一道确定性核对:只接管「明确两日期求差」，
+        # 计算复用 date_diff 同一套解析与时钟，不依赖增强开关或工具定义。
+        guard = detect_date_diff(user_text)
+        if guard.get("kind") == "result":
+            results = [dict(guard.get("result") or {})]
+            _record_date_guard(state, ok=True)
+        elif guard.get("kind") == "unparseable":
+            _record_date_guard(state, ok=False,
+                               reason=str(guard.get("reason") or "unparseable"))
+            delta["bubbles"] = [facts.DATE_FALLBACK]
+            delta.update(degraded=True, degraded_code="date_tool_failed",
+                         failure_code="date_tool_failed", failure_phase="output")
+            return delta
     if results or failures:
-        turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
-        user_text = str(getattr(turn, "user_text", "") or "")
         bubbles, date_code = facts.enforce_date_reply(bubbles, results, failures, user_text)
         delta["bubbles"] = bubbles
         if date_code:
