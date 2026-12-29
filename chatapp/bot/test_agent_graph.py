@@ -173,6 +173,8 @@ class AgentGraphTests(TestCase):
         self.assertEqual(result.status, "final")
         self.assertEqual(result.bubbles, [knowledge.fallback_reply("irrelevant")])
         self.assertEqual(model.calls, 0)
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.degraded_code, "knowledge_no_evidence")
 
     def test_meta_hit_regenerates_once_then_safe_fallback(self):
         """自曝命中:重生成一次;两次都命中 → 固定安全句,模型调用 <= 2。"""

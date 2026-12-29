@@ -91,6 +91,9 @@ BOT_LLM_ALLOWLIST_STRICT=
 - **不跟随重定向**:请求一律 `follow_redirects=False`,3xx 直接判失败 —— 白名单只约束了第一跳,
   跟着 `Location` 走等于把目的地交给响应头。
 - 对话请求以 `BOT_LLM_TIMEOUT`（默认 30 秒）为上限，增强路径按剩余预算收紧。健康探针发最小对话请求，超时 10 秒。
+  异步记忆抽取使用独立的 `BOT_EXTRACT_TIMEOUT`（默认 60 秒），不继承对话 30 秒上限；失败原因写入
+  `BotTurnTrace.extract_reason`（如 `timeout` / `invalid_json`），近窗口失败次数与明细在异常页展示
+  （告警阈值 `BOT_EXTRACT_ALERT_FAILURES` 默认 3）。
 
 本地模型服务(`http://127.0.0.1:...)` 也在拒绝范围内 —— 这是 fail-closed 的代价。
 真要用本机模型,请给它一个公网域名并写进白名单,别把 SSRF 兜底关掉。
@@ -202,7 +205,7 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 |---|---|---|
 | `/ops/bots/evaluations/` | 新建 / 查看评测任务、进度与取消、版本对比、人工盲评、匿名 JSON/CSV 导出 | `bot.view_eval` / `bot.run_eval` / `bot.handle_eval` / `bot.review_eval` |
 | `/ops/bots/traces/` | 按时间、追踪号、阶段、模型、原因、终态筛选；详情按时间展开事件与逐气泡确认 | `bot.view_eval`（只读） |
-| `/ops/bots/anomalies/` | 待恢复、过期租约、部分投递、配置故障、MCP 熔断、连续扫描无进展与人工处置 | `bot.view_eval` 查看；`bot.handle_eval` 处置 |
+| `/ops/bots/anomalies/` | 待恢复、过期租约、部分投递、配置故障、MCP 熔断、连续扫描无进展、异步记忆抽取失败统计与人工处置 | `bot.view_eval` 查看；`bot.handle_eval` 处置 |
 | `/ops/bots/routes/` | 按聊天 / 记忆抽取 / 会话摘要配置主备、仅记录 / 灰度 / 全量、灰度绑定与费用上限；查看候选资格、每配置熔断状态与最近切换 / 路由判定记录；一键停用 | `bot.view_eval` 查看；`bot.route_eval` 保存 / 停用 |
 
 **评测执行器与测评中心（P1-A/B）**
@@ -232,7 +235,9 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 **异常管理与人工处置**
 - 异常页分类展示待恢复轮次、最老等待、过期租约、部分投递 / 待续发、配置故障（鉴权 / 策略 /
   密钥失败、默认模型不可用、MCP 配置停用）与 MCP 熔断（`bot:mcp:<key>:open` 未到期）；
-  每条给出下一次动作与不可重试原因。
+  每条给出下一次动作与不可重试原因。另列「记忆抽取（异步）」统计：近窗口 `extract_outcome=failed`
+  次数 / 尝试次数 / 失败率与最近失败明细（含 `extract_reason`），不并入待恢复或部分投递口径，
+  只用于提示检查抽取用途模型、超时与 worker 队列。
 - 周期扫描把命中的绑定集合写入缓存；连续两次集合不变且队列仍有到期项时提示运营（扫描进度
   变化或清空自动清零）。
 - 人工处置只有两个 POST 动作：`requeue`（重新排队生成）与 `resume`（只续发剩余气泡，
@@ -245,8 +250,9 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 - 配置页 `/ops/bots/routes/` 按用途各一行 `BotModelRoute`（`chat` / `extract` / `summary`）：
   - `off`：完全回退现有默认配置与 P0 路径；**一键停用**（`POST /ops/bots/routes/disable-all`）
     会关闭全部用途并清除路由熔断状态，下一轮立即恢复原路径。
-  - `observe`：按路由主用选择模型，只记录本轮是否符合切换条件（trace `route` 事件
-    `outcome=observe`、`eligible` 与原因码），**不发送备用请求**。
+  - `observe`：按路由主用选择模型，只记录本轮判定（trace `route` 事件 `outcome=observe`；
+    主模型健康成功也记一条 `reason=primary_ok`、`eligible=false`；失败时记 `eligible` 与原因码），
+    **不发送备用请求**。列表为空只表示没有进入路由的轮次，不代表没有流量。
   - `gray`：仅 `gray_bindings` 白名单内的绑定实际切换；`all`：全部绑定。**首期仅聊天开放
     `gray` / `all` 实际切换**；抽取与摘要可保存主用 / 备用配置，只允许 `off` / `observe`。
 - 候选资格每次运行时重新校验，缺一不可：备用已启用、探针健康（`llm_available` 且未打开
@@ -272,7 +278,7 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 - 评测任务锁定被测版本：`BOT_EVAL_CHILD=1` 的隔离子进程与 `bot_agent_replay` 回放上下文都通过
   `routing.evaluation_locked()` 关闭路由，不参与自动切换，也不会被路由主用替换。切换次数记入
   `BotTurnTrace.switch_calls` 与 `BotUsageDaily.switch_calls`；trace 新增 `route` 阶段事件
-  （`switch` / `observe` / `blocked`），只存受控枚举与配置 id，不存提示、正文、密钥或地址。
+  （`switch` / `observe` / `blocked` / `primary_ok`），只存受控枚举与配置 id，不存提示、正文、密钥或地址。
 - 常用配置：`BOT_ROUTE_FAILURE_THRESHOLD`、`BOT_ROUTE_COOLDOWN_SECONDS`、
   `BOT_ROUTE_PROBE_LOCK_SECONDS`、`BOT_ROUTE_FAILURE_TTL_SECONDS`。迁移 `0025` 上线前需执行
   `migrate`；改动 worker 调用链后重启跑对话链的 worker / beat。`bot.route_eval` 权限点由

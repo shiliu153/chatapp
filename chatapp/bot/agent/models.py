@@ -147,11 +147,13 @@ def guarded_httpx_client(allowed_hosts, timeout: float, *,
     )
 
 
-def _timeout_for(budget=None) -> float:
+def _timeout_for(budget=None, override: float | None = None) -> float:
     """按预算剩余时间收紧本次模型调用的超时(秒)。
 
     参数说明:
         budget: ``TurnBudget``(有 ``io_timeout()`` 方法);为空表示不收紧。
+        override: 显式超时覆盖(如记忆抽取专用 ``BOT_EXTRACT_TIMEOUT``);为空用
+            ``BOT_LLM_TIMEOUT``。
 
     返回参数:
         超时秒数(至少 1 秒)。
@@ -159,7 +161,8 @@ def _timeout_for(budget=None) -> float:
     使用示例:
         ``timeout = _timeout_for(budget)``
     """
-    base = float(getattr(settings, "BOT_LLM_TIMEOUT", 30))
+    base = float(override if override is not None
+                 else getattr(settings, "BOT_LLM_TIMEOUT", 30))
     if budget is not None:
         remaining = budget.io_timeout()
         if remaining is not None:
@@ -168,7 +171,8 @@ def _timeout_for(budget=None) -> float:
 
 
 def build_chat_model(config, budget=None, *, temperature: float | None = None,
-                     max_tokens: int | None = None) -> ChatOpenAI:
+                     max_tokens: int | None = None,
+                     timeout: float | None = None) -> ChatOpenAI:
     """按 ``BotModelConfig`` 构造 ``ChatOpenAI``。
 
     参数说明:
@@ -176,6 +180,7 @@ def build_chat_model(config, budget=None, *, temperature: float | None = None,
         budget: ``TurnBudget``;给了就按剩余时间收紧超时(增强路径),为空用 ``BOT_LLM_TIMEOUT``。
         temperature: 温度覆盖;为空沿用配置里的温度(抽取 / 摘要要低温度)。
         max_tokens: 输出上限覆盖;为空沿用配置里的 ``max_output_tokens``。
+        timeout: 单次调用超时覆盖(秒);为空沿用预算 / ``BOT_LLM_TIMEOUT``。
 
     返回参数:
         配置好的 ``ChatOpenAI``(``max_retries=0``,``http_client`` 带出站守卫)。
@@ -183,9 +188,9 @@ def build_chat_model(config, budget=None, *, temperature: float | None = None,
     使用示例:
         ``model = build_chat_model(config, budget)``
     """
-    timeout = _timeout_for(budget)
+    request_timeout = _timeout_for(budget, timeout)
     client = guarded_httpx_client(
-        getattr(settings, "BOT_LLM_ALLOWED_HOSTS", frozenset()), timeout,
+        getattr(settings, "BOT_LLM_ALLOWED_HOSTS", frozenset()), request_timeout,
         env_name="BOT_LLM_ALLOWED_HOSTS")
     return ChatOpenAI(
         model=config.chat_model,
@@ -193,7 +198,7 @@ def build_chat_model(config, budget=None, *, temperature: float | None = None,
         api_key=decrypt_secret(config.chat_api_key_cipher),
         temperature=config.temperature if temperature is None else float(temperature),
         max_tokens=config.max_output_tokens if max_tokens is None else int(max_tokens),
-        timeout=timeout,
+        timeout=request_timeout,
         max_retries=0,
         http_client=client,
     )

@@ -35,6 +35,38 @@
 </p>
 </article>
 
+<article>
+<h3>记忆抽取（异步，近 {{ overview.summary.window_days }} 天）</h3>
+<div class="ops-stats">
+  <div class="ops-stat"><div class="ops-stat-label">抽取失败</div><div class="ops-stat-value">{{ overview.summary.extract_failures }}</div>
+    <div class="ops-hint">尝试 {{ overview.summary.extract_attempts }} 次 · 失败率 {{ overview.summary.extract_failed_percent }}%</div></div>
+</div>
+{% if overview.summary.extract_alert %}
+<p class="ops-notice error" role="alert">
+  近 {{ overview.summary.window_days }} 天记忆抽取失败 {{ overview.summary.extract_failures }} 次（尝试 {{ overview.summary.extract_attempts }} 次）。
+  下一次动作：检查抽取用途模型、超时与 worker 队列，必要时调整抽取配置；不影响已发出的用户回复。
+</p>
+{% endif %}
+{% if overview.extract_failure_rows %}
+<table class="ops-table">
+  <thead><tr><th>追踪号</th><th>轮次</th><th>抽取时间</th><th>耗时</th><th>原因</th></tr></thead>
+  <tbody>
+  {% for item in overview.extract_failure_rows %}
+    <tr>
+      <td><a href="{% url 'ops:bot_trace_detail' item.trace_id %}"><code>{{ item.trace_id|slice:":12" }}</code></a></td>
+      <td>#{{ item.turn_id }}</td>
+      <td>{{ item.extract_at|date:"m-d H:i:s" }}</td>
+      <td>{{ item.extract_ms }} ms</td>
+      <td>{{ item.extract_reason|default:"—" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="ops-hint">近期没有记忆抽取失败。</p>
+{% endif %}
+</article>
+
 {% include "bot/_anomaly_turn_table.html" with title="待恢复轮次" rows=overview.pending table_id="pending" empty="没有待恢复的轮次。" %}
 
 {% include "bot/_anomaly_turn_table.html" with title="过期租约" rows=overview.expired table_id="expired" empty="没有过期未释放的租约。" %}

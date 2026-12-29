@@ -201,6 +201,33 @@ class DateDiffTests(TestCase):
                              {"days": expected, "start": "2026-12-22",
                               "end": "2027-05-20"})
 
+    def test_detect_date_diff_parses_only_clear_two_date_questions(self):
+        """服务端日期守卫:今天/显式日期/缺年份月日算对;歧义与普通聊天不接管。"""
+        fixed = datetime(2026, 12, 29, 6, 0, tzinfo=dt_timezone.utc)
+        with patch.object(date_diff_module, "_utcnow", return_value=fixed):
+            today_task = date_diff_module.detect_date_diff(
+                "帮我算一下从今天到 2027 年 5 月 20 日有多少天？")
+            self.assertEqual(today_task["kind"], "result")
+            self.assertEqual(today_task["result"]["days"], 142)
+            self.assertEqual(today_task["result"]["start"], "2026-12-29")
+            self.assertEqual(today_task["result"]["end"], "2027-05-20")
+
+            explicit = date_diff_module.detect_date_diff("2026-12-29 到 2027-01-01 相差几天")
+            self.assertEqual(explicit["result"]["days"], 3)
+            missing_year = date_diff_module.detect_date_diff("2027年5月1日到5月20日相差几天？")
+            self.assertEqual(missing_year["result"]["days"], 19)
+            self.assertEqual(missing_year["result"]["end"], "2027-05-20")
+            tomorrow = date_diff_module.detect_date_diff("明天到 2027 年 1 月 1 日还有几天？")
+            self.assertEqual(tomorrow["result"]["days"], 2)
+            ambiguous = date_diff_module.detect_date_diff("今年5月1日到5月20日相差几天？")
+            self.assertEqual(ambiguous["kind"], "unparseable")
+            invalid = date_diff_module.detect_date_diff("2027年2月30日到2027年3月1日相差几天？")
+            self.assertEqual(invalid["kind"], "unparseable")
+            self.assertEqual(date_diff_module.detect_date_diff("今天好累啊")["kind"], "none")
+            self.assertEqual(date_diff_module.detect_date_diff(
+                "2027年5月1日到2027年5月20日、2027年6月1日到6月8日各相差几天")["kind"],
+                "none")
+
     def test_no_expression_is_accepted(self):
         """不接受表达式:``today+1`` / 缺零填充 / 斜杠格式都被网关判非法格式。"""
         for bad in ("today+1", "2027-5-1", "2027/05/01", "下个月"):
@@ -826,13 +853,13 @@ class ToolFlowTests(TestCase):
         self.assertFalse({"arguments", "args", "result", "output", "payload"} & field_names)
 
     def test_unverified_model_keeps_plain_chat_and_rag(self):
-        """模型未验证原生工具能力:不带 tools 定义,也不带工具纪律。"""
+        """模型未验证原生工具能力:普通闲聊不带 tools 定义,也不带工具纪律。"""
         self.config.tools_verified = False
         self.config.save(update_fields=["tools_verified"])
         executor, calls = _counted({"days": 19})
         model = FakeToolChatModel('{"bubbles": ["普通回答"], "mood": 4}')
         with _replace_spec(executor=executor):
-            result = self._run(model)
+            result = self._run(model, turn=self._turn("今天好累啊", 96099))
         self.assertEqual(result.bubbles, ["普通回答"])
         self.assertEqual(model.bound_tools, [])
         self.assertNotIn("【工具】", model.messages[0][0].content)
@@ -840,12 +867,14 @@ class ToolFlowTests(TestCase):
         self.assertEqual(BotToolRun.objects.count(), 0)
 
     def test_switch_off_behaves_like_today(self):
-        """增强总开关关着:不提供工具,行为与今天等价。"""
+        """增强总开关关着:不提供工具,但日期差仍由服务端守卫核对并重建。"""
         model = FakeToolChatModel('{"bubbles": ["旧回答"], "mood": 4}')
         with self.settings(BOT_AGENT_ENABLED=False):
             budget = TurnBudget.for_binding(self.binding)
             result = self._run(model, budget=budget)
-        self.assertEqual(result.bubbles, ["旧回答"])
+        self.assertEqual(result.bubbles,
+                         ["从 2027 年 5 月 1 日到 2027 年 5 月 20 日，相差 19 天。"])
+        self.assertTrue(result.degraded)
         self.assertEqual(model.bound_tools, [])
         self.assertNotIn("【工具】", model.messages[0][0].content)
         self.assertEqual(BotToolRun.objects.count(), 0)

@@ -901,6 +901,10 @@ BOT_LLM_ALLOWLIST_STRICT = os.getenv("BOT_LLM_ALLOWLIST_STRICT", "")
 
 # 模型调用:免费代理偶尔慢,超时给足;超时与 5xx 都进 deferred,不重试到用户看见报错。
 BOT_LLM_TIMEOUT = int(os.getenv("BOT_LLM_TIMEOUT", "30"))
+# 异步记忆抽取:独立超时,避免被聊天 30 秒截断;是否单次重试按线上失败原因再定。
+BOT_EXTRACT_TIMEOUT = int(os.getenv("BOT_EXTRACT_TIMEOUT", "60"))
+# 异常页抽取失败提醒阈值:近 ANOMALY_WINDOW_DAYS 天失败次数达到该值即提示。
+BOT_EXTRACT_ALERT_FAILURES = int(os.getenv("BOT_EXTRACT_ALERT_FAILURES", "3"))
 # 单轮输出上限(防跑飞,不是配额);v2 取消了「每人每天多少轮」这类额度。
 BOT_LLM_MAX_TOKENS = int(os.getenv("BOT_LLM_MAX_TOKENS", "800"))
 BOT_LLM_TEMPERATURE = float(os.getenv("BOT_LLM_TEMPERATURE", "0.85"))

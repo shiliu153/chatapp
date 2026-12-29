@@ -176,9 +176,9 @@ class _VectorMixin:
     def _prepare(self, publish=True):
         """初始化内存向量库并(可选)发布夹具文章。"""
         cache.clear()
-        # 假 embedding 的余弦分数和真实 bge-m3 不可比(真实评测门槛 0.66):夹具测试里
-        # 「相关 0.468 / 无关 0.352 / 冲突 0.337」只有 0.45 能同时区分三类,故在测试内固定。
-        override = override_settings(BOT_KNOWLEDGE_MIN_SIMILARITY=0.45)
+        # 假 embedding 的余弦分数和真实 bge-m3 不可比(真实评测门槛 0.66):2026-12-29
+        # 语料按真实 UI 重写后,夹具测试里相关最高 0.37、无关最高 0.21,故在测试内固定 0.35。
+        override = override_settings(BOT_KNOWLEDGE_MIN_SIMILARITY=0.35)
         override.enable()
         self.addCleanup(override.disable)
         retrievers.reset_vector_stores()
@@ -534,6 +534,8 @@ class CitationHelperTests(_PublishedMixin, TestCase):
                      knowledge.FALLBACK_NO_CITATION, knowledge.FALLBACK_STALE):
             self.assertNotIn("依据《", text)
             self.assertFalse(knowledge.contains_url(text))
+        self.assertNotIn("我的 → 设置", knowledge.FALLBACK_NO_EVIDENCE)
+        self.assertIn("意见反馈", knowledge.FALLBACK_NO_EVIDENCE)
 
 
 @override_settings(BOT_AGENT_ENABLED=True, BOT_SECRET_KEY=SECRET, BOT_ENABLED=True)
@@ -628,18 +630,38 @@ class OrchestratorKnowledgeTests(_PublishedMixin, TestCase):
         self.assertEqual(model.calls, 0)
         self.assertEqual(result.bubbles, [knowledge.FALLBACK_NO_EVIDENCE])
 
-    def test_switch_off_keeps_legacy_behavior(self):
-        """增强总开关关着时:不检索、消息数组里没有知识段。"""
+    def test_switch_off_still_retrieves_help_but_plain_chat_stays_clean(self):
+        """帮助检索与增强灰度解耦:开关关着也查知识库;普通陪聊仍不注入知识段。"""
         with self.settings(BOT_AGENT_ENABLED=False):
             budget = TurnBudget.for_binding(self.binding)
-            with patch.object(knowledge, "retrieve") as retrieve:
-                model = FakeChatModel('{"bubbles": ["旧回答"], "mood": 4}')
-                result = self._run(model, budget=budget)
-        retrieve.assert_not_called()
-        self.assertEqual(result.bubbles, ["旧回答"])
-        self.assertEqual(result.knowledge_version, "")
-        self.assertNotIn("引用纪律", model.messages[0][0].content)
-        self.assertNotIn("【帮助资料】", _all_content(model.messages[0]))
+            model = FakeChatModel('{"bubbles": ["在的,聊天记录不会消失。"], "mood": 4, '
+                                  '"source_ids": ["1"]}')
+            result = self._run(model, budget=budget)
+        self.assertEqual(result.status, "final")
+        self.assertEqual(model.calls, 1)
+        self.assertIn("【帮助资料】", _all_content(model.messages[0]))
+        self.assertTrue(result.bubbles[-1].startswith("依据《记忆设置》"))
+        with self.settings(BOT_AGENT_ENABLED=False):
+            budget = TurnBudget.for_binding(self.binding)
+            plain = FakeChatModel('{"bubbles": ["旧回答"], "mood": 4}')
+            plain_result = self._run(plain, turn=self._turn("今天好累啊", 95099),
+                                     budget=budget)
+        self.assertEqual(plain_result.bubbles, ["旧回答"])
+        self.assertEqual(plain_result.knowledge_version, "")
+        self.assertNotIn("引用纪律", plain.messages[0][0].content)
+        self.assertNotIn("【帮助资料】", _all_content(plain.messages[0]))
+
+    def test_switch_off_no_evidence_still_returns_fixed_degraded_prompt(self):
+        """增强关闭时产品问题无证据仍走固定拒答,并标降级而非模型自由发挥。"""
+        with self.settings(BOT_AGENT_ENABLED=False):
+            budget = TurnBudget.for_binding(self.binding)
+            model = FakeChatModel('{"bubbles": ["瞎猜"], "mood": 4}')
+            result = self._run(model, turn=self._turn(NO_EVIDENCE_QUESTION, 95098),
+                               budget=budget)
+        self.assertEqual(model.calls, 0)
+        self.assertEqual(result.bubbles, [knowledge.FALLBACK_NO_EVIDENCE])
+        self.assertTrue(result.degraded)
+        self.assertEqual(result.degraded_code, "knowledge_no_evidence")
 
     def test_withdraw_during_generation_never_emits_citation(self):
         """生成中撤回文章:候选引用失效,不会发出「依据《…》」。"""

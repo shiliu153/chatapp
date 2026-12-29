@@ -335,12 +335,16 @@ class TraceViewTests(TraceFlowMixin, TestCase):
 
     def test_detail_shows_events_without_raw_content_and_404(self):
         """详情按时间展示受控事件,不含用户原文 / 模型正文;未知追踪号 404。"""
+        BotTurnTrace.objects.filter(pk=self.trace.pk).update(
+            extract_outcome="failed", extract_ms=30200, extract_reason="timeout",
+            extract_at=timezone.now())
         self.client.force_login(self.viewer)
         resp = self.client.get(f"/ops/bots/traces/{self.trace.trace_id}/")
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode("utf-8")
         self.assertIn(self.trace.trace_id, body)
         self.assertIn("timeout", body)
+        self.assertIn("原因 timeout", body)
         self.assertNotIn("用户原文-隐私标记", body)
         self.assertNotIn("模型正文-隐私标记", body)
         self.assertEqual(len(resp.context["events"]), 2)
@@ -540,6 +544,39 @@ class AnomalyOverviewTests(TraceFlowMixin, TestCase):
         cleared = anomalies.note_scan([])
         self.assertEqual(cleared["stalled_scans"], 0)
 
+    def test_extract_failures_are_summarized_and_listed(self):
+        """异常页统计近窗口抽取失败并给出原因;不影响待恢复/部分投递口径。"""
+        now = timezone.now()
+        traces = []
+        for index in range(3):
+            turn = self._turn(f"记忆{index}", status=BotTurn.Status.SENT)
+            trace = BotTurnTrace.objects.create(
+                trace_id=f"e{index}" * 12, turn=turn, outcome=BotTurn.Status.SENT,
+                extract_at=now, extract_ms=30200, extract_outcome="failed",
+                extract_reason="timeout")
+            traces.append(trace)
+        ok_turn = self._turn("成功", status=BotTurn.Status.SENT)
+        BotTurnTrace.objects.create(
+            trace_id="f" * 24, turn=ok_turn, outcome=BotTurn.Status.SENT,
+            extract_at=now, extract_ms=1200, extract_outcome="ok")
+        old_turn = self._turn("过期", status=BotTurn.Status.SENT)
+        BotTurnTrace.objects.create(
+            trace_id="d" * 24, turn=old_turn, outcome=BotTurn.Status.SENT,
+            extract_at=now - timedelta(days=30), extract_ms=30200,
+            extract_outcome="failed", extract_reason="timeout")
+        overview = anomalies.anomaly_overview(now=now + timedelta(seconds=1))
+        summary = overview["summary"]
+        self.assertEqual(summary["extract_failures"], 3)
+        self.assertEqual(summary["extract_attempts"], 4)
+        self.assertEqual(summary["extract_failed_percent"], 75)
+        self.assertTrue(summary["extract_alert"])
+        rows = overview["extract_failure_rows"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual({row["trace_id"] for row in rows},
+                         {f"e{index}" * 12 for index in range(3)})
+        self.assertTrue(all(row["extract_reason"] == "timeout" for row in rows))
+        self.assertTrue(all(row["extract_ms"] == 30200 for row in rows))
+
 
 @override_settings(BOT_ENABLED=True, BOT_AGENT_ENABLED=True, BOT_SECRET_KEY=SECRET,
                    BOT_MEMORY_ENABLED=False,
@@ -678,3 +715,45 @@ class UsageAccountingTests(TestCase):
         self.assertEqual((row.failed_calls, row.unknown_usage_calls), (1, 1))
         self.assertEqual((row.summary_prompt_tokens, row.summary_completion_tokens),
                          (0, 0))
+
+    def test_extract_failure_reason_is_classified_and_recorded(self):
+        """抽取超时归一为 timeout 原因,并写入追踪供异常页/详情展示。"""
+        from . import trace as trace_module
+
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=830003,
+            user_text="最近好累", bot_text="怎么了", status=BotTurn.Status.SENT)
+        BotTurnTrace.objects.create(
+            trace_id="c" * 24, turn=turn, outcome=BotTurn.Status.SENT)
+        model = ScriptedChatModel(side_effect=TimeoutError("slow"))
+        with patch("bot.agent.chains.build_chat_model", return_value=model), \
+                patch.object(model, "with_structured_output",
+                             side_effect=NotImplementedError):
+            agent_chains.reset_usage()
+            payload = agent_chains.extract_turn(
+                self.config, user_text="最近好累", bot_text="怎么了")
+            usage = agent_chains.pop_last_usage()
+        self.assertIsNone(payload)
+        self.assertTrue(usage["failed"])
+        self.assertEqual(usage["failed_reason"], "timeout")
+        self.assertTrue(trace_module.record_extract(
+            turn.pk, "failed", 30200, usage_known=False, failed=True,
+            reason=usage["failed_reason"]))
+        row = BotTurnTrace.objects.get(turn=turn)
+        self.assertEqual(row.extract_outcome, "failed")
+        self.assertEqual(row.extract_reason, "timeout")
+        self.assertEqual(row.extract_ms, 30200)
+
+    def test_request_extraction_uses_dedicated_timeout(self):
+        """抽取请求使用 BOT_EXTRACT_TIMEOUT,不继承聊天 30 秒超时。"""
+        turn = BotTurn.objects.create(
+            binding=self.binding, session=self.session, user_msg_id=830004,
+            user_text="我叫林夏", bot_text="记住了", status=BotTurn.Status.SENT)
+        with patch.object(tasks, "_existing_card_text", return_value=""), \
+                patch.object(tasks.chains, "extract_turn",
+                             return_value={"memories": [], "card_patch": {},
+                                           "crisis": False}) as called, \
+                self.settings(BOT_EXTRACT_TIMEOUT=55):
+            payload = tasks._request_extraction(self.config, turn)
+        self.assertIsInstance(payload, dict)
+        self.assertEqual(called.call_args.kwargs["timeout"], 55.0)

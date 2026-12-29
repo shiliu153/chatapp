@@ -384,6 +384,26 @@ def anomaly_overview(now=None) -> dict:
         failure_code__in=CONFIG_FAILURE_CODES, failure_at__gte=window_start)
     config_rows = list(config_qs.order_by("-failure_at", "-id")[:limit])
 
+    extract_failed_qs = BotTurnTrace.objects.filter(
+        extract_outcome="failed", extract_at__gte=window_start, extract_at__lte=current)
+    extract_attempt_qs = BotTurnTrace.objects.filter(
+        extract_outcome__in=("ok", "merged", "empty", "failed"),
+        extract_at__gte=window_start, extract_at__lte=current)
+    extract_failed_count = extract_failed_qs.count()
+    extract_attempts = extract_attempt_qs.count()
+    extract_percent = (int(round(extract_failed_count * 100 / extract_attempts))
+                       if extract_attempts else 0)
+    extract_alert_min = int(getattr(settings, "BOT_EXTRACT_ALERT_FAILURES", 3))
+    extract_alert = bool(
+        extract_failed_count >= max(1, extract_alert_min)
+        or (extract_attempts >= 5 and extract_percent >= 20))
+    extract_rows = [
+        dict(row) for row in extract_failed_qs
+        .order_by("-extract_at", "-id")[:limit]
+        .values("trace_id", "turn_id", "extract_at", "extract_ms",
+                "extract_outcome", "extract_reason")
+    ]
+
     trace_ids = {}
     all_ids = [item.pk for item in (deferred_rows + expired_rows + legacy_rows
                                     + partial_rows + config_rows)]
@@ -461,6 +481,10 @@ def anomaly_overview(now=None) -> dict:
         "mcp_open": len(mcp_rows),
         "stalled": stalled,
         "window_days": ANOMALY_WINDOW_DAYS,
+        "extract_failures": extract_failed_count,
+        "extract_attempts": extract_attempts,
+        "extract_failed_percent": extract_percent,
+        "extract_alert": extract_alert,
     }
     return {
         "generated_at": current,
@@ -475,6 +499,7 @@ def anomaly_overview(now=None) -> dict:
         "mcp_error": mcp_error,
         "stalled_alert": stalled_alert,
         "scan_state": scan_state,
+        "extract_failure_rows": extract_rows,
     }
 
 

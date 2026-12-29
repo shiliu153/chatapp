@@ -702,6 +702,13 @@ def call_model(state: dict, *, model=None, on_model_start=None) -> dict:
                     response = chat.invoke(list(state.get("messages") or []))
                     if controlled:
                         routing.record_success(config)
+                    if not switched:
+                        _record_trace(
+                            state, "route",
+                            "observe" if route.mode == "observe" else "primary_ok",
+                            eligible=False, reason="primary_ok", mode=str(route.mode),
+                            from_config=int(getattr(route, "primary_id", 0) or 0),
+                            to_config=int(getattr(route, "backup_id", 0) or 0))
                     break
                 except Exception as exc:  # noqa: BLE001  模型异常统一归一成有限枚举
                     info = classify_exception(exc, phase="model")

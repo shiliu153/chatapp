@@ -11,6 +11,9 @@ _DATE_RE = re.compile(r"(?<!\d)(\d{4})[年\-/.](\d{1,2})[月\-/.](\d{1,2})[日�
 _DAYS_RE = re.compile(r"(?<![\d-])(-?)(\d+)\s*天")
 _SPACE_RE = re.compile(r"\s+")
 
+#: 日期差无法可靠计算时的固定拒答（不输出任何编造天数）。
+DATE_FALLBACK = "这次没法帮你把日期算出来，你可以把两个日期写完整再问我。"
+
 
 def _compact(text: str) -> str:
     """比对用文本:去掉空白。"""
@@ -123,13 +126,11 @@ def enforce_date_reply(bubbles: list[str], results: list[dict], failures: list[s
     """
     if not results:
         if failures:
-            return (["这次没法帮你把日期算出来，你可以把两个日期写完整再问我。"],
-                    "date_tool_failed")
+            return ([DATE_FALLBACK], "date_tool_failed")
         return bubbles, None
     valid = [dict(item) for item in results if _result_ok(item)]
     if not valid:
-        return (["这次没法帮你把日期算出来，你可以把两个日期写完整再问我。"],
-                "date_tool_failed")
+        return ([DATE_FALLBACK], "date_tool_failed")
     ordered = order_date_results(valid, user_text)
     joined = " ".join(str(item) for item in bubbles if str(item).strip())
     allowed_dates = set()

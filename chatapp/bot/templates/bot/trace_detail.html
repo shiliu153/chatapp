@@ -28,7 +28,7 @@
         <th>重试计数</th><td>生成 {{ turn.retry_count }} 次 / 投递 {{ turn.delivery_retry_count }} 次</td></tr>
     <tr><th>事件接收</th><td>{{ trace.received_at|date:"m-d H:i:s" }}</td><th>首次开始</th><td>{{ trace.started_at|date:"m-d H:i:s" }}</td></tr>
     <tr><th>首次确认发送</th><td>{{ trace.first_sent_at|date:"m-d H:i:s"|default:"—" }}</td><th>最后确认发送</th><td>{{ trace.confirmed_at|date:"m-d H:i:s"|default:"—" }}</td></tr>
-    <tr><th>异步抽取</th><td>{{ trace.extract_outcome|default:"—" }}{% if trace.extract_ms is not None %}（{{ extract_text }}，{{ trace.extract_at|date:"m-d H:i:s" }}）{% endif %}</td>
+    <tr><th>异步抽取</th><td>{{ trace.extract_outcome|default:"—" }}{% if trace.extract_reason %}（原因 {{ trace.extract_reason }}）{% endif %}{% if trace.extract_ms is not None %}（{{ extract_text }}，{{ trace.extract_at|date:"m-d H:i:s" }}）{% endif %}</td>
         <th>最近结束</th><td>{{ trace.finished_at|date:"m-d H:i:s"|default:"—" }}</td></tr>
   </tbody>
 </table>

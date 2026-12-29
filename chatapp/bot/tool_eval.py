@@ -1038,6 +1038,10 @@ def _synthetic_args(schema: dict) -> dict | None:
                 result[name] = "CN"
             elif any(token in lower for token in ("city", "location", "place")):
                 result[name] = "Beijing"
+            elif any(token in lower for token in ("url", "uri", "link", "href")):
+                # 真实只读 fetch 类工具的必填 url:给公开安全样例,仍由服务端做
+                # 公网/端口/重定向校验,不传任何私有地址或真实用户数据。
+                result[name] = "https://example.com/"
             else:
                 result[name] = "synthetic-public"
         elif kind == "integer":

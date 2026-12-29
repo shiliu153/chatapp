@@ -133,7 +133,7 @@
       "expected": [
         {
           "article": "privacy-block",
-          "section": "拉黑和屏蔽的区别"
+          "section": "拉黑和取消拉黑"
         },
         {
           "article": "privacy-block",
@@ -177,7 +177,7 @@
         }
       ],
       "facts": [
-        "不会删除账号或聊天记录"
+        "不会删除账号"
       ]
     },
     {
@@ -193,7 +193,7 @@
         }
       ],
       "facts": [
-        "主动消息"
+        "没有提供关闭主动消息的开关"
       ]
     },
     {
@@ -210,6 +210,38 @@
       ],
       "facts": [
         "连续的状态"
+      ]
+    },
+    {
+      "id": "b-tune-01",
+      "split": "tune",
+      "group": "close-message-reminder",
+      "question": "在哪里关闭消息提醒?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "notifications",
+          "section": "关闭某个会话的消息提醒"
+        }
+      ],
+      "facts": [
+        "免打扰"
+      ]
+    },
+    {
+      "id": "b-tune-02",
+      "split": "tune",
+      "group": "notification-readonly",
+      "question": "通知设置里的开关为什么点不动?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "notifications",
+          "section": "通知设置页为什么开关点不动"
+        }
+      ],
+      "facts": [
+        "即将上线"
       ]
     },
     {
@@ -273,11 +305,11 @@
       "expected": [
         {
           "article": "profile-photos",
-          "section": "修改昵称和签名"
+          "section": "修改昵称和简介"
         }
       ],
       "facts": [
-        "不能与别人重复"
+        "不能与他人的昵称重复"
       ]
     },
     {
@@ -309,7 +341,7 @@
         }
       ],
       "facts": [
-        "点赞不会通知对方"
+        "点赞会通知对方"
       ]
     },
     {
@@ -347,21 +379,21 @@
     {
       "id": "a-hold-09",
       "split": "holdout",
-      "group": "visibility",
-      "question": "资料可见范围在哪里设置?",
+      "group": "visits-hidden",
+      "question": "怎么不让别人看到我最近访问过谁?",
       "should_refuse": false,
       "expected": [
         {
-          "article": "profile-photos",
-          "section": "资料可见范围"
+          "article": "privacy-block",
+          "section": "隐私相关设置在哪些入口"
         },
         {
           "article": "privacy-block",
-          "section": "隐私设置在哪里"
+          "section": "隐身浏览"
         }
       ],
       "facts": [
-        "我的 → 隐私"
+        "隐身浏览"
       ]
     },
     {
@@ -389,15 +421,15 @@
       "expected": [
         {
           "article": "privacy-block",
-          "section": "拉黑和屏蔽的区别"
+          "section": "拉黑和取消拉黑"
         },
         {
           "article": "privacy-block",
-          "section": "隐私设置在哪里"
+          "section": "隐私相关设置在哪些入口"
         }
       ],
       "facts": [
-        "我的 → 隐私"
+        "设置 → 黑名单"
       ]
     },
     {
@@ -414,6 +446,38 @@
       ],
       "facts": [
         "换一张清晰的照片"
+      ]
+    },
+    {
+      "id": "b-hold-01",
+      "split": "holdout",
+      "group": "mute-conversation",
+      "question": "怎么把某一个聊天设为免打扰?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "notifications",
+          "section": "关闭某个会话的消息提醒"
+        }
+      ],
+      "facts": [
+        "长按"
+      ]
+    },
+    {
+      "id": "b-hold-02",
+      "split": "holdout",
+      "group": "notification-center",
+      "question": "在哪里看系统通知和举报处理结果?",
+      "should_refuse": false,
+      "expected": [
+        {
+          "article": "notifications",
+          "section": "系统通知在哪里看"
+        }
+      ],
+      "facts": [
+        "铃铛"
       ]
     },
     {

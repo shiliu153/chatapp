@@ -4,8 +4,8 @@
     1. 两个检索都**不调模型**:记忆与知识各自走注入的 ``memory_fn`` / ``retriever``
        (Task 7/8 接真实实现;测试注入假实现);
     2. 异常一律降级:记忆检索失败 → 空上下文;知识检索失败 → 按无证据处理;
-    3. 知识只在增强路径(全局 ``BOT_AGENT_ENABLED`` ∧ 绑定 ``agent_enabled``)才检索;
-       ``no_evidence`` 不调模型,直接回固定提示(``route="fixed"``)。
+    3. 知识检索与增强灰度解耦:命中产品词的帮助问题无论绑定是否开增强都检索;
+       ``no_evidence`` 不调模型,直接回固定提示(``route="fixed"``)并标降级。
 """
 
 import logging
@@ -85,14 +85,15 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
     """查一次帮助知识库;``no_evidence`` 时回固定提示并终止(不调模型)。
 
     参数说明:
-        state: ``TurnState``(读 ``enhanced`` / ``turn_id`` / ``retrieval``)。
+        state: ``TurnState``(读 ``turn_id`` / ``retrieval``)。
         retriever: ``retrieve(text) -> Retrieval`` 的可调用对象;为空用
             ``knowledge_module.retrieve``。
         knowledge_module: 知识领域模块(默认 ``bot.knowledge``)。
 
     返回参数:
         增量字典:``retrieval`` 与 ``route``(``fixed`` 表示无证据回固定提示,``continue``
-        表示继续拼装);``no_evidence`` 时同时给出 ``bubbles`` / ``status="final"``。
+        表示继续拼装);``no_evidence`` 时同时给出 ``bubbles`` / ``status="final"``
+        与 ``degraded`` / ``degraded_code="knowledge_no_evidence"``。
 
     使用示例:
         ``retrieve_knowledge(state, retriever=knowledge.retrieve,
@@ -106,8 +107,6 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
     if token and not recovery.renew_claim(int(state.get("turn_id")), str(token)):
         return {"status": "stale", "skip_reason": "lease_lost",
                 "lost_ownership": True, "bubbles": [], "route": "end"}
-    if not state.get("enhanced"):
-        return {"retrieval": None, "route": "continue"}
     turn = BotTurn.objects.filter(pk=state.get("turn_id")).first()
     text = str(getattr(turn, "user_text", "") or "")
     try:
@@ -128,6 +127,9 @@ def retrieve_knowledge(state: dict, *, retriever=None, knowledge_module=None) ->
             "status": "final",
             "bubbles": [knowledge_module.fallback_reply(retrieval.reason)],
             "knowledge_version": str(getattr(retrieval, "version_key", "") or ""),
+            "degraded": True,
+            "degraded_code": "knowledge_no_evidence",
+            "failure_phase": "knowledge",
             "route": "fixed",
         }
     return {"retrieval": retrieval,

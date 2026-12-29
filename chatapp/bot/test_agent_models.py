@@ -178,6 +178,22 @@ class BuildChatModelTests(TestCase):
             model = build_chat_model(self.config, _Budget())
         self.assertEqual(float(model.request_timeout), 3.0)
 
+    def test_build_chat_model_explicit_timeout_override(self):
+        """抽取专用 timeout 覆盖默认值;给了预算仍按剩余时间收紧。"""
+
+        class _Budget:
+            """只提供 io_timeout 的最小预算替身。"""
+
+            def io_timeout(self):
+                """返回剩余可用的 I/O 超时(秒)。"""
+                return 3.0
+
+        with self.settings_ctx:
+            wide = build_chat_model(self.config, timeout=60)
+            tight = build_chat_model(self.config, _Budget(), timeout=60)
+        self.assertEqual(float(wide.request_timeout), 60.0)
+        self.assertEqual(float(tight.request_timeout), 3.0)
+
     def test_probe_chat_model_reports_blocked_on_guard_rejection(self):
         """探针:异常链里是出站守卫拒绝时返回 (False, 'blocked'),不抛异常。"""
 
