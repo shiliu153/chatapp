@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **134** 份 / **16** 个目录(不含本文件)。
+共 **135** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -166,7 +166,7 @@ owner: scripts/docs_index.py
 | [testing.md](pitfalls/testing.md) | 踩坑手册 · 测试 |
 | [web.md](pitfalls/web.md) | 踩坑手册 · Web 端(Vue 网页端、构建与部署) |
 
-### `docs/reports/`(16 份)
+### `docs/reports/`(17 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -174,6 +174,7 @@ owner: scripts/docs_index.py
 | [2026-12-12-code-security-review-remediation-status.md](reports/2026-12-12-code-security-review-remediation-status.md) | 代码安全与架构审查的整改台账（2026-12-10 报告 → 逐条状态） |
 | [2026-12-14-personalized-recommendation-analysis.md](reports/2026-12-14-personalized-recommendation-analysis.md) | ChatApp 个性化推荐可行性分析（2026-12-14） |
 | [2026-12-24-recommendation-habits.md](reports/2026-12-24-recommendation-habits.md) | 好巧的匹配与广场推荐，怎样从行为里学到喜好 |
+| [2026-12-29-p0-p1-traffic-validation.md](reports/2026-12-29-p0-p1-traffic-validation.md) | 2026-12-29 P0/P1 持续流量验收异常报告 |
 | [4c8g-chaos-2026-12-14.md](reports/4c8g-chaos-2026-12-14.md) | 2026-12-14 4C8G 新机打崩演练 |
 | [4c8g-full-api-2026-12-19.md](reports/4c8g-full-api-2026-12-19.md) | 2026-12-19 4C8G 全接口(/api/v1)压测 |
 | [4c8g-fullapi-soak-2026-12-21.md](reports/4c8g-fullapi-soak-2026-12-21.md) | 2026-12-21 4C8G 全接口并发长稳(60 job 同时并发,31.5 小时后护栏终止) |
