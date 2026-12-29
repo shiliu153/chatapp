@@ -294,3 +294,8 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
   配 HOME），否则快照里的 `code_sha` 为空，真实测评会报 `input_changed`。评测任务由
   `BotConfig.ready()` 导入 `bot.eval_tasks` 后注册，worker 启动日志的 `[tasks]` 应出现
   `bot.eval_tasks.run_eval` / `bot.eval_tasks.scan_eval_runs`。
+- 真实评测与周期探测（2026-12-29 实测）：crontab 的 `bot_probe_mcp` 每 10 分钟运行一次，
+  `mcp/operations.py::probe()` 无论工具目录是否变化都会 `BotToolRegistryState.bump()`；正在运行
+  的真实 `core` 等评测会因快照 `input_changed/tool_registry_revision` 中止（#1051 验收时 #10/#11
+  即跨过 16:40 探测点失败）。修复前安排真实评测应避开整十分钟窗口；不要用改 snapshot 或跳过
+  LiveGuard 的方式绕过。
