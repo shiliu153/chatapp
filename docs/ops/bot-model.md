@@ -283,3 +283,8 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
 - 新增迁移 `0020`–`0025` 上线前需在评测库 / 生产库执行 `migrate`；Celery Beat 条目
   `bot-eval-scan-runs` 与 `bot-prune-turn-traces` 生效需要重启 beat。涉及迁移与权限的改动
   按仓库规则由人审合并。
+- 部署注意（2026-12-29 生产实况）：独立 `bot_eval` worker 若由 supervisor 启动、环境没有
+  `HOME`，需在系统级 `/etc/gitconfig` 配 `safe.directory=/www/wwwroot/chatapp`（或给 worker
+  配 HOME），否则快照里的 `code_sha` 为空，真实测评会报 `input_changed`。评测任务由
+  `BotConfig.ready()` 导入 `bot.eval_tasks` 后注册，worker 启动日志的 `[tasks]` 应出现
+  `bot.eval_tasks.run_eval` / `bot.eval_tasks.scan_eval_runs`。

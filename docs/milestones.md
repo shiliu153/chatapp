@@ -163,6 +163,8 @@ M0–M3 与后续七次追加均已交付(各有 spec+plan);当前处于 M4(运�
 
 | 2026-12-22 | **AI 搭子迁移到 LangGraph + LangChain 向量 RAG 并上线**（PR #958，上线 SHA `cb976853`；已归档：[bot-langgraph-migration-design](superpowers/archive/specs/2026-12-22-bot-langgraph-migration-design.md) + [plan](superpowers/archive/plans/2026-12-22-bot-langgraph-migration.md)）：`bot/agent/graph.py` 状态图接管一轮生成，`ChatOpenAI` / `OpenAIEmbeddings` / `QdrantVectorStore` / `StructuredTool` 替换自研编排、模型客户端、检索与工具；知识库与长期记忆改为 bge-m3 1024 维 + Qdrant 向量检索；4C8G 承载 TEI embedding + Qdrant；删除旧 `orchestrator.py` / `llm.py` / `prompt.py` / `tools.py`。真实向量检索夹具评测 holdout Recall@3 12/12、拒答 12/12（2026-12-22，见 `docs/ops/bot-knowledge.md`）；生产部署与冒烟见 `docs/ops/release.md` §6.21。留给人验：真实帮助文章发布与阈值重校准、人工答案忠实度核对 | PR #958 |
 
+| 2026-12-29 | **AI 搭子 P1 测评中心、运行追踪与主备路由上线**（PR #1047 `37e6a739` + 生产修复 PR #1048 `d8398acc` / #1049 `d1c56aa9`，最终在线 SHA `d1c56aa9`，不升版本；详见 [release.md](ops/release.md) §6.42）：新增 `bot_eval` 独立 worker、`/ops/bots/evaluations/`、`/ops/bots/traces/`、`/ops/bots/anomalies/`、`/ops/bots/routes/`；迁移 `bot.0020`–`0025`、运营账号显式授予 5 个评测/路由权限；上线期修掉 `bot.eval_tasks` 未注册（#1048）与隔离进程 naive UTC 快照误判（#1049），并处理 2C2G OOM（新增 2GB `/www/swap2`、`/etc/gitconfig` safe.directory）。脚本 local 40/40 通过；真实 core 默认 #11 8/9、备用 #2 6/9；主备路由仅开 `observe`，因备用评测未过不满足实际切换资格。留给人验：备用模型达标后再开 `gray/all`、R01/D01/K01/T02 失败项、浏览器走查、真实只读 MCP 小样本、24h 内存观察 | PR #1047 #1048 #1049 |
+
 ## 怎么维护
 
 - 新增一行:在该行对应日期位置插入,格式 `| YYYY-MM-DD | **主题**交付(关键文件 / 开关 / 测试数 / PR 号):一句话结论 |`;

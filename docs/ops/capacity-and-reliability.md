@@ -275,6 +275,11 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
   (available 不够时做会把自己抖进 OOM,**不要**在 690 MB 这个水位上试)。
 - **没做的两条及理由**:① 再加 1 GB swapfile —— 要动 `/etc/fstab`,而且当前问题是「滞留」不是「不够」;
   ② 迁走观测栈 —— 实测只占 ~215 MB,收益最小、成本最高。
+- **2026-12-29 补充(P1 部署)**:加独立 `bot_eval` worker 后 2C2G 出现实际 OOM(`mysqld` 被
+  OOM killer 杀掉；1GB swap 满载，部署前 11:59 / 12:09 已有 dmesg 记录)。当日新增 2GB
+  持久 swapfile `/www/swap2` 并写入 `/etc/fstab`(原 fstab 备份
+  `/etc/fstab.bak.20261229-122132`)，总 swap 3GB；补后 available 约 700MB–1GB、无新增 OOM。
+  是否长期保留待 24h `MemoryPressure` / `vmstat si/so` 观察后评估。
 
 ### 8.4 告警与验收
 
