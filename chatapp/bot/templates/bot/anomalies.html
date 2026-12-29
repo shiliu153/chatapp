@@ -92,7 +92,7 @@
   </tbody>
 </table>
 {% endif %}
-{% include "bot/_anomaly_turn_table.html" with rows=overview.config_turns table_id="config" empty="近 {{ overview.summary.window_days }} 天没有鉴权 / 策略 / 密钥类的失败轮次。" %}
+{% include "bot/_anomaly_turn_table.html" with rows=overview.config_turns table_id="config" empty=config_empty_text %}
 </article>
 
 <article>
