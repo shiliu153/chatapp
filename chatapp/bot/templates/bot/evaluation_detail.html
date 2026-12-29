@@ -1,0 +1,87 @@
+{% extends "ops/base.html" %}
+{% block page_title %}评测运行 #{{ run.pk }}{% endblock %}
+{% block content %}
+{% if messages %}{% for message in messages %}<p class="ops-notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% endif %}
+{% if active %}<script>setTimeout(function(){window.location.reload();},5000);</script>{% endif %}
+<p><a href="{% url 'ops:bot_evaluations' %}">← 返回模型测评</a> ·
+  <a href="{% url 'ops:bot_eval_compare' %}?{{ compare_query }}">版本对比</a> ·
+  {% if can_view %}<a href="{% url 'ops:bot_eval_export' run.pk %}?format=json">下载 JSON</a> ·
+  <a href="{% url 'ops:bot_eval_export' run.pk %}?format=csv">下载 CSV</a>{% endif %}
+</p>
+
+<p class="ops-hint">
+  状态：<strong>{{ run.get_status_display }}</strong>
+  {% if run.failure_code %}（{{ run.failure_code }}{% if run.failure_field %} @ {{ run.failure_field }}{% endif %}）{% endif %}
+  · 场景：<strong>{{ run.get_kind_display }}</strong>
+  · 模式：<strong>{{ run.get_mode_display }}</strong>
+  · 模型：<strong>{{ model_name }}</strong>
+  {% if model_meta.config_id %}（配置 #{{ model_meta.config_id }}）{% endif %}
+  · 模型版本：<code>{{ model_meta.version }}</code>
+  · 快照摘要：<code>{{ run.snapshot_digest|slice:":16" }}</code>
+  · 题库摘要：<code>{{ catalog_digest|slice:":12" }}</code>
+  · 判分版本：{{ grading_version }}
+</p>
+<p class="ops-hint">
+  计划：{{ run.planned_cases }} 个会话 / {{ run.planned_turns }} 轮；已完成 {{ run.completed_turns }} 轮。
+  开始：{{ run.started_at|date:"Y-m-d H:i:s"|default:"—" }}；结束：{{ run.ended_at|date:"Y-m-d H:i:s"|default:"—" }}；
+  心跳：{{ run.heartbeat_at|date:"Y-m-d H:i:s"|default:"—" }}；已运行 {{ elapsed_seconds }} 秒。
+</p>
+<p class="ops-hint">
+  剩余预算：请求 {{ remaining.requests }} / {{ run.max_requests }} · token {{ remaining.tokens }} / {{ run.max_tokens }} ·
+  时间 {{ remaining.seconds }} 秒；
+  金额上限：{% if run.max_cost_micros is None %}未设{% else %}{{ run.max_cost_micros }} 微元{% endif %}；
+  已用成本：{% if run.cost_known %}{{ run.used_cost_micros }} 微元{% else %}未知（缺单价或上游未返回用量）{% endif %}。
+  {% if run.inflight_unit %}进行中的会话单元：<code>{{ run.inflight_unit.unit_key }}</code>（{{ run.inflight_unit.state }}）{% endif %}
+</p>
+{% if can_handle and active %}
+<form method="post" action="{% url 'ops:bot_eval_cancel' run.pk %}">
+  {% csrf_token %}<button type="submit" class="secondary">取消任务</button>
+</form>
+{% endif %}
+
+<h3>匿名结果</h3>
+<form method="get" class="ops-filters">
+  <label>判定
+    <select name="verdict">
+      <option value="">全部</option>
+      {% for value, label in verdict_choices %}<option value="{{ value }}" {% if filters.verdict == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>失败归类
+    <select name="kind">
+      <option value="">全部</option>
+      {% for value, label in kind_choices %}<option value="{{ value }}" {% if filters.kind == value %}selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>配对用例<input type="text" name="case_key" value="{{ filters.case_key }}" placeholder="local:T01"></label>
+  <button type="submit">筛选</button>
+</form>
+{% if run.summary.failures %}
+<p class="ops-hint">失败摘要（匿名）：{% for item in run.summary.failures %}<code>{{ item.case_key }}/{{ item.variant }}#{{ item.turn_index }} {{ item.check }}（{{ item.reason }}）</code> {% endfor %}</p>
+{% endif %}
+<table class="ops-table">
+  <thead><tr><th>配对用例</th><th>变体</th><th>重复</th><th>轮次</th><th>判定</th><th>失败归类</th><th>失败断言 / 原因</th><th>路径标记</th><th>耗时 ms</th><th>模型请求</th><th>token</th><th>降级</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+    <tr>
+      <td><code>{{ row.case_key }}</code></td><td>{{ row.variant }}</td><td>{{ row.repeat_index }}</td><td>{{ row.turn_index }}</td>
+      <td>{{ row.get_verdict_display }}</td><td>{{ row.failure_kind|default:"—" }}</td>
+      <td>{% if row.failure_check %}{{ row.failure_check }} / {% endif %}{{ row.failure_category|default:"—" }}</td>
+      <td>
+        {% if row.path.controlled_response %}受控返回 {% endif %}
+        {% if row.path.no_model_branch %}无模型 {% endif %}
+        {% if row.path.real_generation %}真实生成 {% endif %}
+        {% if row.path.scripted_generation %}脚本生成 {% endif %}
+        {% if row.path.real_retrieval %}真实检索 {% endif %}
+        {% if row.path.real_tool %}真实工具 {% endif %}
+      </td>
+      <td>{{ row.elapsed_ms }}</td><td>{{ row.model_requests }}</td>
+      <td>{% if row.tokens_observed %}{{ row.prompt_tokens|default:0 }}/{{ row.completion_tokens|default:0 }}{% else %}未测{% endif %}</td>
+      <td>{% if row.degraded %}是{% else %}—{% endif %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="12">没有匹配的结果（或任务尚未产出结果）。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

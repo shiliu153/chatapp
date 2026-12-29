@@ -30,6 +30,7 @@ from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 
 from .. import knowledge, memory
+from .. import trace as turn_trace
 from .nodes import context, finalize, gates, generation, retrieval
 from .state import FINAL, STALE, TurnBudget, TurnResult, TurnState
 
@@ -64,25 +65,33 @@ def build_graph(*, retriever=None, memory_fn=None, model=None, knowledge_module=
     if memory_fn is None:
         memory_fn = memory.retrieve
     graph = StateGraph(TurnState)
-    graph.add_node("precheck", gates.precheck)
-    graph.add_node("load_context", context.load_context)
-    graph.add_node("retrieve_memory",
-                   partial(retrieval.retrieve_memory, memory_fn=memory_fn))
-    graph.add_node("retrieve_knowledge",
-                   partial(retrieval.retrieve_knowledge, retriever=retriever,
-                           knowledge_module=knowledge_module))
-    graph.add_node("compose",
-                   partial(generation.compose, knowledge_module=knowledge_module))
-    graph.add_node("call_model", partial(generation.call_model, model=model, on_model_start=on_model_start))
-    graph.add_node("gate_tool", generation.gate_tool)
-    graph.add_node("run_tool", generation.run_tool)
-    graph.add_node("regenerate", partial(generation.regenerate, model=model))
-    graph.add_node("finalize",
-                   partial(finalize.finalize, knowledge_module=knowledge_module))
-    graph.add_node("output_filter", finalize.output_filter)
-    graph.add_node("commit_check",
-                   partial(finalize.commit_check, knowledge_module=knowledge_module))
-    graph.add_node("fixed_reply", finalize.fixed_reply)
+    graph.add_node("precheck", turn_trace.wrap_node("precheck", gates.precheck))
+    graph.add_node("load_context",
+                   turn_trace.wrap_node("load_context", context.load_context))
+    graph.add_node("retrieve_memory", turn_trace.wrap_node(
+        "retrieve_memory", partial(retrieval.retrieve_memory, memory_fn=memory_fn)))
+    graph.add_node("retrieve_knowledge", turn_trace.wrap_node(
+        "retrieve_knowledge",
+        partial(retrieval.retrieve_knowledge, retriever=retriever,
+                knowledge_module=knowledge_module)))
+    graph.add_node("compose", turn_trace.wrap_node(
+        "compose", partial(generation.compose, knowledge_module=knowledge_module)))
+    graph.add_node("call_model", turn_trace.wrap_node(
+        "call_model", partial(generation.call_model, model=model,
+                              on_model_start=on_model_start)))
+    graph.add_node("gate_tool", turn_trace.wrap_node("gate_tool", generation.gate_tool))
+    graph.add_node("run_tool", turn_trace.wrap_node("run_tool", generation.run_tool))
+    graph.add_node("regenerate", turn_trace.wrap_node(
+        "regenerate", partial(generation.regenerate, model=model)))
+    graph.add_node("finalize", turn_trace.wrap_node(
+        "finalize", partial(finalize.finalize, knowledge_module=knowledge_module)))
+    graph.add_node("output_filter",
+                   turn_trace.wrap_node("output_filter", finalize.output_filter))
+    graph.add_node("commit_check", turn_trace.wrap_node(
+        "commit_check", partial(finalize.commit_check,
+                                knowledge_module=knowledge_module)))
+    graph.add_node("fixed_reply",
+                   turn_trace.wrap_node("fixed_reply", finalize.fixed_reply))
 
     graph.add_edge(START, "precheck")
     graph.add_conditional_edges("precheck", gates.route_after_precheck,
@@ -146,7 +155,8 @@ def _initial_state(binding, turn, config, budget: TurnBudget,
         "max_model_calls": int(budget.max_model_calls),
         "model_calls": int(budget.model_calls),
         "revision": int(getattr(turn, "memory_revision", 0) or 0),
-        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "model": "", "latency_ms": 0},
+        "usage": {"prompt_tokens": 0, "completion_tokens": 0, "model": "",
+                  "latency_ms": 0, "unknown_usage_calls": 0},
         "context": {},
         "bubbles": [],
         "sources": [],
@@ -204,7 +214,7 @@ def _to_result(state: dict, started: float) -> TurnResult:
 def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
              memory_fn=None, knowledge_module=None,
              model_ready: bool | None = None, on_model_start=None,
-             claim_token: str | None = None) -> TurnResult:
+             claim_token: str | None = None, trace=None) -> TurnResult:
     """执行一轮生成:构造初始状态 → 编译并运行状态图 → 转成 ``TurnResult``。
 
     参数说明:
@@ -220,6 +230,7 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
         model_ready: 任务层给的模型可用性结论(``services.llm_available``);
             ``False`` 时安全前置放行后直接 ``deferred``(一次模型都不调)。
         claim_token: 本轮的认领令牌;为空表示直接调用(测试 / 兼容路径)。
+        trace: 可选的运行追踪记录器;传入后会写入图状态并记录每个节点阶段耗时。
 
     返回参数:
         ``TurnResult``:``final`` / ``stale`` / ``deferred`` / ``failed``。
@@ -232,6 +243,8 @@ def run_turn(binding, turn, *, config, budget=None, model=None, retriever=None,
     state = _initial_state(binding, turn, config, budget, model_ready=model_ready)
     if claim_token:
         state["claim_token"] = str(claim_token)
+    if trace is not None:
+        state["trace"] = trace
     graph = build_graph(retriever=retriever, memory_fn=memory_fn, model=model,
                         knowledge_module=knowledge_module, on_model_start=on_model_start)
     try:

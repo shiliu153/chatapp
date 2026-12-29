@@ -1,0 +1,91 @@
+{% extends "ops/base.html" %}
+{% block page_title %}运行追踪 · {{ trace.trace_id }}{% endblock %}
+{% block content %}
+<p class="ops-hint">
+  <a href="{% url 'ops:bot_traces' %}">← 追踪列表</a> ·
+  <a href="{% url 'ops:bot_anomalies' %}">异常管理</a> ·
+  只读匿名元数据：不含用户原文、模型正文、提示全文、工具参数或结果。模拟 IM 的发送耗时只代表服务端调用。
+</p>
+
+<article>
+<h3>概要</h3>
+<div class="ops-stats ops-stats-5">
+  <div class="ops-stat"><div class="ops-stat-label">排队</div><div class="ops-stat-value">{{ queue_text }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">绑定锁等待</div><div class="ops-stat-value">{{ lock_text }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">生成</div><div class="ops-stat-value">{{ generate_text }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">发送</div><div class="ops-stat-value">{{ send_text }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">总耗时</div><div class="ops-stat-value">{{ total_text }}</div></div>
+</div>
+<table class="ops-table">
+  <tbody>
+    <tr><th>追踪号</th><td><code>{{ trace.trace_id }}</code></td><th>轮次</th><td>#{{ trace.turn_id }}（{{ turn_outcome_label }}）</td></tr>
+    <tr><th>终态</th><td>{{ turn_outcome_label }}</td><th>原因</th><td>{{ trace.reason|default:"—" }}</td></tr>
+    <tr><th>失败原因码</th><td>{{ trace.failure_code|default:"—" }}</td><th>失败阶段</th><td>{{ trace.failure_phase|default:"—" }}</td></tr>
+    <tr><th>跳过原因</th><td>{{ trace.skip_reason|default:"—" }}</td><th>模型</th><td>{{ trace.model|default:"—" }}</td></tr>
+    <tr><th>模型 / 工具调用</th><td>{{ trace.model_calls }} / {{ trace.tool_calls }}（失败 {{ trace.failed_calls }}，未知用量 {{ trace.unknown_usage_calls }}，切换 {{ trace.switch_calls }}）</td>
+        <th>气泡确认</th><td>{{ trace.delivery_confirmed }} / {{ trace.delivery_total }}{% if trace.partial_sent %}（部分发送）{% endif %}</td></tr>
+    <tr><th>降级</th><td>{% if trace.degraded %}是{% if trace.degrade_reason %}（{{ trace.degrade_reason }}）{% endif %}{% else %}否{% endif %}</td>
+        <th>重试计数</th><td>生成 {{ turn.retry_count }} 次 / 投递 {{ turn.delivery_retry_count }} 次</td></tr>
+    <tr><th>事件接收</th><td>{{ trace.received_at|date:"m-d H:i:s" }}</td><th>首次开始</th><td>{{ trace.started_at|date:"m-d H:i:s" }}</td></tr>
+    <tr><th>首次确认发送</th><td>{{ trace.first_sent_at|date:"m-d H:i:s"|default:"—" }}</td><th>最后确认发送</th><td>{{ trace.confirmed_at|date:"m-d H:i:s"|default:"—" }}</td></tr>
+    <tr><th>异步抽取</th><td>{{ trace.extract_outcome|default:"—" }}{% if trace.extract_ms is not None %}（{{ extract_text }}，{{ trace.extract_at|date:"m-d H:i:s" }}）{% endif %}</td>
+        <th>最近结束</th><td>{{ trace.finished_at|date:"m-d H:i:s"|default:"—" }}</td></tr>
+  </tbody>
+</table>
+</article>
+
+<article>
+<h3>事件时间线 <small>{{ events|length }} 条</small></h3>
+<table class="ops-table">
+  <thead><tr><th>时间</th><th>阶段</th><th>结果</th><th>耗时</th><th>受控详情</th></tr></thead>
+  <tbody>
+  {% for event in events %}
+    <tr>
+      <td><code>{{ event.at }}</code></td>
+      <td>{{ event.stage_label }}</td>
+      <td>{{ event.outcome_label }}</td>
+      <td>{{ event.duration_text }}</td>
+      <td>{% for meta in event.meta_items %}{{ meta.label }}={{ meta.value }}{% if not forloop.last %} · {% endif %}{% empty %}—{% endfor %}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="5">还没有事件记录。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</article>
+
+<article>
+<h3>逐气泡确认 <small>{{ deliveries|length }} 条</small></h3>
+<table class="ops-table">
+  <thead><tr><th>序号</th><th>状态</th><th>尝试次数</th><th>失败原因码</th><th>确认时间</th></tr></thead>
+  <tbody>
+  {% for row in deliveries %}
+    <tr><td>{{ row.ordinal }}</td><td>{{ row.status_label }}</td><td>{{ row.attempts }}</td><td>{{ row.error_code|default:"—" }}</td><td>{{ row.sent_at|date:"m-d H:i:s"|default:"—" }}</td></tr>
+  {% empty %}
+    <tr><td colspan="5">这一轮没有投递记录（尚未生成气泡或走了不发送路径）。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</article>
+
+<article>
+<h3>工具调用记录 <small>{{ tool_runs|length }} 条</small></h3>
+<table class="ops-table">
+  <thead><tr><th>步骤</th><th>工具</th><th>版本</th><th>执行类型</th><th>状态</th><th>错误类别</th><th>耗时</th><th>排队</th><th>缓存 / 降级</th><th>创建时间</th></tr></thead>
+  <tbody>
+  {% for row in tool_runs %}
+    <tr>
+      <td>{{ row.step }}</td><td>{{ row.tool_name }}</td><td>{{ row.tool_version }}</td>
+      <td>{{ row.executor_type }}{% if row.server_key %}（{{ row.server_key }}）{% endif %}</td>
+      <td>{{ row.status_label }}</td><td>{{ row.error_category|default:"—" }}</td>
+      <td>{{ row.latency_ms }}ms</td><td>{{ row.queue_ms }}ms</td>
+      <td>{% if row.cache_hit %}命中{% else %}—{% endif %}{% if row.fallback_type %} / {{ row.fallback_type }}{% endif %}</td>
+      <td>{{ row.created_at|date:"m-d H:i:s" }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="10">这一轮没有工具调用记录。</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</article>
+{% endblock %}

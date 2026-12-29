@@ -16,7 +16,10 @@ from django.contrib.auth import views as auth_views
 from django.urls import path
 
 from bot import ops_views as bot_views
+from bot import eval_ops_views as bot_eval_views
 from bot import mcp_ops as bot_mcp_views
+from bot import route_ops_views as bot_route_views
+from bot import trace_ops_views as bot_trace_views
 from bot import tool_ops as bot_tool_views
 
 from . import views
@@ -93,6 +96,13 @@ urlpatterns = [
          name="bot_model_default"),
     path("bots/models/<int:config_id>/test", bot_views.bot_model_test,
          name="bot_model_test"),
+    # P1-E 主备模型路由:查看需要 view_eval，修改需要 route_eval
+    path("bots/routes/", bot_route_views.bot_routes, name="bot_routes"),
+    path("bots/routes/save", bot_route_views.bot_routes_save, name="bot_routes_save"),
+    path("bots/routes/disable-all", bot_route_views.bot_routes_disable_all,
+         name="bot_routes_disable_all"),
+    path("bots/routes/<str:purpose>/disable", bot_route_views.bot_route_disable,
+         name="bot_route_disable"),
     # embedding 配置(向量检索的 4C8G 入口;权限与模型配置同一套 bot.manage_model)
     path("bots/embedding/", bot_views.bot_embedding, name="bot_embedding"),
     path("bots/embedding/save", bot_views.bot_embedding_save, name="bot_embedding_save"),
@@ -112,4 +122,22 @@ urlpatterns = [
     path("bots/probes/", bot_views.bot_probes, name="bot_probes"),
     # 成本看板:只读 bot_usagedaily,不改任何 bot 行为
     path("bots/usage/", bot_views.bot_usage, name="bot_usage"),
+    path("bots/evaluations/", bot_eval_views.eval_home, name="bot_evaluations"),
+    path("bots/evaluations/create", bot_eval_views.eval_create, name="bot_eval_create"),
+    path("bots/evaluations/compare", bot_eval_views.eval_compare, name="bot_eval_compare"),
+    path("bots/evaluations/reviews/", bot_eval_views.eval_reviews, name="bot_eval_reviews"),
+    path("bots/evaluations/reviews/item", bot_eval_views.eval_review_item,
+         name="bot_eval_review_item"),
+    path("bots/evaluations/<int:run_id>/", bot_eval_views.eval_detail,
+         name="bot_eval_detail"),
+    path("bots/evaluations/<int:run_id>/cancel", bot_eval_views.eval_cancel,
+         name="bot_eval_cancel"),
+    path("bots/evaluations/<int:run_id>/export", bot_eval_views.eval_export,
+         name="bot_eval_export"),
+    path("bots/traces/", bot_trace_views.trace_home, name="bot_traces"),
+    path("bots/traces/<str:trace_id>/", bot_trace_views.trace_detail,
+         name="bot_trace_detail"),
+    path("bots/anomalies/", bot_trace_views.anomalies, name="bot_anomalies"),
+    path("bots/anomalies/turn/<int:turn_id>/action",
+         bot_trace_views.anomaly_turn_action, name="bot_anomaly_turn_action"),
 ]

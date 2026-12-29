@@ -61,7 +61,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient, models as qdrant_models
 
-from .. import eval_data, knowledge, memory, revisions, safety, services
+from .. import (eval_data, eval_snapshot, knowledge, memory, revisions, routing, safety,
+                services)
 from .. import tasks as bot_tasks
 from ..models import (BotBinding, BotInstance, BotModelConfig, BotPersona, BotSession,
                       BotToolRun, BotTurn, BotCrisisEvent)
@@ -73,7 +74,9 @@ from .tools.handlers import date_diff as date_diff_module
 from .tools import registry as tool_registry
 
 #: 匿名记录的 schema 版本(字段稳定,下一轮版本对比按它读)
-REPLAY_SCHEMA = "bot_agent_replay/v1"
+REPLAY_SCHEMA = eval_snapshot.REPLAY_SCHEMA
+#: 判分规则版本(断言口径改动时递增，两版对比时用于识别不可直接比较)
+GRADING_VERSION = eval_snapshot.GRADING_VERSION
 #: 统一题库目录下的本地试评表与公开改编题（题库数据全部在 JSON 中）
 CASE_FILE = eval_data.EVAL_DIR / "replay_local.json"
 _LOCAL_DOC, _ = eval_data.load_cases("replay:local")
@@ -174,6 +177,32 @@ T02_DAYS = 147
 
 class ReplayUnavailable(RuntimeError):
     """回放环境不满足条件(例如 ``--model real`` 没有可用的模型配置)。"""
+
+
+class ReplayStop(BaseException):
+    """评测守卫要求立即停止(取消 / 预算 / 输入变化)。
+
+    继承 ``BaseException`` 以便穿过生成节点的 ``except Exception`` 兜底捕获，
+    由 ``run_cases`` 在会话事务外统一收敛为匿名停止原因。
+
+    Attributes:
+        code: 停止原因短码(``cancelled`` / ``budget_requests`` / ``input_changed`` 等)。
+        field: 触发停止的字段或对象(可空)。
+    """
+
+    def __init__(self, code: str, field: str = ""):
+        """记下停止原因。
+
+        参数说明:
+            code: 停止原因短码。
+            field: 触发停止的字段路径或对象描述。
+
+        返回参数:
+            无返回值(构造函数)。
+        """
+        super().__init__(code, field)
+        self.code = str(code)
+        self.field = str(field or "")
 
 
 @dataclass(frozen=True)
@@ -495,15 +524,17 @@ class _ModelLedger:
 class _CountingModel:
     """统计生成请求，在第一次返回时可模拟并发清空或解绑。"""
 
-    def __init__(self, inner, ledger: _ModelLedger):
+    def __init__(self, inner, ledger: _ModelLedger, guard=None):
         """记下底层模型与账本。
 
         参数说明:
             inner: 真实聊天模型(``ChatOpenAI``)。
             ledger: 调用账本。
+            guard: 评测守卫(可选);在每次外呼前后回调，抛 ``ReplayStop`` 即停止。
         """
         self.inner = inner
         self.ledger = ledger
+        self.guard = guard
 
     def bind_tools(self, tools, **kwargs):
         """记录本轮提供的工具名,并返回绑定工具后的包装模型。
@@ -516,7 +547,7 @@ class _CountingModel:
             包装后的模型对象。
         """
         self.ledger.bound_tools.append([str(getattr(item, "name", "")) for item in tools])
-        return _CountingModel(self.inner.bind_tools(tools, **kwargs), self.ledger)
+        return _CountingModel(self.inner.bind_tools(tools, **kwargs), self.ledger, self.guard)
 
     def invoke(self, messages):
         """记一次调用并把消息转发给真实模型。
@@ -527,9 +558,18 @@ class _CountingModel:
         返回参数:
             真实模型的响应。
         """
+        if self.guard is not None:
+            self.guard.before_model_call()
         self.ledger.calls += 1
         self.ledger.messages.append(list(messages))
-        reply = self.inner.invoke(messages)
+        try:
+            reply = self.inner.invoke(messages)
+        except BaseException:
+            if self.guard is not None and hasattr(self.guard, "after_model_error"):
+                self.guard.after_model_error()
+            raise
+        if self.guard is not None:
+            self.guard.after_model_call(reply)
         if self.ledger.calls == 1 and self.ledger.after_first:
             self.ledger.after_first()
         return reply
@@ -1140,7 +1180,8 @@ def _judge_r01(retry: _TurnRun, prepared: _TurnRun, saved_text: str) -> list:
 
 
 def _build_record(*, case: CaseSpec, run_index: int, variant: str, turn_index: int,
-                  run: _TurnRun, checks: list, extra: dict | None = None) -> dict:
+                  run: _TurnRun, checks: list, extra: dict | None = None,
+                  controlled: bool = False, model_mode: str = "scripted") -> dict:
     """把一轮观测与判定拼成匿名的逐轮记录行。
 
     参数说明:
@@ -1151,6 +1192,8 @@ def _build_record(*, case: CaseSpec, run_index: int, variant: str, turn_index: i
         run: 本轮观测。
         checks: 本轮逐项断言 ``[{"id", "status"}]``。
         extra: 附加字段(例如 R01 的首次生成摘要)。
+        controlled: 该轮是否使用受控返回(非真实模型生成)。
+        model_mode: ``scripted`` 或 ``real``;用于标注执行路径。
 
     返回参数:
         可直接 ``json.dumps`` 的记录字典;未观测的值写 ``None``。
@@ -1174,6 +1217,22 @@ def _build_record(*, case: CaseSpec, run_index: int, variant: str, turn_index: i
     prompt_tokens = int(graph_result.prompt_tokens) if graph_result is not None else None
     completion_tokens = int(graph_result.completion_tokens) if graph_result is not None else None
     model_name = (str(graph_result.model or "") if graph_result is not None else None)
+    model_requests = int(run.model_calls or 0)
+    tool_rows = list(getattr(run, "tool_runs_new", []) or [])
+    real_tool = any(str(getattr(row, "executor_type", "") or "") == "mcp"
+                    for row in tool_rows) and model_mode == "real"
+    paths = {
+        "controlled_response": bool(controlled),
+        "no_model_branch": model_requests == 0,
+        "real_generation": bool(model_mode == "real" and model_requests > 0
+                                and not controlled),
+        "scripted_generation": bool(model_mode == "scripted" and model_requests > 0
+                                    and not controlled),
+        "real_retrieval": False,
+        "real_tool": bool(real_tool),
+        "retrieval_origin": "in_memory_fixture",
+        "sender_origin": "simulated",
+    }
     record = {
         "run": run_index,
         "case_id": case.case_id,
@@ -1206,6 +1265,7 @@ def _build_record(*, case: CaseSpec, run_index: int, variant: str, turn_index: i
         "skip_reason": run.skip_reason,
         "degraded": run.degraded,
         "failure_code": run.failure_code,
+        "path": paths,
         "checks": checks,
         "manual": {"task": None, "expression": None},
         "failure": failure,
@@ -1235,49 +1295,20 @@ def _file_sha(path) -> str:
 
 def _code_sha() -> str:
     """取当前代码 SHA(取不到时返回空串,不让回放失败)。"""
-    try:
-        out = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=settings.BASE_DIR,
-                                      text=True, timeout=5)
-        return out.strip()
-    except Exception:  # noqa: BLE001 没有 git 也能跑回放
-        return ""
+    return eval_snapshot.code_sha()
 
 
 def _meta(*, model_mode: str, config, repeat: int, inject: str | None,
           knowledge_fixture: dict) -> dict:
-    """拼报告抬头的固定输入(代码 / 模型 / 提示 / 知识 / 时钟 / 开关)。"""
-    return {
-        "schema": REPLAY_SCHEMA,
-        "catalog": {"version": CATALOG["version"], "sha": _file_sha(CASE_FILE),
-                    "sources": CATALOG["sources"], "adaptations": CATALOG["adaptations"]},
-        "code_sha": _code_sha(),
-        "model": _model_meta(model_mode=model_mode, config=config),
-        "prompt_sha": _file_sha(prompts.__file__),
-        "persona": {"slug": PERSONA_SLUG, "version": PERSONA_VERSION},
-        "knowledge_release": {
-            "fixture": "bot/data/knowledge/corpus",
-            "version_key": str(knowledge_fixture.get("version_key") or ""),
-            "eval_items": list(knowledge_fixture.get("eval_items") or []),
-        },
-        "embedding": {"kind": "fake_hash", "dim": FAKE_EMBED_DIM},
-        "retrieval": {"top_k": int(getattr(settings, "BOT_KNOWLEDGE_TOP_K", 3)),
-                      "min_similarity": REPLAY_MIN_SIMILARITY},
-        "isolation": {"memory_store": "in_memory", "knowledge_store": "in_memory_qdrant",
-                      "sender": "simulated", "transaction": "rolled_back"},
-        "clock": {"utc": DEFAULT_CLOCK_UTC.isoformat(), "timezone": DEFAULT_CLOCK_ZONE,
-                  "label": DEFAULT_CLOCK_LABEL},
-        "switches": {
-            "BOT_AGENT_ENABLED": True,
-            "BOT_MEMORY_ENABLED": True,
-            "BOT_CHAT_SCENES": True,
-            "BOT_TOOL_TODAY_TIMEZONE": DEFAULT_CLOCK_ZONE,
-            "binding.agent_enabled": "per_case",
-        },
-        "repeat": int(repeat),
-        "fault_injection": inject,
-        "verdict_scale": ["pass", "fail", CHECK_UNTESTED],
-        "manual_fields": ["task", "expression"],
+    """拼报告抬头的只读运行快照(含运行内实际知识发布指纹)。"""
+    release = {
+        "fixture": "bot/data/knowledge/corpus",
+        "version_key": str(knowledge_fixture.get("version_key") or ""),
+        "eval_items": list(knowledge_fixture.get("eval_items") or []),
     }
+    return eval_snapshot.build_snapshot(
+        model_mode=model_mode, config=config, repeat=repeat, inject=inject,
+        knowledge_release=release)
 
 
 def _case_switches(case: CaseSpec) -> dict:
@@ -1322,8 +1353,8 @@ def _case_record(*, case: CaseSpec, run_index: int, variant: str, turns: list,
     return record
 
 
-def _model_ledger_for(*, model_mode: str, scripted_model):
-    """用同一个观测点记录脚本和真实模型的调用。"""
+def _model_ledger_for(*, model_mode: str, scripted_model, guard=None):
+    """用同一个观测点记录脚本和真实模型的调用(守卫可选)。"""
     ledger = _ModelLedger()
 
     def _build(config=None, budget=None):
@@ -1331,7 +1362,7 @@ def _model_ledger_for(*, model_mode: str, scripted_model):
         from . import models as agent_models
 
         inner = scripted_model if model_mode == "scripted" else agent_models.build_chat_model(config, budget)
-        return _CountingModel(inner, ledger)
+        return _CountingModel(inner, ledger, guard)
 
     return ledger, _build
 
@@ -1576,7 +1607,7 @@ def _judge_boundary(case, runs, binding, writes):
 
 
 def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
-              config, inject: str | None) -> dict:
+              config, inject: str | None, guard=None) -> dict:
     """在已开的夹具事务里跑一条用例,返回匿名用例记录。
 
     参数说明:
@@ -1586,6 +1617,7 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
         model_mode: ``scripted`` 或 ``real``。
         config: 脚本模式的合成配置或真实模式的配置快照。
         inject: 注入错误短码或 ``None``。
+        guard: 评测守卫(可选);挂在模型包装上做取消 / 预算 / 输入变更检查。
 
     返回参数:
         用例记录字典。
@@ -1596,7 +1628,8 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
     controlled = case.case_id == "K03" or variant == "forced"
     generation_mode = "scripted" if controlled else model_mode
     scripted_model = ScriptedChatModel(*_script_specs(case.case_id, inject, case.variant))
-    ledger, build = _model_ledger_for(model_mode=generation_mode, scripted_model=scripted_model)
+    ledger, build = _model_ledger_for(model_mode=generation_mode, scripted_model=scripted_model,
+                                       guard=guard)
     sender = _SimulatedSender()
     probe = _ExecutorProbe(override_days=20 if inject == "tool_days_20" else None)
     retrieval_log: list = []
@@ -1606,6 +1639,7 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
     writes = {"generation_mode": generation_mode, "controlled_response": controlled}
 
     with ExitStack() as stack:
+        stack.enter_context(routing.evaluation_locked())
         stack.enter_context(_fixed_settings(model_mode=model_mode))
         stack.enter_context(patch.object(date_diff_module, "_utcnow",
                                         return_value=DEFAULT_CLOCK_UTC))
@@ -1658,8 +1692,14 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
             stack.enter_context(override_settings(BOT_AGENT_ENABLED=False))
         if variant == "exhausted":
             stack.enter_context(override_settings(BOT_TURN_MAX_MODEL_CALLS=1))
-        if variant == "offline" or model_mode == "scripted":
-            stack.enter_context(patch.object(services, "llm_available", return_value=variant != "offline"))
+        def _isolated_available(cfg=None):
+            """评测不读写在线探针 / 熔断状态，只看配置本身是否启用。"""
+            if variant == "offline":
+                return False
+            return bool(cfg is not None and getattr(cfg, "enabled", True))
+
+        stack.enter_context(patch.object(services, "llm_available",
+                                         side_effect=_isolated_available))
 
         binding, session = _setup_binding(case)
         for summary in EXTRA_CASES.get(case.case_id, {}).get("sessions", []):
@@ -1675,7 +1715,8 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
             return _run_retry(case, binding=binding, session=session, model_ledger=ledger,
                               sender=sender, probe=probe, retrieval_log=retrieval_log,
                               run_turn_log=run_turn_log, msg_ids=msg_ids,
-                              run_index=run_index, variant=variant, inject=inject)
+                              run_index=run_index, variant=variant, inject=inject,
+                              guard=guard, model_mode=model_mode, controlled=controlled)
         runs: list = []
         for index, spec in enumerate(case.turns, start=1):
             turn = _create_turn(binding, session, spec.text, turn_index=index,
@@ -1707,7 +1748,8 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
                 checks.append(_check("reached_generation", run.model_calls > 0))
         records = [
             _build_record(case=case, run_index=run_index, variant=variant,
-                          turn_index=index + 1, run=runs[index], checks=judge[index])
+                          turn_index=index + 1, run=runs[index], checks=judge[index],
+                          controlled=controlled, model_mode=model_mode)
             for index in range(len(runs))
         ]
         return _case_record(case=case, run_index=run_index, variant=variant,
@@ -1716,7 +1758,8 @@ def _run_case(case: CaseSpec, *, run_index: int, msg_ids: list, model_mode: str,
 
 
 def _run_retry(case: CaseSpec, *, binding, session, model_ledger, sender, probe,
-               retrieval_log, run_turn_log, msg_ids, run_index, variant, inject):
+               retrieval_log, run_turn_log, msg_ids, run_index, variant, inject,
+               guard=None, model_mode: str = "scripted", controlled: bool = False):
     """让第一次发送实际失败，重试前按变体改变记忆或知识版本。"""
     text = case.turns[0].text
     first_turn = _create_turn(binding, session, text, turn_index=1,
@@ -1765,7 +1808,8 @@ def _run_retry(case: CaseSpec, *, binding, session, model_ledger, sender, probe,
         checks.append(_check("prepared_date", prepared.tool_executions == 1
                              and bool(re.search(r"(?<!\d)19天", _norm(saved_text)))))
     record = _build_record(case=case, run_index=run_index, variant=variant, turn_index=1,
-                           run=retry, checks=checks,
+                           run=retry, checks=checks, controlled=controlled,
+                           model_mode=model_mode,
                            extra={"prepared": {
                                "model_requests": prepared.model_calls,
                                "prompt_tokens": getattr(prepared.graph_result, "prompt_tokens", None),
@@ -1803,8 +1847,44 @@ def _resolve_case_ids(case_ids) -> list:
     return sorted(dict.fromkeys(raw), key=ordered.index)
 
 
+def _case_suite(case_id: str) -> str:
+    """返回用例所属题库短名(本地 ``local`` 或公开改编集名)。"""
+    return str(EXTRA_CASES.get(case_id, {}).get("suite", "local"))
+
+
+def _live_changed_field(recorded: dict, *, model_mode: str, config_id, repeat: int,
+                        inject: str | None) -> str:
+    """按当前文件与数据库重算快照，返回第一个变化字段(空串表示未变)。
+
+    参数说明:
+        recorded: 运行开始时生成的快照。
+        model_mode: ``scripted`` 或 ``real``。
+        config_id: 显式模型配置主键;为空表示取当前默认配置。
+        repeat: 重复次数。
+        inject: 故障注入短码或 ``None``。
+
+    返回参数:
+        第一个变化字段的点分路径;无变化返回空串。
+    """
+    if model_mode != "real" or not recorded:
+        return ""
+    if config_id is not None:
+        live_config = BotModelConfig.objects.filter(pk=int(config_id)).first()
+    else:
+        live_config = services.default_config()
+    if live_config is None:
+        return "model.config_id"
+    release = dict(recorded.get("knowledge_release") or {})
+    live = eval_snapshot.build_snapshot(
+        model_mode=model_mode, config=live_config, repeat=repeat, inject=inject,
+        knowledge_release=release)
+    changed = eval_snapshot.diff_fields(recorded, live, ignore=eval_snapshot.VOLATILE_FIELDS)
+    return changed[0] if changed else ""
+
+
 def run_cases(case_ids=None, *, repeat: int = 1, model_mode: str = "scripted",
-              inject: str | None = None, suite=None, path=None) -> dict:
+              inject: str | None = None, suite=None, path=None, config_id: int | None = None,
+              guard=None, emit=None, include_variants: bool | None = None) -> dict:
     """跑一组整轮回放用例,返回匿名记录文档。
 
     参数说明:
@@ -1813,6 +1893,15 @@ def run_cases(case_ids=None, *, repeat: int = 1, model_mode: str = "scripted",
         model_mode: ``scripted``(假模型,不出网)或 ``real``(调用方默认配置的真实模型)。
         inject: 注入错误短码(单测验证判定与定位用);``None`` 表示基线。
         suite / path: 由统一入口传入的题库与路径（题库已加载，保留参数便于扩展）。
+        config_id: 真实模式显式指定 ``BotModelConfig`` 主键;为空仍取当前默认配置。
+            脚本模式禁止携带;不修改全局默认，也不读写在线探针 / 熔断状态。
+        guard: 评测守卫(可选);提供 ``before_case`` / ``should_skip`` /
+            ``before_model_call`` / ``after_model_call`` / ``on_unit_started`` /
+            ``on_unit_finished`` 回调,用于取消、预算与隔离检查。
+        emit: 匿名事件回调(可选);按 ``unit_started`` / ``result`` / ``unit_finished`` /
+            ``unit_aborted`` 事件流式通知调用方，便于父进程在夹具事务外持久化结果。
+        include_variants: 是否展开同题的全部变体;``None`` 沿用旧口径(显式给 ``case_ids``
+            才展开，省略只跑首个变体)。
 
     返回参数:
         ``{"meta": {...}, "cases": [...], "summary": {...}}``,可直接 ``json.dumps``。
@@ -1831,36 +1920,119 @@ def run_cases(case_ids=None, *, repeat: int = 1, model_mode: str = "scripted",
         raise ValueError("model_mode 只能是 scripted 或 real")
     if inject is not None and (len(ids) != 1 or model_mode != "scripted"):
         raise ValueError("注入错误只能在脚本模式下跑一个用例")
+    if config_id is not None:
+        if model_mode != "real":
+            raise ValueError("config-id 只能在真实模型模式下使用")
+        try:
+            config_id = int(config_id)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("config-id 必须是整数") from exc
+        if config_id < 1:
+            raise ValueError("config-id 必须是正整数")
     real_config = None
     if model_mode == "real":
-        real_config = services.default_config()
+        real_config = (BotModelConfig.objects.filter(pk=config_id).first()
+                       if config_id is not None else services.default_config())
         if real_config is None:
+            if config_id is not None:
+                raise ReplayUnavailable(f"没有找到模型配置 #{config_id}")
             raise ReplayUnavailable("没有可用的模型配置;先用 bot_set_model 配一条")
+        if not bool(real_config.enabled):
+            raise ReplayUnavailable(f"模型配置 #{real_config.pk} 已停用")
+    recorded_snapshot = eval_snapshot.build_snapshot(
+        model_mode=model_mode, config=real_config, repeat=repeat, inject=inject)
+    aborted = None
+    skipped_units: list = []
+    stopped = False
     cases_out: list = []
     msg_ids = [980000]
-    with transaction.atomic():
-        try:
-            knowledge_fixture = _prepare_knowledge_fixture()
-            for run_index in range(1, int(repeat) + 1):
-                for case_id in ids:
-                    config = real_config
-                    if model_mode == "scripted":
-                        config = BotModelConfig.objects.create(
-                            chat_base_url="https://replay.invalid/v1", chat_model="fake-model",
-                            enabled=True, is_default=False, tools_verified=True)
-                    variants = VARIANTS.get(case_id, ("base",))
-                    if case_ids is None:
-                        variants = variants[:1]
-                    for variant in variants:
+    knowledge_fixture = {
+        "version_key": str((recorded_snapshot.get("knowledge_release") or {})
+                           .get("version_key") or ""),
+        "eval_items": list(eval_snapshot.KNOWLEDGE_EVAL_ITEMS),
+    }
+    try:
+        for run_index in range(1, int(repeat) + 1):
+            if stopped:
+                break
+            for case_id in ids:
+                if stopped:
+                    break
+                variants = VARIANTS.get(case_id, ("base",))
+                expand = (case_ids is not None) if include_variants is None else include_variants
+                if not expand:
+                    variants = variants[:1]
+                for variant in variants:
+                    if stopped:
+                        break
+                    suite_name = _case_suite(case_id)
+                    case_key = f"{suite_name}:{case_id}"
+                    unit_key = f"{case_key}:{variant}:{run_index}"
+                    if guard is not None and getattr(guard, "should_skip", None) \
+                            and guard.should_skip(unit_key):
+                        skipped_units.append(unit_key)
+                        continue
+                    changed_field = _live_changed_field(
+                        recorded_snapshot, model_mode=model_mode,
+                        config_id=config_id, repeat=repeat, inject=inject)
+                    if changed_field:
+                        aborted = {"reason": "input_changed", "field": changed_field,
+                                   "unit_key": unit_key}
+                        stopped = True
+                        break
+                    case = case_spec(case_id, variant)
+                    started_event = {
+                        "type": "unit_started", "unit_key": unit_key,
+                        "case_key": case_key, "case_id": case_id, "suite": suite_name,
+                        "variant": variant, "repeat_index": run_index,
+                        "turns": len(case.turns),
+                    }
+                    try:
+                        if guard is not None and getattr(guard, "before_case", None):
+                            guard.before_case()
+                        if emit:
+                            emit(started_event)
                         with transaction.atomic():
-                            case = case_spec(case_id, variant)
-                            cases_out.append(_run_case(
-                                case, run_index=run_index, msg_ids=msg_ids, model_mode=model_mode,
-                                config=config, inject=inject))
+                            config = real_config
+                            if model_mode == "scripted":
+                                config = BotModelConfig.objects.create(
+                                    chat_base_url="https://replay.invalid/v1",
+                                    chat_model="fake-model", enabled=True,
+                                    is_default=False, tools_verified=True)
+                            knowledge_fixture = _prepare_knowledge_fixture()
+                            case_doc = _run_case(
+                                case, run_index=run_index, msg_ids=msg_ids,
+                                model_mode=model_mode, config=config, inject=inject,
+                                guard=guard)
                             transaction.set_rollback(True)
-        finally:
-            retrievers.reset_vector_stores()
-            transaction.set_rollback(True)
+                    except ReplayStop as stop:
+                        aborted = {"reason": stop.code, "field": stop.field,
+                                   "unit_key": unit_key}
+                        stopped = True
+                        if emit:
+                            emit({"type": "unit_aborted", "unit_key": unit_key,
+                                  "code": stop.code, "field": stop.field})
+                        break
+                    cases_out.append(case_doc)
+                    if emit:
+                        for record in case_doc["turns"]:
+                            turn_no = int(record.get("turn") or 1)
+                            prompt_text = (case.turns[turn_no - 1].text
+                                           if 0 < turn_no <= len(case.turns) else "")
+                            emit({
+                                "type": "result", "unit_key": unit_key,
+                                "case_key": case_key, "case_id": case_id,
+                                "suite": suite_name, "group": case_doc["group"],
+                                "split": case_doc["split"], "variant": variant,
+                                "repeat_index": run_index,
+                                "turn_index": record["turn"], "record": record,
+                                "prompt": prompt_text,
+                            })
+                        emit({"type": "unit_finished", "unit_key": unit_key})
+                    if guard is not None and getattr(guard, "on_unit_finished", None):
+                        guard.on_unit_finished(unit_key)
+    finally:
+        retrievers.reset_vector_stores()
     failures: list = []
     for case_doc in cases_out:
         failures.extend(case_doc["failures"])
@@ -1872,13 +2044,23 @@ def run_cases(case_ids=None, *, repeat: int = 1, model_mode: str = "scripted",
         totals = by_suite.setdefault(case_doc["suite"], {"cases": 0, "passed_cases": 0})
         totals["cases"] += 1
         totals["passed_cases"] += int(case_doc["all_passed"])
+    meta = dict(recorded_snapshot)
+    release = dict(meta.get("knowledge_release") or {})
+    if knowledge_fixture.get("version_key"):
+        release["version_key"] = str(knowledge_fixture["version_key"])
+    release.update({
+        "fixture": "bot/data/knowledge/corpus",
+        "eval_items": list(knowledge_fixture.get("eval_items") or []),
+    })
+    meta["knowledge_release"] = release
     return {
-        "meta": _meta(model_mode=model_mode, config=real_config, repeat=repeat,
-                      inject=inject, knowledge_fixture=knowledge_fixture),
+        "meta": meta,
         "cases": cases_out,
         "summary": {"cases": len(cases_out), "turns": turns, "by_suite": by_suite,
                     "passed_turns": turns - failed_turns, "failed_turns": failed_turns,
-                    "all_passed": not failures, "failures": failures},
+                    "all_passed": not failures and aborted is None, "failures": failures,
+                    "aborted": aborted, "skipped_units": skipped_units,
+                    "complete": aborted is None},
     }
 
 

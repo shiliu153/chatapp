@@ -272,6 +272,9 @@ CELERY_TASK_ROUTES = {
     # 用通配把 ``bot.tasks.*`` 整族收进来:新增 bot 任务不必回来改这张表,也就不会漏配。
     # 部署侧必须在 worker 启动参数里加 ``-Q bot``(deploy/** 由主人改,见实施计划 §8)。
     "bot.tasks.*": {"queue": "bot"},
+    # P1 评测执行器:评测放在专用队列 bot_eval，由独立 worker 以隔离子进程执行，
+    # 不与真实对话共进程;初始并发 1(该队列只开一个 worker/并发)。
+    "bot.eval_tasks.*": {"queue": "bot_eval"},
 }
 # notify 队列的消费速率上限(条/秒)。imserver 单机实测天花板 ~215 msg/s,
 # 配对高峰(一次活动 500 对)瞬间产生 1000 条灰条,不限速会把 imserver 打满、
@@ -311,6 +314,18 @@ CELERY_BEAT_SCHEDULE = {
     "bot-proactive-checkin": {
         "task": "bot.tasks.proactive_checkin",
         "schedule": 1800.0,
+    },
+    # P1 评测队列扫描:补投递「已创建但未成功入队」的排队任务，回收心跳失联的运行。
+    # 没起 beat 时用 ``manage.py bot_eval_scan`` 挂 cron，两者同一函数。
+    "bot-eval-scan-runs": {
+        "task": "bot.eval_tasks.scan_eval_runs",
+        "schedule": float(os.getenv("BOT_EVAL_SCAN_INTERVAL", "30")),
+    },
+    # P1-C 运行追踪明细保留 14 天;每小时清一次超过保留期的匿名元数据。
+    # 没起 beat 时用 ``manage.py bot_prune_turn_traces`` 挂 cron,两者同一函数。
+    "bot-prune-turn-traces": {
+        "task": "bot.tasks.prune_turn_traces",
+        "schedule": 3600.0,
     },
     # 关系对账(S3):IM 侧的配对 / 黑名单与库双向差集,补缺 + 删多余。每天一次,
     # 差异会打 logger.warning(有差异 = 信号链漏过,需要人看)。
@@ -926,6 +941,10 @@ BOT_KNOWLEDGE_RETRIEVAL_MS = int(os.getenv("BOT_KNOWLEDGE_RETRIEVAL_MS", "3000")
 BOT_TOOL_TIMEOUT_SECONDS = float(os.getenv("BOT_TOOL_TIMEOUT_SECONDS", "5"))
 BOT_TOOL_RESULT_MAX_TOKENS = int(os.getenv("BOT_TOOL_RESULT_MAX_TOKENS", "600"))
 BOT_TOOL_RETENTION_DAYS = int(os.getenv("BOT_TOOL_RETENTION_DAYS", "14"))
+# P1-C 运行追踪元数据保留天数(建议明细 14 天;0 以下拒绝执行)
+BOT_TRACE_RETENTION_DAYS = int(os.getenv("BOT_TRACE_RETENTION_DAYS", "14"))
+# P1-D MCP 真实只读专项:单次运行最多向一个已审核工具发起几次小样本外呼
+BOT_TOOL_EVAL_REAL_MAX_CALLS = int(os.getenv("BOT_TOOL_EVAL_REAL_MAX_CALLS", "1"))
 # 「今天」由服务端按这个时区解析(不读定位、设备时区或日历);date_diff 的 today 用它。
 BOT_TOOL_TODAY_TIMEZONE = os.getenv("BOT_TOOL_TODAY_TIMEZONE", "Asia/Shanghai")
 
@@ -980,6 +999,13 @@ BOT_TURN_OFFLINE_POLL_SECONDS = float(os.getenv("BOT_TURN_OFFLINE_POLL_SECONDS",
 BOT_RATE_LIMIT_DEFAULT_SECONDS = float(os.getenv("BOT_RATE_LIMIT_DEFAULT_SECONDS", "60"))
 BOT_SCAN_BATCH = int(os.getenv("BOT_SCAN_BATCH", "50"))
 BOT_DELIVERY_MAX_RECOVERIES = int(os.getenv("BOT_DELIVERY_MAX_RECOVERIES", "3"))
+
+# P1-E 主备模型路由:按模型配置分别累计符合条件的失败,连续 3 次暂停 60 秒;
+# 冷却结束后的半开期只允许一个探测请求。路由总开关在各用途的 BotModelRoute.mode。
+BOT_ROUTE_FAILURE_THRESHOLD = int(os.getenv("BOT_ROUTE_FAILURE_THRESHOLD", "3"))
+BOT_ROUTE_COOLDOWN_SECONDS = int(os.getenv("BOT_ROUTE_COOLDOWN_SECONDS", "60"))
+BOT_ROUTE_PROBE_LOCK_SECONDS = int(os.getenv("BOT_ROUTE_PROBE_LOCK_SECONDS", "60"))
+BOT_ROUTE_FAILURE_TTL_SECONDS = int(os.getenv("BOT_ROUTE_FAILURE_TTL_SECONDS", "86400"))
 
 # 主动消息(P3):多久没聊触发一次、每天上限、静默时段。
 # 静默时段默认留空 = 24 小时在线(2026-12-22 主人拍板:搭子全天可发,夜间不再静默);

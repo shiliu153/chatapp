@@ -63,6 +63,8 @@ class Command(BaseCommand):
                             help="每个用例重复跑几次(默认 1;正式对比建议 3 次交替)")
         parser.add_argument("--model", choices=("scripted", "real"), default="scripted",
                             help="模型注入模式:scripted 假模型(默认) / real 默认配置真实模型")
+        parser.add_argument("--config-id", type=int, default=None,
+                            help="真实模式显式指定模型配置主键(不改全局默认，必须已启用)")
         parser.add_argument("--out", default=None,
                             help="把匿名 JSON 文档另存到该路径(仍需 --json 才打印到 stdout)")
 
@@ -71,7 +73,8 @@ class Command(BaseCommand):
 
         参数说明:
             *args: 位置参数(未使用)。
-            **options: 命令行选项(``case`` / ``json`` / ``repeat`` / ``model`` / ``out``)。
+            **options: 命令行选项(``case`` / ``json`` / ``repeat`` / ``model`` /
+                ``config_id`` / ``out``)。
 
         返回参数:
             无返回值;用例跑出 fail 不抛异常(判定结果本身是评测产出)。
@@ -95,7 +98,8 @@ class Command(BaseCommand):
             case_ids = replay.SUITES[options["suite"]]
         try:
             result = evaluation.evaluate("replay:local", case_ids=case_ids,
-                                         repeat=repeat, model_mode=model_mode)
+                                         repeat=repeat, model_mode=model_mode,
+                                         config_id=options.get("config_id"))
             doc = result["data"]
         except ValueError as exc:
             raise CommandError(str(exc)) from exc

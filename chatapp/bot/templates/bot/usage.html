@@ -29,6 +29,33 @@
 </article>
 
 <article>
+<h3>专项与失败 <small>近 {{ summary.days }} 天</small></h3>
+<div class="ops-stats ops-stats-5">
+  <div class="ops-stat">
+    <div class="ops-stat-label">失败模型调用</div>
+    <div class="ops-stat-value" id="stat-failed-calls">{{ summary.failed_calls }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">上游未返回用量的调用</div>
+    <div class="ops-stat-value" id="stat-unknown-usage">{{ summary.unknown_usage_calls }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">抽取输入 / 输出 tokens</div>
+    <div class="ops-stat-value" id="stat-extract-tokens">{{ summary.extract_prompt_tokens }} / {{ summary.extract_completion_tokens }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">摘要输入 / 输出 tokens</div>
+    <div class="ops-stat-value" id="stat-summary-tokens">{{ summary.summary_prompt_tokens }} / {{ summary.summary_completion_tokens }}</div>
+  </div>
+  <div class="ops-stat">
+    <div class="ops-stat-label">抽取 / 摘要成本（元）</div>
+    <div class="ops-stat-value" id="stat-aux-cost">{{ summary.aux_cost_text }}</div>
+  </div>
+</div>
+<p class="ops-hint">主备切换调用 {{ summary.switch_calls }} 次；评测任务成本单列在「模型测评」中心，不计入用户业务用量。</p>
+</article>
+
+<article>
 <form method="get" class="ops-filters">
   <label>bot
     <select name="instance">
@@ -71,6 +98,7 @@
   <thead><tr>
     <th>日期</th><th>bot</th><th>实例</th><th>轮次</th>
     <th>输入 tokens</th><th>输出 tokens</th><th>失败</th><th>成本（元）</th>
+    <th>失败调用</th><th>未返回用量</th><th>抽取 tokens</th><th>摘要 tokens</th><th>辅助成本（元）</th>
   </tr></thead>
   <tbody>
   {% for row in rows %}
@@ -83,9 +111,14 @@
       <td>{{ row.completion_tokens }}</td>
       <td>{{ row.failures }}</td>
       <td>{{ row.cost_text }}</td>
+      <td>{{ row.failed_calls }}</td>
+      <td>{{ row.unknown_usage_calls }}</td>
+      <td>{{ row.extract_prompt_tokens }} / {{ row.extract_completion_tokens }}</td>
+      <td>{{ row.summary_prompt_tokens }} / {{ row.summary_completion_tokens }}</td>
+      <td>{{ row.aux_cost_text }}</td>
     </tr>
   {% empty %}
-    <tr><td colspan="8">还没有用量记录：bot 还没跑过一轮，或者这个日期区间里没有数据。</td></tr>
+    <tr><td colspan="13">还没有用量记录：bot 还没跑过一轮，或者这个日期区间里没有数据。</td></tr>
   {% endfor %}
   </tbody>
 </table>

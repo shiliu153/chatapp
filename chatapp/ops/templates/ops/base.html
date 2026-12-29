@@ -34,12 +34,16 @@
       {% include "ops/partials/nav_item.html" with route_name="allowlist" label="准入名单" %}
       <h2>AI 搭子</h2>
       {% include "ops/partials/nav_item.html" with route_name="bot_models" label="模型配置" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_routes" label="主备路由" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_tools" label="工具管理" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_mcp" label="MCP 服务" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_memories" label="bot 记忆" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_crisis" label="危机事件" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_probes" label="破甲事件" %}
       {% include "ops/partials/nav_item.html" with route_name="bot_usage" label="成本看板" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_evaluations" label="模型测评" detail="bot_eval_detail" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_traces" label="运行追踪" detail="bot_trace_detail" %}
+      {% include "ops/partials/nav_item.html" with route_name="bot_anomalies" label="异常管理" %}
       <h2>运营与审计</h2>
       {% include "ops/partials/nav_item.html" with route_name="metrics" label="运营看板" %}
       {% include "ops/partials/nav_item.html" with route_name="logs" label="操作日志" %}

@@ -1,11 +1,18 @@
-{% load static %}{% if icon == 'bot_tools' or icon == 'bot_mcp' %}
+{% load static %}{% if icon == 'bot_tools' or icon == 'bot_mcp' or icon == 'bot_evaluations' or icon == 'bot_traces' or icon == 'bot_anomalies' %}
 <svg class="icon" aria-hidden="true" width="{{ size|default:20 }}" height="{{ size|default:20 }}" viewBox="0 0 24 24">
   <g fill="none" stroke="currentColor" stroke-width="{% if filled %}2.2{% else %}1.7{% endif %}" stroke-linecap="round" stroke-linejoin="round">
     {% if icon == 'bot_tools' %}
       <path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h3m4 0h11"/>
       <circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>
-    {% else %}
+    {% elif icon == 'bot_mcp' %}
       <path d="M9 3v5m6-5v5M5 8h14m-2 0v4a5 5 0 0 1-10 0V8m5 9v4"/>
+    {% elif icon == 'bot_evaluations' %}
+      <rect x="5" y="4" width="14" height="17" rx="2"/>
+      <path d="M9 4V3h6v1M9 10h6M9 14h6M9 18h4"/>
+    {% elif icon == 'bot_traces' %}
+      <path d="M3 12h4l2-6 3 12 2-6h7"/>
+    {% else %}
+      <path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5M12 17h.01"/>
     {% endif %}
   </g>
 </svg>

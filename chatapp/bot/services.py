@@ -36,6 +36,7 @@
 
 import json
 import logging
+import os
 import uuid
 
 from django.conf import settings
@@ -367,7 +368,12 @@ def refresh_online() -> list[int]:
         在线 = 总开关打开 ∧ 默认配置可用;不满足就写空列表 —— bot 全部显示离线,
         用户再发消息不会得到回复(与「离线」语义一致,恢复后不补发)。
     """
-    config = default_config()
+    try:
+        from . import routing
+
+        config = routing.primary_config(routing.PURPOSE_CHAT)
+    except Exception:  # noqa: BLE001 服务层不因路由模块异常阻断在线状态
+        config = default_config()
     online: list[int] = []
     if llm_available(config):
         online = bot_uids() or rebuild_uids()
@@ -927,8 +933,35 @@ def timezone_localdate():
     return timezone.localdate()
 
 
+def _cost_micros(prompt_tokens: int, completion_tokens: int) -> int:
+    """按当前配置的千 token 单价换算成本(元百万分之一)。
+
+    参数说明:
+        prompt_tokens: 输入 token 数。
+        completion_tokens: 输出 token 数。
+
+    返回参数:
+        成本微单位整数;未配置单价时为 0。
+    """
+    price_in = float(getattr(settings, "BOT_PRICE_INPUT_PER_1K", 0) or 0)
+    price_out = float(getattr(settings, "BOT_PRICE_OUTPUT_PER_1K", 0) or 0)
+    # 分/千 token → 元的百万分之一:tokens/1000 * price(分) / 100(分→元) * 1e6
+    return int((int(prompt_tokens or 0) / 1000.0 * price_in
+                + int(completion_tokens or 0) / 1000.0 * price_out) * 10_000)
+
+
+def _is_eval_child() -> bool:
+    """当前是否运行在评测隔离子进程里(评测与用户业务分账,不写用户用量表)。
+
+    返回参数:
+        True 表示 ``BOT_EVAL_CHILD=1`` 的评测子进程。
+    """
+    return os.environ.get("BOT_EVAL_CHILD") == "1"
+
+
 def record_usage(instance, prompt_tokens: int, completion_tokens: int,
-                 failures: int = 0) -> None:
+                 failures: int = 0, *, failed_calls: int = 0,
+                 unknown_usage_calls: int = 0, switch_calls: int = 0) -> None:
     """按天按实例累加用量与成本(v2 不设额度,只记账)。
 
     参数说明:
@@ -936,6 +969,9 @@ def record_usage(instance, prompt_tokens: int, completion_tokens: int,
         prompt_tokens: 本轮输入 token。
         completion_tokens: 本轮输出 token。
         failures: 本轮算不算一次失败(0 / 1)。
+        failed_calls: 本轮失败的模型调用次数(只计入失败调用列)。
+        unknown_usage_calls: 上游未返回用量的调用次数。
+        switch_calls: 主备切换调用次数(主备路由上线后使用)。
 
     返回参数:
         无返回值。
@@ -952,12 +988,13 @@ def record_usage(instance, prompt_tokens: int, completion_tokens: int,
 
     from .models import BotUsageDaily
 
+    if _is_eval_child():
+        return
     today = timezone_localdate()
-    price_in = float(getattr(settings, "BOT_PRICE_INPUT_PER_1K", 0) or 0)
-    price_out = float(getattr(settings, "BOT_PRICE_OUTPUT_PER_1K", 0) or 0)
-    # 分/千 token → 元的百万分之一:tokens/1000 * price(分) / 100(分→元) * 1e6
-    cost_micros = int((prompt_tokens / 1000.0 * price_in
-                       + completion_tokens / 1000.0 * price_out) * 10_000)
+    cost_micros = _cost_micros(prompt_tokens, completion_tokens)
+    failed_calls = max(0, int(failed_calls or 0))
+    unknown_usage_calls = max(0, int(unknown_usage_calls or 0))
+    switch_calls = max(0, int(switch_calls or 0))
     try:
         row = BotUsageDaily.objects.filter(date=today, instance=instance).first()
         if row is None:
@@ -965,6 +1002,8 @@ def record_usage(instance, prompt_tokens: int, completion_tokens: int,
                 date=today, instance=instance, turns=1,
                 prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
                 failures=failures, cost_micros=cost_micros,
+                failed_calls=failed_calls, unknown_usage_calls=unknown_usage_calls,
+                switch_calls=switch_calls,
             )
             return
         BotUsageDaily.objects.filter(pk=row.pk).update(
@@ -972,10 +1011,108 @@ def record_usage(instance, prompt_tokens: int, completion_tokens: int,
             prompt_tokens=F("prompt_tokens") + prompt_tokens,
             completion_tokens=F("completion_tokens") + completion_tokens,
             failures=F("failures") + failures,
+            failed_calls=F("failed_calls") + failed_calls,
+            unknown_usage_calls=F("unknown_usage_calls") + unknown_usage_calls,
+            switch_calls=F("switch_calls") + switch_calls,
             cost_micros=F("cost_micros") + cost_micros,
         )
     except Exception:  # noqa: BLE001
         logger.warning("记账失败 instance=%s", getattr(instance, "pk", None), exc_info=True)
+
+
+def record_aux_usage(instance, kind: str, prompt_tokens: int,
+                     completion_tokens: int, *, usage_known: bool = True,
+                     failed: bool = False) -> None:
+    """记录异步记忆抽取 / 会话摘要的辅助模型用量与成本(不增加 turns)。
+
+    参数说明:
+        instance: ``BotInstance`` 实例。
+        kind: ``extract``(记忆抽取)或 ``summary``(会话摘要)。
+        prompt_tokens: 输入 token 数。
+        completion_tokens: 输出 token 数。
+        usage_known: 上游是否返回了用量;False 计入「未返回用量调用」。
+        failed: 本次辅助调用是否失败。
+
+    返回参数:
+        无返回值。
+    """
+    from django.db.models import F
+
+    from .models import BotUsageDaily
+
+    if kind not in ("extract", "summary") or _is_eval_child():
+        return
+    today = timezone_localdate()
+    prompt_value = int(prompt_tokens or 0)
+    completion_value = int(completion_tokens or 0)
+    cost_micros = _cost_micros(prompt_value, completion_value)
+    failed_value = 1 if failed else 0
+    unknown_value = 0 if usage_known else 1
+    fields = {
+        f"{kind}_prompt_tokens": prompt_value,
+        f"{kind}_completion_tokens": completion_value,
+    }
+    try:
+        row = BotUsageDaily.objects.filter(date=today, instance=instance).first()
+        if row is None:
+            BotUsageDaily.objects.create(
+                date=today, instance=instance, turns=0,
+                aux_cost_micros=cost_micros, failed_calls=failed_value,
+                unknown_usage_calls=unknown_value, **fields)
+            return
+        update = {"aux_cost_micros": F("aux_cost_micros") + cost_micros,
+                  "failed_calls": F("failed_calls") + failed_value,
+                  "unknown_usage_calls": F("unknown_usage_calls") + unknown_value}
+        for name, value in fields.items():
+            update[name] = F(name) + value
+        BotUsageDaily.objects.filter(pk=row.pk).update(**update)
+    except Exception:  # noqa: BLE001
+        logger.warning("辅助记账失败 instance=%s kind=%s",
+                       getattr(instance, "pk", None), kind, exc_info=True)
+
+
+def record_call_counters(instance, *, failed_calls: int = 0,
+                         unknown_usage_calls: int = 0, switch_calls: int = 0) -> None:
+    """按尝试增量记录失败 / 未返回用量 / 主备切换的模型调用计数(不增加 turns)。
+
+    参数说明:
+        instance: ``BotInstance`` 实例。
+        failed_calls: 本次尝试新增的失败模型调用数。
+        unknown_usage_calls: 本次尝试新增的上游未返回用量的调用数。
+        switch_calls: 本次尝试新增的主备切换调用数。
+
+    返回参数:
+        无返回值。
+
+    备注信息:
+        失败或暂不可用的轮次可能永远到不了发送记账;在每次尝试收尾时按增量写,
+        成功发送后的 ``record_usage`` 不再重复传这些计数。
+    """
+    from django.db.models import F
+
+    from .models import BotUsageDaily
+
+    failed_value = max(0, int(failed_calls or 0))
+    unknown_value = max(0, int(unknown_usage_calls or 0))
+    switch_value = max(0, int(switch_calls or 0))
+    if (failed_value + unknown_value + switch_value) <= 0 or _is_eval_child():
+        return
+    today = timezone_localdate()
+    try:
+        row = BotUsageDaily.objects.filter(date=today, instance=instance).first()
+        if row is None:
+            BotUsageDaily.objects.create(
+                date=today, instance=instance, turns=0,
+                failed_calls=failed_value, unknown_usage_calls=unknown_value,
+                switch_calls=switch_value)
+            return
+        BotUsageDaily.objects.filter(pk=row.pk).update(
+            failed_calls=F("failed_calls") + failed_value,
+            unknown_usage_calls=F("unknown_usage_calls") + unknown_value,
+            switch_calls=F("switch_calls") + switch_value)
+    except Exception:  # noqa: BLE001
+        logger.warning("调用计数记账失败 instance=%s",
+                       getattr(instance, "pk", None), exc_info=True)
 
 
 # --- 主动消息:每天上限的计数与静默时段(设计稿 §5.9)---

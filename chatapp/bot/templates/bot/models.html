@@ -1,7 +1,7 @@
 {% extends "ops/base.html" %}
 {% block page_title %}模型配置{% endblock %}
 {% block content %}
-{% if can_manage %}<p><a href="{% url 'ops:bot_mcp' %}">只读工具服务与授权范围</a></p>{% endif %}
+{% if can_manage %}<p><a href="{% url 'ops:bot_routes' %}">主备路由</a> · <a href="{% url 'ops:bot_mcp' %}">只读工具服务与授权范围</a></p>{% endif %}
 {% if messages %}
   {% for message in messages %}
     <p class="ops-notice {% if message.tags %}{{ message.tags }}{% endif %}">{{ message }}</p>
@@ -24,7 +24,7 @@
   <thead>
     <tr>
       <th>#</th><th>模型</th><th>base_url</th><th>密钥</th>
-      <th>健康</th><th>默认</th><th>状态</th><th>更新</th><th>操作</th>
+      <th>健康</th><th>默认</th><th>状态</th><th>数据处理范围</th><th>更新</th><th>操作</th>
     </tr>
   </thead>
   <tbody>
@@ -41,6 +41,7 @@
       </td>
       <td>{% if row.config.is_default %}是{% else %}—{% endif %}</td>
       <td>{% if row.config.enabled %}启用{% else %}停用{% endif %}</td>
+      <td>{{ row.config.data_scope }}</td>
       <td>{{ row.config.updated_at|date:"m-d H:i" }}</td>
       <td class="ops-actions">
         {% if can_manage %}
@@ -60,7 +61,7 @@
       </td>
     </tr>
   {% empty %}
-    <tr><td colspan="9">还没有模型配置。用下面的表单加一条，或在服务器上跑
+    <tr><td colspan="10">还没有模型配置。用下面的表单加一条，或在服务器上跑
       <code>manage.py bot_set_model</code>。</td></tr>
   {% endfor %}
   </tbody>
@@ -84,6 +85,9 @@
   </label>
   <label style="flex:0 0 140px">输出上限
     <input type="text" name="max_output_tokens" placeholder="800">
+  </label>
+  <label style="flex:0 0 220px">数据处理范围（逗号分隔）
+    <input type="text" name="data_scope" placeholder="chat,extract,summary">
   </label>
   <button type="submit">保存</button>
 </form>

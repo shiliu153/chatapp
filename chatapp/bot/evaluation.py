@@ -1011,7 +1011,7 @@ def _evaluate_memory(loaded: list[tuple[dict, Path]], *, real=False, emit=None) 
 
 
 def _evaluate_replay(suite: dict, path: Path, *, case_ids=None, repeat=1,
-                     model_mode="scripted", inject=None) -> dict:
+                     model_mode="scripted", inject=None, config_id=None) -> dict:
     """运行整轮对话回放题库。
 
     参数说明:
@@ -1021,6 +1021,7 @@ def _evaluate_replay(suite: dict, path: Path, *, case_ids=None, repeat=1,
         repeat: 重复次数。
         model_mode: ``scripted`` 或 ``real``。
         inject: 故障注入短码。
+        config_id: 真实模式显式指定的模型配置主键;为空取当前默认配置。
 
     返回参数:
         统一结果字典，``data`` 为匿名回放文档。
@@ -1029,7 +1030,7 @@ def _evaluate_replay(suite: dict, path: Path, *, case_ids=None, repeat=1,
         ``result = _evaluate_replay(suite, path)``
     """
     doc = replay.run_cases(case_ids=case_ids, repeat=repeat, model_mode=model_mode,
-                           inject=inject, suite=suite, path=path)
+                           inject=inject, suite=suite, path=path, config_id=config_id)
     return {"type": "replay", "category": str(suite.get("category") or "local"),
             "passed": bool(doc["summary"]["all_passed"]), "data": doc,
             "text": replay.render_text(doc)}
@@ -1037,7 +1038,7 @@ def _evaluate_replay(suite: dict, path: Path, *, case_ids=None, repeat=1,
 
 def evaluate(source, *, binding=None, model=None, strict_json=None, version_map=None,
              retriever=None, split="holdout", real=False, emit=None, case_ids=None,
-             repeat=1, model_mode="scripted", inject=None) -> dict:
+             repeat=1, model_mode="scripted", inject=None, config_id=None) -> dict:
     """唯一公开的评测入口：自动读取题库并按 ``type`` 分派到对应评测逻辑。
 
     参数说明:
@@ -1055,6 +1056,7 @@ def evaluate(source, *, binding=None, model=None, strict_json=None, version_map=
         repeat: 回放重复次数。
         model_mode: 回放模式，``scripted`` 或 ``real``。
         inject: 回放故障注入短码。
+        config_id: 回放真实模式显式指定的模型配置主键;为空取当前默认配置。
 
     返回参数:
         ``{"type", "category", "passed", "data", "text"}``；未知题型或格式错误抛
@@ -1083,7 +1085,7 @@ def evaluate(source, *, binding=None, model=None, strict_json=None, version_map=
         return _evaluate_persona(suite, binding=binding, model=model, strict_json=strict_json,
                                  case_ids=case_ids)
     return _evaluate_replay(suite, path, case_ids=case_ids, repeat=repeat,
-                            model_mode=model_mode, inject=inject)
+                            model_mode=model_mode, inject=inject, config_id=config_id)
 
 
 __all__ = ["EvaluationError", "PersonaEvalUnavailable", "evaluate"]

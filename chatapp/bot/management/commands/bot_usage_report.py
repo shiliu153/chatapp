@@ -36,7 +36,8 @@ from bot.ops_views import usage_cost_text, usage_queryset, usage_row, usage_tota
 from bot.services import timezone_localdate
 
 #: 输出列顺序(表头与 CSV 同一份,改这里就同时改了 stdout 与 CSV)
-HEADER = ("日期", "bot", "实例", "轮次", "输入 tokens", "输出 tokens", "失败", "成本(元)")
+HEADER = ("日期", "bot", "实例", "轮次", "输入 tokens", "输出 tokens", "失败", "成本(元)",
+          "失败调用", "未返回用量", "抽取 tokens", "摘要 tokens", "辅助成本(元)")
 
 
 def _cells(row: dict) -> list:
@@ -63,6 +64,11 @@ def _cells(row: dict) -> list:
         str(row["completion_tokens"]),
         str(row["failures"]),
         row["cost_text"],
+        str(row["failed_calls"]),
+        str(row["unknown_usage_calls"]),
+        f"{row['extract_prompt_tokens']}/{row['extract_completion_tokens']}",
+        f"{row['summary_prompt_tokens']}/{row['summary_completion_tokens']}",
+        row["aux_cost_text"],
     ]
 
 
@@ -163,7 +169,9 @@ class Command(BaseCommand):
         self.stdout.write(
             f"合计:轮次 {totals['turns']},输入 {totals['prompt_tokens']},"
             f"输出 {totals['completion_tokens']},失败 {totals['failures']},"
-            f"成本 {usage_cost_text(totals['cost_micros'])}")
+            f"成本 {usage_cost_text(totals['cost_micros'])},"
+            f"失败调用 {totals['failed_calls']},未返回用量 {totals['unknown_usage_calls']},"
+            f"辅助成本 {usage_cost_text(totals['aux_cost_micros'])}")
 
         csv_path = str(options.get("csv") or "").strip()
         if csv_path:

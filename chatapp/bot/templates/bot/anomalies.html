@@ -1,0 +1,87 @@
+{% extends "ops/base.html" %}
+{% block page_title %}异常管理{% endblock %}
+{% block content %}
+{% if messages %}{% for message in messages %}<p class="ops-notice {{ message.tags }}" role="status">{{ message }}</p>{% endfor %}{% endif %}
+<p class="ops-hint">
+  巡检待恢复轮次、最老等待、过期租约、部分投递、配置故障与 MCP 熔断。人工处置只通过 P0 服务「重新排队」或「续发剩余气泡」，
+  不开放任意重放工具；失效绑定、已清空 / 已打码内容、已有工具外呼记录与已有更新回复一律拒绝（下方逐条给出原因）。
+  <a href="{% url 'ops:bot_traces' %}">查看运行追踪</a>
+</p>
+
+{% if overview.stalled_alert %}
+<article>
+<p class="ops-notice error" role="alert">
+  连续 {{ overview.stalled_alert.stalled_scans }} 次扫描无进展（自 {{ overview.stalled_alert.since }} 起，队列到期绑定 {{ overview.stalled_alert.due_bindings }} 个）。
+  下一次动作：{{ overview.stalled_alert.next_action }}。不可重试原因：{{ overview.stalled_alert.blocked_reason }}。
+</p>
+</article>
+{% endif %}
+
+<article>
+<h3>异常总览 <small>生成于 {{ overview.generated_at|date:"m-d H:i:s" }}</small></h3>
+<div class="ops-stats ops-stats-5">
+  <div class="ops-stat"><div class="ops-stat-label">待恢复轮次</div><div class="ops-stat-value">{{ overview.summary.pending_recovery }}</div>
+    <div class="ops-hint">等待恢复 {{ overview.summary.deferred }} · 过期租约 {{ overview.summary.expired_leases }} · 待处理入站 {{ overview.summary.pending_inbound }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">最老等待</div><div class="ops-stat-value">{{ overview.summary.oldest_wait_text|default:"—" }}</div>
+    <div class="ops-hint">{% if overview.summary.oldest_created_at %}最早 {{ overview.summary.oldest_created_at|date:"m-d H:i" }}{% else %}没有待恢复{% endif %}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">部分投递（近 {{ overview.summary.window_days }} 天）</div><div class="ops-stat-value">{{ overview.summary.partial_delivery }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">配置故障（近 {{ overview.summary.window_days }} 天）</div><div class="ops-stat-value">{{ overview.summary.config_faults }}</div></div>
+  <div class="ops-stat"><div class="ops-stat-label">MCP 熔断</div><div class="ops-stat-value">{{ overview.summary.mcp_open }}</div>
+    <div class="ops-hint">连续扫描告警：{% if overview.summary.stalled %}是{% else %}否{% endif %}</div></div>
+</div>
+<p class="ops-hint">
+  历史无租约轮次 {{ overview.summary.legacy_no_lease }} 条（仅只读盘点，不自动重放）。
+  最近扫描：{% if overview.scan_state.checked_at %}{{ overview.scan_state.checked_at }}（连续无进展 {{ overview.scan_state.stalled_scans }} 次）{% else %}尚无周期扫描记录{% endif %}。
+</p>
+</article>
+
+{% include "bot/_anomaly_turn_table.html" with title="待恢复轮次" rows=overview.pending table_id="pending" empty="没有待恢复的轮次。" %}
+
+{% include "bot/_anomaly_turn_table.html" with title="过期租约" rows=overview.expired table_id="expired" empty="没有过期未释放的租约。" %}
+
+{% if overview.legacy %}
+{% include "bot/_anomaly_turn_table.html" with title="历史无租约轮次（只读）" rows=overview.legacy table_id="legacy" empty="没有历史无租约轮次。" %}
+{% endif %}
+
+{% include "bot/_anomaly_turn_table.html" with title="部分投递 / 待续发" rows=overview.partial table_id="partial" empty="近期没有部分投递或待续发气泡。" %}
+
+<article>
+<h3>配置故障</h3>
+{% if overview.config_issues %}
+<table class="ops-table">
+  <thead><tr><th>类别</th><th>对象</th><th>情况</th><th>下一次动作</th><th>不可重试原因</th></tr></thead>
+  <tbody>
+  {% for item in overview.config_issues %}
+    <tr>
+      <td>{{ item.kind }}</td><td>{{ item.label }}</td><td>{{ item.detail }}</td>
+      <td>{{ item.next_action }}</td><td>{{ item.blocked_reason|default:"—" }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% include "bot/_anomaly_turn_table.html" with rows=overview.config_turns table_id="config" empty="近 {{ overview.summary.window_days }} 天没有鉴权 / 策略 / 密钥类的失败轮次。" %}
+</article>
+
+<article>
+<h3>MCP 熔断</h3>
+{% if overview.mcp_error %}<p class="ops-notice error" role="alert">{{ overview.mcp_error }}</p>{% endif %}
+<table class="ops-table">
+  <thead><tr><th>服务</th><th>健康</th><th>熔断至</th><th>失败计数</th><th>下一次动作</th><th>不可重试原因</th></tr></thead>
+  <tbody>
+  {% for item in overview.mcp_circuits %}
+    <tr>
+      <td>{{ item.name }}（<code>{{ item.server_key }}</code>）</td>
+      <td>{{ item.health|default:"—" }}</td>
+      <td>{{ item.open_until|date:"H:i:s" }}</td>
+      <td>{{ item.failures }}</td>
+      <td>{{ item.next_action }}</td>
+      <td>{{ item.blocked_reason }}</td>
+    </tr>
+  {% empty %}
+    <tr><td colspan="6">{% if overview.mcp_error %}无法读取熔断状态。{% else %}当前没有处于熔断打开状态的服务。{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</article>
+{% endblock %}

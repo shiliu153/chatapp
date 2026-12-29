@@ -53,7 +53,7 @@ from django.views.decorators.http import require_POST
 from ops import charts
 from ops.decorators import staff_permission, staff_required
 
-from . import crypto, outbound, services
+from . import crypto, outbound, routing, services
 from .models import BotEmbeddingConfig, BotModelConfig
 from .tasks import probe_embedding, probe_llm
 
@@ -200,6 +200,13 @@ def bot_model_save(request):
     if api_key and not crypto.has_secret_key():
         messages.error(request, "BOT_SECRET_KEY 未配置,无法加密密钥;请先在 .env 里配好")
         return redirect("ops:bot_models")
+    raw_scope = str(request.POST.get("data_scope", "")).strip()
+    normalized_scope = ""
+    if raw_scope:
+        normalized_scope, scope_error = routing.normalize_data_scope(raw_scope)
+        if scope_error:
+            messages.error(request, scope_error)
+            return redirect("ops:bot_models")
 
     with transaction.atomic():
         config = (BotModelConfig.objects
@@ -211,6 +218,8 @@ def bot_model_save(request):
         config.provider = str(request.POST.get("provider") or "openai_compatible").strip()
         if api_key:
             config.chat_api_key_cipher = crypto.encrypt_secret(api_key)
+        if raw_scope:
+            config.data_scope = normalized_scope
         for field in EDITABLE_NUMBERS:
             raw = str(request.POST.get(field, "")).strip()
             if raw:
@@ -791,6 +800,12 @@ USAGE_DEFAULT_DAYS = 30
 USAGE_INSTANCE_LIMIT = 200
 #: 单价未配置时的成本列文案(写 0.00 会把「没算」看成「免费」)
 COST_UNPRICED = "未配置单价"
+#: P1-C 新增的用量明细字段(合计与表格共用)
+USAGE_EXTRA_FIELDS = (
+    "failed_calls", "unknown_usage_calls", "switch_calls",
+    "extract_prompt_tokens", "extract_completion_tokens",
+    "summary_prompt_tokens", "summary_completion_tokens", "aux_cost_micros",
+)
 
 
 def usage_price_configured() -> bool:
@@ -887,9 +902,11 @@ def usage_totals(queryset) -> dict:
         turns=Sum("turns"), prompt_tokens=Sum("prompt_tokens"),
         completion_tokens=Sum("completion_tokens"), failures=Sum("failures"),
         cost_micros=Sum("cost_micros"),
+        **{field: Sum(field) for field in USAGE_EXTRA_FIELDS},
     )
     return {field: int(aggregated[field] or 0) for field in (
-        "turns", "prompt_tokens", "completion_tokens", "failures", "cost_micros")}
+        "turns", "prompt_tokens", "completion_tokens", "failures", "cost_micros",
+        *USAGE_EXTRA_FIELDS)}
 
 
 def usage_summary(instance_id, end, days: int = USAGE_SUMMARY_DAYS) -> dict:
@@ -920,6 +937,7 @@ def usage_summary(instance_id, end, days: int = USAGE_SUMMARY_DAYS) -> dict:
         "end": end,
         "days": days,
         "cost_text": usage_cost_text(summary["cost_micros"]),
+        "aux_cost_text": usage_cost_text(summary.get("aux_cost_micros", 0)),
     })
     return summary
 
@@ -952,6 +970,15 @@ def usage_row(item) -> dict:
         "failures": item.failures,
         "cost_micros": item.cost_micros,
         "cost_text": usage_cost_text(item.cost_micros),
+        "failed_calls": int(item.failed_calls or 0),
+        "unknown_usage_calls": int(item.unknown_usage_calls or 0),
+        "switch_calls": int(item.switch_calls or 0),
+        "extract_prompt_tokens": int(item.extract_prompt_tokens or 0),
+        "extract_completion_tokens": int(item.extract_completion_tokens or 0),
+        "summary_prompt_tokens": int(item.summary_prompt_tokens or 0),
+        "summary_completion_tokens": int(item.summary_completion_tokens or 0),
+        "aux_cost_micros": int(item.aux_cost_micros or 0),
+        "aux_cost_text": usage_cost_text(item.aux_cost_micros),
     }
 
 

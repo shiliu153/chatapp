@@ -1,0 +1,103 @@
+{% extends "ops/base.html" %}
+{% block page_title %}版本对比{% endblock %}
+{% block content %}
+<p><a href="{% url 'ops:bot_evaluations' %}">← 返回模型测评</a></p>
+{% if error %}<p class="ops-notice error" role="alert">{{ error }}</p>{% endif %}
+<form method="get" class="ops-filters">
+  <label>基线运行
+    <select name="baseline" required>
+      <option value="">请选择</option>
+      {% for item in runs %}<option value="{{ item.pk }}" {% if baseline_id == item.pk|stringformat:"s" %}selected{% endif %}>#{{ item.pk }} {{ item.get_mode_display }} {{ item.created_at|date:"m-d H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>候选运行
+    <select name="candidate" required>
+      <option value="">请选择</option>
+      {% for item in runs %}<option value="{{ item.pk }}" {% if candidate_id == item.pk|stringformat:"s" %}selected{% endif %}>#{{ item.pk }} {{ item.get_mode_display }} {{ item.created_at|date:"m-d H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">对比</button>
+</form>
+
+{% if diff %}
+<p class="ops-hint">
+  基线 <strong>#{{ baseline.pk }}</strong>（{{ baseline.get_mode_display }}）→
+  候选 <strong>#{{ candidate.pk }}</strong>（{{ candidate.get_mode_display }}）。
+  {% if diff.attribution.attributable %}
+    <strong>仅模型身份不同，可归因。</strong>
+  {% else %}
+    <strong>不可归因：</strong>同时变化或多个条件不一致的字段：
+    {% for field in diff.attribution.changed_fields %}<code>{{ field }}</code> {% endfor %}
+  {% endif %}
+  {% if diff.switch_recommendable %}
+    <span class="ops-notice">存在改善且无退步，可进入人工复核。</span>
+  {% else %}
+    <span class="ops-notice warn">不满足自动推荐条件，请结合明细人工判断。</span>
+  {% endif %}
+</p>
+<h3>配对总表</h3>
+<table class="ops-table">
+  <thead><tr><th>总配对数</th><th>已配对</th><th>改善</th><th>退步</th><th>持平</th><th>缺证</th><th>仅基线有</th><th>仅候选有</th></tr></thead>
+  <tbody><tr>
+    <td>{{ diff.summary.total }}</td><td>{{ diff.summary.matched }}</td><td>{{ diff.summary.improved }}</td>
+    <td>{{ diff.summary.regressed }}</td><td>{{ diff.summary.tied }}</td><td>{{ diff.summary.missing }}</td>
+    <td>{{ diff.summary.baseline_only }}</td><td>{{ diff.summary.candidate_only }}</td>
+  </tr></tbody>
+</table>
+
+<h3>按题组</h3>
+<table class="ops-table">
+  <thead><tr><th>题组</th><th>总</th><th>改善</th><th>退步</th><th>持平</th><th>缺证</th></tr></thead>
+  <tbody>
+  {% for name, bucket in diff.by_group.items %}
+    <tr><td>{{ name }}</td><td>{{ bucket.total }}</td><td>{{ bucket.improved }}</td><td>{{ bucket.regressed }}</td><td>{{ bucket.tied }}</td><td>{{ bucket.missing }}</td></tr>
+  {% empty %}<tr><td colspan="6">无可配对结果</td></tr>{% endfor %}
+  </tbody>
+</table>
+
+<h3>按题号下钻</h3>
+<table class="ops-table">
+  <thead><tr><th>用例</th><th>总</th><th>改善</th><th>退步</th><th>持平</th><th>缺证</th></tr></thead>
+  <tbody>
+  {% for name, bucket in diff.by_case.items %}
+    <tr><td><code>{{ name }}</code></td><td>{{ bucket.total }}</td><td>{{ bucket.improved }}</td><td>{{ bucket.regressed }}</td><td>{{ bucket.tied }}</td><td>{{ bucket.missing }}</td></tr>
+  {% empty %}<tr><td colspan="6">无可配对结果</td></tr>{% endfor %}
+  </tbody>
+</table>
+
+<h3>逐轮明细</h3>
+<form method="get" class="ops-filters">
+  <input type="hidden" name="baseline" value="{{ baseline.pk }}">
+  <input type="hidden" name="candidate" value="{{ candidate.pk }}">
+  <label>裁决
+    <select name="verdict"><option value="">全部</option>
+      {% for value in verdict_choices %}<option value="{{ value }}" {% if verdict == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>题组<input type="text" name="group" value="{{ group }}"></label>
+  <label>用例<input type="text" name="case" value="{{ case }}" placeholder="local:T01"></label>
+  <button type="submit">筛明细</button>
+</form>
+<table class="ops-table">
+  <thead><tr><th>裁决</th><th>配对用例</th><th>变体</th><th>重复</th><th>轮次</th><th>基线通过</th><th>候选通过</th><th>断言变化</th></tr></thead>
+  <tbody>
+  {% for pair in pairs %}
+    <tr>
+      <td>{{ pair.verdict }}</td><td><code>{{ pair.case_key }}</code></td><td>{{ pair.variant }}</td>
+      <td>{{ pair.repeat_index }}</td><td>{{ pair.turn_index }}</td>
+      <td>{% if pair.baseline_passed is None %}—{% elif pair.baseline_passed %}通过{% else %}未通过{% endif %}</td>
+      <td>{% if pair.candidate_passed is None %}—{% elif pair.candidate_passed %}通过{% else %}未通过{% endif %}</td>
+      <td>
+        {% if pair.check_diffs.improved %}改善：{{ pair.check_diffs.improved|join:", " }} {% endif %}
+        {% if pair.check_diffs.regressed %}退步：{{ pair.check_diffs.regressed|join:", " }} {% endif %}
+        {% if not pair.check_diffs.improved and not pair.check_diffs.regressed %}—{% endif %}
+      </td>
+    </tr>
+  {% empty %}<tr><td colspan="8">筛选后没有配对明细。</td></tr>{% endfor %}
+  </tbody>
+</table>
+<p class="ops-hint">筛选只影响明细表；上方合计始终为全量配对（缺证也计入分母）。多因素同时变化时不可据此推荐切换。</p>
+{% elif not error %}
+<p class="ops-hint">请选择基线与候选两条运行后查看配对差异。</p>
+{% endif %}
+{% endblock %}
