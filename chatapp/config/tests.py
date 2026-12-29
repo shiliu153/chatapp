@@ -188,6 +188,13 @@ class CeleryQueueTests(SimpleTestCase):
         self.assertEqual(tasks.post_commented.rate_limit, expected)
         self.assertIsNone(tasks.ban_notice.rate_limit)
 
+    def test_eval_tasks_are_registered_for_dedicated_worker(self):
+        """评测任务必须在 Celery 应用注册(独立 bot_eval worker 才能消费)。"""
+        from config.celery import app
+
+        self.assertIn("bot.eval_tasks.run_eval", app.tasks)
+        self.assertIn("bot.eval_tasks.scan_eval_runs", app.tasks)
+
     def test_queue_depth_refresh_sets_gauges(self):
         """队列深度抓取:llen 的结果写进 celery_queue_depth。"""
         from unittest.mock import MagicMock
