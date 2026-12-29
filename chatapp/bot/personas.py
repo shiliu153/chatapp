@@ -19,7 +19,7 @@
 
 关联文档:
     - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4 人设与多角色)
-    - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T2)
+    - 实施计划:docs/superpowers/archive/plans/2026-12-03-emotion-bot.md(T2)
 
 文件信息:
     文件名称          bot/personas.py

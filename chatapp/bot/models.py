@@ -29,7 +29,7 @@
 
 关联文档:
     - 设计与决策:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md
-    - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md
+    - 实施计划:docs/superpowers/archive/plans/2026-12-03-emotion-bot.md
 
 文件信息:
     文件名称          bot/models.py
