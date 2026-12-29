@@ -496,7 +496,16 @@ class SessionTokenRefreshView(TokenRefreshView):
             raise SingleDeviceSessionConflict()
 
         serializer = TokenRefreshSerializer(data={"refresh": raw})
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except TokenError as exc:
+            # 解码旧 refresh 之后、序列化器轮换之前,另一并发请求可能已完成轮换并把它拉黑。
+            # 与入口处同一口径:宽限期内复用先到者轮换出的新令牌,不能让竞态冒成 500。
+            if "blacklist" in str(exc).lower():
+                cached = _reuse_within_grace(raw)
+                if cached is not None:
+                    return self._respond(str(SessionRefreshToken(cached).access_token), cached, web)
+            raise AuthenticationFailed("登录状态已失效,请重新登录")
         # 刷新成功 = 这一端确实还在用,顺带刷新登录设备列表的「最近活跃时间」
         device_session.touch(user, client_type)
         new_refresh = serializer.validated_data.get("refresh", "")
