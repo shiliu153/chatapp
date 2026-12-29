@@ -1,7 +1,13 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { HttpResponse, http as mswHttp } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { useFavoritesStore, useFeedStore, useFollowingFeedStore, usePostLikesStore } from '@/stores/feed'
+import {
+  useFavoritesStore,
+  useFeedStore,
+  useFollowingFeedStore,
+  useMyPostsStore,
+  usePostLikesStore,
+} from '@/stores/feed'
 import { server } from '../support/server'
 
 export const post = (id: number, liked = false, favorited = false) => ({
@@ -185,6 +191,51 @@ describe('feed store', () => {
     await store.toggleFavorite(store.items[0])
 
     expect(store.items[0].is_favorited).toBe(true) // 已回滚
+  })
+})
+
+describe('我的动态 store', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('走 /posts/mine 且与广场列表互不覆盖', async () => {
+    server.use(
+      mswHttp.get('/api/v1/posts', () => HttpResponse.json(paged([post(1)]))),
+      mswHttp.get('/api/v1/posts/mine', () => HttpResponse.json(paged([post(2)]))),
+    )
+    const feed = useFeedStore()
+    const mine = useMyPostsStore()
+
+    await feed.load(true)
+    await mine.load(true)
+
+    expect(feed.items.map((p) => p.id)).toEqual([1])
+    expect(mine.items.map((p) => p.id)).toEqual([2])
+  })
+
+  it('自己列表里的点赞 / 收藏 / 删除就地生效,不去改广场列表', async () => {
+    server.use(
+      mswHttp.get('/api/v1/posts', () => HttpResponse.json(paged([post(1)]))),
+      mswHttp.get('/api/v1/posts/mine', () =>
+        HttpResponse.json(paged([post(2), post(3)], { count: 2 })),
+      ),
+      mswHttp.post('/api/v1/posts/2/like', () => HttpResponse.json({ liked: true })),
+      mswHttp.post('/api/v1/posts/2/favorite', () => new HttpResponse(null, { status: 204 })),
+      mswHttp.delete('/api/v1/posts/3', () => new HttpResponse(null, { status: 204 })),
+    )
+    const feed = useFeedStore()
+    const mine = useMyPostsStore()
+    await feed.load(true)
+    await mine.load(true)
+
+    await mine.toggleLike(mine.items[0])
+    await mine.toggleFavorite(mine.items[0])
+    await mine.removePost(3)
+
+    expect(mine.items).toHaveLength(1)
+    expect(mine.items[0].liked_by_me).toBe(true)
+    expect(mine.items[0].is_favorited).toBe(true)
+    expect(mine.count).toBe(1)
+    expect(feed.items.map((p) => p.id)).toEqual([1])
   })
 })
 

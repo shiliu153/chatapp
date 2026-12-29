@@ -6,7 +6,7 @@ import EmberEmpty from '@/components/ember/EmberEmpty.vue'
 import { PhCaretLeft } from '@phosphor-icons/vue'
 import { usePageScrolled } from '@/composables/usePageScrolled'
 import type { Post } from '@/api/types'
-import { useFeedStore } from '@/stores/feed'
+import { useMyPostsStore } from '@/stores/feed'
 import PostCard from './PostCard.vue'
 
 /**
@@ -18,10 +18,10 @@ import PostCard from './PostCard.vue'
  * `:confirm-delete="false"`、也不再 `window.confirm` —— 二次确认只有一处实现,
  * 取消什么都不发生,确认后才派发 `delete`。
  *
- * **业务逻辑零改动**:store(`feed` 的 `mine` 流)、删除失败的后端文案照旧展示。
+ * **业务逻辑零改动**:store(`my-posts` 独立流)、删除失败的后端文案照旧展示。
  * 全是自己的动态 → `PostCard` 只给「删除」;举报只在别人的动态上出现(回声 / 收藏)。
  */
-const store = useFeedStore()
+const store = useMyPostsStore()
 const scrolled = usePageScrolled()
 const notice = ref('')
 
@@ -38,7 +38,7 @@ const FAILED_ART = {
 }
 
 onMounted(() => {
-  store.loadMine(true).catch(() => {})
+  store.load(true).catch(() => {})
 })
 
 async function onDelete(post: Post) {
@@ -78,7 +78,7 @@ async function onDelete(post: Post) {
         <EmberButton
           class="my-posts__retry"
           variant="primary"
-          @click="store.loadMine(true)"
+          @click="store.load(true)"
         >
           重试
         </EmberButton>
