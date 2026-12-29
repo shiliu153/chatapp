@@ -10,7 +10,7 @@
     3. **linter 先跑**:``personas.lint_all()`` 有问题直接退出非零,坏数据不进库。
 
 关联文档:
-    - 实施计划:docs/superpowers/plans/2026-12-03-emotion-bot.md(T2)
+    - 实施计划:docs/superpowers/archive/plans/2026-12-03-emotion-bot.md(T2)
     - 人设规范:docs/superpowers/archive/specs/2026-12-03-emotion-bot-design.md(§4.4)
 
 文件信息:
