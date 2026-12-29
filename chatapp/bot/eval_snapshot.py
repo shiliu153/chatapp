@@ -24,6 +24,7 @@ import hashlib
 import json
 import subprocess
 from copy import deepcopy
+from datetime import timezone as dt_timezone
 from pathlib import Path
 
 from django.conf import settings
@@ -178,8 +179,14 @@ def model_snapshot(model_mode: str, config=None) -> dict:
         return getattr(config, name, default)
 
     updated = _get("updated_at")
-    updated_text = updated.isoformat() if hasattr(updated, "isoformat") else (
-        str(updated) if updated else "")
+    if hasattr(updated, "isoformat"):
+        if getattr(updated, "tzinfo", None) is None:
+            # 裸 SQL 读回的 DATETIME(隔离子进程 LiveGuard._live_config)不带时区;数据库按
+            # UTC 存储,与 ORM 返回的 aware UTC 对齐,否则真实测评会误判 model.updated_at 变化。
+            updated = updated.replace(tzinfo=dt_timezone.utc)
+        updated_text = updated.isoformat()
+    else:
+        updated_text = str(updated) if updated else ""
     config_id = int(_get("pk") or _get("id") or 0)
     version = f"config:{config_id}:{updated_text}" if config_id else f"config:unknown:{updated_text}"
     return {

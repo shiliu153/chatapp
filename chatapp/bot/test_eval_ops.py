@@ -100,6 +100,22 @@ class EvalSnapshotTests(_EvalCase):
         self.assertNotIn("sk-secret-should-not-leak", blob)
         self.assertNotIn(cipher, blob)
 
+    def test_model_snapshot_treats_raw_sql_naive_utc_datetime_as_utc(self):
+        """隔离子进程裸 SQL 读回的 naive UTC 与 ORM aware 值生成同一快照。"""
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://replay.invalid/v1", chat_model="model-raw",
+            temperature=0.3, max_output_tokens=512, tools_verified=True)
+        aware = eval_snapshot.model_snapshot("real", config)
+        raw_config = {
+            "pk": config.pk, "chat_model": config.chat_model,
+            "temperature": config.temperature, "max_output_tokens": config.max_output_tokens,
+            "tools_verified": config.tools_verified, "enabled": config.enabled,
+            "updated_at": config.updated_at.replace(tzinfo=None),
+        }
+        raw = eval_snapshot.model_snapshot("real", raw_config)
+        self.assertEqual(raw, aware)
+        self.assertTrue(raw["updated_at"].endswith("+00:00"))
+
     def test_diff_fields_reports_changed_paths(self):
         left = eval_snapshot.build_snapshot(model_mode="scripted")
         right = deepcopy(left)
