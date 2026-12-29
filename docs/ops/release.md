@@ -2235,6 +2235,121 @@ T01 / T02 / R01 + 匿名逐轮记录）、管理命令 `bot_agent_replay`（`--c
 Django 测试客户端 + TOTP 会话验证 200）；④ 真实只读 MCP 小样本仍需先启用已审核服务；
 ⑤ 观察 `/www/wwwlogs/chatapp-cron.log` 中 `bot_eval_scan`、`bot_prune_turn_traces` 与模型探针输出。
 
+## 6.43 2026-12-29 生产部署 `origin/main`（`6cabf627`，后端：异常报告 A1/A2/A3/A5 修复与帮助语料发布，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。本次上线内容：PR #1051（squash `6cabf627`，
+父 `5c275998`）——按《2026-12-29 P0/P1 持续流量验收异常报告》修复 A1 日期守卫、A2 帮助检索与语料、
+A3 observe route 事件、A5 抽取超时/原因埋点，含迁移 `bot.0026_boturntrace_extract_reason`。
+
+- **目标与闸门**：`origin/main` `6cabf6279bc2937927a110053e612f39e6bf6b32`。WSL 母体
+  `python3 scripts/deploy_gate.py --sha 6cabf627…` →「属于 origin/main ✓；改动面 43 个文件；
+  必跑 contract、backend；必跑轨全绿 ✓ 可以部署」；合并后 push CI `backend`/`contract`/`smoke`
+  全绿（`web` 按路径 skipped）。`requirements.txt` 无变更；无 Web dist / APK / imserver 改动；
+  `.env` 未改。
+- **回滚点（先记后动）**：旧 SHA `d1c56aa91c52b65e0636f640a08f6b5f1542fb9a`；记录文件
+  `/www/backup/chatapp-rollback-pre-anomaly-fix-20261229-163120.txt`；`.env` 备份
+  `chatapp-env-pre-anomaly-fix-20261229-163120.bak`、crontab 同前缀 `.txt`、supervisor 配置
+  `chatapp-supervisor-pre-anomaly-fix-20261229-163120.tar.gz`；部署前运行
+  `/www/server/ops/chatapp-backup.sh` 全量备份 `20261229-163106`（两库 400K/36K、媒体 32M、配置、
+  Qdrant 416K，均校验通过）。回滚命令：`cd /www/wwwroot/chatapp && git reset --hard d1c56aa9… &&
+  /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"
+  "chatapp-celery-eval:*"`；**不撤销已应用的 `bot.0026`**（仅新增可空字段，旧代码忽略、不删数据）。
+- **部署过程**（16:33 CST）：`git fetch origin --prune` → `git reset --hard 6cabf627…` →
+  `manage.py check` 0 issues（仅既有 W036）→ `migrate --noinput` 应用
+  `bot.0026_boturntrace_extract_reason` OK → `migrate --check` 通过 → `collectstatic --noinput`
+  0 copied / 161 unmodified → 确认 `BOT_EXTRACT_TIMEOUT=60` → 重启 `chatapp-web:*`、
+  `chatapp-celery:*`、`chatapp-celery-eval:*` 均 RUNNING；两个 worker 启动清单均含
+  `bot.eval_tasks.run_eval` / `bot.eval_tasks.scan_eval_runs`。
+- **冒烟**：`/api/v1/health` 200 `{"status":"ok"}`；`/api/v1/readyz` 200 `db=ok redis=ok`；
+  `/api/v1/app/config` 200 `latest_version=1.0.32`（不升版本）；`showmigrations bot` 含
+  `[X] 0026_boturntrace_extract_reason`。
+- **帮助语料发布**（16:34 CST）：生产执行 `bot_knowledge publish --source
+  bot/data/knowledge/corpus --eval-set bot/data/eval/knowledge.json`，在真实 bge-m3 + Qdrant
+  上评测通过后原子切换：tune 24 题（可答 14/14、拒答 10/10、必要事实覆盖 1.000、最慢 178ms）、
+  holdout 26 题（可答 14/14、拒答 12/12、覆盖 1.000、最慢 162ms）、all 50 题（可答 28/28、
+  拒答 22/22、覆盖 1.000、最慢 178ms）；放行判定（holdout）通过；`KnowledgeArticle` 8 篇全部
+  `published`（account-login v1、bind-and-unbind v2、companion-interaction v2、memory-settings v2、
+  notifications v2、privacy-block v2、profile-photos v1、square-posts v3）。
+- **Ops 评测结果（`/ops/bots/evaluations/`，全部经运营台创建入口提交）**：
+
+| run | 类型 | 模型/模式 | 结果 | 备注 |
+|---|---|---|---|---|
+| #6 | tool_sim | scripted | **9/9 通过** | 5 本地处理器矩阵 + 4 多步组合，0 失败 |
+| #7 | mcp_sim | scripted | **14/14 通过** | 缓存 / 故障隔离 / 拒绝与降级 14 场景 |
+| #8 | mcp_real | 真实 fetch | 未测（1/1） | 3268ms 超时，nginx 499；瞬时 |
+| #9 | mcp_real（重试） | 真实 fetch | **1/1 通过** | 1 次外呼，elapsed_ms=2587，注册表未变 |
+| #10 | core real | #11 glm-5.3-flash | error（5/9 后中止） | `input_changed/tool_registry_revision`，见下 |
+| #11 | core real | #2 glm-4-flash | error（0/9） | 同一快照问题，排队期间失效 |
+| #12 | core real | #11 glm-5.3-flash | **completed 9 行 8 通过 / 1 失败** | 唯一失败 R01 `send_attempts_two`（与 #4 相同）；11 请求 / 23041 tokens |
+| #13 | core real | #2 glm-4-flash | **completed 9 行 6 通过 / 3 失败** | 失败 D01 `keyword_early_request`、M01 `bubble_mentions_sugar_free`、T02 `tool_executions_one`；12 请求 / 21540 tokens |
+
+- **#10/#11 中止原因与复核**：`bot_probe_mcp` 由 crontab 每 10 分钟运行，
+  `mcp/operations.py::probe()` 无论目录是否变化都会 `BotToolRegistryState.bump()`；#10 运行期间
+  跨过 16:40 的探测触发 `LiveGuard` 的 `input_changed/tool_registry_revision`，#11 使用同一
+  `catalog_digest` 且排队期间快照失效。16:40:42 重提（#12/#13）避开探测边界后均完成。
+  **遗留**：probe 应只在目录/健康真正变化时 bump，或把健康探测与工具注册表修订解耦；修复前
+  真实评测需避开整十分钟窗口。
+- **`bot_memory_eval --suite all`**（默认脚本模型 + 内存 Qdrant，未走 `--real`）：正向 16/16
+  （抽取/写入/读取全部 16）、负向 12/12 拒答且 clean、对照 6/6、leaked=0、failed=0、degraded=0、
+  empty=0；direct final@5=15/16、paraphrase final@5=2/16（脚本哈希嵌入，仅流程/判分口径）。
+- **MCP 安全加固**（16:43–16:45，详见 `agent-audit/2026-12-29-fetch-mcp-audit.md` §5）：nginx
+  `/mcp-fetch` 增加 `allow 127.0.0.1; allow 47.116.114.110; deny all;` 与
+  `limit_req zone=mcp_fetch burst=20 nodelay`（30r/m、429）；fetch 服务改 HTTPS-only 并注入
+  `HTTP_PROXY`/`HTTPS_PROXY=http://127.0.0.1:31289` 经 `mcp_egress_proxy` 出站；
+  `fetch-mcp` 与 `mcp-egress-proxy` 纳入 supervisor（autorestart、日志 2MB×3 轮转）；备份
+  `/www/backup/mcp-fetch-hardening-20261229-164345/`。验证：外部公网访问 403、服务器本机 406、
+  `bot_probe_mcp` 返回 `fetch ok`、加固后 `mcp_real` #14 **1/1 通过**（1 次外呼，1207ms，代理日志
+  `CONNECT example.com:443 -> 104.20.23.154`）。
+- **双账号回归**（16:47:15–16:56:34，约 558s；临时脚本 `.tmp/traffic_regression_20261229/`，不入库）：
+  demo/ Bob 两个真实账号走生产 REST 读循环与 IM WS 聊天（短生命周期测试 JWT，不读/改 PIN）：
+  614 次 HTTP 全 200（p50 149.9ms / p95 503.9ms / max 2456.8ms）；demo 6/6、Bob 7/7 轮次
+  `sent`，缺轮 0、重复气泡 0、4 次健康探针全部 200。**日期题**：demo turn #490 正确输出
+  “相差 142 天”（`date_diff` succeeded，degraded `date_rebuilt`）；Bob turn #489 在
+  `agent_enabled=False`、`tool_calls=0` 下由服务端守卫重建，同样输出 142 天（阶段含 `tool`，
+  `degraded=date_rebuilt`）。**帮助题**：demo #492 与 Bob #491 均答“设置页提醒开关未上线，
+  会话长按 / 更多菜单点免打扰”，并带《通知与消息》引用（`knowledge_version=2243b5f48948`）。
+  **抽取**：13 轮中 `ok=1 / empty=10 / failed=2`，两次失败均约 60.28s 且
+  `extract_reason=timeout`，原因已在追踪详情与异常页可见；回归增量失败率 2/13（15.4%），
+  异常页近 7 天累计 11/43 = **26%**（含部署前 9 次旧失败，旧记录原因列为 `—`），告警已显示。
+  `agent_enabled=False` 对帮助检索与日期守卫无影响。
+- **浏览器走查四页**（Playwright/Chromium，staff 会话）：`/ops/bots/evaluations/` 与
+  `/ops/bots/routes/` 显示新 run 与 route 事件（#487/#488 起）；`/ops/bots/traces/` 与
+  `/ops/bots/anomalies/` 发现两个既有页面缺陷，见 §6.44。
+- **留给人验**：① 观察 24h 抽取失败分布与 60s 超时；② Bob 绑定 #317 是否打开
+  `agent_enabled` 由主人决定（本轮未改）；③ 跟进 `bot_probe_mcp` 每次 bump revision 与 MCP
+  客户端 3s 硬编码超时；④ 真实 `core` 既有失败项（#11 R01；#2 D01/M01/T02）与备用模型灰度资格。
+
+## 6.44 2026-12-29 生产部署 `origin/main`（`9a3a6ff9`，后端：修复运行追踪日期过滤与异常页空态文案，不升版本）
+
+**不升版本**（纯服务端，无 App/Web 发布）。本次上线内容：PR #1052（squash `9a3a6ff9`，父
+`6cabf627`）——修复浏览器走查四页时发现的两个既有 Ops 页面缺陷，无迁移、无依赖变更、
+无 `.env` 变更、无 Web dist / APK / imserver 改动。
+
+- **目标与闸门**：`origin/main` `9a3a6ff9649b023a35709744ffb655d4bdeac9e3`。WSL 母体
+  `deploy_gate.py --sha 9a3a6ff9…` →「属于 origin/main ✓；改动面 3 个文件；必跑 contract、
+  backend；必跑轨全绿 ✓ 可以部署」。本地 `verify.sh backend` 4/4 门禁通过、`Ran 2229 tests ... OK`；
+  PR CI `backend` / `contract` / `pr-body` / `smoke` 全绿。
+- **回滚点**：旧 SHA `6cabf6279bc2937927a110053e612f39e6bf6b32`；纯视图 / 模板 / 测试改动，回退命令
+  `cd /www/wwwroot/chatapp && git reset --hard 6cabf627… && supervisorctl restart "chatapp-web:*"`。
+- **部署过程**：`git fetch origin --prune` → `git reset --hard 9a3a6ff9…` → `manage.py check`
+  0 issues（仅既有 W036）→ `migrate --check` 通过（无新迁移）→ `collectstatic --noinput`
+  0 copied / 161 unmodified → 仅重启 `chatapp-web:*`（pid 2116781，17:22 CST）RUNNING；
+  `chatapp-celery`、`chatapp-celery-eval`、`fetch-mcp`、`mcp-egress-proxy` 保持运行；
+  `/api/v1/health` 200 `{"status":"ok"}`。
+- **修复内容**：`trace_ops_views.py` 的追踪列表日期筛选由 `created_at__date__gte/lte` 改为按本地时区
+  将起止日期换算成 `[start_at, end_at)` 的 datetime 范围（避开生产 MySQL 缺时区表时
+  `CONVERT_TZ` 返回 NULL 的缺陷）；异常页配置故障空态由 view 传入 `config_empty_text`，
+  不在 `{% include ... with empty="..." %}` 字符串里写不会二次渲染的模板变量。
+- **浏览器复验**（修复后，staff 会话）：
+  - `/ops/bots/traces/`：200，列表显示 **43** 行近期追踪（最新 #499 16:56:17、#498、#497…），
+    空态消失，与数据库 `BotTurnTrace` 计数一致（修复前默认窗口 0 行）。
+  - `/ops/bots/anomalies/`：200，配置故障空态正确显示「近 7 天没有鉴权 / 策略 / 密钥类的失败轮次。」，
+    页面无残留 `{{ overview`；记忆抽取卡显示近 7 天失败 11 次 / 尝试 43 次（26%，含部署前 9 次旧失败，
+    旧记录原因列为 `—`），最近两条新失败 #498/#493 显示 `timeout` 与 60.28s/60.28s 耗时。
+- **留给人验**：① 关注 60s 抽取仍偶发超时（回归增量 2/13）与告警；② `chatapp/ops/views.py::logs`
+  同类 `__date` 日期过滤待另修；③ traces 页头「保留 7 天」文案与真实 `BOT_TRACE_RETENTION_DAYS=14`
+  口径需统一。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,

@@ -107,7 +107,17 @@ python manage.py bot_knowledge eval \
 - 无依据问题 **正确拒答或追问 ≥ 95%**;
 - 另打印必要事实覆盖率与检索最慢耗时(诊断项,不设自动门槛)。
 
-**真实向量检索评测（2026-12-22，4C8G TEI bge-m3 + Qdrant，历史夹具语料 46 题）**：
+**真实向量检索评测（2026-12-29，生产 TEI bge-m3 + Qdrant，正式 50 题帮助语料）**：
+
+| split | 可回答 Recall@3 | 应拒答 拒答率 | 必要事实覆盖 | 最慢检索 |
+|---|---|---|---|---|
+| tune（24 题：可答 14 + 拒答 10） | 14/14 = 1.000 | 10/10 = 1.000 | 1.000 | 178 ms |
+| holdout（26 题：可答 14 + 拒答 12） | 14/14 = 1.000 | 12/12 = 1.000 | 1.000 | 162 ms |
+| all（50 题） | 28/28 = 1.000 | 22/22 = 1.000 | 1.000 | 178 ms |
+
+- 部署 `6cabf627` 后在生产执行 `bot_knowledge publish --source bot/data/knowledge/corpus --eval-set bot/data/eval/knowledge.json`，放行判定（holdout）通过并原子切换：8 篇文章全部 published（account-login v1、bind-and-unbind v2、companion-interaction v2、memory-settings v2、notifications v2、privacy-block v2、profile-photos v1、square-posts v3）。
+
+**历史夹具语料评测（2026-12-22，4C8G TEI bge-m3 + Qdrant，46 题）**：
 
 | split | 可回答 Recall@3 | 应拒答 拒答率 | 必要事实覆盖 | 最慢检索 |
 |---|---|---|---|---|

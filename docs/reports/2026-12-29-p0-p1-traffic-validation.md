@@ -240,3 +240,45 @@ P1-D 的模拟测试通过不等于生产工具/MCP 链路已验证；没有生�
 - 生产部署 2026-12-29（P0/P1）：[release.md §6.41–6.42](../ops/release.md)
 - P0 可靠性方案（F01–F10、T02/K01–K03）：`agent-audit/2026-12-28-agent-p0-reliability-plan.md`
 - P1 评测/追踪/路由方案（A–E 与验收清单）：`agent-audit/2026-12-28-agent-p1-evaluation-ops-plan.md`
+
+## 7. 勘误 / 后续（2026-12-29 修复部署后实测）
+
+> 追加于 2026-12-29 17:xx，不改写 §0–§6 的原始数字。
+
+- **部署**：异常修复 PR #1051 合并为 `6cabf627` 并按 `origin/main` 部署（`bot.0026` 迁移成功），
+  详见 [release.md §6.43](../ops/release.md#643-2026-12-29-生产部署-originmain6cabf627后端异常报告-a1a2a3a5-修复与帮助语料发布不升版本)；
+  浏览器走查发现的页面缺陷由 PR #1052 合并为 `9a3a6ff9` 修复并部署，见 §6.44。
+- **A1 日期守卫**：双账号回归日期题均正确：demo turn #490 与 Bob turn #489 都答
+  “2026-12-29 到 2027-05-20 相差 142 天”；Bob 在 `agent_enabled=False`、模型未调工具
+  （`tool_calls=0`）时由服务端重建（`degraded=date_rebuilt`，trace 含 `tool` 阶段）。
+- **A2 帮助检索与语料**：生产帮助语料发布通过（tune 14/14、holdout 14/14、拒答 10/10 与
+  12/12、必要事实覆盖 100%），8 篇全部 `published`；回归中 demo #492 与 Bob #491 对
+  “在哪里关闭消息提醒？”均给出“设置页提醒开关未上线 + 会话长按 / 更多菜单点免打扰”，
+  并带《通知与消息》两条引用；Bob `agent_enabled=False` 同样命中。
+- **A3 observe 路由**：部署后正常聊天轮次 trace 含 `route` 阶段，`/ops/bots/routes/` 显示
+  新判定（#487、#488 起）；`observe` 仍不发备用请求。
+- **A4 工具/MCP 专项**：`tool_sim` 9/9、`mcp_sim` 14/14、`mcp_real` #8 首轮 3268ms 超时未测、
+  #9 重试 1/1 通过（2587ms）、加固后 #14 1/1 通过（1207ms，经 `mcp_egress_proxy`）。`fetch`
+  MCP 服务完成 nginx 白名单 + 限流、HTTPS-only 受控代理出站、supervisor 守护（见
+  `agent-audit/2026-12-29-fetch-mcp-audit.md` §5）。
+- **A5 抽取**：回归 13 轮中 `ok=1 / empty=10 / failed=2`；两次失败均为 60.28s `timeout`，
+  `extract_reason` 已落库并显示在 `/ops/bots/anomalies/`，回归增量失败率 2/13（15.4%）；
+  异常页近 7 天累计 11/43（26%，含部署前 9 次旧失败，旧记录原因为 `—`），告警已显示。
+  60s 超时仍偶发，是否单次重试 / 换抽取模型待继续观察。
+- **真实 core 重跑**：#12（#11 `glm-5.3-flash`）9 行 8 通过 / 1 失败（仅 R01
+  `send_attempts_two`，与 run #4 相同）；#13（#2 `glm-4-flash`）9 行 6 通过 / 3 失败
+  （D01 `keyword_early_request`、M01 `bubble_mentions_sugar_free`、T02 `tool_executions_one`）。
+  备用模型仍未通过真实 core，chat 路由保持 `observe`。
+- **#10/#11 中止**：首轮因跨过 16:40 的 `bot_probe_mcp` 触发
+  `input_changed/tool_registry_revision`；根因是 `mcp/operations.py::probe()` 每次探测都会
+  `_bump_registry()`（即使目录无变化），已列为遗留。
+- **页面缺陷**：浏览器走查发现 `/ops/bots/traces/` 因生产 MySQL 缺时区表、
+  `created_at__date` 生成的 `CONVERT_TZ` 返回 NULL 而为空（同数据 datetime 范围查询 33 条）；
+  `/ops/bots/anomalies/` 配置故障空态显示未渲染的 `{{ overview.summary.window_days }}`。
+  由 PR #1052（合并 `9a3a6ff9`）修复并部署；真实浏览器复验：`/ops/bots/traces/` 显示 43 行近期追踪，
+  `/ops/bots/anomalies/` 空态文案恢复且无残留模板变量（release.md §6.44）。
+- **回归流量**：demo 6/6、Bob 7/7 全部 `sent`，614 次 HTTP 全 200
+  （p50 149.9ms / p95 503.9ms / max 2456.8ms），缺轮 0、重复气泡 0、健康探针 4/4 200。
+- **仍未完成**：`bot_probe_mcp` 每次 bump revision；MCP 客户端 3s 硬编码超时；`ops/views.py::logs`
+  同类日期过滤；traces 页「保留 7 天」文案与 `BOT_TRACE_RETENTION_DAYS=14` 不一致；
+  Bob `agent_enabled` 待主人确认；`bot_memory_eval --real` 未跑；真实 core 既有失败项。
