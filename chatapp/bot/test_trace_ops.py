@@ -26,7 +26,9 @@ from unittest.mock import patch
 from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import User
@@ -333,6 +335,19 @@ class TraceViewTests(TraceFlowMixin, TestCase):
         self.client.logout()
         self.assertEqual(self.client.get("/ops/bots/traces/").status_code, 302)
 
+    def test_list_uses_local_datetime_range_instead_of_db_date_lookup(self):
+        """列表按本地日期换算成 datetime 范围,不依赖 MySQL 时区表(CONVERT_TZ)。"""
+        self.client.force_login(self.viewer)
+        today = timezone.localdate().isoformat()
+        with CaptureQueriesContext(connection) as captured:
+            resp = self.client.get("/ops/bots/traces/", {"start": today, "end": today})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.context["rows"]), 1)
+        trace_sql = [query["sql"] for query in captured.captured_queries
+                     if "bot_botturntrace" in query["sql"].lower()]
+        self.assertTrue(trace_sql)
+        self.assertFalse(any("convert_tz" in sql.lower() for sql in trace_sql))
+
     def test_detail_shows_events_without_raw_content_and_404(self):
         """详情按时间展示受控事件,不含用户原文 / 模型正文;未知追踪号 404。"""
         BotTurnTrace.objects.filter(pk=self.trace.pk).update(
@@ -435,7 +450,12 @@ class ManualActionTests(TraceFlowMixin, TestCase):
         handler = _staff("13900008202", "view_eval", "handle_eval")
         url = f"/ops/bots/anomalies/turn/{turn.pk}/action"
         self.client.force_login(viewer)
-        self.assertEqual(self.client.get("/ops/bots/anomalies/").status_code, 200)
+        page = self.client.get("/ops/bots/anomalies/")
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(
+            page,
+            f"近 {anomalies.ANOMALY_WINDOW_DAYS} 天没有鉴权 / 策略 / 密钥类的失败轮次。")
+        self.assertNotContains(page, "{{ overview")
         self.assertEqual(self.client.post(url, {"action": "requeue"}).status_code, 403)
         self.client.force_login(handler)
         resp = self.client.post(url, {"action": "bogus"})

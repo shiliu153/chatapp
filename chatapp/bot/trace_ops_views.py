@@ -26,7 +26,7 @@
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from django.contrib import messages
 from django.core.paginator import Paginator
@@ -174,13 +174,16 @@ def trace_home(request):
         end - timedelta(days=TRACE_DEFAULT_DAYS - 1))
     if start > end:
         start, end = end, start
+    tz = timezone.get_current_timezone()
+    start_at = timezone.make_aware(datetime.combine(start, time.min), tz)
+    end_at = timezone.make_aware(datetime.combine(end + timedelta(days=1), time.min), tz)
     trace_id = str(request.GET.get("trace_id") or "").strip()[:64]
     stage = str(request.GET.get("stage") or "").strip()
     model = str(request.GET.get("model") or "").strip()[:120]
     reason = str(request.GET.get("reason") or "").strip()[:64]
     outcome = str(request.GET.get("status") or "").strip()
     queryset = BotTurnTrace.objects.select_related("turn").filter(
-        created_at__date__gte=start, created_at__date__lte=end)
+        created_at__gte=start_at, created_at__lt=end_at)
     if trace_id:
         queryset = queryset.filter(trace_id__icontains=trace_id)
     if stage in STAGE_LABELS:
@@ -302,6 +305,10 @@ def anomalies(request):
     return render(request, "bot/anomalies.html", {
         "overview": overview,
         "can_handle": request.user.has_perm(PERM_HANDLE),
+        "config_empty_text": (
+            f"近 {overview['summary'].get('window_days', 7)} 天"
+            "没有鉴权 / 策略 / 密钥类的失败轮次。"
+        ),
     })
 
 
