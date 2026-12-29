@@ -18,6 +18,7 @@ import {
   useFavoritesStore,
   useFeedStore,
   useFollowingFeedStore,
+  useMyPostsStore,
   usePostLikesStore,
 } from './feed'
 import { useFriendsStore } from './friends'
@@ -48,6 +49,7 @@ function resetAccountStores(): void {
   useLikesStore().reset()
   useVisitsStore().reset()
   useFeedStore().reset()
+  useMyPostsStore().reset()
   useFollowingFeedStore().reset()
   useFavoritesStore().reset()
   usePostLikesStore().reset()

@@ -26,6 +26,7 @@ import {
   useFavoritesStore,
   useFeedStore,
   useFollowingFeedStore,
+  useMyPostsStore,
   usePostLikesStore,
 } from '@/stores/feed'
 import { useFriendsStore } from '@/stores/friends'
@@ -104,6 +105,9 @@ async function seedAccountA() {
   const feed = useFeedStore()
   feed.items = [{ id: 1 }] as never
   feed.count = 1
+  const myPosts = useMyPostsStore()
+  myPosts.items = [{ id: 4 }] as never
+  myPosts.count = 1
   const following = useFollowingFeedStore()
   following.items = [{ id: 2 }] as never
   const favorites = useFavoritesStore()
@@ -134,7 +138,7 @@ async function seedAccountA() {
   chat.peerReadSeq = { u8: 3 }
   chat.status = 'ready'
 
-  return { profile, bot, discovery, notifications, likes, visits, feed, following, favorites, postLikes, friends, stats, devices, blocks, chat }
+  return { profile, bot, discovery, notifications, likes, visits, feed, myPosts, following, favorites, postLikes, friends, stats, devices, blocks, chat }
 }
 
 /** 断言 A 的账号数据一个不剩。 */
@@ -177,6 +181,8 @@ function expectAllCleared() {
 
   expect(useFeedStore().items).toEqual([])
   expect(useFeedStore().count).toBe(0)
+  expect(useMyPostsStore().items).toEqual([])
+  expect(useMyPostsStore().count).toBe(0)
   expect(useFollowingFeedStore().items).toEqual([])
   expect(useFavoritesStore().items).toEqual([])
   expect(usePostLikesStore().items).toEqual([])

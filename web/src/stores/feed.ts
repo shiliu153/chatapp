@@ -122,13 +122,12 @@ async function removePostIn(
   count.value = Math.max(0, count.value - 1)
 }
 
-/** 广场「推荐」tab(全站可见动态)+ 我的动态 + 发布。 */
+/** 广场「推荐」tab(全站可见动态)+ 发布。 */
 export const useFeedStore = defineStore('feed', () => {
   const state = createFeedState<Post>((post) => post.id)
   const { items, count, loading, loadingMore, error, hasMore, loadPage, reset } = state
 
   const load = (reset = false) => loadPage(feedApi.fetchPosts, reset)
-  const loadMine = (reset = false) => loadPage(feedApi.fetchMyPosts, reset)
   const toggleLike = (target: Post) => toggleLikeIn(items, target)
   const toggleFavorite = (target: Post) => toggleFavoriteIn(items, target)
   const removePost = (id: number) => removePostIn(items, count, id)
@@ -152,12 +151,41 @@ export const useFeedStore = defineStore('feed', () => {
     error,
     hasMore,
     load,
-    loadMine,
     toggleLike,
     toggleFavorite,
     removePost,
     prepend,
     create,
+    reset,
+  }
+})
+
+/**
+ * 我的动态(W-5.6b):只含自己发的动态。
+ *
+ * 独立 store 而不是复用 `useFeedStore`:两个列表必须互不覆盖,
+ * 否则进出广场 / 我的动态时会串数据。分页与写操作仍复用同一工厂与乐观更新。
+ */
+export const useMyPostsStore = defineStore('my-posts', () => {
+  const state = createFeedState<Post>((post) => post.id)
+  const { items, count, loading, loadingMore, error, hasMore, loadPage, reset } = state
+
+  const load = (reset = false) => loadPage(feedApi.fetchMyPosts, reset)
+  const toggleLike = (target: Post) => toggleLikeIn(items, target)
+  const toggleFavorite = (target: Post) => toggleFavoriteIn(items, target)
+  const removePost = (id: number) => removePostIn(items, count, id)
+
+  return {
+    items,
+    count,
+    loading,
+    loadingMore,
+    error,
+    hasMore,
+    load,
+    toggleLike,
+    toggleFavorite,
+    removePost,
     reset,
   }
 })
