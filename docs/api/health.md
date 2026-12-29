@@ -13,7 +13,7 @@
 
 ### 7.1 存活探针
 
-> `GET` `/api/v1/health` · 无需鉴权 · 无额外限流
+> `GET` `/api/v1/health` · 无需鉴权 · 限流 1200 次/小时(按 IP,probe 作用域,health 与 readyz 共享)
 
 **接口描述**
 
@@ -42,7 +42,7 @@
 
 ### 7.2 就绪探针
 
-> `GET` `/api/v1/readyz` · 无需鉴权 · 无额外限流
+> `GET` `/api/v1/readyz` · 无需鉴权 · 限流 1200 次/小时(按 IP,probe 作用域,health 与 readyz 共享)
 
 **接口描述**
 
