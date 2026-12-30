@@ -1,5 +1,6 @@
-# Loki 单机配置(可选 profile: logs)
-# 只收本机 promtail 推来的日志,保留 7 天;2C2G 上按 128MB 内存限制运行。
+# Loki 单机配置(可选 profile: logs,2026-12-30 起在 4C8G 核心栈上运行)
+# 只收 2C2G promtail 经 SSH 隧道(127.0.0.1:13100)推来的日志,保留 7 天;
+# 在 4C8G 上按 128MB 内存限制运行。
 auth_enabled: false
 
 server:

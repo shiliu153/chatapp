@@ -1,0 +1,13 @@
+# 2C2G 采集端镜像的镜像站覆盖(2C2G 的 Docker 没有配 registry-mirrors,
+# 拉不到 Docker Hub):
+#   docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml up -d
+# 镜像同样钉 digest(镜像站是纯代理,同一 tag 的 digest 与上游一致)。
+services:
+  node-exporter:
+    image: docker.m.daocloud.io/prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706
+  mysqld-exporter:
+    image: docker.m.daocloud.io/prom/mysqld-exporter:v0.15.1@sha256:7211a617ec657701ca819aa0ba28e1d5750f5bf2c1391b755cc4a48cc360b0fa
+  redis-exporter:
+    image: docker.m.daocloud.io/oliver006/redis_exporter:v1.62.0@sha256:c5a968ba5f30bab5e12181cceb89c4ed37cb4fe4d85490b5b66c7cfe4750b5e8
+  promtail:
+    image: docker.m.daocloud.io/grafana/promtail:3.2.0@sha256:a77ce6cc7d6f1a05611adeaef863935f66d68640d9d0ef2feb190c8f0edac19e

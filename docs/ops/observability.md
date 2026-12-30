@@ -10,84 +10,166 @@
 
 ## 1. 架构
 
+**2026-12-30 起:观测核心栈在 4C8G(`47.120.53.113`),采集端与告警发信留在 2C2G。**
+
+| 机器 | 跑什么 | 为什么在这一台 |
+|---|---|---|
+| **2C2G 生产机** | 容器:`node-exporter` :9105 / `mysqld-exporter` :9104 / `redis-exporter` :9121(`docker-compose.agents.yml`);systemd:`chatapp-celery-exporter` :9808、`chatapp-alert-relay` :9099;可选 `promtail`(`--profile logs`) | 要读本机 `/proc`、本机 MySQL/Redis、本机日志;告警发信要读写 `/opt/notify` 与 notify 去重状态库 |
+| **4C8G** | 容器:`prometheus` :9090 / `grafana` :3000 / `alertmanager` :9093(`docker-compose.yml`);可选 `loki` :3100 | 内存/CPU 宽裕(迁移时 available ≈3.4GB),把 TSDB、看板与 Web 界面从 2G 机器搬走 |
+
+跨机只走一条 **SSH 隧道**`chatapp-monitoring-tunnel.service`(4C8G → 2C2G 的受限账号 `monitoring-tunnel`):
+
 ```
-gunicorn :8000 /metrics ─┐
-imserver :9101 /metrics ─┼─> Prometheus :9090 ─> Grafana :3000(仅回环)
-node_exporter :9105 ─────┤         │
-mysql_exporter :9104 ────┤         └─> Alertmanager :9093
-redis_exporter :9121 ────┤                       │  POST /alert(JSON)
-celery_exporter :9808 ───┘(systemd)              ▼
-                                    alert-relay :9099(systemd,宿主机)
-                                                 │  调 /opt/notify/bin/notify
-                                                 ▼
-                                     邮件(阿里云邮件推送,与 22:00 服务器日报同一条链路;
-                                          主题规范见 [mail.md](mail.md))
+2C2G 采集端/应用                           4C8G 观测核心栈
+gunicorn :8000 /metrics ─┐                Prometheus :9090 ──> Grafana :3000(仅回环)
+imserver :9101 /metrics ──┤                   │
+node_exporter :9105 ──────┤                   ├─> Alertmanager :9093
+mysqld_exporter :9104 ────┤   SSH 隧道        │        │ POST /alert
+redis_exporter :9121 ─────┤   -L 同端口映射   │        ▼
+celery_exporter :9808 ────┤   127.0.0.1:9099 ─┘  2C2G alert-relay :9099
+alert-relay :9099 ────────┘                          │
+promtail(2C2G, 可选) ───────(-R 13100)───────────> 4C8G Loki :3100
 ```
 
-- 抓取全部走 **127.0.0.1**,不经过 nginx;`/metrics` 在 nginx 上被显式 `return 404`。
-- Django 的 `/metrics` 需要 `METRICS_TOKEN`(nginx 反代后 `REMOTE_ADDR` 恒为 127.0.0.1,
-  回环判断挡不住公网);imserver 的 `/metrics` 与 `/internal/*` 同口径,只认回环。
-- **告警通道 2026-11-05 换过**(E-4 ①):原来规划「Alertmanager → 容器 relay → 企业微信群机器人」,
-  但机器人地址一直没配,告警只落日志 = 没人看得到。用户决定**不再接群机器人**,改用每天 22:00
-  服务器日报那条邮件链路(`/opt/notify`,阿里云邮件推送)。因为发信要读 `/opt/notify`、
-  `/etc/notify/env` 与 `~/.local/state/notify`,`alert-relay` 从容器改成了**宿主机 systemd 服务**。
-  `celery-exporter` 同理(镜像拉不动),也是 systemd。
-- 资源预算(2C2G):Prometheus 160 + Grafana 96 + Alertmanager 32 + node_exporter 24
-  + mysqld/redis exporter 各 32 = **376MB 容器上限(实测约 190MB)**;
-  两个 systemd 服务各限 64/128MB(实测 relay ≈20MB、celery-exporter ≈55MB)。
-  日志栈(Loki 128MB + Promtail 48MB)仍是可选的 `logs` profile。
-  2G 机器经不起任何一项偷偷膨胀,所以**实测涨到上限一半以上就去 runbook §3 找它**。
+- 隧道把 2C2G 的 7 个回环端口 **原样映射到 4C8G 的同端口**:`8000`(api)、`9101`(im)、`9105`(node)、`9808`(celery)、`9104`(mysql)、`9121`(redis)、`9099`(alert-relay)。所以 `prometheus.yml` 的 target、`alertmanager.yml` 的 webhook、看板与告警规则里的 `instance` 标签**与迁移前完全一致**。
+- 2C2G 的 `monitoring-tunnel` 账号不能登录 shell;公钥限制为 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,并允许 `permitlisten="127.0.0.1:13100"`(promtail → Loki,可选)。部署与验证见 §2.5。
+- 不新开公网端口:Prometheus/Grafana/Alertmanager 仍只绑回环;Grafana 用 SSH 隧道看(见 §2)。
+- 抓取全部走 127.0.0.1,不经过 nginx;`/metrics` 在 nginx 上被显式 `return 404`。
+- Django 的 `/metrics` 需要 `METRICS_TOKEN`(nginx 反代后 `REMOTE_ADDR` 恒为 127.0.0.1,回环判断挡不住公网);imserver 的 `/metrics` 与 `/internal/*` 同为只认回环。
+- **api job 单独用 20s 抓取间隔 / 20s 超时**(2C2G 换页/定时任务高峰时 `/metrics` 渲染 4–12s,默认 10s 超时会周期性误判 `up=0` 并误发 `ApiDown` 邮件;迁移前 14:31/15:01 已有同样抖动)。其余 job 仍 15s/10s。
+- 告警通道未变(2026-11-05 起不再接群机器人):`Alertmanager(4C8G) → 隧道 127.0.0.1:9099 → 2C2G alert_relay.py(systemd) → /opt/notify/bin/notify → 邮件`。因为发信要读 `/opt/notify`、`/etc/notify/alerts.ini` 与 notify 去重状态库,relay 不搬;celery-exporter 同理(连本机 Redis broker)。
+- 资源(2026-12-30 迁移读数):2C2G 采集端 3 个 exporter 容器实测约 33MB(上限 88MB)+ celery-exporter ~23MB + alert-relay ~3MB;4C8G 核心栈 Prometheus ~39MB/160MB、Grafana ~57MB/96MB、Alertmanager ~18MB/32MB;可选 Loki 128MB 在 4C8G。迁移前 2C2G 6 个容器实测约 140MB,迁走核心栈释放约 90MB 实际内存 / 256MB 容器上限。2G 机器经不起任何一项偷偷膨胀,所以**实测涨到上限一半以上就去 runbook §3 找它**。
 
-## 2. 部署
+## 2. 部署与验证(2026-12-30 双机版)
 
-**已于 2026-11-03 上线**(`/www/server/observability`)。完整步骤与踩过的坑:
+**4C8G 核心栈(`/www/server/observability`)**:
 
 ```bash
-# 1) 生成抓取令牌(生产必须;不配则 /metrics 只对回环开放)
+# 1) 从仓库 deploy/observability 拷:docker-compose.yml / prometheus.yml / alerts.yml /
+#    alertmanager.yml / loki.yml / grafana/;metrics_token 与 2C2G 的
+#    /www/server/observability/metrics_token 是同一个文件(48 字节,不进仓库)
+mkdir -p /www/server/observability
+install -m 600 /path/to/metrics_token /www/server/observability/metrics_token
+chown 65534:65534 /www/server/observability/metrics_token
+chmod -R a+rX /www/server/observability/grafana   # 否则 Grafana 读不到 provisioning
+# 2) 拉起(4C8G 的 Docker 已配 registry-mirrors,直接拉官方镜像;无 mirror 的机器再
+#    用 cp docker-compose.mirror.yml docker-compose.override.yml)
+cd /www/server/observability && docker compose up -d
+```
+
+**2C2G 采集端(`/www/server/observability`)**:
+
+```bash
+# .env:REDIS_ADDR 含 Redis 口令(权限 600,不进仓库;口令来源 /root/.chatapp/redis-password,
+# 见 runbook §10.4)。compose 会自动加载本目录 .env。
+#   REDIS_ADDR=redis://:<password>@127.0.0.1:6379
+cd /www/server/observability
+docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml up -d
+# chatapp-alert-relay / chatapp-celery-exporter 仍是本机 systemd(见 §2.1 / §2.2)
+```
+
+**2C2G 侧生成/配置 `METRICS_TOKEN`**(生产必须;不配则 `/metrics` 只对回环开放):
+
+```bash
+# Token 原本就在 2C2G 的 chatapp/.env 里;新增或轮换时:
 TOKEN=$(openssl rand -hex 24)
 echo "METRICS_TOKEN=$TOKEN" >> /www/wwwroot/chatapp/chatapp/.env
-
-# 2) 拷贝栈并写令牌
-mkdir -p /www/server/observability
-scp -r deploy/observability/* root@<SERVER_IP>:/www/server/observability/
-cd /www/server/observability
-printf '%s' "$TOKEN" > metrics_token          # 不要换行,Prometheus 会原样当 token
-chown 65534:65534 metrics_token && chmod 640 metrics_token   # 容器内以 nobody 读
-chmod -R a+rX grafana                        # 否则 Grafana 读不到 provisioning,看板不加载
-
-# 3) 国内服务器拉不到 Docker Hub 时用镜像站
-cp docker-compose.mirror.yml docker-compose.override.yml
-
-# 4) 拉起
-docker compose up -d
-
-# 5) 重启 gunicorn 让 METRICS_TOKEN / LOG_FORMAT 生效
 /www/server/panel/pyenv/bin/supervisorctl -c /etc/supervisor/supervisord.conf \
-  restart "chatapp-web:*" "chatapp-celery:*"
+  restart "chatapp-web:*" "chatapp-celery:*"      # 让 METRICS_TOKEN 生效
+printf '%s' "$TOKEN" > /www/server/observability/metrics_token
+chown 65534:65534 /www/server/observability/metrics_token && chmod 640 /www/server/observability/metrics_token
+# 然后把同一份 metrics_token 同步到 4C8G 的同名文件(不要换行,Prometheus 会原样当 token)
+```
 
-# 6) 验证
-curl -s -H "X-Metrics-Token: $TOKEN" http://127.0.0.1:8000/metrics | head -5
+**验证(4C8G 上)**:
+
+```bash
+curl -s http://127.0.0.1:9090/api/v1/targets | python3 -m json.tool | grep health   # 6 个 target 全 up
+curl -s http://127.0.0.1:3000/api/health                                            # database ok
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9093/-/ready              # 200
+```
+
+**2C2G 本机应用 `/metrics` 自检**(仍需 `METRICS_TOKEN`,与迁移前一样):
+
+```bash
+curl -s -H "X-Metrics-Token: $(cat /www/server/observability/metrics_token)" \
+  http://127.0.0.1:8000/metrics | head -5
 curl -s http://127.0.0.1:9101/metrics | head -5
-curl -s "http://127.0.0.1:9090/api/v1/targets" | python3 -m json.tool | grep health
 curl -s -o /dev/null -w '%{http_code}\n' https://<DOMAIN>/metrics   # 期望 404
 ```
 
-**三个上线时踩到的坑**(都已在仓库里修好):
+Grafana 只监听回环,看板用 SSH 隧道到 **4C8G**:
+
+```bash
+ssh -L 3000:127.0.0.1:3000 root@47.120.53.113   # 浏览器打开 http://127.0.0.1:3000
+```
+
+首次登录 `admin/admin`,立即改密码;数据源与看板由 `grafana/provisioning` 自动加载。
+迁移时 `observability_grafana_data` 数据卷从 2C2G 原样拷贝,原有管理员口令与看板数据保留。
+
+**4C8G 主机上的 Docker 镜像出口**:4C8G 的 `/etc/docker/daemon.json` 已配
+`registry-mirrors`(daocloud / 1ms),所以 `docker compose` 直接写官方镜像名即可;2C2G
+没有配 mirror,采集端用 `docker-compose.agents.mirror.yml`。
+
+**上线时踩到的坑(历史,均已修在仓库里)**:
 
 1. `/metrics` 被 `SecurityMiddleware` 301 到 https,Prometheus 跟随重定向后对 8000 做 TLS 握手失败
    → Django 侧加 `SECURE_REDIRECT_EXEMPT = [r"^metrics$"]`(`scrape_config` 不支持自定义 headers)。
 2. Prometheus 容器以 `nobody` 读令牌 → `chown 65534:65534 && chmod 640`。
 3. Grafana 读不到 provisioning 目录 → `chmod -R a+rX grafana`,否则看板列表为空。
 
-Grafana 只监听回环,本机看板用 SSH 隧道:
+### 2.5 观测隧道 `chatapp-monitoring-tunnel`(4C8G → 2C2G,2026-12-30)
+
+**4C8G(常驻端)**:
 
 ```bash
-ssh -L 3000:127.0.0.1:3000 root@<SERVER_IP>   # 然后浏览器打开 http://127.0.0.1:3000
+install -d -m 700 /etc/monitoring-tunnel
+ssh-keygen -q -t ed25519 -N '' -C 'monitoring-tunnel@4c8g' -f /etc/monitoring-tunnel/id_ed25519
+chmod 600 /etc/monitoring-tunnel/id_ed25519
+# known_hosts 填 2C2G 的 /etc/ssh/ssh_host_ed25519_key.pub(形如
+# "47.116.114.110 ssh-ed25519 AAAA..."),不要靠 TOFU
+printf '47.116.114.110 ssh-ed25519 AAAA...\n' > /etc/monitoring-tunnel/known_hosts
+chmod 600 /etc/monitoring-tunnel/known_hosts
+install -m 644 deploy/observability/monitoring-tunnel.service \
+  /etc/systemd/system/chatapp-monitoring-tunnel.service
+systemctl daemon-reload && systemctl enable --now chatapp-monitoring-tunnel
 ```
 
-首次登录 `admin/admin`,立即改密码;数据源与看板由 `grafana/provisioning` 自动加载。
+**2C2G(只允许转发的账号)**:
+
+```bash
+useradd --system --create-home --home-dir /var/lib/monitoring-tunnel \
+  --shell /usr/sbin/nologin monitoring-tunnel
+install -d -m 700 -o monitoring-tunnel -g monitoring-tunnel /var/lib/monitoring-tunnel/.ssh
+cat > /var/lib/monitoring-tunnel/.ssh/authorized_keys <<'EOF'
+from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen="127.0.0.1:8000",permitopen="127.0.0.1:9101",permitopen="127.0.0.1:9105",permitopen="127.0.0.1:9808",permitopen="127.0.0.1:9104",permitopen="127.0.0.1:9121",permitopen="127.0.0.1:9099",permitlisten="127.0.0.1:13100" ssh-ed25519 <4C8G 的公钥> monitoring-tunnel@4c8g
+EOF
+chown -R monitoring-tunnel:monitoring-tunnel /var/lib/monitoring-tunnel/.ssh
+chmod 600 /var/lib/monitoring-tunnel/.ssh/authorized_keys
+```
+
+**验证**:
+
+```bash
+# 4C8G
+systemctl is-active chatapp-monitoring-tunnel
+ss -ltn | grep -E ':(8000|9101|9105|9808|9104|9121|9099) '   # 都是 127.0.0.1 监听
+for u in 9101/metrics 9105/metrics 9104/metrics 9121/metrics 9808/metrics 9099/healthz; do
+  curl -s -o /dev/null -w "$u %{http_code}\n" http://127.0.0.1:$u        # 全 200
+done
+# 2C2G(反向转发给 promtail→Loki)
+ss -ltn | grep ':13100 '
+```
+
+- 7 个 `-L` 目标端口必须与 2C2G 上实际在跑的服务一致;`ExitOnForwardFailure=yes` 让任一转发失败的 ssh 直接退出、由 systemd 拉起,`journalctl -u chatapp-monitoring-tunnel` 能看到原因。
+- `-R 127.0.0.1:13100:127.0.0.1:3100` 是给可选 logs profile 的:2C2G 的 promtail 往 `127.0.0.1:13100` 推,流量到 4C8G 的 Loki:3100。默认不启 Loki 时这个转发只是空监听。
+- 公钥限制:`from="47.120.53.113"`(只允许 4C8G 公网 IP)、`restrict` + `port-forwarding`(只留端口转发)、`permitopen` 白名单 + `command="/bin/false"` + nologin(不能开 shell);实测 `ssh ... monitoring-tunnel@2C2G id` 被拒。
+- 别在 4C8G 上起同端口的本地服务(8000/9101/9105/9808/9104/9121/9099 均为隧道占用)。
 
 ### 2.1 告警邮件通道(2026-11-05,E-4 ①)
+
+2026-12-30 起 Alertmanager 在 4C8G,alert-relay 与 notify 配置留在 2C2G:下面 1)/2) 在
+2C2G 上执行,3) 在 4C8G 上执行。
 
 告警不再走群机器人,复用每天 22:00 服务器日报那条邮件链路(主题按 [mail.md](mail.md) 的
 `[chatapp·告警] 对象 — 结论` 规范)。要装三样东西:
@@ -104,16 +186,18 @@ install -m 644 deploy/observability/alert-relay.service /etc/systemd/system/chat
 systemctl daemon-reload && systemctl enable --now chatapp-alert-relay
 systemctl status chatapp-alert-relay --no-pager    # 期望 active (running)
 
-# 3) 告警配置改指新 receiver 后重建 Alertmanager
-cd /www/server/observability && docker compose up -d alertmanager
+# 3) 告警配置改指新 receiver 后在 4C8G 重启 Alertmanager(2C2G 上已不再跑它)
+ssh root@47.120.53.113 'cd /www/server/observability && docker compose restart alertmanager'
 ```
 
 验证(不制造真实宕机)——往 Alertmanager 打一条合成告警,几十秒内应收到邮件:
 
 ```bash
+# 在 4C8G 上打合成告警:
 curl -s -XPOST 127.0.0.1:9093/api/v2/alerts -H 'Content-Type: application/json' -d '[{
   "labels": {"alertname": "SyntheticProbe", "severity": "warning"},
   "annotations": {"summary": "链路自检", "description": "来自 runbook 的合成告警"}}]'
+# 在 2C2G 上确认 relay / notify 的记录:
 journalctl -u chatapp-alert-relay -n 20 --no-pager   # 或 tail /www/wwwlogs/alert-relay.log
 /opt/notify/bin/notify log -n 5                      # notify 自己的发送记录
 ```
@@ -143,8 +227,9 @@ P=$(grep '^DB_PASSWORD=' /www/wwwroot/chatapp/chatapp/.env | cut -d= -f2)
 printf '[client]\nuser=%s\npassword=%s\nhost=127.0.0.1\nport=3306\n' "$U" "$P" > mysqld_exporter.cnf
 chown root:65534 mysqld_exporter.cnf && chmod 640 mysqld_exporter.cnf
 
-# 2) 两个容器 exporter
-docker compose up -d mysqld-exporter redis-exporter
+# 2) 两个容器 exporter(2C2G 采集端;2026-12-30 起用 agents compose + mirror 覆盖)
+docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml \
+  up -d mysqld-exporter redis-exporter
 
 # 3) Celery exporter 走 PyPI 包 + systemd(镜像拉不动,原因见文件头)
 python3.11 -m venv /opt/celery-exporter-venv
@@ -250,9 +335,11 @@ docker buildx imagetools inspect prom/prometheus:v2.55.1
 #    Manifests: ... Platform: linux/amd64   ← 这些是子 manifest,钉它们会「no matching manifest」
 
 # 2) 同改两处(只换 digest,不动版本 tag):
-#    deploy/observability/docker-compose.yml          官方源镜像
-#    deploy/observability/docker-compose.mirror.yml   镜像站镜像
-#    漏改后者时 override 会把钉住的引用盖回旧 digest,照样拉不到。
+#    deploy/observability/docker-compose.yml          4C8G 核心栈(官方源镜像)
+#    deploy/observability/docker-compose.mirror.yml   4C8G 核心栈镜像站覆盖
+#    (2C2G 采集端另有 docker-compose.agents.yml / docker-compose.agents.mirror.yml,
+#     改采集端镜像时这两份同样一起改)
+#    漏改 mirror 时 override 会把钉住的引用盖回旧 digest,照样拉不到。
 
 # 3) 重新 pull,只重建受影响的那个容器(观测栈全部 host 网络,不必整栈重启)
 docker compose pull prometheus && docker compose up -d --no-deps prometheus
@@ -276,8 +363,9 @@ MediaType: application/vnd.docker.distribution.manifest.list.v2+json
 Digest:    sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0d3
 ```
 
-- 改完必须让 `deploy/observability/docker-compose.yml` 与 `docker-compose.mirror.yml` 的 digest
-  **完全一致**,否则「有没有 override」会决定拉哪一份内容,排查时看起来像灵异事件;
+- 改完必须让 `docker-compose.yml` 与 `docker-compose.mirror.yml`、以及
+  `docker-compose.agents.yml` 与 `docker-compose.agents.mirror.yml` 的 digest **各自完全一致**,
+  否则「有没有 override」会决定拉哪一份内容,排查时看起来像灵异事件;
 - 镜像站两边都拿不到时,别在 2C2G 机器上边拉边等:在能连 Docker Hub 的机器上
   `docker pull` + `docker save`,再把 tar 搬过去 `docker load`,compose 里继续钉同一个 digest;
 - **升级钉住镜像的日常节奏**(什么时候该换版本、compose 与 Dockerfile 的区别、`db-init` 必须与
@@ -394,11 +482,16 @@ App: FlutterError.onError / PlatformDispatcher.onError
 LOG_FORMAT=json        # 默认 text;字段白名单见 config/logging.py
 LOG_FILE=/www/wwwlogs/chatapp.log   # 同时落盘,promtail 才读得到
 
-# 2) 启动日志栈(Loki + Promtail,约 176MB)
-cd /www/server/observability
-docker compose --profile logs up -d
+# 2) 启动日志栈(2026-12-30 起 Loki 在 4C8G、Promtail 在 2C2G;默认不启动)
+# 4C8G:
+cd /www/server/observability && docker compose --profile logs up -d loki
+# 2C2G:
+cd /www/server/observability && docker compose -f docker-compose.agents.yml \
+  -f docker-compose.agents.mirror.yml --profile logs up -d promtail
 ```
 
+内存占用:Loki 上限 128MB(4C8G)、Promtail 上限 48MB(2C2G)。Promtail 经隧道远程转发
+`127.0.0.1:13100 → 4C8G:3100` 推送(`promtail.yml` 的 client URL 已是 13100)。
 `promtail.yml` 默认收 `/www/wwwlogs/*.log`;若 gunicorn 由 supervisor 写到别处,改
 `__path__` 即可。日志保留 7 天(`loki.yml` 的 `retention_period`)。
 
@@ -442,3 +535,13 @@ curl -s http://127.0.0.1:8000/metrics | head        # 未配 METRICS_TOKEN 时�
 
 上线后复查发现并修掉的两个问题(都记在 backlog E-4 的完成note里):**gunicorn 多 worker 指标分裂**、
 **探针把 Django 的 301 当不健康**。两条都是「看着绿的,其实不准」,只有真的去对数字才会发现。
+
+## 9. 2026-12-30 观测核心栈迁到 4C8G
+
+- **起因**:2C2G 内存长期紧张(2026-12-29 OOM 后加到 3GB swap,available 常在 300–700MB 波动),把观测核心栈的内存/CPU 大头挪到闲置内存约 3.4GB 的 4C8G。
+- **迁走**:Prometheus(`observability-prometheus-1`)、Grafana(`observability-grafana-1`)、Alertmanager(`observability-alertmanager-1`)三个容器,以及数据卷 `observability_prometheus_data`(241MB)、`observability_grafana_data`(15MB)。停 2C2G 旧核心容器后 tar 流直接拷到 4C8G 同名卷,再启动。
+- **留下**:2C2G 的 `node-exporter` / `mysqld-exporter` / `redis-exporter`(改为 `docker-compose.agents.yml` + `docker-compose.agents.mirror.yml`,Redis 口令移到同目录 `.env` 权限 600)、`chatapp-celery-exporter`、`chatapp-alert-relay`;可选 `promtail` 也在 2C2G。原 `/www/server/observability` 的旧 compose/核心配置备份在 `/www/backup/observability-20261230/`。
+- **跨机**:新增 `chatapp-monitoring-tunnel.service`(4C8G→2C2G,7 个同端口本地转发 + 13100 反向转发);2C2G 的 `monitoring-tunnel` 用户公钥带 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,不能开 shell。未新开任何公网端口。
+- **验证**:4C8G 的 <!-- num:alert_targets -->6<!-- /num --> 个 target 全 `up`、<!-- num:alert_rules -->17<!-- /num --> 条告警规则加载;Grafana `/api/health` database ok,迁移后的 Grafana DB 仍有用户 1 / 看板 2 / 数据源 2;Prometheus 可查迁移前 14:55 的历史 `up`;合成告警 `SyntheticProbe` 于 15:16:49 触发、15:17:49 恢复,2C2G relay 日志两条 `email:directmail ok`。2C2G 停掉旧核心后 available 317→705MB(约 +388MB 含缓存;稳定后再被业务定时任务占用),容器实测从 ~140MB 降到 ~33MB。
+- **api 抓取超时**:迁移后 `/metrics` 经隧道在换页/定时任务高峰仍要 4–12s,原 10s 超时会让 api target 5 分钟内翻转多次(迁移前 14:31/15:01 旧 Prometheus 也误报过 `ApiDown`);api job 改为 `scrape_interval: 20s` / `scrape_timeout: 20s`,其余 job 保持 15s/10s。
+- **回滚**:2C2G 旧配置在 `/www/backup/observability-20261230/config.tar.gz` 与 `*.pre-20261230`,旧数据卷 `observability_{prometheus,grafana}_data` 仍保留在 2C2G;如需回滚,先停 4C8G 核心栈,再在 2C2G 用旧 compose 起回旧栈并恢复 `prometheus.yml`/`alertmanager.yml`/`alerts.yml`(注意不要两边同时写同一份抓取目标)。

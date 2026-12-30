@@ -530,7 +530,7 @@ docker compose -f imserver/docker-compose.test.yml run --rm test bash -c \
 > **30 秒复测**,单次故障 30~35 秒内发信 —— 旧判定实测漏报过一次 90 秒宕机;
 > ② 通知通道从「群机器人(一直没配,告警只落日志)」改成**邮件**,复用服务器日报的
 > `/opt/notify` 链路(用户 2026-11-05 决定不接机器人)。`IM_PROBE_WEBHOOK` 已废弃。
-> 与 Prometheus 那条通道(`ApiDown`:抓取 15s + `for: 30s`)互为兜底。
+> 与 Prometheus 那条通道(`ApiDown`:api 抓取 20s + `for: 30s`)互为兜底。
 
 > **为什么不能靠退出码告警**:宝塔生成的包装脚本(`/www/server/cron/<md5>`)无论任务本身
 > 退出码是多少都以 `rm -f` 收尾、固定返回 0,面板收不到失败信号。所以告警必须在脚本里自己发。

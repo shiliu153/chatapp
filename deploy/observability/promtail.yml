@@ -1,5 +1,7 @@
-# Promtail:把本机日志文件推进 Loki。
+# Promtail:把 2C2G 本机日志文件推进 Loki(2026-12-30 起 Loki 在 4C8G)。
 # 两个来源:宝塔站点日志(/www/wwwlogs)与 supervisor 托管的 gunicorn/celery 输出。
+# 127.0.0.1:13100 是 chatapp-monitoring-tunnel 的远程转发
+# (-R 127.0.0.1:13100:127.0.0.1:3100),经 SSH 隧道到 4C8G 的 Loki:3100。
 server:
   http_listen_address: 127.0.0.1
   http_listen_port: 9080
@@ -10,7 +12,7 @@ positions:
   filename: /tmp/positions.yaml
 
 clients:
-  - url: http://127.0.0.1:3100/loki/api/v1/push
+  - url: http://127.0.0.1:13100/loki/api/v1/push
 
 scrape_configs:
   - job_name: chatapp-files
