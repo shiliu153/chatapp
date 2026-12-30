@@ -1,0 +1,121 @@
+{% extends "ops/base.html" %}
+{% block page_title %}运行日志{% endblock %}
+{% block content %}
+<article>
+<form method="get" class="ops-filters">
+  <label>来源
+    <select name="source">
+      {% for item in sources %}
+        <option value="{{ item.value }}" {% if item.selected %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>时间范围
+    <select name="range">
+      {% for item in ranges %}
+        <option value="{{ item.key }}" {% if item.selected %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% if source == 'app' %}
+  <label>级别
+    <select name="level">
+      {% for item in levels %}
+        <option value="{{ item.value }}" {% if item.selected %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>HTTP 状态
+    <select name="status">
+      {% for item in statuses %}
+        <option value="{{ item.value }}" {% if item.selected %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>耗时
+    <select name="min_duration">
+      {% for item in durations %}
+        <option value="{{ item.value }}" {% if item.selected %}selected{% endif %}>{{ item.label }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label>request_id
+    <input type="text" name="request_id" value="{{ request_id }}" placeholder="粘贴错误响应里的 request_id">
+  </label>
+  {% endif %}
+  <label>关键词
+    <input type="text" name="keyword" value="{{ keyword }}" placeholder="按原文包含过滤">
+  </label>
+  <button type="submit">查询</button>
+  <a href="{% url 'ops:run_logs' %}">重置</a>
+</form>
+{% if error %}<p class="ops-error" role="alert">{{ error }}</p>{% endif %}
+{% if source == 'app' %}
+<p class="ops-hint">快捷筛选：<a href="{% url 'ops:run_logs' %}?source=app&amp;range=1h&amp;level=ERROR">错误日志</a> · <a href="{% url 'ops:run_logs' %}?source=app&amp;range=1h&amp;status=5xx">5xx</a> · <a href="{% url 'ops:run_logs' %}?source=app&amp;range=1h&amp;min_duration=500">慢请求 &gt;500ms</a> · <a href="{% url 'ops:run_logs' %}?source=app&amp;range=1h&amp;level=WARNING">WARNING</a></p>
+{% else %}
+<p class="ops-hint">Celery / Nginx 日志支持时间范围与关键词过滤；级别、HTTP 状态、耗时与 request_id 仅适用于 Django 应用日志。</p>
+{% endif %}
+<p class="ops-hint">数据来自 4C8G 上的 Loki（经 2C2G 回环 13100 端口读取）；日志保留 7 天，本页只读。</p>
+</article>
+
+{% if stats %}
+<article>
+<h3>概览 <small>{{ range_label }}</small></h3>
+<div class="ops-stats">
+  {% for stat in stats %}
+  <div class="ops-stat">
+    <div class="ops-stat-label">{{ stat.label }}</div>
+    <div class="ops-stat-value" id="log-stat-{{ stat.id }}">{{ stat.value }}</div>
+  </div>
+  {% endfor %}
+</div>
+<p class="ops-hint">顶部数字是所选时间窗口的概览，不受下方筛选条件影响。</p>
+</article>
+{% endif %}
+
+<article>
+<h3>日志结果 <small>返回 {{ entry_count }} 条（最多 {{ limit }} 条）· 按时间倒序</small></h3>
+{% if not available %}
+<p class="ops-empty">日志服务暂不可用，稍后重试。</p>
+{% elif entries %}
+<div class="ops-table-wrap">
+{% if source == 'app' %}
+<table class="ops-log-table">
+  <thead>
+    <tr><th>时间</th><th>级别</th><th>记录器</th><th>内容</th><th>请求</th></tr>
+  </thead>
+  <tbody>
+  {% for e in entries %}
+    <tr>
+      <td class="ops-nowrap">{{ e.time }}</td>
+      {% if e.is_json %}
+      <td><span class="ops-log-level ops-log-level-{{ e.level_class }}">{{ e.level }}</span></td>
+      <td class="ops-nowrap">{{ e.logger }}</td>
+      <td class="ops-log-message">{{ e.message }}{% if e.request_id and e.request_id != '-' %}<div class="ops-log-rid">request_id <code>{{ e.request_id }}</code></div>{% endif %}{% if e.exc %}<details class="ops-log-exc"><summary>异常栈</summary><pre>{{ e.exc }}</pre></details>{% endif %}</td>
+      <td class="ops-nowrap">{% if e.status %}HTTP {{ e.status }}{% endif %}{% if e.duration_ms %} · {{ e.duration_ms }}ms{% endif %}{% if e.route %}<div class="ops-log-route">{{ e.route }}</div>{% endif %}</td>
+      {% else %}
+      <td colspan="4" class="ops-log-message"><code class="ops-log-raw">{{ e.raw }}</code></td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<table class="ops-log-table">
+  <thead><tr><th>时间</th><th>内容</th></tr></thead>
+  <tbody>
+  {% for e in entries %}
+    <tr>
+      <td class="ops-nowrap">{{ e.time }}</td>
+      <td class="ops-log-message"><code class="ops-log-raw">{{ e.raw }}</code></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+</div>
+{% else %}
+<p class="ops-empty">当前条件下没有日志。</p>
+{% endif %}
+</article>
+{% endblock %}

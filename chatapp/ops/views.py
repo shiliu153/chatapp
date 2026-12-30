@@ -56,7 +56,7 @@ from stats import metrics as stats_metrics
 from users.models import Photo, PhotoStatus, Profile, ProfileStatus
 from users.services import review_photos
 
-from . import charts
+from . import charts, monitoring
 from .decorators import staff_required
 from .forms import PhoneAllowlistForm
 from .models import MediaAccessLog
@@ -876,6 +876,26 @@ def metrics(request):
 
 
 @staff_required
+def monitoring_dashboard(request):
+    """系统监控页(GET /ops/monitoring/):实时读取 Prometheus 指标并渲染原生 SVG 看板。
+
+    参数说明:
+        request: Django 请求对象,支持 ``range``(1h/6h/24h/7d)。
+
+    返回参数:
+        渲染后的监控页;Prometheus 不可用时同样返回 200 并显示降级提示。
+
+    使用示例:
+        ``resp = self.client.get("/ops/monitoring/")``(见 ``ops/tests.py`` 的 ``OpsMonitoringTests``)
+
+    备注信息:
+        本页只读、不写库;数据来自 4C8G 的 Prometheus(经 2C2G 回环 13090 反向隧道)。
+    """
+    context = monitoring.build_monitoring_context(request.GET.get("range", ""))
+    return render(request, "ops/monitoring.html", context)
+
+
+@staff_required
 def logs(request):
     """封禁审计与拉黑记录查询页(GET /ops/logs/)。
 
@@ -912,6 +932,28 @@ def logs(request):
         "action": action, "phone": phone, "date": date,
         "actions": BanAction.choices,
     })
+
+
+@staff_required
+def run_logs(request):
+    """运行日志页(GET /ops/run-logs/):按条件查询 Loki 里的应用、Celery 与 Nginx 日志。
+
+    参数说明:
+        request: Django 请求对象;GET 支持 source/range/level/status/min_duration/
+            request_id/keyword。
+
+    返回参数:
+        渲染后的运行日志页;Loki 不可用或筛选值不合法时返回 200 并显示提示。
+
+    使用示例:
+        ``resp = self.client.get("/ops/run-logs/", {"source": "app", "level": "ERROR"})``
+        (见 ``ops/tests.py`` 的 ``OpsRunLogsTests``)
+
+    备注信息:
+        本页只读;数据来自 4C8G 的 Loki(经 2C2G 回环 13100 反向隧道),最多展示 200 条。
+    """
+    context = monitoring.build_logs_context(request.GET)
+    return render(request, "ops/run_logs.html", context)
 
 
 def _posts_queryset():
