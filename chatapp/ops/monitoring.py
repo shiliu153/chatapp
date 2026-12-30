@@ -707,7 +707,7 @@ def build_monitoring_context(range_key="6h", now=None):
          "value": _stat_rate(_safe_instant("sum(rate(http_requests_total[5m]))"))},
         {"id": "ratio", "label": "5xx 比例", "hint": "5 分钟",
          "value": _stat_percent(_safe_instant(
-             'sum(rate(http_requests_total{status=~"5.."}[5m])) / clamp_min(sum(rate(http_requests_total[5m])), 0.001)'))},
+             '(sum(rate(http_requests_total{status=~"5.."}[5m])) or vector(0)) / clamp_min(sum(rate(http_requests_total[5m])), 0.001)'))},
         {"id": "p99", "label": "API p99", "hint": "5 分钟", "value": _stat_ms(p99)},
         {"id": "inflight", "label": "在途请求", "hint": "当前",
          "value": _stat_count(_safe_instant("max(http_inflight)"))},
