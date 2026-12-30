@@ -402,3 +402,18 @@ dialog::backdrop { background: rgb(21 32 54 / 38%); }
   .facts { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .fields { grid-template-columns: minmax(0,1fr); }
 }
+
+/* 系统监控与运行日志(OPS 原生页面) */
+.ops-table-wrap { overflow-x: auto; }
+.ops-nowrap { white-space: nowrap; }
+.ops-log-table td { vertical-align: top; }
+.ops-log-message { overflow-wrap: anywhere; line-height: 1.65; }
+.ops-log-raw { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: transparent; padding: 0; }
+.ops-log-level { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 12px; font-weight: 600; background: var(--soft); color: var(--label); }
+.ops-log-level-error, .ops-log-level-critical { background: #fdecea; color: var(--danger); }
+.ops-log-level-warning { background: #fdf3e2; color: var(--warning); }
+.ops-log-rid { margin-top: 4px; color: var(--hint); font-size: 12px; }
+.ops-log-rid code { padding: 1px 5px; border-radius: 3px; background: #f0f2f5; color: var(--ink); }
+.ops-log-route { margin-top: 4px; color: var(--hint); font-size: 12px; }
+.ops-log-exc { margin-top: 6px; }
+.ops-log-exc pre { margin: 6px 0 0; padding: 8px; background: var(--well); border: 1px solid var(--line); border-radius: 4px; white-space: pre-wrap; word-break: break-word; font-size: 12px; max-height: 260px; overflow: auto; }

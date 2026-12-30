@@ -391,6 +391,16 @@ OPS_ALLOWED_IPS = os.getenv("OPS_ALLOWED_IPS", "")
 # 第二因子的有效期:通过一次后最多复用这么久(默认 12 小时),超时重新要验证码。
 OPS_OTP_TTL = int(os.getenv("OPS_OTP_TTL", str(12 * 3600)))
 
+# OPS 端的系统监控(/ops/monitoring/)与运行日志(/ops/run-logs/)读取本机回环上的观测栈:
+# - Prometheus 由 4C8G 的监控隧道反向转发到 2C2G 127.0.0.1:13090(见 docs/ops/observability.md §2.5)
+# - Loki 同样反向转发到 2C2G 127.0.0.1:13100
+# 两者只绑回环,不新增公网端口;测试/调试可用环境变量覆盖。
+OPS_MONITORING_PROMETHEUS_URL = os.getenv(
+    "OPS_MONITORING_PROMETHEUS_URL", "http://127.0.0.1:13090")
+OPS_MONITORING_LOKI_URL = os.getenv(
+    "OPS_MONITORING_LOKI_URL", "http://127.0.0.1:13100")
+OPS_MONITORING_TIMEOUT = float(os.getenv("OPS_MONITORING_TIMEOUT", "3"))
+
 # --- 限流额度(env 可调;DEBUG 下放宽,免得两台模拟器共享 127.0.0.1 触发 IP 限流) ---
 SMS_SEND_IP_RATE = os.getenv("SMS_SEND_IP_RATE", "200/hour" if DEBUG else "20/hour")
 SMS_VERIFY_IP_RATE = os.getenv("SMS_VERIFY_IP_RATE", "600/hour" if DEBUG else "60/hour")

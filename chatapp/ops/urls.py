@@ -54,6 +54,8 @@ urlpatterns = [
     path("users/<int:user_id>/ban", views.user_ban, name="user_ban"),
     path("metrics/", views.metrics, name="metrics"),
     path("logs/", views.logs, name="logs"),
+    path("monitoring/", views.monitoring_dashboard, name="monitoring"),
+    path("run-logs/", views.run_logs, name="run_logs"),
     path("feedback/", views.feedback_list, name="feedback"),
     path("feedback/<int:feedback_id>/handle", views.feedback_handle,
          name="feedback_handle"),

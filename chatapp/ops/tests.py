@@ -53,6 +53,7 @@ from feedback.models import Feedback, FeedbackStatus, FeedbackType
 from im.models import ChatImage, ChatImageStatus, ChatVoice, ChatVoiceStatus
 from moderation.models import (BanAction, BanLog, Report, ReportStatus,
                                ReportType)
+from ops import monitoring
 from ops.charts import line_chart, pie_chart
 from ops.models import MediaAccessLog
 from ops.otp import _safe_redirect
@@ -1377,3 +1378,237 @@ class OpsAllowlistTests(TestCase):
         self.assertContains(resp, "加入名单")
         self.assertContains(resp, "139****9000")
         self.assertNotContains(resp, self.ALLOWED)
+
+class OpsMonitoringTests(TestCase):
+    """系统监控页(/ops/monitoring/):鉴权、渲染、范围参数、降级与数据构造。"""
+
+    def setUp(self):
+        self.client.force_login(make_staff())
+
+    def test_anonymous_redirected_to_login(self):
+        """未登录访问监控页跳转到 OPS 登录页。"""
+        self.client.logout()
+        resp = self.client.get("/ops/monitoring/")
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.url.startswith("/ops/login/"))
+
+    def test_non_staff_forbidden(self):
+        """非运营账号访问监控页返回 403。"""
+        plain = User.objects.create_user(phone="13800138021")
+        self.client.force_login(plain)
+        self.assertEqual(self.client.get("/ops/monitoring/").status_code, 403)
+
+    def test_nav_has_monitoring_links(self):
+        """OPS 侧边栏出现系统监控与运行日志入口。"""
+        body = self.client.get("/ops/metrics/").content.decode()
+        self.assertIn('href="/ops/monitoring/"', body)
+        self.assertIn('href="/ops/run-logs/"', body)
+
+    def test_page_renders_stats_and_charts(self):
+        """页面会渲染统计卡、图表与所选范围。"""
+        fixture = {
+            "range_key": "24h",
+            "range_label": "近 24 小时",
+            "ranges": [{"key": "24h", "label": "近 24 小时", "selected": True}],
+            "error": "",
+            "stats": [{"id": "rate", "label": "请求速率", "hint": "req/s", "value": "12.50"}],
+            "charts": [{"id": "host", "title": "主机 CPU / 内存 / 磁盘", "subtitle": "%",
+                        "svg": '<svg class="ops-chart-svg" role="img" aria-label="主机"></svg>'}],
+        }
+        with patch("ops.monitoring.build_monitoring_context", return_value=fixture) as builder:
+            resp = self.client.get("/ops/monitoring/", {"range": "24h"})
+        self.assertEqual(resp.status_code, 200)
+        builder.assert_called_once_with("24h")
+        self.assertContains(resp, 'id="mon-stat-rate">12.50<')
+        self.assertContains(resp, "主机 CPU / 内存 / 磁盘")
+        self.assertContains(resp, '<svg class="ops-chart-svg"')
+
+    def test_unavailable_page_keeps_200_with_message(self):
+        """Prometheus 不可用时页面仍 200,显示错误与空态。"""
+        fixture = {
+            "range_key": "6h",
+            "range_label": "近 6 小时",
+            "ranges": [{"key": "6h", "label": "近 6 小时", "selected": True}],
+            "error": "监控数据暂不可用",
+            "stats": [{"id": "rate", "label": "请求速率", "hint": "", "value": "—"}],
+            "charts": [],
+        }
+        with patch("ops.monitoring.build_monitoring_context", return_value=fixture):
+            resp = self.client.get("/ops/monitoring/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "监控数据暂不可用")
+        self.assertContains(resp, "暂无可展示的监控数据")
+
+    def test_builder_unavailable_short_circuits(self):
+        """健康探测失败时不发任何查询,统计全为占位符。"""
+        with patch("ops.monitoring.prometheus_ready", return_value=False), \
+                patch("ops.monitoring.prometheus_instant") as instant, \
+                patch("ops.monitoring.prometheus_range") as query_range:
+            ctx = monitoring.build_monitoring_context("bad", now=1_700_000_000)
+        self.assertEqual(ctx["range_key"], "6h")
+        self.assertIn("连接不到 Prometheus", ctx["error"])
+        self.assertEqual([item["value"] for item in ctx["stats"]], ["—", "—", "—", "—"])
+        self.assertEqual(ctx["charts"], [])
+        instant.assert_not_called()
+        query_range.assert_not_called()
+
+    def test_builder_formats_stats_and_builds_all_charts(self):
+        """有效数据时按口径格式化 4 个统计并生成 12 组 SVG 图表。"""
+        def fake_instant(expr):
+            """按表达式返回假读数(参数说明: expr 为 PromQL)。"""
+            if "http_requests_total{status" in expr:
+                return 0.0025
+            if "http_request_duration_seconds_bucket" in expr:
+                return 0.123
+            if "http_inflight" in expr:
+                return 3.0
+            if "http_requests_total" in expr:
+                return 12.5
+            return None
+
+        def fake_range(expr, start, end, step):
+            """返回与表达式匹配的假曲线(参数说明: expr/start/end/step 见调用方)。"""
+            metric = {}
+            if "(le, route)" in expr:
+                metric = {"route": "api/v1/health"}
+            elif "by (result)" in expr:
+                metric = {"result": "ok"}
+            elif "by (action)" in expr:
+                metric = {"action": "like"}
+            elif "by (queue_name)" in expr:
+                metric = {"queue_name": "notify"}
+            return [{"metric": metric, "values": [[start, "0.5"], [start + step, "1.0"]]}]
+
+        with patch("ops.monitoring.prometheus_ready", return_value=True), \
+                patch("ops.monitoring.prometheus_instant", side_effect=fake_instant), \
+                patch("ops.monitoring.prometheus_range", side_effect=fake_range) as query_range:
+            ctx = monitoring.build_monitoring_context("1h", now=1_700_000_000)
+        stats = {item["id"]: item["value"] for item in ctx["stats"]}
+        self.assertEqual(stats, {"rate": "12.50", "ratio": "0.25%", "p99": "123 ms",
+                                 "inflight": "3"})
+        self.assertEqual(len(ctx["charts"]), 12)
+        self.assertTrue(all(item["svg"] for item in ctx["charts"]))
+        self.assertEqual(ctx["charts"][0]["title"], "各路由 p99")
+        self.assertEqual(query_range.call_args.args[1], 1_700_000_000 - 3600)
+        self.assertEqual(query_range.call_args.args[3], 30)
+
+
+class OpsRunLogsTests(TestCase):
+    """运行日志页(/ops/run-logs/):鉴权、LogQL 安全构造、筛选、转义与降级。"""
+
+    def setUp(self):
+        self.client.force_login(make_staff())
+
+    def test_anonymous_redirected_to_login(self):
+        """未登录访问运行日志页跳转到 OPS 登录页。"""
+        self.client.logout()
+        resp = self.client.get("/ops/run-logs/")
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp.url.startswith("/ops/login/"))
+
+    def test_non_staff_forbidden(self):
+        """非运营账号访问运行日志页返回 403。"""
+        plain = User.objects.create_user(phone="13800138022")
+        self.client.force_login(plain)
+        self.assertEqual(self.client.get("/ops/run-logs/").status_code, 403)
+
+    def test_build_log_query_valid_and_escaped(self):
+        """组合筛选生成预期 LogQL,关键词里的引号被转义。"""
+        query = monitoring.build_log_query(
+            "app", keyword='x" or status>=500', level="ERROR", status="5xx",
+            min_duration="500", request_id="abc_123")
+        self.assertTrue(query.startswith('{job="chatapp", source="app"}'))
+        self.assertIn('|= "x\\" or status>=500"', query)
+        self.assertIn('| level=~"ERROR|CRITICAL"', query)
+        self.assertIn('| status=~"5.."', query)
+        self.assertIn("| duration_ms > 500", query)
+        self.assertIn('| request_id="abc_123"', query)
+
+    def test_build_log_query_rejects_bad_inputs(self):
+        """来源、级别、状态、耗时、request_id、关键词超长均拒绝。"""
+        bad_cases = [
+            {"source": "unknown"},
+            {"source": "app", "level": "DEBUG"},
+            {"source": "app", "status": "999"},
+            {"source": "app", "min_duration": "1"},
+            {"source": "app", "request_id": 'x" | drop'},
+            {"source": "app", "keyword": "x" * 201},
+        ]
+        for kwargs in bad_cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(monitoring.LogFilterError):
+                    monitoring.build_log_query(**kwargs)
+
+    def test_page_renders_app_logs_and_filters(self):
+        """应用日志页展示解析后的字段,消息被 HTML 转义,统计卡有值。"""
+        rid = "a" * 32
+        entries = [
+            {"ts_ns": 1_700_000_030_000_000_000,
+             "line": json.dumps({"level": "ERROR", "logger": "chatapp.request",
+                                 "message": "GET /x -> 500 <script>alert(1)</script>",
+                                 "request_id": rid, "route": "api/v1/x", "status": 500,
+                                 "duration_ms": 812.3}, ensure_ascii=False),
+             "labels": {}},
+        ]
+        with patch("ops.monitoring.loki_ready", return_value=True), \
+                patch("ops.monitoring.loki_query_range", return_value=entries) as query_range, \
+                patch("ops.monitoring.loki_scalar", side_effect=[2, 1, 1, 5]) as scalar:
+            resp = self.client.get("/ops/run-logs/", {
+                "source": "app", "range": "1h", "level": "ERROR", "status": "5xx",
+                "min_duration": "500", "request_id": rid, "keyword": "500"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "chatapp.request")
+        self.assertContains(resp, "GET /x -&gt; 500 &lt;script&gt;alert(1)&lt;/script&gt;")
+        self.assertNotContains(resp, "<script>alert(1)</script>")
+        self.assertContains(resp, rid)
+        self.assertContains(resp, 'id="log-stat-total">5<')
+        query = query_range.call_args.args[0]
+        self.assertIn('| level=~"ERROR|CRITICAL"', query)
+        self.assertIn('| status=~"5.."', query)
+        self.assertIn("| duration_ms > 500", query)
+        self.assertIn(f'| request_id="{rid}"', query)
+        self.assertIn('|= "500"', query)
+        self.assertEqual(scalar.call_count, 4)
+
+    def test_invalid_request_id_returns_200_with_error(self):
+        """非法 request_id 不进入 LogQL,页面 200 并给出错误提示。"""
+        with patch("ops.monitoring.loki_ready", return_value=True), \
+                patch("ops.monitoring.loki_query_range", return_value=[]) as query_range, \
+                patch("ops.monitoring.loki_scalar", return_value=0):
+            resp = self.client.get("/ops/run-logs/", {"source": "app",
+                                                       "request_id": 'x" | drop'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "request_id 只允许")
+        query = query_range.call_args.args[0]
+        self.assertNotIn("drop", query)
+
+    def test_unavailable_logs_page_degrades(self):
+        """Loki 不可用时页面仍 200,统计为占位符并提示稍后重试。"""
+        with patch("ops.monitoring.loki_ready", return_value=False):
+            resp = self.client.get("/ops/run-logs/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "日志服务暂不可用")
+        self.assertContains(resp, 'id="log-stat-total">—<')
+
+    def test_celery_source_uses_only_stream_and_keyword(self):
+        """Celery 来源忽略 JSON 字段筛选,只拼 stream 选择器与关键词。"""
+        with patch("ops.monitoring.loki_ready", return_value=True), \
+                patch("ops.monitoring.loki_query_range", return_value=[]) as query_range, \
+                patch("ops.monitoring.loki_scalar", return_value=0):
+            resp = self.client.get("/ops/run-logs/", {
+                "source": "celery", "level": "ERROR", "keyword": "Timeout"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(query_range.call_args.args[0],
+                         '{job="chatapp-celery"} |= "Timeout"')
+
+    def test_non_json_log_lines_render_escaped_raw_text(self):
+        """Celery 等非 JSON 行按原文渲染并转义 HTML。"""
+        entries = [{"ts_ns": 1_700_000_000_000_000_000,
+                    "line": "ERROR worker <b>boom</b>", "labels": {}}]
+        with patch("ops.monitoring.loki_ready", return_value=True), \
+                patch("ops.monitoring.loki_query_range", return_value=entries), \
+                patch("ops.monitoring.loki_scalar", return_value=0):
+            resp = self.client.get("/ops/run-logs/", {"source": "celery"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "ERROR worker &lt;b&gt;boom&lt;/b&gt;")
+        self.assertNotContains(resp, "<b>boom</b>")

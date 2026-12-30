@@ -47,6 +47,9 @@
       <h2>运营与审计</h2>
       {% include "ops/partials/nav_item.html" with route_name="metrics" label="运营看板" %}
       {% include "ops/partials/nav_item.html" with route_name="logs" label="操作日志" %}
+      <h2>系统监控</h2>
+      {% include "ops/partials/nav_item.html" with route_name="monitoring" label="系统监控" %}
+      {% include "ops/partials/nav_item.html" with route_name="run_logs" label="运行日志" %}
     </nav>
     <form method="post" action="{% url 'ops:logout' %}" class="account">
       {% csrf_token %}
