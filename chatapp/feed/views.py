@@ -308,7 +308,7 @@ def post_like(request, post_id):
         点赞幂等:重复点赞返回 200(首次为 201);取消点赞幂等,没赞过也返回 204。
         首次点赞会给动态作者写一条站内通知(自己赞自己不通知,取消赞不通知)。
     """
-    post = get_object_or_404(visible_posts(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk", "author_id"), pk=post_id)
     if request.method == "POST":
         _, created = PostLike.objects.get_or_create(post=post, user=request.user)
         if created and post.author_id != request.user.id:
@@ -352,7 +352,7 @@ def post_likes(request, post_id):
     # 可见性用 ``visible_base``(与 ``visible_posts`` 同一口径,但不再注解/预取):
     # 这里只需要判断「这条动态能不能看」;拿带 COUNT … GROUP BY 与图片预取的查询集去
     # get() 会白跑三条 SQL,把点赞列表的查询预算抬高。
-    post = get_object_or_404(visible_base(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk"), pk=post_id)
     likers = visible_likers(post, request.user)
     total = likers.count()
     page = slice_page(request, likers, field="created_at")
@@ -391,7 +391,7 @@ def post_favorite(request, post_id):
         动态不存在或对当前用户不可见时主动抛 ``Http404``。
     """
     # 与点赞列表同款:只为判可见,不注解、不预取。
-    post = get_object_or_404(visible_base(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk"), pk=post_id)
     if request.method == "POST":
         PostFavorite.objects.get_or_create(post=post, user=request.user)
     else:
@@ -423,23 +423,25 @@ def post_comments(request, post_id):
         GET 只返回顶级评论(内嵌前两条回复);POST 可带 ``parent_id`` 发表回复,
         层级由 ``services.create_comment`` 归一为两级,提醒在事务提交后入队。
     """
-    post = get_object_or_404(visible_posts(request.user), pk=post_id)
+    # 评论读写只需要知道动态的主键与作者(通知用),不需要点赞数/评论数注解与图片预取。
+    post = get_object_or_404(visible_base(request.user).only("pk", "author_id"), pk=post_id)
+    comments = visible_comments(post, request.user)
     if request.method == "POST":
         serializer = PostCommentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         parent = None
         parent_id = serializer.validated_data.get("parent_id")
         if parent_id is not None:
-            parent = get_object_or_404(visible_comments(post, request.user), pk=parent_id)
+            parent = get_object_or_404(comments.prefetch_related(None), pk=parent_id)
         comment = create_comment(post, request.user,
                                  serializer.validated_data["text"], parent)
         notify_comment_created(comment)
         return Response(PostCommentSerializer(comment, context={"request": request}).data,
                         status=201)
-    top = visible_comments(post, request.user).filter(parent__isnull=True)
+    top = comments.filter(parent__isnull=True)
     top = top.prefetch_related(
         Prefetch("replies",
-                 queryset=visible_comments(post, request.user).filter(parent__isnull=False),
+                 queryset=comments.filter(parent__isnull=False),
                  to_attr="visible_replies"))
     return _page_response(request, top, PostCommentSerializer)
 
@@ -466,9 +468,11 @@ def post_comment_replies(request, post_id, comment_id):
         按用户限流(生产额度 360/hour),超限 429 + 统一错误信封。
         动态不可见、评论不存在 / 不属于该动态 / 本身是回复时主动抛 ``Http404``。
     """
-    post = get_object_or_404(visible_posts(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk"), pk=post_id)
     root = get_object_or_404(
-        visible_comments(post, request.user).filter(parent__isnull=True), pk=comment_id)
+        visible_comments(post, request.user).filter(parent__isnull=True)
+        .select_related(None).prefetch_related(None),
+        pk=comment_id)
     replies = visible_comments(post, request.user).filter(parent=root)
     return _page_response(request, replies, PostCommentSerializer)
 
@@ -493,7 +497,7 @@ def post_comment_detail(request, post_id, comment_id):
         删顶级评论会连带删除该楼全部回复;非作者一律 404(不暴露存在性)。
         动态不可见,或评论不存在 / 不属于该动态 / 不是自己发的时主动抛 ``Http404``。
     """
-    post = get_object_or_404(visible_posts(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk"), pk=post_id)
     comment = get_object_or_404(PostComment, pk=comment_id, post=post,
                                 author=request.user)
     delete_comment(comment)
@@ -522,7 +526,7 @@ def post_report(request, post_id):
         并发提交由 ``dedupe_key`` 的唯一约束兜底,``get_or_create`` 回查已有行。
         举报自己的动态时主动抛 ``ValidationError``。
     """
-    post = get_object_or_404(visible_posts(request.user), pk=post_id)
+    post = get_object_or_404(visible_base(request.user).only("pk", "author_id"), pk=post_id)
     if post.author_id == request.user.id:
         raise ValidationError("不能举报自己的动态")
     serializer = PostReportCreateSerializer(data=request.data)

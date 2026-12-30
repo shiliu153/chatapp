@@ -18,6 +18,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from accounts.device_session import CLIENT_TYPES
@@ -39,12 +40,14 @@ PROFILE_VISIT_TTL_SECONDS = 1800
 PROFILE_VISIT_RETENTION_DAYS = 90
 
 
-def record_profile_view(viewer_id: int, target_id: int) -> None:
+def record_profile_view(viewer_id: int, target_id: int, *, viewer_profile=None) -> None:
     """记录一次「看了谁的资料」:落库访客记录,并按小时统计不同目标数(超阈值告警)。
 
     参数说明:
         viewer_id: 浏览者账号 id。
         target_id: 被浏览者账号 id。
+        viewer_profile: 可选;调用方已加载的浏览者 ``Profile``(请求用户缓存),
+            传入后跳过按 ``viewer_id`` 重复查资料。
 
     返回参数:
         无返回值。
@@ -75,17 +78,18 @@ def record_profile_view(viewer_id: int, target_id: int) -> None:
         logger.debug("资料浏览计数失败(不影响响应)", exc_info=True)
     # 访客记录与上面的抓取监控是两套独立窗口(30 分钟 vs 1 小时),不能共用 early return。
     try:
-        _record_visit(viewer_id, target_id)
+        _record_visit(viewer_id, target_id, viewer_profile=viewer_profile)
     except Exception:
         logger.debug("访客记录失败(不影响响应)", exc_info=True)
 
 
-def _record_visit(viewer_id: int, target_id: int) -> None:
+def _record_visit(viewer_id: int, target_id: int, viewer_profile=None) -> None:
     """把一次资料页访问写进 ``ProfileVisit``(每人一行,30 分钟窗口内只写一次)。
 
     参数说明:
         viewer_id: 浏览者账号 id。
         target_id: 被浏览者账号 id。
+        viewer_profile: 可选;已加载的浏览者资料,用于省掉一次重复的 Profile 查询。
 
     返回参数:
         无返回值。
@@ -103,14 +107,25 @@ def _record_visit(viewer_id: int, target_id: int) -> None:
     """
     if viewer_id == target_id:      # 自己看自己不算
         return
-    viewer = (Profile.objects.filter(user_id=viewer_id)
-              .values("visits_hidden", "status").first())
-    if viewer is None or viewer["visits_hidden"]:
-        return
-    if viewer["status"] != ProfileStatus.COMPLETE:
-        return
-    if not Photo.objects.filter(user_id=viewer_id, status=PhotoStatus.APPROVED).exists():
-        return
+    if viewer_profile is not None and viewer_profile.user_id == viewer_id:
+        if viewer_profile.visits_hidden or viewer_profile.status != ProfileStatus.COMPLETE:
+            return
+        if not Photo.objects.filter(user_id=viewer_id,
+                                    status=PhotoStatus.APPROVED).exists():
+            return
+    else:
+        # 没有传入已加载的资料时,资料状态与「有已过审照片」合成一条 SQL。
+        viewer = (Profile.objects.filter(user_id=viewer_id)
+                  .annotate(has_approved_photo=Exists(
+                      Photo.objects.filter(user_id=OuterRef("user_id"),
+                                           status=PhotoStatus.APPROVED)))
+                  .values("visits_hidden", "status", "has_approved_photo").first())
+        if viewer is None or viewer["visits_hidden"]:
+            return
+        if viewer["status"] != ProfileStatus.COMPLETE:
+            return
+        if not viewer["has_approved_photo"]:
+            return
     if not cache.add(f"visit:{viewer_id}:{target_id}", 1, timeout=PROFILE_VISIT_TTL_SECONDS):
         return
     now = timezone.now()
@@ -172,6 +187,9 @@ def get_profile(user):
     if cached is not None:
         return cached
     profile, _ = Profile.objects.get_or_create(user=user)
+    # 复用调用方刚加载/鉴权得到的 User 实例:否则序列化器读 ``profile.user.id``
+    # 会再查一次 accounts_user(GET /users/me 实测多 1 条)。
+    profile.user = user
     preference, _ = Preference.objects.get_or_create(profile=profile)
     # 把 preference 挂到反向一对一缓存上:否则随后的 ``profile.preference``
     # 还要再查一次(候选接口实测多打 1 条 SQL)。

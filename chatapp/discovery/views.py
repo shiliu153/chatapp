@@ -72,6 +72,9 @@ MAX_LIMIT = 20
 DEFAULT_DAILY_LIMIT = 6
 MAX_DAILY_LIMIT = 12
 
+# ``_match_entry`` 的可选头像参数哨兵:区分「调用方没传」与「批量结果里确实没有照片」。
+_MISSING = object()
+
 # 筛选参数的合法区间:18 岁是合规下限(与 PreferenceSerializer 同口径),
 # 城市长度对齐 Profile.city 的 max_length,标签数与标签池(12 个)同量级留点余量。
 FILTER_AGE_MIN = 18
@@ -201,6 +204,7 @@ def _candidate_cards(user_ids, request) -> list[dict]:
     profiles = {
         profile.user_id: profile
         for profile in Profile.objects.filter(user_id__in=user_ids)
+        .select_related("user")
         .prefetch_related("tags", "user__photos")
     }
     ordered = [profiles[user_id] for user_id in user_ids if user_id in profiles]
@@ -475,8 +479,7 @@ def match_list(request):
     # 拉黑用 NOT EXISTS 而不是把 id 拉进 Python 再 __in:配对行的数量会随用户成长,
     # 占位符列表同样会线性变长(审查 N-4)。配对双方各排一次。
     matches = (Match.objects.filter(Q(user_a=me) | Q(user_b=me), unmatched_at__isnull=True)
-               .select_related("user_a__profile", "user_b__profile")
-               .prefetch_related("user_a__photos", "user_b__photos"))
+               .select_related("user_a__profile", "user_b__profile"))
     matches = exclude_blocked(exclude_blocked(matches, me, "user_a_id"), me, "user_b_id")
     # 显式补 -id 兜底:同一次配对不可能同微秒发生,但游标要求「排序完全确定」,
     # 少了它 MySQL 对同一 created_at 的行顺序不保证,翻页可能漏行。
@@ -547,15 +550,24 @@ def _match_entries(matches, me, request):
     备注信息:
         ``shared_tags`` 供配对那一刻的破冰文案使用。整页只多一条 M2M 查询,
         不随配对条数增长(``config/test_query_budget.py`` 会拦 N+1)。
+        对方头像照片整页一次批量取回再按 user_id 分组,不再对 ``user_a`` / ``user_b``
+        各做一次 ``users_photo`` 预取(两次查询里总有一次取的是当前用户自己的照片)。
     """
-    profiles = [getattr(match.other_user(me), "profile", None) for match in matches]
+    others = [match.other_user(me) for match in matches]
+    profiles = [getattr(other, "profile", None) for other in others]
     shared_map = shared_tags_for_profiles(profiles, me)
-    return [_match_entry(match, me, request,
-                         shared_map.get(match.other_user(me).id, []))
-            for match in matches]
+    avatar_map = {}
+    other_ids = [other.id for other in others]
+    if other_ids:
+        for photo in (Photo.objects
+                      .filter(user_id__in=other_ids, status=PhotoStatus.APPROVED)
+                      .order_by("order", "id")):
+            avatar_map.setdefault(photo.user_id, photo)
+    return [_match_entry(match, me, request, shared_map.get(other.id, []),
+                         avatar_photo=avatar_map.get(other.id))
+            for match, other in zip(matches, others)]
 
-
-def _match_entry(match, me, request, shared_tags):
+def _match_entry(match, me, request, shared_tags, avatar_photo=_MISSING):
     """把一条配对记录整理成列表项。
 
     参数说明:
@@ -563,13 +575,15 @@ def _match_entry(match, me, request, shared_tags):
         me: 当前用户,用于确定「对方」是谁。
         request: 当前请求,用于构造绝对 URL。
         shared_tags: 已算好的共同标签数组(``{id, name, icon}``),无交集为空数组。
+        avatar_photo: 已批量取好的对方头像照片;缺省时按原路径补查(单条调用兼容用)。
 
     返回参数:
         列表项字典(``user_id`` / ``im_user_id`` / ``nickname`` / ``avatar_url`` /
         ``matched_at`` / ``shared_tags``)。
 
     使用示例:
-        ``_match_entry(match, me, request, shared_map.get(match.other_user(me).id, []))``(见本模块 ``_match_entries``)
+        ``_match_entry(match, me, request, shared_map.get(other.id, []), avatar_photo=avatar_map.get(other.id))``
+        (见本模块 ``_match_entries``)
 
     备注信息:
         头像取对方第一张已过审照片,并转成绝对 URL(IM 与会话列表需要可直接访问的地址);
@@ -577,12 +591,15 @@ def _match_entry(match, me, request, shared_tags):
     """
     other = match.other_user(me)
     profile = getattr(other, "profile", None)
-    approved = [p for p in other.photos.all() if p.status == PhotoStatus.APPROVED]
+    if avatar_photo is _MISSING:
+        approved = [p for p in other.photos.all() if p.status == PhotoStatus.APPROVED]
+        avatar_photo = approved[0] if approved else None
     return {
         "user_id": other.id,
         "im_user_id": other.im_user_id,
         "nickname": profile.nickname if profile else "",
-        "avatar_url": request.build_absolute_uri(approved[0].file.url) if approved else None,
+        "avatar_url": (request.build_absolute_uri(avatar_photo.file.url)
+                       if avatar_photo else None),
         "matched_at": match.created_at,
         "shared_tags": shared_tags,
     }

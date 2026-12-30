@@ -249,7 +249,11 @@ def public_profile(request, user_id):
     """
     # 双向拉黑 = 互相不存在;heavy 封禁的人对外不可见(轻封禁仍可见,还能聊天)
     target, profile = visible_profile_or_404(request.user, user_id)
-    record_profile_view(request.user.id, target.id)   # 抓取广度监控,失败不影响响应
+    # 权限类已通过 get_profile(request.user) 取过当前用户资料,这里直接复用请求内缓存,
+    # 避免 record_profile_view 再按 viewer_id 查一次 Profile。
+    viewer_profile = getattr(request.user, "_profile_cache", None)
+    record_profile_view(request.user.id, target.id,
+                        viewer_profile=viewer_profile)   # 抓取广度监控,失败不影响响应
     # 关注态一次算好注入(单条资料卡只多一条聚合 SQL),序列化器不再逐字段查库
     follow_state = follow_state_for_profiles([profile], request.user)
     return Response(PublicProfileSerializer(

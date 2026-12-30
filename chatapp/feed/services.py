@@ -23,8 +23,7 @@ from django.utils import timezone
 from config.cursor import apply_before, encode_cursor
 from im import tasks as im_tasks
 from moderation.models import ReportStatus
-from moderation.services import (blocked_user_ids, exclude_blocked,
-                                notify_report_handled)
+from moderation.services import exclude_blocked, notify_report_handled
 from notifications.models import NotificationKind, NotificationTarget
 from notifications.services import display_name, notify_on_commit
 from users.models import Profile, ProfileStatus
@@ -64,14 +63,12 @@ def visible_base(viewer):
         重封禁作者用**子查询**而不是 ``author__profile__status`` 关联过滤:后者会生成
         LEFT JOIN,MySQL 优化器因此放弃 ``created_at`` 索引、改成全表扫 + filesort
         (2026-11-03 实测 10 万条动态 214ms;改 NOT IN 子查询后走索引,同数据量 ~1ms)。
-        拉黑名单每次调用都现查一次库(``moderation.services.blocked_user_ids``),
-        分页场景由调用方复用同一个 base,不要在多处重复调用本函数。
+        双向拉黑用 ``exclude_blocked`` 的 ``NOT EXISTS`` 子查询嵌进同一条 SQL,
+        不额外查拉黑名单;分页场景仍由调用方复用同一个 base,不要在多处重复构造。
     """
-    blocked = blocked_user_ids(viewer)
     banned_author_ids = Profile.objects.filter(
         status=ProfileStatus.BANNED_HEAVY).values("user_id")
-    return (Post.objects
-            .exclude(author_id__in=blocked)
+    return (exclude_blocked(Post.objects, viewer, "author_id")
             .exclude(author_id__in=banned_author_ids))
 
 
@@ -81,7 +78,7 @@ def visible_posts(viewer, base=None):
     参数说明:
         viewer: 当前浏览者。
         base: 已构建的可见性查询集(可选)。分页场景下复用同一个 base,
-            避免 ``blocked_user_ids`` 被重复执行两次。
+            避免重复构造可见性条件。
 
     返回参数:
         已注解 ``like_count`` / ``comment_count`` / ``liked_by_me`` / ``is_favorited``
@@ -238,8 +235,7 @@ def visible_likers(post, viewer):
     """
     banned_user_ids = Profile.objects.filter(
         status=ProfileStatus.BANNED_HEAVY).values("user_id")
-    return (PostLike.objects.filter(post=post)
-            .exclude(user_id__in=blocked_user_ids(viewer))
+    return (exclude_blocked(PostLike.objects.filter(post=post), viewer, "user_id")
             .exclude(user_id__in=banned_user_ids)
             .select_related("user__profile")
             .prefetch_related("user__photos")
@@ -382,14 +378,16 @@ def visible_comments(post, viewer):
     备注信息:
         正序来自 ``PostComment.Meta.ordering``(``created_at``、``id``),本函数不再追
         ``order_by``,调用方另排会覆盖该顺序。
+        双向拉黑与重封禁作者都用子查询嵌进同一条 SQL,不再额外查拉黑名单,
+        因此同一请求内多次调用本函数不会增加 SQL 条数。
         列表接口用 ``Prefetch(..., to_attr="visible_replies")`` 一次取回当页评论的
         可见回复,序列化时只取前两条(见 ``feed/serializers.py`` 的 ``get_replies``),
         避免逐条查库;返回的是查询集,分页由调用方执行。
     """
-    blocked = blocked_user_ids(viewer)
-    return (post.comments
-            .exclude(author_id__in=blocked)
-            .exclude(author__profile__status=ProfileStatus.BANNED_HEAVY)
+    banned_author_ids = Profile.objects.filter(
+        status=ProfileStatus.BANNED_HEAVY).values("user_id")
+    return (exclude_blocked(post.comments, viewer, "author_id")
+            .exclude(author_id__in=banned_author_ids)
             .select_related("author__profile", "reply_to__profile")
             .prefetch_related("author__photos"))
 

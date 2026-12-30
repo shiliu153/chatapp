@@ -8,15 +8,11 @@
        ``users.services`` 会形成导入环(DRF 读配置 → permissions → users.services)。
 """
 
-from django.contrib.auth import get_user_model
 from rest_framework.exceptions import NotFound
-from rest_framework.generics import get_object_or_404
 
-from moderation.services import blocked_user_ids
+from moderation.services import exclude_blocked
 
-from .models import ProfileStatus
-
-User = get_user_model()
+from .models import Profile, ProfileStatus
 
 
 def visible_profile_or_404(viewer, user_id: int):
@@ -36,12 +32,15 @@ def visible_profile_or_404(viewer, user_id: int):
 
     备注信息:
         资料卡、关注与「按作者看动态」共用这一处判断,避免三份口径各自漂移。
+        可见性过滤(双向拉黑用 ``NOT EXISTS``、重封禁用排除子查询)与资料/账号取数
+        合并成**一条** SQL,不再先查拉黑名单、再分别查 User/Profile。
         不可见时主动抛 ``NotFound``。
     """
-    if user_id in blocked_user_ids(viewer):
+    profile = (Profile.objects
+               .filter(user_id=user_id)
+               .exclude(status=ProfileStatus.BANNED_HEAVY)
+               .select_related("user"))
+    profile = exclude_blocked(profile, viewer, "user_id").first()
+    if profile is None:
         raise NotFound("用户不存在")
-    target = get_object_or_404(User, id=user_id)
-    profile = getattr(target, "profile", None)
-    if profile is None or profile.status == ProfileStatus.BANNED_HEAVY:
-        raise NotFound("用户不存在")
-    return target, profile
+    return profile.user, profile
