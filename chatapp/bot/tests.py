@@ -153,6 +153,13 @@ class BotPartialConstraintTests(TestCase):
 class BotModelConfigTests(TestCase):
     """模型配置:密钥默认空,可读表示里绝不出现密钥。"""
 
+    def test_max_output_tokens_defaults_to_2048(self):
+        """默认输出上限为 2048:推理模型的 reasoning token 也计入这一上限。"""
+        config = BotModelConfig.objects.create(
+            chat_base_url="https://wb.shiliu153.me/v1", chat_model="cn:hy4flash-free",
+        )
+        self.assertEqual(config.max_output_tokens, 2048)
+
     def test_str_hides_cipher(self):
         """可读表示只含模型与地址,不含密文。"""
         config = BotModelConfig.objects.create(
