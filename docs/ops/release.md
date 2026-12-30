@@ -2416,6 +2416,23 @@ deploy 模板与 `#1061`（`5eb75f24`）Ops 监控文档；2C2G 运行时观测�
     `chatapp-celery-eval` 均 ready；`/www/wwwlogs/chatapp/app.log` 最近 150 行无 ERROR / Traceback。
 - **留给人验**：无。
 
+## 6.47 2026-12-30 生产部署 `origin/main`（`a62065d8`，后端：优化高 SQL 条数接口与查询预算测试，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。上线内容：PR #1065（squash `a62065d8`）——
+
+- 拉黑过滤：`blocked_user_ids` 合并为 1 条 SQL 并按请求缓存；列表 / 评论 / 点赞 / 资料可见性改用 `exclude_blocked` 的 `NOT EXISTS` 或单条资料查询。
+- 评论 / 回复：权限与存在性检查改用 `visible_base()` 只取 id；去掉无用注解与预取，复用同一个可见评论查询集。
+- 资料 / 候选 / 配对：`get_profile` 复用请求 User，`record_profile_view` 复用请求内 Profile 缓存并合并访客条件查询，`daily_candidate_ids` 复用当前用户资料缓存，候选卡 `select_related("user")`，matches 整页一次批量取头像替代两次 `user_photos` 预取。
+- 实测 SQL 条数：comments 18→10、replies 18→9、public_profile 15→11、user_posts 15→10、post_likes 12→8、posts/following/favorites 11→9、users_me/matches 9→8、candidates 冷 9/热 8→冷 8/热 7、daily 12→11 冷 / 10 热。
+- 测试：`chatapp/config/test_query_budget.py` 补齐 comments/replies/public_profile/users_me 固定预算与页大小 / 内容规模不变性用例；修正 likes/visits 有数据时 8 条预算并收紧其余预算；新增 `blocked_user_ids` 单 SQL 与请求缓存回归用例。
+- 无依赖变更、无数据库迁移、无 `.env` / Web dist / APK / imserver 改动。
+
+- **目标与闸门**：`origin/main` `a62065d891affefb5362a5c12ba96cef44c338c1`。PR #1065 CI（`backend` / `contract` / `smoke` / `pr-body` 等）全绿；合并后 push CI `backend` / `contract` / `smoke` 全绿（`web` 按路径 skipped）；WSL `python3 scripts/deploy_gate.py --sha a62065d8…` →「属于 origin/main ✓；改动面 9 个文件；必跑 `contract`、`backend`；必跑轨全绿 ✓ 可以部署」。本地 `scripts/verify.sh backend`：`Ran 2256 tests ... OK`、perf 39 例 OK、backend 4/4 门禁通过。
+- **回滚点（先记后动）**：旧 SHA `d86e0b78ae104490654646e0c0b0bcd810f24b2f`；记录文件 `/www/backup/chatapp-rollback-pre-sql-budget-20261230-232348.txt`；`.env` 备份 `/www/backup/chatapp-env-pre-sql-budget-20261230-232348.bak`。回滚命令：`cd /www/wwwroot/chatapp && git reset --hard d86e0b78… && /www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*" "chatapp-celery-eval:*"`。本次无迁移，回滚无需撤销数据库。
+- **部署过程**（2026-12-30 23:23 CST）：`git fetch origin --prune` → `git reset --hard a62065d8…` → `manage.py check` 通过 → `migrate --noinput`（No migrations to apply）→ `migrate --check` 退出 0 → `collectstatic --noinput`（0 copied / 161 unmodified）→ 重启 `chatapp-web:*`、`chatapp-celery:*`、`chatapp-celery-eval:*` 均 RUNNING（web pid 2497097、celery pid 2497108、eval pid 2497114）。
+- **线上验证（2026-12-30 23:24 CST）**：`git rev-parse HEAD` = `a62065d8…`；`/api/v1/health` 200 `{"status":"ok"}`；`/api/v1/readyz` 200 `{"status":"ok","checks":{"db":"ok","redis":"ok"}}`；`/api/v1/app/config` 200（`latest_version=1.0.32`，未升版本）；重启后 `/www/wwwlogs/chatapp/app.log` 最近 200 行无 ERROR / Traceback。生产只读 shell 冒烟：`blocked_user_ids` 首次 1 条 SQL、二次 0 条 SQL；`visible_base(user).filter(pk=post_id).exists()` 1 条 SQL。
+- **留给人验**：无。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
