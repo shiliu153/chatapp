@@ -154,6 +154,7 @@ grep 'bot 运营动作' /www/wwwlogs/chatapp.log | grep 'reason=' | tail -50   #
 | 保存提示「解析到非公网地址」 | 域名指向内网 / `127.0.0.1` / 云元数据;换公网域名,不要放宽守卫 |
 | 「健康」列一直不可用 | `bot.agent.models` 日志的 `reason=`:白名单、DNS、证书、`BOT_LLM_TIMEOUT` 依次排查 |
 | 探针日志 `拒绝跟随重定向` | 该地址回了 3xx;把 `base_url` 直接写成最终地址(带 `/v1`) |
+| bot 总回「刚走神了,你刚说到哪儿了?」且 `finish_reason=length` / 正文为空 | 推理模型的 reasoning token 也计入 `max_output_tokens`;把配置上限调到 ≥2048(见 §11) |
 
 ## 8. 嵌入模型与向量库
 
@@ -299,3 +300,17 @@ Django 模板，只读写本库 / 缓存，不在请求路径调用模型或发�
   的真实 `core` 等评测会因快照 `input_changed/tool_registry_revision` 中止（#1051 验收时 #10/#11
   即跨过 16:40 探测点失败）。修复前安排真实评测应避开整十分钟窗口；不要用改 snapshot 或跳过
   LiveGuard 的方式绕过。
+
+## 11. 推理模型的输出上限与「走神」兜底
+
+- **reasoning token 也计入 `max_output_tokens`**：该字段限制模型单次响应的总输出预算，
+  推理模型（默认 `cn:hy4flash-free`）的 reasoning token 与最终正文共用这份预算，不是只限制正文。
+- **上限太小会空正文 → 走神兜底**：`max_output_tokens` 过小（历史默认 800）时，推理可能耗尽全部
+  输出预算，上游返回的正文为空（通常伴随 `finish_reason=length`）；bot 没有可发送的正文，便会回复
+  固定兜底「刚走神了,你刚说到哪儿了?」。**建议 `max_output_tokens ≥ 2048`**。
+- **2026-12-23 生产排障**：默认模型 `cn:hy4flash-free` 的配置 #1 原为 800，出现正文为空与走神兜底；
+  临时把生产配置调到 2048 后，`bot_persona_eval` 10/10 通过。排障时先核对默认配置的
+  `max_output_tokens ≥ 2048`，确认模型返回是否 `finish_reason=length` / 正文为空，不要先改兜底话术。
+- **代码默认值与迁移**：`BotModelConfig.max_output_tokens` 的默认值已从 800 提高到 2048，配套迁移
+  `0027_alter_botmodelconfig_max_output_tokens` 只改模型默认值，不会重写已有配置行；库里已有配置请在
+  `/ops/bots/models/` 或 `manage.py bot_set_model` 中确认输出上限。运营页新增配置的占位提示同步为 2048。

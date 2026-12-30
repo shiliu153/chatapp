@@ -915,8 +915,8 @@ BOT_LLM_TIMEOUT = int(os.getenv("BOT_LLM_TIMEOUT", "30"))
 BOT_EXTRACT_TIMEOUT = int(os.getenv("BOT_EXTRACT_TIMEOUT", "60"))
 # 异常页抽取失败提醒阈值:近 ANOMALY_WINDOW_DAYS 天失败次数达到该值即提示。
 BOT_EXTRACT_ALERT_FAILURES = int(os.getenv("BOT_EXTRACT_ALERT_FAILURES", "3"))
-# 单轮输出上限(防跑飞,不是配额);v2 取消了「每人每天多少轮」这类额度。
-BOT_LLM_MAX_TOKENS = int(os.getenv("BOT_LLM_MAX_TOKENS", "800"))
+# 单轮输出上限(防跑飞,不是配额);推理模型的 reasoning token 也计入该上限,默认 ≥2048。
+BOT_LLM_MAX_TOKENS = int(os.getenv("BOT_LLM_MAX_TOKENS", "2048"))
 BOT_LLM_TEMPERATURE = float(os.getenv("BOT_LLM_TEMPERATURE", "0.85"))
 
 # 输入输出长度:输入与 imserver 的 ``text_max`` 对齐;输出是聊天观感上限(分条后单条更短)。

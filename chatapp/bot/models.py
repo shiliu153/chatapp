@@ -858,7 +858,10 @@ class BotModelConfig(models.Model):
     chat_api_key_cipher = models.TextField("对话密钥(密文)", blank=True)
     chat_model = models.CharField("对话模型", max_length=64)
     temperature = models.FloatField("温度", default=0.85)
-    max_output_tokens = models.PositiveIntegerField("单轮输出上限", default=800)
+    max_output_tokens = models.PositiveIntegerField(
+        "单轮输出上限", default=2048,
+        help_text="推理模型的 reasoning token 也计入该上限，建议 ≥2048",
+    )
     enabled = models.BooleanField("启用", default=True)
     is_default = models.BooleanField("默认配置", default=False)
     tools_verified = models.BooleanField("原生工具能力已验证", default=False)

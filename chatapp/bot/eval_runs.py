@@ -752,9 +752,9 @@ class LiveGuard:
         if self.used_requests + self.reserved_requests + 1 > self.max_requests:
             raise replay.ReplayStop("budget_requests", "requests")
         model_meta = self.snapshot.get("model") or {}
-        reserve_tokens = int(model_meta.get("max_output_tokens") or 800)
+        reserve_tokens = int(model_meta.get("max_output_tokens") or 2048)
         if reserve_tokens < 1:
-            reserve_tokens = 800
+            reserve_tokens = 2048
         if self.used_tokens + self.reserved_tokens + reserve_tokens > self.max_tokens:
             raise replay.ReplayStop("budget_tokens", "tokens")
         reserve_cost = 0
