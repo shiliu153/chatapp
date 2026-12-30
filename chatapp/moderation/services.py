@@ -12,7 +12,7 @@
 import logging
 
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 
 from discovery.cache_keys import invalidate_pool_globally
 from im import tasks as im_tasks
@@ -45,8 +45,8 @@ def exclude_blocked(queryset, user, outer_field: str):
     备注信息:
         与 ``blocked_user_ids`` 同一口径(我拉黑的 ∪ 拉黑我的),区别只在**执行方式**:
         ``blocked_user_ids`` 把 id 全拉进 Python 再用 ``__in``,活跃用户一多,
-        SQL 里就会出现几千个占位符的 ``NOT IN (...)``,还多打两条查询(审查 N-4/N-5)。
-        列表类查询请用本函数,让数据库做反连接。两个实现细节,改之前先看:
+        SQL 里就会出现几千个占位符的 ``NOT IN (...)``;本函数把过滤直接嵌进 SQL
+        (审查 N-4/N-5)。列表类查询请用本函数,让数据库做反连接。两个实现细节,改之前先看:
 
         1. **必须拆成两次 ``exclude``**:``exclude(a, b)`` 在 Django 里是
            ``NOT (a AND b)``,只有「双向都拉黑」的行才会被剔除 —— 单方向拉黑会漏掉;
@@ -72,16 +72,27 @@ def blocked_user_ids(user) -> set[int]:
         对方用户 id 的集合(双向并集)。
 
     使用示例:
-        ``blocked = blocked_user_ids(viewer)``(见 ``feed/services.py`` 的 ``visible_base``);
-        ``if user_id in blocked_user_ids(request.user):``(见 ``feed/views.py``、``users/views.py``)
+        ``hidden = blocked_user_ids(request.user)``(见 ``users/views.py`` 的 ``presence_status``);
+        ``if target.id in blocked_user_ids(me):``(见 ``discovery/views.py`` 的 ``swipe``)
 
     备注信息:
-        两个方向各打一条 ``values_list`` 查询,结果只含 id,再做集合并集;
+        查询只打**一条** SQL(一次取回双向关系行,在内存里取对方 id);
+        结果缓存在 ``user`` 实例上,同一个请求内多次调用不会重复查库。
+        请求用户由鉴权每请求重新加载,因此实例级缓存的边界就是一次请求。
         列表类批量过滤请改用 ``exclude_blocked``,避免 ``NOT IN (...)`` 的长占位符列表。
     """
-    made = Block.objects.filter(blocker=user).values_list("blocked_id", flat=True)
-    received = Block.objects.filter(blocked=user).values_list("blocker_id", flat=True)
-    return set(made) | set(received)
+    cached = getattr(user, "_blocked_user_ids_cache", None)
+    if cached is not None:
+        return cached
+    user_id = user.id
+    pairs = (Block.objects
+             .filter(Q(blocker_id=user_id) | Q(blocked_id=user_id))
+             .values_list("blocker_id", "blocked_id"))
+    blocked = set()
+    for blocker_id, blocked_id in pairs:
+        blocked.add(blocked_id if blocker_id == user_id else blocker_id)
+    user._blocked_user_ids_cache = blocked
+    return blocked
 
 
 def log_ban_change(user, old_status, new_status, reason, operator) -> None:

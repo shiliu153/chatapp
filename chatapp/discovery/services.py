@@ -333,7 +333,10 @@ def daily_candidate_ids(me, preference, limit: int, today: date | None = None):
     # 同城信息与共同标签数各一条查询,不随池子大小增长
     cities = dict(Profile.objects.filter(user_id__in=pool_ids).values_list("user_id", "city"))
     shared = shared_tag_counts(me, pool_ids)
-    my_city = getattr(getattr(me, "profile", None), "city", "")
+    # 权限类/视图已通过 ``get_profile(me)`` 取过资料并缓存在请求用户上,直接复用;
+    # 这里再摸 ``me.profile`` 会多打一条重复的 Profile 查询(今日精选实测多 1 条)。
+    profile = getattr(me, "_profile_cache", None) or getattr(me, "profile", None)
+    my_city = getattr(profile, "city", "")
 
     shuffled = random.Random(f"{day.isoformat()}:{me.id}").sample(pool_ids, len(pool_ids))
     shuffled.sort(key=lambda user_id: (-shared.get(user_id, 0),
