@@ -2377,6 +2377,45 @@ PR #1060（squash `11c5bb37`）——5xx 比例无样本时按 `0.00%` 显示。
   - 2C2G `127.0.0.1:13090/-/ready=200`、`13100/ready=200`、Prometheus 全部 target 均 `up`；`chatapp-monitoring-tunnel` active。
 - **留给人验**：① staff + OTP 登录后人工浏览器走查 `/ops/monitoring/` 与 `/ops/run-logs/`（含 `request_id` 与快捷筛选）；② PR #1058（deploy/docs 分支：迁移/日志文档与 13090 隧道说明）待主人合并；③ Web `99dcfb91` 的 dist 未在本轮构建。
 
+## 6.46 2026-12-30 生产部署 `origin/main`（`d86e0b78`，后端：BotModelConfig 默认输出上限提到 2048 + 推理模型排障文档，不升版本）
+
+**不升版本**（纯服务端，不需要重新分发 App/Web）。上线内容：PR #1062（squash `d86e0b78`）——
+`BotModelConfig.max_output_tokens` 默认值 800 → 2048、迁移 `bot.0027_alter_botmodelconfig_max_output_tokens`、
+回归测试、运营页占位符、`eval_runs` 回退值与 `BOT_LLM_MAX_TOKENS` 默认值同步 2048；
+`docs/ops/bot-model.md` 新增 §11「推理模型的输出上限与『走神』兜底」，写明 reasoning token 也计入
+`max_output_tokens`、上限太小会空正文→走神兜底、建议 ≥2048，并记录 2026-12-23 生产排障口径。
+无依赖变更、无 `.env` / Web dist / APK / imserver 改动。本次同时带上 `#1058`（`b10d400c`）可观测性
+deploy 模板与 `#1061`（`5eb75f24`）Ops 监控文档；2C2G 运行时观测栈未动。
+
+- **目标与闸门**：`origin/main` `d86e0b78ae104490654646e0c0b0bcd810f24b2f`。合并后 push CI
+  `backend`（4m17s）/`contract`/`smoke` 全绿（`web` 按路径 skipped）；WSL
+  `python3 scripts/deploy_gate.py --sha d86e0b78…` →「属于 origin/main ✓；改动面 7 个文件；必跑
+  contract、backend；必跑轨全绿 ✓ 可以部署」。本地 `scripts/verify.sh backend contract`：backend
+  2247 tests OK + 4/4 门禁，contract 21/21 门禁。
+- **回滚点（先记后动）**：旧 SHA `11c5bb373e246a3220199e186ddbe2108c7b48f6`；记录文件
+  `/www/backup/chatapp-rollback-pre-max-output-tokens-20261230-185731.txt`。回滚命令：
+  `cd /www/wwwroot/chatapp && git reset --hard 11c5bb37… && /www/server/panel/pyenv/bin/supervisorctl
+  restart "chatapp-web:*" "chatapp-celery:*" "chatapp-celery-eval:*"`。迁移 `bot.0027` 只改模型默认值
+  与 `help_text`，不重写已有配置行，回滚无需撤销。
+- **部署过程**（2026-12-30 19:06 CST）：`git fetch origin --prune` → `git reset --hard d86e0b78…` →
+  `manage.py check` 0 issues → `migrate --noinput` 应用 `bot.0027_alter_botmodelconfig_max_output_tokens` OK →
+  `migrate --check` 退出 0 → `collectstatic --noinput` 0 copied / 161 unmodified → 重启
+  `chatapp-web:*`、`chatapp-celery:*`、`chatapp-celery-eval:*` 均 RUNNING（web pid 2440518、celery pid 2440523、
+  eval pid 2440533）。部署期间一次 SSH 会话曾在 `migrate --check` 前被远端断开（此时 `bot.0027` 已应用），
+  重连后确认状态并补跑 `migrate --check`、collectstatic 与重启，结果如上。
+- **线上验证**（2026-12-30 19:06 CST）：
+  - `GET /api/v1/health` 200 `{"status":"ok"}`；`/api/v1/readyz` 200 `{"status":"ok","checks":{"db":"ok","redis":"ok"}}`；
+    `/api/v1/app/config` 200 `latest_version=1.0.32`；`/ops/bots/models/` 未登录 302 到登录页。
+  - `BotModelConfig._meta.get_field("max_output_tokens").get_default()` = `2048`，`help_text` 为
+    「推理模型的 reasoning token 也计入该上限，建议 ≥2048」；`settings.BOT_LLM_MAX_TOKENS=2048`；
+    生产配置行 `#1 cn:hy4flash-free=2048`、`#2 glm-4-flash=2048`、`#11 glm-5.3-flash=2048`（三条均为 2048；
+    `#1` 当前 enabled/default 均为 False，当前默认配置为 `#11`）。
+  - 运营页模板 `chatapp/bot/templates/bot/models.html:87` 占位符为 `2048`；`showmigrations bot` 显示
+    `[X] 0027_alter_botmodelconfig_max_output_tokens`。
+  - 重启后 supervisor 三组均 RUNNING；`chatapp-web.err.log` 为正常请求日志，`chatapp-celery` /
+    `chatapp-celery-eval` 均 ready；`/www/wwwlogs/chatapp/app.log` 最近 150 行无 ERROR / Traceback。
+- **留给人验**：无。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
