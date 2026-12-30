@@ -46,7 +46,7 @@
 | 广场列表 | offset 50000 | 3521ms → **163ms** | 开发机 | 同上 |
 | 候选池 | 2 万资料完善账号 | **12–22ms**(走 shuffle_key 索引) | 开发机 | 同上 §5 |
 | 削峰 | 500 条通知突发 | p50 **227.9ms → 24.1ms**,p99 271→178.6 | 容器 | [peak-shaving](../reports/peak-shaving.md) §2 |
-| 可观测 | 告警规则 / 看板 | **<!-- num:alert_rules -->17<!-- /num --> 条规则**(E-4 后),<!-- num:dashboard_panels -->12<!-- /num --> 面板,抓取 15s | — | [observability](observability.md) |
+| 可观测 | 告警规则 / 看板 | **<!-- num:alert_rules -->17<!-- /num --> 条规则**(E-4 后),<!-- num:dashboard_panels -->25<!-- /num --> 面板,抓取 15s(api 20s) | — | [observability](observability.md) |
 | 查询质量 | 候选池冷/热请求 SQL 条数 | 16 / 7(有门禁,涨了就红) | 测试 | `config/test_query_budget.py` |
 | 测试规模 | 后端 / imserver | **679** / **61**(42 unit + 19 db) | — | — |
 
@@ -275,6 +275,11 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
   (available 不够时做会把自己抖进 OOM,**不要**在 690 MB 这个水位上试)。
 - **没做的两条及理由**:① 再加 1 GB swapfile —— 要动 `/etc/fstab`,而且当前问题是「滞留」不是「不够」;
   ② 迁走观测栈 —— 实测只占 ~215 MB,收益最小、成本最高。
+- **2026-12-30 更新**:观测核心栈(Prometheus / Grafana / Alertmanager)已迁到 4C8G,2C2G 只留
+  exporter / celery-exporter / alert-relay(迁移前 2C2G 观测容器实测约 140MB,迁后约 33MB +
+  两个 systemd;停旧核心后端可用内存 317→705MB)。见 [observability.md](observability.md) §9。
+  这次针对的是 2026-12-29 OOM 后 2GB 的余量,不否定 §8 关于 swappiness/换页的判断;2C2G 仍会被
+  `bot_probe_llm` / `bot_eval_scan` / `bot_scan_turns` 等定时任务的瞬时内存峰值顶高。
 - **2026-12-29 补充(P1 部署)**:加独立 `bot_eval` worker 后 2C2G 出现实际 OOM(`mysqld` 被
   OOM killer 杀掉；1GB swap 满载，部署前 11:59 / 12:09 已有 dmesg 记录)。当日新增 2GB
   持久 swapfile `/www/swap2` 并写入 `/etc/fstab`(原 fstab 备份
@@ -297,6 +302,9 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 写的升配触发条件是「发现页 p50 持续 > 1s」或「同时在线 > 100 人」,两条现在都没出现。
 
 那台机器继续当**压测/演练机**用(不承载生产流量)。
+
+> **2026-12-30 更新**:4C8G 现在承载向量平面(Qdrant + TEI)与观测核心栈(Prometheus / Grafana /
+> Alertmanager);生产应用仍留在 2C2G,「不迁生产应用」的结论不变。
 
 ### 9.2 参考读数(同一套应用,4C8G vs 2C2G 基线)
 

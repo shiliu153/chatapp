@@ -36,9 +36,10 @@ groups:
         annotations:
           summary: "API 在途请求持续 > 20(工作位饱和)"
 
-      # 「进程/socket 都没了」是唯一必须 30 秒内知道的故障:抓取 15s 一次,规则等 30s,
-      # 最坏 45s 判定 + 邮件几秒 = 一分钟内到人。这是 E-4 的验收口径
-      # (kill -9 gunicorn 后 60s 内必须收到告警),别再调大 for。
+      # 「进程/socket 都没了」是唯一必须 30 秒内知道的故障:抓取 20s 一次(2026-12-30
+      # 迁到 4C8G 后 api job 放宽,见 prometheus.yml),规则等 30s,最坏 50s 判定 +
+      # 邮件几秒 ≈ 一分钟内到人。这是 E-4 的验收口径(kill -9 gunicorn 后 60s 内必须
+      # 收到告警),别再调大 for。
       - alert: ApiDown
         expr: up{job="api"} == 0
         for: 30s

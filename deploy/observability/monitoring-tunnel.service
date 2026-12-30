@@ -1,0 +1,47 @@
+# 4C8G → 2C2G 的观测隧道(2026-12-30 观测核心栈迁到 4C8G 后新增)。
+# 安装到 4C8G 的 /etc/systemd/system/chatapp-monitoring-tunnel.service。
+# 前置:
+#   1) 4C8G 上有 /etc/monitoring-tunnel/id_ed25519(ed25519 私钥)与 known_hosts;
+#   2) 2C2G 上 monitoring-tunnel 用户的 authorized_keys 只授权这把公钥,且带
+#      from="47.120.53.113",command="/bin/false",restrict,port-forwarding 与
+#      permitopen/permitlisten(只允许下列 7 个回环目标 + 远程 13100)。
+#      部署步骤见 docs/ops/observability.md §2.5。
+# 本地转发(-L)把 2C2G 的回环端口原样映射到 4C8G 的同端口(8000 api / 9101 im /
+# 9105 node / 9808 celery / 9104 mysql / 9121 redis / 9099 alert-relay),
+# 所以 Prometheus / Alertmanager 里全部 127.0.0.1 地址不用改。
+# 远程转发(-R 13100:127.0.0.1:3100)供 2C2G 的 promtail 把日志推到 4C8G 的 Loki
+# (仅 --profile logs 时才用得到)。
+# 远程转发(-R 13090:127.0.0.1:9090)供 2C2G 的 Django OPS 页面读取 Prometheus
+# (即 /ops/monitoring/ 系统监控页;只绑 2C2G 回环,不新增公网端口)。
+[Unit]
+Description=chatapp monitoring SSH tunnel (4C8G -> 2C2G, loopback forwards)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -N \
+    -i /etc/monitoring-tunnel/id_ed25519 \
+    -o IdentitiesOnly=yes \
+    -o UserKnownHostsFile=/etc/monitoring-tunnel/known_hosts \
+    -o StrictHostKeyChecking=yes \
+    -o BatchMode=yes \
+    -o ConnectTimeout=10 \
+    -o ExitOnForwardFailure=yes \
+    -o ServerAliveInterval=15 \
+    -o ServerAliveCountMax=3 \
+    -L 127.0.0.1:8000:127.0.0.1:8000 \
+    -L 127.0.0.1:9101:127.0.0.1:9101 \
+    -L 127.0.0.1:9105:127.0.0.1:9105 \
+    -L 127.0.0.1:9808:127.0.0.1:9808 \
+    -L 127.0.0.1:9104:127.0.0.1:9104 \
+    -L 127.0.0.1:9121:127.0.0.1:9121 \
+    -L 127.0.0.1:9099:127.0.0.1:9099 \
+    -R 127.0.0.1:13100:127.0.0.1:3100 \
+    -R 127.0.0.1:13090:127.0.0.1:9090 \
+    monitoring-tunnel@47.116.114.110
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

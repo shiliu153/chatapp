@@ -15,6 +15,12 @@ scrape_configs:
   # 走 http 直连回环;Django 侧用 SECURE_REDIRECT_EXEMPT 豁免了 /metrics 的 https 跳转
   # (scrape_config 不支持自定义 headers,301 会让抓取变成对 8000 端口做 TLS)。
   - job_name: api
+    # 2026-12-30 迁到 4C8G 后经 SSH 隧道抓取:2C2G 的 /metrics 渲染在换页/定时任务高峰
+    # 可达 4–12s,默认 10s 超时会周期性判 up=0 并误发 ApiDown 邮件(迁移前旧 Prometheus
+    # 14:31/15:01 已有同样抖动)。放宽到 20s 超时,间隔同步到 20s(promtool 允许相等),
+    # 顺带把 Django /metrics 的抓取频率降 25%。
+    scrape_interval: 20s
+    scrape_timeout: 20s
     metrics_path: /metrics
     authorization:
       type: Bearer

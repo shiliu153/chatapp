@@ -14,7 +14,7 @@
 |---|---|---|---|
 | `imserver /internal/readyz` | **30s**(脚本内一次复测) | 连续 2 次非 200 | 邮件(`/opt/notify`,与日报同链路) |
 | `GET /api/v1/health` | **30s**(同上) | 同上 | 同上 |
-| Prometheus 抓 `job=api` / `job=im` | 15s | `up=0` 持续 30s(`ApiDown`)/ 1m(`ImDown`) | Alertmanager → relay → 邮件 |
+| Prometheus 抓 `job=api` / `job=im` | api 20s / im 15s | `up=0` 持续 30s(`ApiDown`)/ 1m(`ImDown`) | Alertmanager(4C8G)→ 隧道 → relay(2C2G)→ 邮件 |
 | MySQL 3306 探活 | 60s | 一次失败即拉起 | 看门狗脚本 + 邮件(实测 T0+25s 到达,见 §2.4) |
 | 磁盘/内存 | 5min | 磁盘 >85%、可用内存 <100MB | 同上 |
 
@@ -665,9 +665,10 @@ Celery 侧确认 worker 真在消费(不是只有 web 绿):`/www/server/panel/py
 >
 > 口令存在服务器 `/root/.chatapp/redis-password`(目录 700、文件 600),仓库里没有。**换口令要四处同改**,
 > 少一处就有一方连不上:`/www/wwwroot/chatapp/chatapp/.env`(`REDIS_URL` / `BROKER_URL`)、
-> `/www/server/imserver/imserver.env`(`IM_REDIS_URL`)、`/www/server/observability/docker-compose.yml`
-> 的 `REDIS_ADDR`、`/etc/systemd/system/chatapp-celery-exporter.service` 的 `--broker-url`;改完
-> `cd /www/server/imserver && docker compose up -d`、`cd /www/server/observability && docker compose up -d redis-exporter`、
+> `/www/server/imserver/imserver.env`(`IM_REDIS_URL`)、`/www/server/observability/.env` 的
+> `REDIS_ADDR`(权限 600,供 2C2G 的 redis-exporter 用)、`/etc/systemd/system/chatapp-celery-exporter.service`
+> 的 `--broker-url`;改完
+> `cd /www/server/imserver && docker compose up -d`、`cd /www/server/observability && docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml up -d redis-exporter`、
 > `systemctl daemon-reload && systemctl restart chatapp-celery-exporter`、
 > `/www/server/panel/pyenv/bin/supervisorctl restart "chatapp-web:*" "chatapp-celery:*"`(supervisor 里的名字是
 > `组:进程`,直接写 `chatapp-web` 会报 no such process)。

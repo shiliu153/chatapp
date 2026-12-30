@@ -471,8 +471,8 @@ MySQL 与 Redis 换小版本前先按 §8 备份;`db-init` 那行的 digest 必�
    一旦只活在服务器侧未入库的 `.env` 里,仓库就不再记录实际部署的是哪一份内容。现在两份手写虽然
    啰嗦,但「两份 digest 必须完全一致」正是 §2.4 那条口径要的可见校验点,插值会把它一并取消。
 2. **两份升级清单不合并。** 本节这组走「改模板 → 重跑 `oneclick.sh` 渲染 → pull / 重建」,落在
-   `/opt/chatapp`;观测栈那组走「两张 compose 一起改 → override 覆盖 → 只 pull 受影响容器」,
-   落在 `/www/server/observability`,步骤在
+   `/opt/chatapp`;观测栈那组走「核心(4C8G)/采集端(2C2G)各自的 compose + mirror 一起改 →
+   只 pull 受影响容器」,落在 `/www/server/observability`,步骤在
    [`docs/ops/observability.md`](../docs/ops/observability.md) §2.4。合并成一份清单只会把两套
    动作、两个目录混在一起,而两边互相指一次就够了。
 

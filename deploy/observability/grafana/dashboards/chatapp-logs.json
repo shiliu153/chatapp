@@ -1,0 +1,425 @@
+{
+  "uid": "chatapp-logs",
+  "title": "chatapp 日志（Loki）",
+  "tags": ["chatapp", "logs"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {"from": "now-1h", "to": "now"},
+  "templating": {
+    "list": [
+      {
+        "name": "request_id",
+        "label": "request_id",
+        "type": "textbox",
+        "description": "把错误响应里的 request_id 粘贴到这里；默认 .* 显示全部。",
+        "query": ".*",
+        "options": [{"text": ".*", "value": ".*", "selected": true}],
+        "current": {"selected": true, "text": ".*", "value": ".*"},
+        "hide": 0
+      }
+    ]
+  },
+  "annotations": {"list": []},
+  "links": [
+    {
+      "title": "chatapp 概览",
+      "type": "link",
+      "url": "/d/chatapp-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "错误日志（5m）",
+      "description": "level 为 ERROR / CRITICAL 的应用日志条数。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"chatapp\", source=\"app\"} | json | level=~\"ERROR|CRITICAL\" [5m])) or (sum(count_over_time({job=\"chatapp\"} [5m])) * 0)",
+          "legendFormat": "error",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "noValue": "0"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "5xx 请求（5m）",
+      "description": "请求日志里 status >= 500 的条数。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"chatapp\", source=\"app\"} | json | status >= 500 [5m])) or (sum(count_over_time({job=\"chatapp\"} [5m])) * 0)",
+          "legendFormat": "5xx",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "red", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "noValue": "0"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "慢请求 >500ms（5m）",
+      "description": "请求日志里 duration_ms > 500 的条数（含 /metrics 等慢请求）。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"chatapp\", source=\"app\"} | json | duration_ms > 500 [5m])) or (sum(count_over_time({job=\"chatapp\"} [5m])) * 0)",
+          "legendFormat": "slow",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "orange", "value": 1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "noValue": "0"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "日志总量（5m）",
+      "description": "Loki 收到的应用日志条数（job=chatapp）。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 0},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({job=\"chatapp\"} [5m]))",
+          "legendFormat": "lines",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {"unit": "none", "decimals": 0},
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "orientation": "auto",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "noValue": "0"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "日志级别趋势（每分钟）",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (level) (count_over_time({job=\"chatapp\", source=\"app\"} | json | level != \"\" [1m]))",
+          "legendFormat": "{{level}}",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {"lineWidth": 1, "fillOpacity": 10, "showPoints": "never"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": []},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "请求状态码趋势（每分钟）",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (status) (count_over_time({job=\"chatapp\", source=\"app\"} | json | status != \"\" [1m]))",
+          "legendFormat": "{{status}}",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {"lineWidth": 1, "fillOpacity": 10, "showPoints": "never"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": []},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "慢请求 Top 路由（>500ms，5 分钟）",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 4},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(5, sum by (route) (count_over_time({job=\"chatapp\", source=\"app\"} | json | duration_ms > 500 [5m])))",
+          "legendFormat": "{{route}}",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {"lineWidth": 1, "fillOpacity": 10, "showPoints": "never"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true, "calcs": []},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      }
+    },
+    {
+      "id": 8,
+      "type": "logs",
+      "title": "错误 / 5xx 日志",
+      "description": "level=ERROR/CRITICAL 或 status>=500 的请求日志；带 request_id 方便继续查。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 12, "x": 0, "y": 12},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp\", source=\"app\"} | json | level=~\"ERROR|CRITICAL\" or status >= 500 | line_format \"{{.ts}} [{{.level}}] {{.logger}} {{.message}} request_id={{.request_id}}\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 9,
+      "type": "logs",
+      "title": "慢请求（>500ms）",
+      "description": "请求耗时超过 500ms 的日志。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 10, "w": 12, "x": 12, "y": 12},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp\", source=\"app\"} | json | duration_ms > 500 | line_format \"{{.ts}} [{{.level}}] {{.message}} request_id={{.request_id}}\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 10,
+      "type": "logs",
+      "title": "应用日志（按 request_id 过滤）",
+      "description": "顶部 request_id 输入框默认 .* 显示全部；粘贴错误响应里的 request_id 可定位整条链路。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 12, "w": 24, "x": 0, "y": 22},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp\", source=\"app\"} | json | request_id=~\"$request_id\" | line_format \"{{.ts}} [{{.level}}] {{.logger}} {{.message}}\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 11,
+      "type": "logs",
+      "title": "前端错误（client_error）",
+      "description": "Web / App 上报的未捕获异常，logger=chatapp.client_error。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 34},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp\", source=\"app\"} | json | logger=\"chatapp.client_error\" | line_format \"{{.ts}} [{{.platform}}] {{.client_route}} {{.message}} request_id={{.request_id}}\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 12,
+      "type": "logs",
+      "title": "Celery 错误 / 失败",
+      "description": "supervisor 托管的 chatapp-celery*.err.log；非 JSON 纯文本。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 34},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp-celery\"} |~ \"(?i)(ERROR|CRITICAL|Traceback|failed|Exception)\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 13,
+      "type": "logs",
+      "title": "Nginx 错误日志",
+      "description": "chat.shiliu153.cn 的 nginx 错误日志。",
+      "datasource": {"type": "loki", "uid": "loki"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 42},
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{job=\"chatapp-nginx\"}",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+# 2C2G 生产机侧的观测采集端(2026-12-30 核心栈迁到 4C8G 后只留这些)。
+# 必须留在 2C2G 的服务:node_exporter(读本机 /proc)、mysqld_exporter / redis_exporter
+# (连本机 127.0.0.1 的 DB/Redis)、promtail(读本机日志;可选 profile logs)。
+# 抓取、看板与告警规则在 4C8G 的 docker-compose.yml,由 chatapp-monitoring-tunnel.service
+# 的 SSH 本地转发访问本机回环端口(8000/9101/9105/9808/9104/9121/9099)。
+# celery-exporter 与 alert-relay 仍是本机 systemd 服务,不在这里。
+#
+# Redis 口令不进仓库:本目录 .env 里配 REDIS_ADDR(redis://:<password>@127.0.0.1:6379,
+# 权限 600),compose 自动加载;.env 缺省时退回无口令回环地址(仅本地开发)。
+# 镜像一律钉「版本 tag + 多架构 index digest」(门禁 scripts/check_image_pins.py)。
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706
+    network_mode: host
+    restart: unless-stopped
+    # 9100 被 imserver WS 占用,换 9105。
+    command: ["--web.listen-address=127.0.0.1:9105"]
+    mem_limit: 24m
+
+  # MySQL:用应用账号(只读不了 processlist/复制状态,所以关掉那两个 collector),
+  # 口令文件只读挂载、在服务器上生成(见 docs/ops/observability.md §2 的部署步骤)。
+  # 抓不到 mysql_up=1 就是账号/口令/文件权限不对 —— 先看 docker logs 里的
+  # "Error parsing host config"。
+  mysqld-exporter:
+    image: prom/mysqld-exporter:v0.15.1@sha256:7211a617ec657701ca819aa0ba28e1d5750f5bf2c1391b755cc4a48cc360b0fa
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - --config.my-cnf=/etc/mysqld_exporter/my.cnf
+      - --web.listen-address=127.0.0.1:9104
+      # 应用账号没有 PROCESS / REPLICATION CLIENT,这两个 scraper 只会刷访问被拒的日志。
+      - --no-collect.slave_status
+      - --no-collect.info_schema.processlist
+    volumes:
+      - ./mysqld_exporter.cnf:/etc/mysqld_exporter/my.cnf:ro
+    mem_limit: 32m
+
+  # Redis:连接数 / 内存 / 命中率;命令统计的 key 基数可控(--check-keys 只列指定键)。
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0@sha256:c5a968ba5f30bab5e12181cceb89c4ed37cb4fe4d85490b5b66c7cfe4750b5e8
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: ${REDIS_ADDR:-redis://127.0.0.1:6379}
+      REDIS_EXPORTER_LOG_FORMAT: txt
+    command: ["--web.listen-address=127.0.0.1:9121"]
+    mem_limit: 32m
+
+  # --- 日志(可选):docker compose -f docker-compose.agents.yml --profile logs up -d ---
+  # 日志写到 4C8G 的 Loki:本机 127.0.0.1:13100 是隧道远程转发
+  # (-R 127.0.0.1:13100:127.0.0.1:3100),见 promtail.yml。
+  promtail:
+    image: grafana/promtail:3.2.0@sha256:a77ce6cc7d6f1a05611adeaef863935f66d68640d9d0ef2feb190c8f0edac19e
+    profiles: ["logs"]
+    network_mode: host
+    restart: unless-stopped
+    command: ["-config.file=/etc/promtail/promtail.yml"]
+    volumes:
+      - ./promtail.yml:/etc/promtail/promtail.yml:ro
+      - /www/wwwlogs:/www/wwwlogs:ro
+      - /www/server/panel/plugin/supervisor/log:/www/server/panel/plugin/supervisor/log:ro
+      # 读取位点持久化:容器重建后不从头重读整份日志
+      - promtail_positions:/promtail
+    # 实测常驻 ~36MiB；48m 上限余量太小，放到 64m（不预占内存）。
+    mem_limit: 64m
+
+volumes:
+  promtail_positions:

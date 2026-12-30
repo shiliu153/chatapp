@@ -7,8 +7,10 @@ route:
 
 receivers:
   # 2026-11-05 起不再接群机器人:告警邮件走「服务器日报」同一条链路(/opt/notify),
-  # 由宿主机上的 systemd 服务 chatapp-alert-relay 转换 Alertmanager 的 JSON。
+  # 由 2C2G 宿主机上的 systemd 服务 chatapp-alert-relay 转换 Alertmanager 的 JSON。
   # 为什么不是容器:转换完要调 /opt/notify 发信, 那需要宿主机的配置与状态库。
+  # 2026-12-30 起 Alertmanager 在 4C8G:127.0.0.1:9099 是 chatapp-monitoring-tunnel
+  # 的本地转发,实际连回 2C2G 的 alert-relay(9099)。
   - name: email
     webhook_configs:
       - url: http://127.0.0.1:9099/alert
