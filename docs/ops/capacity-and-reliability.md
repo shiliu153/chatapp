@@ -46,7 +46,7 @@
 | 广场列表 | offset 50000 | 3521ms → **163ms** | 开发机 | 同上 |
 | 候选池 | 2 万资料完善账号 | **12–22ms**(走 shuffle_key 索引) | 开发机 | 同上 §5 |
 | 削峰 | 500 条通知突发 | p50 **227.9ms → 24.1ms**,p99 271→178.6 | 容器 | [peak-shaving](../reports/peak-shaving.md) §2 |
-| 可观测 | 告警规则 / 看板 | **<!-- num:alert_rules -->17<!-- /num --> 条规则**(E-4 后),<!-- num:dashboard_panels -->12<!-- /num --> 面板,抓取 15s(api 20s) | — | [observability](observability.md) |
+| 可观测 | 告警规则 / 看板 | **<!-- num:alert_rules -->17<!-- /num --> 条规则**(E-4 后),<!-- num:dashboard_panels -->25<!-- /num --> 面板,抓取 15s(api 20s) | — | [observability](observability.md) |
 | 查询质量 | 候选池冷/热请求 SQL 条数 | 16 / 7(有门禁,涨了就红) | 测试 | `config/test_query_budget.py` |
 | 测试规模 | 后端 / imserver | **679** / **61**(42 unit + 19 db) | — | — |
 

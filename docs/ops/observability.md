@@ -14,8 +14,8 @@
 
 | 机器 | 跑什么 | 为什么在这一台 |
 |---|---|---|
-| **2C2G 生产机** | 容器:`node-exporter` :9105 / `mysqld-exporter` :9104 / `redis-exporter` :9121(`docker-compose.agents.yml`);systemd:`chatapp-celery-exporter` :9808、`chatapp-alert-relay` :9099;可选 `promtail`(`--profile logs`) | 要读本机 `/proc`、本机 MySQL/Redis、本机日志;告警发信要读写 `/opt/notify` 与 notify 去重状态库 |
-| **4C8G** | 容器:`prometheus` :9090 / `grafana` :3000 / `alertmanager` :9093(`docker-compose.yml`);可选 `loki` :3100 | 内存/CPU 宽裕(迁移时 available ≈3.4GB),把 TSDB、看板与 Web 界面从 2G 机器搬走 |
+| **2C2G 生产机** | 容器:`node-exporter` :9105 / `mysqld-exporter` :9104 / `redis-exporter` :9121(`docker-compose.agents.yml`)、`promtail`(`--profile logs`,已常驻);systemd:`chatapp-celery-exporter` :9808、`chatapp-alert-relay` :9099 | 要读本机 `/proc`、本机 MySQL/Redis、本机日志;告警发信要读写 `/opt/notify` 与 notify 去重状态库 |
+| **4C8G** | 容器:`prometheus` :9090 / `grafana` :3000 / `alertmanager` :9093 / `loki` :3100(`docker-compose.yml`) | 内存/CPU 宽裕(迁移时 available ≈3.4GB),把 TSDB、看板与 Web 界面从 2G 机器搬走 |
 
 跨机只走一条 **SSH 隧道**`chatapp-monitoring-tunnel.service`(4C8G → 2C2G 的受限账号 `monitoring-tunnel`):
 
@@ -28,17 +28,17 @@ mysqld_exporter :9104 ────┤   SSH 隧道        │        │ POST /a
 redis_exporter :9121 ─────┤   -L 同端口映射   │        ▼
 celery_exporter :9808 ────┤   127.0.0.1:9099 ─┘  2C2G alert-relay :9099
 alert-relay :9099 ────────┘                          │
-promtail(2C2G, 可选) ───────(-R 13100)───────────> 4C8G Loki :3100
+promtail(2C2G) ────────────(-R 13100)───────────> 4C8G Loki :3100
 ```
 
 - 隧道把 2C2G 的 7 个回环端口 **原样映射到 4C8G 的同端口**:`8000`(api)、`9101`(im)、`9105`(node)、`9808`(celery)、`9104`(mysql)、`9121`(redis)、`9099`(alert-relay)。所以 `prometheus.yml` 的 target、`alertmanager.yml` 的 webhook、看板与告警规则里的 `instance` 标签**与迁移前完全一致**。
-- 2C2G 的 `monitoring-tunnel` 账号不能登录 shell;公钥限制为 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,并允许 `permitlisten="127.0.0.1:13100"`(promtail → Loki,可选)。部署与验证见 §2.5。
+- 2C2G 的 `monitoring-tunnel` 账号不能登录 shell;公钥限制为 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,并允许 `permitlisten="127.0.0.1:13100"`(promtail → Loki)。部署与验证见 §2.5。
 - 不新开公网端口:Prometheus/Grafana/Alertmanager 仍只绑回环;Grafana 用 SSH 隧道看(见 §2)。
 - 抓取全部走 127.0.0.1,不经过 nginx;`/metrics` 在 nginx 上被显式 `return 404`。
 - Django 的 `/metrics` 需要 `METRICS_TOKEN`(nginx 反代后 `REMOTE_ADDR` 恒为 127.0.0.1,回环判断挡不住公网);imserver 的 `/metrics` 与 `/internal/*` 同为只认回环。
 - **api job 单独用 20s 抓取间隔 / 20s 超时**(2C2G 换页/定时任务高峰时 `/metrics` 渲染 4–12s,默认 10s 超时会周期性误判 `up=0` 并误发 `ApiDown` 邮件;迁移前 14:31/15:01 已有同样抖动)。其余 job 仍 15s/10s。
 - 告警通道未变(2026-11-05 起不再接群机器人):`Alertmanager(4C8G) → 隧道 127.0.0.1:9099 → 2C2G alert_relay.py(systemd) → /opt/notify/bin/notify → 邮件`。因为发信要读 `/opt/notify`、`/etc/notify/alerts.ini` 与 notify 去重状态库,relay 不搬;celery-exporter 同理(连本机 Redis broker)。
-- 资源(2026-12-30 迁移读数):2C2G 采集端 3 个 exporter 容器实测约 33MB(上限 88MB)+ celery-exporter ~23MB + alert-relay ~3MB;4C8G 核心栈 Prometheus ~39MB/160MB、Grafana ~57MB/96MB、Alertmanager ~18MB/32MB;可选 Loki 128MB 在 4C8G。迁移前 2C2G 6 个容器实测约 140MB,迁走核心栈释放约 90MB 实际内存 / 256MB 容器上限。2G 机器经不起任何一项偷偷膨胀,所以**实测涨到上限一半以上就去 runbook §3 找它**。
+- 资源(2026-12-30 迁移+日志启用读数):2C2G 采集端 3 个 exporter 容器实测约 33MB(上限 88MB)+ celery-exporter ~23MB + alert-relay ~3MB + Promtail 实测 ~20-38MB(上限 64MB);4C8G 核心栈 Prometheus ~39-56MB/160MB、Grafana ~57-89MB/192MB、Alertmanager ~14-24MB/64MB、Loki 实测 ~70-165MB(上限 384MB;128m 与 256m 都曾逼近上限,容量按实测留足)。迁移前 2C2G 6 个容器实测约 140MB,迁走核心栈释放约 90MB 实际内存 / 256MB 容器上限。2G 机器经不起任何一项偷偷膨胀,所以**实测涨到上限一半以上就去 runbook §3 找它**。
 
 ## 2. 部署与验证(2026-12-30 双机版)
 
@@ -54,7 +54,7 @@ chown 65534:65534 /www/server/observability/metrics_token
 chmod -R a+rX /www/server/observability/grafana   # 否则 Grafana 读不到 provisioning
 # 2) 拉起(4C8G 的 Docker 已配 registry-mirrors,直接拉官方镜像;无 mirror 的机器再
 #    用 cp docker-compose.mirror.yml docker-compose.override.yml)
-cd /www/server/observability && docker compose up -d
+cd /www/server/observability && docker compose --profile logs up -d
 ```
 
 **2C2G 采集端(`/www/server/observability`)**:
@@ -64,7 +64,7 @@ cd /www/server/observability && docker compose up -d
 # 见 runbook §10.4)。compose 会自动加载本目录 .env。
 #   REDIS_ADDR=redis://:<password>@127.0.0.1:6379
 cd /www/server/observability
-docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml up -d
+docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml --profile logs up -d
 # chatapp-alert-relay / chatapp-celery-exporter 仍是本机 systemd(见 §2.1 / §2.2)
 ```
 
@@ -87,6 +87,7 @@ chown 65534:65534 /www/server/observability/metrics_token && chmod 640 /www/serv
 curl -s http://127.0.0.1:9090/api/v1/targets | python3 -m json.tool | grep health   # 6 个 target 全 up
 curl -s http://127.0.0.1:3000/api/health                                            # database ok
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9093/-/ready              # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3100/ready                # 200(Loki)
 ```
 
 **2C2G 本机应用 `/metrics` 自检**(仍需 `METRICS_TOKEN`,与迁移前一样):
@@ -101,10 +102,11 @@ curl -s -o /dev/null -w '%{http_code}\n' https://<DOMAIN>/metrics   # 期望 404
 Grafana 只监听回环,看板用 SSH 隧道到 **4C8G**:
 
 ```bash
-ssh -L 3000:127.0.0.1:3000 root@47.120.53.113   # 浏览器打开 http://127.0.0.1:3000
+ssh -N -L 18080:127.0.0.1:3000 root@47.120.53.113   # 浏览器打开 http://127.0.0.1:18080
 ```
 
-首次登录 `admin/admin`,立即改密码;数据源与看板由 `grafana/provisioning` 自动加载。
+本机 Windows 的 3000 可能落在 Hyper-V 保留端口段(`netsh interface ipv4 show excludedportrange protocol=tcp` 可查),不能绑定时换 18080 这类端口即可。日志看板:`http://127.0.0.1:18080/d/chatapp-logs`(见 §6)。
+首次登录 `admin/admin`,登录后请立即改密码;数据源与看板由 `grafana/provisioning` 自动加载。
 迁移时 `observability_grafana_data` 数据卷从 2C2G 原样拷贝,原有管理员口令与看板数据保留。
 
 **4C8G 主机上的 Docker 镜像出口**:4C8G 的 `/etc/docker/daemon.json` 已配
@@ -162,7 +164,7 @@ ss -ltn | grep ':13100 '
 ```
 
 - 7 个 `-L` 目标端口必须与 2C2G 上实际在跑的服务一致;`ExitOnForwardFailure=yes` 让任一转发失败的 ssh 直接退出、由 systemd 拉起,`journalctl -u chatapp-monitoring-tunnel` 能看到原因。
-- `-R 127.0.0.1:13100:127.0.0.1:3100` 是给可选 logs profile 的:2C2G 的 promtail 往 `127.0.0.1:13100` 推,流量到 4C8G 的 Loki:3100。默认不启 Loki 时这个转发只是空监听。
+- `-R 127.0.0.1:13100:127.0.0.1:3100` 是给 logs profile 的:2C2G 的 promtail 往 `127.0.0.1:13100` 推,流量到 4C8G 的 Loki:3100(2026-12-30 起常驻)。
 - 公钥限制:`from="47.120.53.113"`(只允许 4C8G 公网 IP)、`restrict` + `port-forwarding`(只留端口转发)、`permitopen` 白名单 + `command="/bin/false"` + nologin(不能开 shell);实测 `ssh ... monitoring-tunnel@2C2G id` 被拒。
 - 别在 4C8G 上起同端口的本地服务(8000/9101/9105/9808/9104/9121/9099 均为隧道占用)。
 
@@ -444,7 +446,7 @@ App: FlutterError.onError / PlatformDispatcher.onError
 
 - **开关**:Web 构建期 `VITE_ERROR_REPORTING=1`(`web/.env.production` 已开,开发/测试为 `0`);
   App `--dart-define=ERROR_REPORTING=true`。**未开时监听根本不安装**,零开销。
-- **查错顺序**:Grafana `client_errors_total` 突增 → Loki 查 `{logger="chatapp.client_error"}`
+- **查错顺序**:Grafana `client_errors_total` 突增 → 日志看板「前端错误」或 Loki 查 `{job="chatapp", source="app"} | json | logger="chatapp.client_error"`
   按 `client_route` 分组 → 用该条的 `request_id`(或 `client_request_id`)对齐服务端那条请求日志。
 - **日志级别是 `warning`,不是 `error`(2026-11-08,R4-E2)**:匿名接口能写 `error` 级日志,
   等于把「日志污染 → 触发告警」的开口直接交给互联网。级别只为在 Loki 里好筛,
@@ -473,34 +475,61 @@ App: FlutterError.onError / PlatformDispatcher.onError
 > 这些数字来自 `docs/reports/stress-test-2026-11-01.md` 与 `docs/reports/imserver-throughput.md`,
 > 改完缓存/削峰后需要重跑基线并回填(见整改方案 B 轨)。
 
-## 6. 日志(可选 profile: logs)
+## 6. 日志(Loki + Promtail,2026-12-30 已启用)
 
-生产把日志切成单行 JSON,Loki 才能按 `request_id` / `user_id` / `route` 检索:
+**Loki 在 4C8G(:3100),Promtail 在 2C2G,经监控隧道 `127.0.0.1:13100 → 4C8G:3100` 推送。**
+生产把日志切成单行 JSON(`LOG_FORMAT=json` + `LOG_FILE=/www/wwwlogs/chatapp/app.log`),Loki 才能按 `request_id` / `route` / `status` 检索。
+
+采集范围(`deploy/observability/promtail.yml`,刻意**不采**大文件):
+
+| job | 来源 | 说明 |
+|---|---|---|
+| `chatapp` | `/www/wwwlogs/chatapp/app.log` | Django 应用日志(单行 JSON,`ts` 字段作为 Loki 时间戳) |
+| `chatapp-celery` | `supervisor/log/chatapp-celery*.err.log` | Celery 输出(纯文本,行首本地时间转 Asia/Shanghai) |
+| `chatapp-nginx` | `/www/wwwlogs/chat.shiliu153.cn.error.log` | nginx 站点错误(行首本地时间转 Asia/Shanghai) |
+
+- **不采 `/www/wwwlogs/*.log`**:那里有 nginx 访问日志(实测 868MB/129MB/47MB 级),全量灌入会打爆 4C8G 磁盘与 Loki 内存;也不采 `chatapp-web.err.log`(与 `app.log` 重复,会双份入库)。
+- 位置文件在命名卷 `promtail_positions`(容器内 `/promtail/positions.yaml`),**重建容器不丢位点**,不会从头重读整份日志。
+- 首次回灌只接收 Loki 允许时间范围内的历史行;过旧行会被 400 拒绝(位点仍前进、不重试),不影响新日志。
+
+启用/重建(现已常驻):
 
 ```bash
-# 1) Django 侧:改 .env 后重启 gunicorn
-LOG_FORMAT=json        # 默认 text;字段白名单见 config/logging.py
-LOG_FILE=/www/wwwlogs/chatapp.log   # 同时落盘,promtail 才读得到
-
-# 2) 启动日志栈(2026-12-30 起 Loki 在 4C8G、Promtail 在 2C2G;默认不启动)
-# 4C8G:
+# 4C8G(Loki)
 cd /www/server/observability && docker compose --profile logs up -d loki
-# 2C2G:
+# 2C2G(Promtail)
 cd /www/server/observability && docker compose -f docker-compose.agents.yml \
   -f docker-compose.agents.mirror.yml --profile logs up -d promtail
 ```
 
-内存占用:Loki 上限 128MB(4C8G)、Promtail 上限 48MB(2C2G)。Promtail 经隧道远程转发
-`127.0.0.1:13100 → 4C8G:3100` 推送(`promtail.yml` 的 client URL 已是 13100)。
-`promtail.yml` 默认收 `/www/wwwlogs/*.log`;若 gunicorn 由 supervisor 写到别处,改
-`__path__` 即可。日志保留 7 天(`loki.yml` 的 `retention_period`)。
+资源与保留:Loki 上限 **384MB**(4C8G,实测约 70-165MB;128m/256m 余量都偏小)、Promtail 上限 **64MB**(2C2G,实测约 20-38MB);日志保留 7 天(`loki.yml` 的 `retention_period`)。
+
+验证:
+
+```bash
+# 4C8G
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3100/ready      # 200
+curl -s http://127.0.0.1:3100/loki/api/v1/label/job/values               # chatapp / chatapp-celery / chatapp-nginx
+curl -s -G http://127.0.0.1:3100/loki/api/v1/query_range \
+  --data-urlencode 'query={job="chatapp"}' --data-urlencode 'limit=1' --data-urlencode 'direction=backward'
+# 2C2G
+docker exec observability-promtail-1 cat /promtail/positions.yaml
+```
+
+**可视化:Grafana → 文件夹 `chatapp` → 看板「chatapp 日志（Loki）」**(uid `chatapp-logs`,13 个面板):
+错误日志/5xx/慢请求/日志总量 4 个统计、日志级别/状态码趋势、慢请求 Top 路由,
+以及错误/5xx 日志、慢请求日志、应用日志(顶部 `request_id` 输入框可粘贴错误响应里的 id 查整条链路,默认 `.*` 显示全部)、
+前端错误(`client_error`)、Celery 错误/失败、Nginx 错误日志。
+访问隧道与地址见 §2(`http://127.0.0.1:18080/d/chatapp-logs`)。
 
 Grafana → Explore → 选 Loki,常用查询:
 
 ```logql
-{job="chatapp"} | json | request_id="<从错误响应里拿到的 id>"
-{job="chatapp"} | json | status >= 500
-{job="chatapp"} | json | duration_ms > 500
+{job="chatapp", source="app"} | json | request_id="<从错误响应里拿到的 id>"
+{job="chatapp", source="app"} | json | level=~"ERROR|CRITICAL" or status >= 500
+{job="chatapp", source="app"} | json | duration_ms > 500
+{job="chatapp", source="app"} | json | logger="chatapp.client_error"
+{job="chatapp-celery"} |~ "(?i)(ERROR|CRITICAL|Traceback|failed|Exception)"
 ```
 
 > 请求日志自带 `status` / `route` / `duration_ms`(慢请求自动升 WARNING);
@@ -527,7 +556,7 @@ curl -s http://127.0.0.1:8000/metrics | head        # 未配 METRICS_TOKEN 时�
 | systemd | `chatapp-alert-relay`(≈10MB)、`chatapp-celery-exporter`(≈20MB) |
 | 抓取 | <!-- num:alert_targets -->6<!-- /num --> 个 target 全 `up`(api / im / node / celery / mysql / redis) |
 | 规则 | **<!-- num:alert_rules -->17<!-- /num --> 条**告警加载,`promtool check rules` SUCCESS |
-| 看板 | <!-- num:dashboard_panels -->12<!-- /num --> 块(新增业务漏斗、Celery、缓存命中率与 IM 失败率、MySQL/Redis 读数) |
+| 看板 | <!-- num:dashboard_panels -->25<!-- /num --> 块(新增业务漏斗、Celery、缓存命中率与 IM 失败率、MySQL/Redis 读数) |
 | 告警链路 | 合成告警 `SyntheticProbe` → relay → 邮件到达(relay 日志 `email:directmail ok`);恢复后再发一封 |
 | 探针 | 手动跑 `exit=0`(31ms);上线首小时的 301 假故障已修(见 §2.2 第 6 条) |
 | 多进程指标 | `.env` 加 `PROMETHEUS_MULTIPROC_DIR` + supervisor 命令加 `-c gunicorn.conf.py`;实测连打 8 次后连续两次抓取同为 10 |
@@ -540,8 +569,16 @@ curl -s http://127.0.0.1:8000/metrics | head        # 未配 METRICS_TOKEN 时�
 
 - **起因**:2C2G 内存长期紧张(2026-12-29 OOM 后加到 3GB swap,available 常在 300–700MB 波动),把观测核心栈的内存/CPU 大头挪到闲置内存约 3.4GB 的 4C8G。
 - **迁走**:Prometheus(`observability-prometheus-1`)、Grafana(`observability-grafana-1`)、Alertmanager(`observability-alertmanager-1`)三个容器,以及数据卷 `observability_prometheus_data`(241MB)、`observability_grafana_data`(15MB)。停 2C2G 旧核心容器后 tar 流直接拷到 4C8G 同名卷,再启动。
-- **留下**:2C2G 的 `node-exporter` / `mysqld-exporter` / `redis-exporter`(改为 `docker-compose.agents.yml` + `docker-compose.agents.mirror.yml`,Redis 口令移到同目录 `.env` 权限 600)、`chatapp-celery-exporter`、`chatapp-alert-relay`;可选 `promtail` 也在 2C2G。原 `/www/server/observability` 的旧 compose/核心配置备份在 `/www/backup/observability-20261230/`。
+- **留下**:2C2G 的 `node-exporter` / `mysqld-exporter` / `redis-exporter`(改为 `docker-compose.agents.yml` + `docker-compose.agents.mirror.yml`,Redis 口令移到同目录 `.env` 权限 600)、`chatapp-celery-exporter`、`chatapp-alert-relay`;`promtail` 也在 2C2G(2026-12-30 日志栈启用,见 §6/§9.1)。原 `/www/server/observability` 的旧 compose/核心配置备份在 `/www/backup/observability-20261230/`。
 - **跨机**:新增 `chatapp-monitoring-tunnel.service`(4C8G→2C2G,7 个同端口本地转发 + 13100 反向转发);2C2G 的 `monitoring-tunnel` 用户公钥带 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,不能开 shell。未新开任何公网端口。
 - **验证**:4C8G 的 <!-- num:alert_targets -->6<!-- /num --> 个 target 全 `up`、<!-- num:alert_rules -->17<!-- /num --> 条告警规则加载;Grafana `/api/health` database ok,迁移后的 Grafana DB 仍有用户 1 / 看板 2 / 数据源 2;Prometheus 可查迁移前 14:55 的历史 `up`;合成告警 `SyntheticProbe` 于 15:16:49 触发、15:17:49 恢复,2C2G relay 日志两条 `email:directmail ok`。2C2G 停掉旧核心后 available 317→705MB(约 +388MB 含缓存;稳定后再被业务定时任务占用),容器实测从 ~140MB 降到 ~33MB。
 - **api 抓取超时**:迁移后 `/metrics` 经隧道在换页/定时任务高峰仍要 4–12s,原 10s 超时会让 api target 5 分钟内翻转多次(迁移前 14:31/15:01 旧 Prometheus 也误报过 `ApiDown`);api job 改为 `scrape_interval: 20s` / `scrape_timeout: 20s`,其余 job 保持 15s/10s。
 - **回滚**:2C2G 旧配置在 `/www/backup/observability-20261230/config.tar.gz` 与 `*.pre-20261230`,旧数据卷 `observability_{prometheus,grafana}_data` 仍保留在 2C2G;如需回滚,先停 4C8G 核心栈,再在 2C2G 用旧 compose 起回旧栈并恢复 `prometheus.yml`/`alertmanager.yml`/`alerts.yml`(注意不要两边同时写同一份抓取目标)。
+
+### 9.1 日志栈启用(2026-12-30)
+
+- **Loki + Promtail 已常驻**:4C8G `docker compose --profile logs up -d loki`;2C2G `docker compose -f docker-compose.agents.yml -f docker-compose.agents.mirror.yml --profile logs up -d promtail`。Promtail 经隧道 `127.0.0.1:13100 → 4C8G:3100` 推送。
+- **配置修复**:旧 `promtail.yml` 的 `__path__` 缩进在 `labels` 外,Promtail 3.2 启动即报 `field __path__ not found`;采集范围收敛为 app 日志 / Celery 错误 / nginx 错误(不采 800MB 级 nginx 访问日志,不采与 app.log 重复的 `chatapp-web.err.log`);三类日志加时间戳解析;位置文件挂命名卷 `promtail_positions`。
+- **资源调整**:Loki `mem_limit` 128m→256m→384m(实测写入/查询后 ~150-165MiB,128m 会顶满);Grafana 96m→192m(加载看板后 ~89MiB);Alertmanager 32m→64m;Promtail 48m→64m(实测 ~20-38MiB)。
+- **可视化**:新增 Grafana 看板 `chatapp-logs`(“chatapp 日志（Loki）”,共 13 个面板);13 条 LogQL 查询与 `request_id` 变量过滤均实测通过;看板面板总数见 §8 的 `dashboard_panels` 哨兵。
+- **首次回灌**:只接收 Loki 允许时间范围内的历史条目,过旧条目被 400 拒绝且位点继续前进(不重复、不影响新日志)。

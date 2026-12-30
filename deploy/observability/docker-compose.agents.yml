@@ -59,4 +59,10 @@ services:
       - ./promtail.yml:/etc/promtail/promtail.yml:ro
       - /www/wwwlogs:/www/wwwlogs:ro
       - /www/server/panel/plugin/supervisor/log:/www/server/panel/plugin/supervisor/log:ro
-    mem_limit: 48m
+      # 读取位点持久化:容器重建后不从头重读整份日志
+      - promtail_positions:/promtail
+    # 实测常驻 ~36MiB；48m 上限余量太小，放到 64m（不预占内存）。
+    mem_limit: 64m
+
+volumes:
+  promtail_positions:

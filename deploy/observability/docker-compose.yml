@@ -37,7 +37,8 @@ services:
       - --web.listen-address=127.0.0.1:9093
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    mem_limit: 32m
+    # 实测 ~24MiB,32m 余量偏小,放宽到 64m。
+    mem_limit: 64m
     # 告警邮件链路:Alertmanager(4C8G)→ 隧道转发 127.0.0.1:9099 → 2C2G 的
     # chatapp-alert-relay(systemd)→ /opt/notify/bin/notify → 邮件。
     # alert-relay 必须留在 2C2G:它要读 /opt/notify、/etc/notify/alerts.ini 与
@@ -57,7 +58,8 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
-    mem_limit: 96m
+    # 加载日志看板后实测 ~89MiB,96m 会顶满;4C8G 内存宽裕,放到 192m。
+    mem_limit: 192m
 
   # --- 日志(可选):docker compose --profile logs up -d ---
   # 2026-12-30 起 Loki 在 4C8G;2C2G 的 promtail 经隧道的
@@ -71,7 +73,9 @@ services:
     volumes:
       - ./loki.yml:/etc/loki/loki.yml:ro
       - loki_data:/loki
-    mem_limit: 128m
+    # 128m 实测启动后常驻 ~120MiB,紧贴上限会 OOM;256m 查询/写入后也涨到 ~165MiB,
+    # 4C8G 内存宽裕,放到 384m 留足查询与压缩峰值余量。
+    mem_limit: 384m
 
 volumes:
   prometheus_data:

@@ -76,8 +76,8 @@ App 常量、Web `package.json` 与关于页测试期望三处一致(CI `contrac
   `logins_total` / `swipes_total` / `matches_total` / `im_calls_total`。
 - **采集**:Prometheus 多 target(api / im / node / celery / mysqld / redis),Grafana 概览看板,
   Alertmanager 规则经宿主机 relay 转邮件(与 22:00 服务器日报同一条链路,去重键 `groupKey + status`;主题规范见 [ops/mail.md](ops/mail.md));
-  Loki 作为可选 profile 按需启用。**target 数与规则条数的 owner 是
-  [ops/observability.md](ops/observability.md)**,本页不写数字。
+  Loki + Promtail 已常驻(4C8G Loki / 2C2G Promtail,经监控隧道),Grafana 概览与日志看板(uid `chatapp-logs`)见
+  [ops/observability.md](ops/observability.md)。**target 数与规则条数的 owner 是同一份文档**,本页不写数字。
 - **日志**:单行 JSON,字段含 `route` / `status` / `duration_ms` / `request_id`;前端未捕获异常经
   `POST /client-errors` 汇总为同一条日志流与 `client_errors_total{platform}` 指标,两侧 `request_id` 对齐。
 - **容量方法学**:`perf/` 是可复现的压测与回归工具(`run.py` + `baseline.json`),覆盖读、写、multipart 上传、
