@@ -32,8 +32,9 @@ promtail(2C2G) ────────────(-R 13100)──────�
 ```
 
 - 隧道把 2C2G 的 7 个回环端口 **原样映射到 4C8G 的同端口**:`8000`(api)、`9101`(im)、`9105`(node)、`9808`(celery)、`9104`(mysql)、`9121`(redis)、`9099`(alert-relay)。所以 `prometheus.yml` 的 target、`alertmanager.yml` 的 webhook、看板与告警规则里的 `instance` 标签**与迁移前完全一致**。
-- 2C2G 的 `monitoring-tunnel` 账号不能登录 shell;公钥限制为 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,并允许 `permitlisten="127.0.0.1:13100"`(promtail → Loki)。部署与验证见 §2.5。
-- 不新开公网端口:Prometheus/Grafana/Alertmanager 仍只绑回环;Grafana 用 SSH 隧道看(见 §2)。
+- 2C2G 的 `monitoring-tunnel` 账号不能登录 shell;公钥限制为 `from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen=...`,并允许 `permitlisten="127.0.0.1:13100"`(promtail → Loki)与 `permitlisten="127.0.0.1:13090"`(OPS 后端读 Prometheus)。部署与验证见 §2.5。
+- 反向转发:`127.0.0.1:13100`(2C2G 回环)→ 4C8G Loki:3100,`127.0.0.1:13090`(2C2G 回环)→ 4C8G Prometheus:9090;后者供站点 `/ops/monitoring/` 页面服务端查询。两个端口都只绑 2C2G 回环。
+- 不新开公网端口:Prometheus/Grafana/Alertmanager/Loki 仍只绑回环;日常看系统监控和日志用 OPS 端 `/ops/monitoring/`、`/ops/run-logs/`(见 §6),Grafana 隧道只在临时排查时使用(见 §2)。
 - 抓取全部走 127.0.0.1,不经过 nginx;`/metrics` 在 nginx 上被显式 `return 404`。
 - Django 的 `/metrics` 需要 `METRICS_TOKEN`(nginx 反代后 `REMOTE_ADDR` 恒为 127.0.0.1,回环判断挡不住公网);imserver 的 `/metrics` 与 `/internal/*` 同为只认回环。
 - **api job 单独用 20s 抓取间隔 / 20s 超时**(2C2G 换页/定时任务高峰时 `/metrics` 渲染 4–12s,默认 10s 超时会周期性误判 `up=0` 并误发 `ApiDown` 邮件;迁移前 14:31/15:01 已有同样抖动)。其余 job 仍 15s/10s。
@@ -109,6 +110,10 @@ ssh -N -L 18080:127.0.0.1:3000 root@47.120.53.113   # 浏览器打开 http://127
 首次登录 `admin/admin`,登录后请立即改密码;数据源与看板由 `grafana/provisioning` 自动加载。
 迁移时 `observability_grafana_data` 数据卷从 2C2G 原样拷贝,原有管理员口令与看板数据保留。
 
+**日常看监控和日志不需要本机隧道**:登录站点 OPS 端即可访问原生页面
+`/ops/monitoring/`(系统监控,Prometheus 指标与 SVG 趋势图)与 `/ops/run-logs/`(运行日志,支持来源/级别/状态/耗时/`request_id`/关键词筛选)。
+页面由 2C2G 的 Django 服务端经回环反向隧道直接读 Prometheus(:13090)与 Loki(:13100),浏览器不直连监控端口;访问控制沿用 `@staff_required`(与其它 `/ops/` 页面一致)。
+
 **4C8G 主机上的 Docker 镜像出口**:4C8G 的 `/etc/docker/daemon.json` 已配
 `registry-mirrors`(daocloud / 1ms),所以 `docker compose` 直接写官方镜像名即可;2C2G
 没有配 mirror,采集端用 `docker-compose.agents.mirror.yml`。
@@ -144,7 +149,7 @@ useradd --system --create-home --home-dir /var/lib/monitoring-tunnel \
   --shell /usr/sbin/nologin monitoring-tunnel
 install -d -m 700 -o monitoring-tunnel -g monitoring-tunnel /var/lib/monitoring-tunnel/.ssh
 cat > /var/lib/monitoring-tunnel/.ssh/authorized_keys <<'EOF'
-from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen="127.0.0.1:8000",permitopen="127.0.0.1:9101",permitopen="127.0.0.1:9105",permitopen="127.0.0.1:9808",permitopen="127.0.0.1:9104",permitopen="127.0.0.1:9121",permitopen="127.0.0.1:9099",permitlisten="127.0.0.1:13100" ssh-ed25519 <4C8G 的公钥> monitoring-tunnel@4c8g
+from="47.120.53.113",command="/bin/false",restrict,port-forwarding,permitopen="127.0.0.1:8000",permitopen="127.0.0.1:9101",permitopen="127.0.0.1:9105",permitopen="127.0.0.1:9808",permitopen="127.0.0.1:9104",permitopen="127.0.0.1:9121",permitopen="127.0.0.1:9099",permitlisten="127.0.0.1:13100",permitlisten="127.0.0.1:13090" ssh-ed25519 <4C8G 的公钥> monitoring-tunnel@4c8g
 EOF
 chown -R monitoring-tunnel:monitoring-tunnel /var/lib/monitoring-tunnel/.ssh
 chmod 600 /var/lib/monitoring-tunnel/.ssh/authorized_keys
@@ -159,12 +164,15 @@ ss -ltn | grep -E ':(8000|9101|9105|9808|9104|9121|9099) '   # 都是 127.0.0.1 
 for u in 9101/metrics 9105/metrics 9104/metrics 9121/metrics 9808/metrics 9099/healthz; do
   curl -s -o /dev/null -w "$u %{http_code}\n" http://127.0.0.1:$u        # 全 200
 done
-# 2C2G(反向转发给 promtail→Loki)
-ss -ltn | grep ':13100 '
+# 2C2G(反向转发:13100 给 promtail→Loki,13090 给 OPS 后端→Prometheus)
+ss -ltn | grep -E ':(13090|13100) '
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:13090/-/ready   # 期望 200
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:13100/ready     # 期望 200
 ```
 
 - 7 个 `-L` 目标端口必须与 2C2G 上实际在跑的服务一致;`ExitOnForwardFailure=yes` 让任一转发失败的 ssh 直接退出、由 systemd 拉起,`journalctl -u chatapp-monitoring-tunnel` 能看到原因。
 - `-R 127.0.0.1:13100:127.0.0.1:3100` 是给 logs profile 的:2C2G 的 promtail 往 `127.0.0.1:13100` 推,流量到 4C8G 的 Loki:3100(2026-12-30 起常驻)。
+- `-R 127.0.0.1:13090:127.0.0.1:9090` 供 2C2G 的 Django OPS 页面(`/ops/monitoring/`)读取 Prometheus;2C2G 的 `monitoring-tunnel` 公钥里必须同时有 `permitlisten="127.0.0.1:13090"`,否则 `ExitOnForwardFailure=yes` 会让隧道启动失败。
 - 公钥限制:`from="47.120.53.113"`(只允许 4C8G 公网 IP)、`restrict` + `port-forwarding`(只留端口转发)、`permitopen` 白名单 + `command="/bin/false"` + nologin(不能开 shell);实测 `ssh ... monitoring-tunnel@2C2G id` 被拒。
 - 别在 4C8G 上起同端口的本地服务(8000/9101/9105/9808/9104/9121/9099 均为隧道占用)。
 
@@ -516,7 +524,12 @@ curl -s -G http://127.0.0.1:3100/loki/api/v1/query_range \
 docker exec observability-promtail-1 cat /promtail/positions.yaml
 ```
 
-**可视化:Grafana → 文件夹 `chatapp` → 看板「chatapp 日志（Loki）」**(uid `chatapp-logs`,13 个面板):
+**可视化 — OPS 端原生页面(日常使用)**:登录站点 OPS 端后打开 `/ops/run-logs/`(运行日志)与 `/ops/monitoring/`(系统监控)。
+`/ops/run-logs/` 支持来源(应用 / Celery / Nginx)、时间范围(15m/1h/6h/24h/7d)、级别(ERROR / WARNING / INFO)、HTTP 状态(5xx/4xx/3xx/2xx)、耗时(>500ms / >1s / >2s)、`request_id` 与关键词;默认展示最近 200 条并按时间倒序,顶部为所选时间窗口的概览统计。
+`/ops/monitoring/` 移植 Grafana 概览看板的 4 个统计卡与 12 组指标趋势(SVG,无第三方 JS):请求速率、5xx 比例、API p99、在途请求,各路由 p99、IM 在线/发送/死锁重试/DB 池等待、主机 CPU/内存/磁盘、业务漏斗、Celery 任务与队列、缓存命中率与 Django→IM 失败率、MySQL/Redis 连接与 Redis 内存。
+数据由 Django 服务端经 2C2G 回环 `127.0.0.1:13090`(Prometheus)与 `127.0.0.1:13100`(Loki)读取;观测栈不可用时页面降级为提示,不返回 500。实现见 `chatapp/ops/monitoring.py`、`chatapp/ops/views.py` 与 `chatapp/ops/templates/ops/{monitoring,run_logs}.html`。
+
+**可视化 — Grafana(临时排查/原看板留存)**:Grafana → 文件夹 `chatapp` → 看板「chatapp 日志（Loki）」(uid `chatapp-logs`,13 个面板):
 错误日志/5xx/慢请求/日志总量 4 个统计、日志级别/状态码趋势、慢请求 Top 路由,
 以及错误/5xx 日志、慢请求日志、应用日志(顶部 `request_id` 输入框可粘贴错误响应里的 id 查整条链路,默认 `.*` 显示全部)、
 前端错误(`client_error`)、Celery 错误/失败、Nginx 错误日志。
@@ -581,4 +594,5 @@ curl -s http://127.0.0.1:8000/metrics | head        # 未配 METRICS_TOKEN 时�
 - **配置修复**:旧 `promtail.yml` 的 `__path__` 缩进在 `labels` 外,Promtail 3.2 启动即报 `field __path__ not found`;采集范围收敛为 app 日志 / Celery 错误 / nginx 错误(不采 800MB 级 nginx 访问日志,不采与 app.log 重复的 `chatapp-web.err.log`);三类日志加时间戳解析;位置文件挂命名卷 `promtail_positions`。
 - **资源调整**:Loki `mem_limit` 128m→256m→384m(实测写入/查询后 ~150-165MiB,128m 会顶满);Grafana 96m→192m(加载看板后 ~89MiB);Alertmanager 32m→64m;Promtail 48m→64m(实测 ~20-38MiB)。
 - **可视化**:新增 Grafana 看板 `chatapp-logs`(“chatapp 日志（Loki）”,共 13 个面板);13 条 LogQL 查询与 `request_id` 变量过滤均实测通过;看板面板总数见 §8 的 `dashboard_panels` 哨兵。
+- **OPS 端原生页面**:新增 `/ops/monitoring/`(系统监控,4 统计 + 12 组 SVG 趋势)与 `/ops/run-logs/`(运行日志,筛选 + 概览 + 最多 200 条);Django 服务端读 2C2G 回环 `13090`(Prometheus)与 `13100`(Loki),不依赖本机 SSH 隧道;监控隧道新增 `-R 127.0.0.1:13090:127.0.0.1:9090`,2C2G 的 `monitoring-tunnel` 公钥增加 `permitlisten="127.0.0.1:13090"`。
 - **首次回灌**:只接收 Loki 允许时间范围内的历史条目,过旧条目被 400 拒绝且位点继续前进(不重复、不影响新日志)。

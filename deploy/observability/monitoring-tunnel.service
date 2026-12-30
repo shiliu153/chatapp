@@ -11,6 +11,8 @@
 # 所以 Prometheus / Alertmanager 里全部 127.0.0.1 地址不用改。
 # 远程转发(-R 13100:127.0.0.1:3100)供 2C2G 的 promtail 把日志推到 4C8G 的 Loki
 # (仅 --profile logs 时才用得到)。
+# 远程转发(-R 13090:127.0.0.1:9090)供 2C2G 的 Django OPS 页面读取 Prometheus
+# (即 /ops/monitoring/ 系统监控页;只绑 2C2G 回环,不新增公网端口)。
 [Unit]
 Description=chatapp monitoring SSH tunnel (4C8G -> 2C2G, loopback forwards)
 After=network-online.target
@@ -36,6 +38,7 @@ ExecStart=/usr/bin/ssh -N \
     -L 127.0.0.1:9121:127.0.0.1:9121 \
     -L 127.0.0.1:9099:127.0.0.1:9099 \
     -R 127.0.0.1:13100:127.0.0.1:3100 \
+    -R 127.0.0.1:13090:127.0.0.1:9090 \
     monitoring-tunnel@47.116.114.110
 Restart=always
 RestartSec=5

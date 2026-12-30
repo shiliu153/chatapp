@@ -80,6 +80,9 @@ App 常量、Web `package.json` 与关于页测试期望三处一致(CI `contrac
   [ops/observability.md](ops/observability.md)。**target 数与规则条数的 owner 是同一份文档**,本页不写数字。
 - **日志**:单行 JSON,字段含 `route` / `status` / `duration_ms` / `request_id`;前端未捕获异常经
   `POST /client-errors` 汇总为同一条日志流与 `client_errors_total{platform}` 指标,两侧 `request_id` 对齐。
+- **OPS 端**:`/ops/monitoring/`(系统监控,Prometheus 指标趋势)与 `/ops/run-logs/`(运行日志,按
+  `request_id` / 级别 / 状态 / 耗时筛选)由 Django 服务端经 2C2G 回环反向隧道读取 Prometheus/Loki,
+  不需要本机 SSH 隧道或 Grafana 界面;见 [ops/observability.md](ops/observability.md) §6。
 - **容量方法学**:`perf/` 是可复现的压测与回归工具(`run.py` + `baseline.json`),覆盖读、写、multipart 上传、
   70/30 混合、WS 重连风暴、0→1000 突发等场景;报告只记录「合成规模 + 合成请求模型」,并明确标注口径。
   **实测基线与「数字怎么读」的唯一 owner 是
