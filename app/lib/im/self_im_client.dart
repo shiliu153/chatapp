@@ -43,6 +43,7 @@ class SelfImClient extends ImClient {
   final _events = StreamController<ImEvent>.broadcast();
   final _pendingSends = <String, _PendingSend>{};
   final _pendingAcks = <String, Completer<void>>{};
+  int _controlSeq = 0;
 
   ImBootstrap? _bootstrap;
   SelfTransport? _transport;
@@ -103,7 +104,8 @@ class SelfImClient extends ImClient {
       transport.send(jsonEncode({
         'v': 1,
         'type': 'auth',
-        'data': {'token': token},
+        // 语音通话能力声明(2026-12-31):服务端据此决定是否投递来电。
+        'data': {'token': token, 'capabilities': ['call_audio']},
       }));
       await auth.future.timeout(const Duration(seconds: 5));
       _attempt = 0;
@@ -143,10 +145,18 @@ class SelfImClient extends ImClient {
           unawaited(_transport?.close());
         } else {
           final error = ImException(code, data['message'] as String? ?? 'IM 错误');
-          for (final pending in _pendingAcks.values) {
-            if (!pending.isCompleted) pending.completeError(error);
+          // 带 id 的错误只让对应请求失败(2026-12-31 语音通话);没有 id 的旧帧维持
+          // 原来的「失败全部 pending」行为,避免多个并发控制请求被一个错误一起判死。
+          final id = frame['id'] is String ? frame['id'] as String : null;
+          if (id != null) {
+            final pending = _pendingAcks.remove(id);
+            if (pending != null && !pending.isCompleted) pending.completeError(error);
+          } else {
+            for (final pending in _pendingAcks.values) {
+              if (!pending.isCompleted) pending.completeError(error);
+            }
+            _pendingAcks.clear();
           }
-          _pendingAcks.clear();
         }
       case 'ack':
         _onAck(frame['id'] as String? ?? '', data);
@@ -175,6 +185,35 @@ class SelfImClient extends ImClient {
       case 'typing':
         // 对端正在输入(批次 L-1)。可丢信号:没有 id、不用 ack、服务端不补发。
         _events.add(ImTyping(peerId: '${data['peer'] ?? ''}'));
+      case 'call_incoming':
+        final profile = data['from_profile'] is Map
+            ? (data['from_profile'] as Map).cast<String, dynamic>()
+            : const <String, dynamic>{};
+        _events.add(ImCallIncoming(
+          callId: data['call_id'] as String? ?? '',
+          from: data['from'] as String? ?? '',
+          fromProfile: CallPeerProfile.fromJson(profile),
+          ts: (data['ts'] as num?)?.toInt() ?? 0,
+        ));
+      case 'call_answered':
+        _events.add(ImCallAnswered(
+          callId: data['call_id'] as String? ?? '',
+          peer: data['peer'] as String? ?? '',
+        ));
+      case 'call_signal':
+        final rawSignal = data['signal'];
+        _events.add(ImCallSignal(
+          callId: data['call_id'] as String? ?? '',
+          signal: rawSignal is Map
+              ? rawSignal.cast<String, dynamic>()
+              : <String, dynamic>{},
+        ));
+      case 'call_ended':
+        // reason 原样保留字符串;未知值由通话控制器按 hangup 映射。
+        _events.add(ImCallEnded(
+          callId: data['call_id'] as String? ?? '',
+          reason: data['reason'] as String? ?? 'hangup',
+        ));
       case 'pong':
         break;
     }
@@ -463,6 +502,66 @@ class SelfImClient extends ImClient {
       'type': 'typing',
       'data': {'to': peerId},
     }));
+  }
+
+  /// 发一条带 `id` 的通话控制帧并等 ack;5 秒超时按 50001 失败。
+  ///
+  /// Args:
+  ///   type: 上行帧类型(如 `call_invite`)。
+  ///   id: 本次请求的唯一 id(错误帧按它只失败对应请求)。
+  ///   data: 请求的 `data` 对象。
+  ///
+  /// Throws:
+  ///   [ImException]:服务端回 error 或 5 秒内没有 ack。
+  Future<void> _sendControlFrame(String type, String id, Map<String, dynamic> data) async {
+    final completer = Completer<void>();
+    _pendingAcks[id] = completer;
+    _transport?.send(jsonEncode({'v': 1, 'type': type, 'id': id, 'data': data}));
+    try {
+      await completer.future.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      _pendingAcks.remove(id);
+      throw const ImException(50001, '操作失败,请重试');
+    }
+  }
+
+  String _nextControlId(String prefix) =>
+      '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_controlSeq}';
+
+  @override
+  Future<void> inviteCall({required String to, required String callId}) =>
+      _sendControlFrame('call_invite', _nextControlId('call-invite'),
+          {'call_id': callId, 'to': to});
+
+  @override
+  Future<void> acceptCall({required String callId}) => _sendControlFrame(
+      'call_accept', _nextControlId('call-accept'), {'call_id': callId});
+
+  @override
+  Future<void> rejectCall({required String callId}) => _sendControlFrame(
+      'call_reject', _nextControlId('call-reject'), {'call_id': callId});
+
+  @override
+  Future<void> cancelCall({required String callId}) => _sendControlFrame(
+      'call_cancel', _nextControlId('call-cancel'), {'call_id': callId});
+
+  @override
+  Future<void> endCall({required String callId}) => _sendControlFrame(
+      'call_end', _nextControlId('call-end'), {'call_id': callId});
+
+  @override
+  Future<void> sendCallSignal({required String callId,
+      required Map<String, dynamic> signal}) async {
+    // 可丢信号(2026-12-31 语音通话):没有 id、不等 ack、不抛错。
+    try {
+      _transport?.send(jsonEncode({
+        'v': 1,
+        'type': 'call_signal',
+        'data': {'call_id': callId, 'signal': signal},
+      }));
+    } catch (_) {
+      // 发送失败只丢这一帧;由通话控制器的连接超时兜底,不冒到 UI 层。
+    }
   }
 
   @override

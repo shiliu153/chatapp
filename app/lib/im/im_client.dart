@@ -354,6 +354,77 @@ class ImTyping extends ImEvent {
   final String peerId;
 }
 
+/// 语音通话对端资料(下行 `call_incoming.from_profile`)。
+///
+/// 资料由服务端查库填充,客户端不自行拼(2026-12-31 语音通话);缺字段按空串兜底。
+class CallPeerProfile {
+  const CallPeerProfile({this.nickname = '', this.avatar = ''});
+
+  /// 从 `from_profile` 对象解析。
+  ///
+  /// Args:
+  ///   json: 下行帧里的 `from_profile`(或响应里的同名字段)。
+  ///
+  /// Returns:
+  ///   通话对端资料模型。
+  factory CallPeerProfile.fromJson(Map<String, dynamic> json) => CallPeerProfile(
+        nickname: json['nickname'] as String? ?? '',
+        avatar: json['avatar'] as String? ?? '',
+      );
+
+  final String nickname;
+  final String avatar;
+}
+
+/// 收到来电(下行 `call_incoming`,2026-12-31 语音通话)。
+///
+/// 只有声明了 `call_audio` 能力的连接才会收到;[fromProfile] 由服务端查库填充,
+/// 不信任客户端自报资料。[ts] 是服务端毫秒时间戳。
+class ImCallIncoming extends ImEvent {
+  const ImCallIncoming({
+    required this.callId,
+    required this.from,
+    required this.fromProfile,
+    required this.ts,
+  });
+
+  final String callId;
+  final String from;
+  final CallPeerProfile fromProfile;
+  final int ts;
+}
+
+/// 被叫已接听(下行 `call_answered`,只发给主叫绑定连接)。
+class ImCallAnswered extends ImEvent {
+  const ImCallAnswered({required this.callId, required this.peer});
+
+  final String callId;
+
+  /// 被叫 IM id(如 `u9`)。
+  final String peer;
+}
+
+/// 对端转发的 WebRTC 信令(下行 `call_signal`,可丢信号)。
+class ImCallSignal extends ImEvent {
+  const ImCallSignal({required this.callId, required this.signal});
+
+  final String callId;
+
+  /// 不透明信令对象(如 `{kind: offer, sdp: ...}` / `{kind: candidate, ...}`)。
+  final Map<String, dynamic> signal;
+}
+
+/// 通话结束(下行 `call_ended`)。
+///
+/// [reason] 原样保留服务端给的字符串(七个合法值见跨栈契约);未知值由通话控制器
+/// 按 `hangup` 映射文案,协议层不做归一化。
+class ImCallEnded extends ImEvent {
+  const ImCallEnded({required this.callId, required this.reason});
+
+  final String callId;
+  final String reason;
+}
+
 class ImSigExpired extends ImEvent {
   const ImSigExpired();
 }
@@ -549,6 +620,38 @@ abstract class ImClient {
   /// 因此这里**不抛异常、不返回结果** —— 调用方(聊天控制器)按 3 秒节流调用即可,
   /// 失败与否都不该影响用户正在打的字。
   Future<void> sendTyping(String peerId);
+
+  /// 发起 1 对 1 语音通话(上行 `call_invite`,带 `id` 等 ack)。
+  ///
+  /// Args:
+  ///   to: 对端 IM id(形如 `u2`)。
+  ///   callId: 32 位小写十六进制通话 id。
+  ///
+  /// Throws:
+  ///   [ImException]:服务端拒绝(40302 / 42201 / 42901)或 5 秒未回 ack(50001)。
+  Future<void> inviteCall({required String to, required String callId});
+
+  /// 接听当前来电(上行 `call_accept`,带 `id` 等 ack)。
+  ///
+  /// Args:
+  ///   callId: 来电的通话 id。
+  Future<void> acceptCall({required String callId});
+
+  /// 拒绝当前来电(上行 `call_reject`,带 `id` 等 ack)。
+  Future<void> rejectCall({required String callId});
+
+  /// 主叫在响铃阶段取消呼叫(上行 `call_cancel`,带 `id` 等 ack)。
+  Future<void> cancelCall({required String callId});
+
+  /// 已接听后挂断(上行 `call_end`,带 `id` 等 ack)。
+  Future<void> endCall({required String callId});
+
+  /// 发送 WebRTC 信令(上行 `call_signal`,无 `id`、不等 ack、不抛错)。
+  ///
+  /// Args:
+  ///   callId: 通话 id。
+  ///   signal: 不透明信令对象(offer / answer / candidate)。
+  Future<void> sendCallSignal({required String callId, required Map<String, dynamic> signal});
 
   /// 置顶 / 免打扰某个会话(批次 N)。
   ///

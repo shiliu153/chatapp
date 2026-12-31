@@ -232,6 +232,30 @@ class FakeImClient extends ImClient {
   Future<void> sendTyping(String peerId) async => log.add('typing:$peerId');
 
   @override
+  Future<void> inviteCall({required String to, required String callId}) async =>
+      log.add('call_invite:$to:$callId');
+
+  @override
+  Future<void> acceptCall({required String callId}) async =>
+      log.add('call_accept:$callId');
+
+  @override
+  Future<void> rejectCall({required String callId}) async =>
+      log.add('call_reject:$callId');
+
+  @override
+  Future<void> cancelCall({required String callId}) async =>
+      log.add('call_cancel:$callId');
+
+  @override
+  Future<void> endCall({required String callId}) async => log.add('call_end:$callId');
+
+  @override
+  Future<void> sendCallSignal({required String callId,
+      required Map<String, dynamic> signal}) async =>
+      log.add('call_signal:$callId');
+
+  @override
   Future<void> deleteConversation(String peerId) async {
     log.add('deleteConversation:$peerId');
     conversations = conversations.where((item) => item.peerId != peerId).toList();

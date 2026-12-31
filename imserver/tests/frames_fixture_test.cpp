@@ -109,6 +109,21 @@ void strip_media_queries(json& node) {
   }
 }
 
+/// 校验 `call_id` 是否为契约规定的 32 位小写十六进制。
+///
+/// Args:
+///   value: 待校验的字符串。
+///
+/// Returns:
+///   长度 32 且每个字符都在 `0-9` / `a-f` 内返回 true。
+bool is_lower_hex_call_id(const std::string& value) {
+  if (value.size() != 32) return false;
+  for (const char ch : value) {
+    if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+  }
+  return true;
+}
+
 /// 校验一条上行帧的结构(服务端能不能理解它)。
 ///
 /// Args:
@@ -124,6 +139,13 @@ void expect_client_frame(const std::string& name, const json& frame) {
   if (type == "auth") {
     ASSERT_TRUE(data.at("token").is_string()) << name;
     EXPECT_FALSE(data.at("token").get<std::string>().empty()) << name;
+    // 语音通话能力声明(2026-12-31):capabilities 可选,出现时必须是字符串数组。
+    if (data.contains("capabilities")) {
+      ASSERT_TRUE(data.at("capabilities").is_array()) << name;
+      for (const auto& cap : data.at("capabilities")) {
+        EXPECT_TRUE(cap.is_string()) << name;
+      }
+    }
   } else if (type == "ping") {
     EXPECT_TRUE(data.empty()) << name;
   } else if (type == "send") {
@@ -189,6 +211,28 @@ void expect_client_frame(const std::string& name, const json& frame) {
     ASSERT_TRUE(data.at("to").is_string()) << name;
     EXPECT_EQ(data.at("to").get<std::string>().rfind("u", 0), 0U) << name;
     EXPECT_EQ(data.size(), 1U) << name;
+  } else if (type == "call_invite" || type == "call_accept" || type == "call_reject" ||
+             type == "call_cancel" || type == "call_end") {
+    // 语音通话控制帧(2026-12-31):必须带 id(等 ack/error),call_id 为 32 位小写十六进制。
+    ASSERT_TRUE(frame.contains("id")) << name;
+    ASSERT_TRUE(frame.at("id").is_string()) << name;
+    EXPECT_FALSE(frame.at("id").get<std::string>().empty()) << name;
+    ASSERT_TRUE(data.at("call_id").is_string()) << name;
+    EXPECT_TRUE(is_lower_hex_call_id(data.at("call_id").get<std::string>())) << name;
+    if (type == "call_invite") {
+      ASSERT_TRUE(data.at("to").is_string()) << name;
+      EXPECT_EQ(data.at("to").get<std::string>().rfind("u", 0), 0U) << name;
+      EXPECT_EQ(data.size(), 2U) << name;
+    } else {
+      EXPECT_EQ(data.size(), 1U) << name;
+    }
+  } else if (type == "call_signal") {
+    // 可丢信号:无 id、不 ack;signal 必须是不透明 JSON 对象。
+    EXPECT_FALSE(frame.contains("id")) << name;
+    ASSERT_TRUE(data.at("call_id").is_string()) << name;
+    EXPECT_TRUE(is_lower_hex_call_id(data.at("call_id").get<std::string>())) << name;
+    ASSERT_TRUE(data.at("signal").is_object()) << name;
+    EXPECT_EQ(data.size(), 2U) << name;
   } else {
     FAIL() << name << " 是未知的上行帧类型: " << type;
   }
@@ -294,6 +338,15 @@ TEST(ProtocolFixture, ServerToClientFramesMatchRealSerialization) {
       {"conversation_deleted", conversation_deleted_frame("u8")},
       // 输入中状态(批次 L-1):可丢信号,无 id、不 ack,只发给对端。
       {"typing", typing_frame("u8")},
+      // 语音通话(2026-12-31):下行四帧,K 与 fixture 用同一组固定常量。
+      {"call_incoming",
+       call_incoming_frame("0123456789abcdef0123456789abcdef", "u2",
+                           json{{"nickname", "小九"}, {"avatar", "http://cdn/avatar/u2.jpg"}},
+                           1720000000000)},
+      {"call_answered", call_answered_frame("0123456789abcdef0123456789abcdef", "u9")},
+      {"call_signal", call_signal_frame("0123456789abcdef0123456789abcdef",
+                                         json{{"kind", "answer"}, {"sdp", "v=0..."}})},
+      {"call_ended", call_ended_frame("0123456789abcdef0123456789abcdef", "hangup")},
   };
 
   for (const auto& item : document.at("frames")) {
@@ -337,6 +390,41 @@ TEST(ProtocolFixture, KickReasonOnlyAcceptsContractValues) {
   }
   for (const auto* illegal : {"kicked", "multipleAccount", "", "REVOKED"}) {
     EXPECT_FALSE(is_legal_kick_reason(illegal)) << illegal;
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证 call_ended 帧的 reason 只取契约里的七个合法值
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R ProtocolFixture.CallEndedReasonOnlyAcceptsContractValues
+// 备注信息     合法值集合 = frames.h::is_legal_call_end_reason 与 App / Web / fixture 是同一份跨栈契约
+//              fixture 里每一条 call_ended 帧的 reason 都必须在集合内 且七个合法值全部覆盖到
+//              未知值一律不合法 服务端只产这七个值 客户端遇到未知值按 hangup 处理
+//-------------------------------------------------------------------------------------------------------------------
+TEST(ProtocolFixture, CallEndedReasonOnlyAcceptsContractValues) {
+  const auto document = load_fixture("server_to_client.json");
+  size_t ended_frames = 0;
+  for (const auto& item : document.at("frames")) {
+    if (item.at("frame").at("type") != "call_ended") {
+      continue;
+    }
+    ++ended_frames;
+    const auto reason = item.at("frame").at("data").at("reason").get<std::string>();
+    EXPECT_TRUE(is_legal_call_end_reason(reason))
+        << "fixture 里的 call_ended reason 不在契约集合: " << reason;
+  }
+  EXPECT_GE(ended_frames, 1U) << "fixture 至少要覆盖一条 call_ended 帧";
+
+  for (const auto* legal : {"hangup", "rejected", "cancelled", "timeout", "peer_disconnected",
+                            "blocked", "answered_elsewhere"}) {
+    EXPECT_TRUE(is_legal_call_end_reason(legal)) << legal;
+    const auto built = json::parse(call_ended_frame("0123456789abcdef0123456789abcdef", legal));
+    EXPECT_EQ(built.at("type"), "call_ended") << legal;
+    EXPECT_EQ(built.at("data").at("reason"), legal) << legal;
+  }
+  for (const auto* illegal : {"ended", "HANGUP", "", "busy", "answered"}) {
+    EXPECT_FALSE(is_legal_call_end_reason(illegal)) << illegal;
   }
 }
 

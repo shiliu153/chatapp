@@ -254,6 +254,39 @@ void main() {
     expect(events.whereType<ImTyping>().single.peerId, 'u8');
     expect(events.whereType<ImNewMessage>(), isEmpty);
 
+    // 语音通话下行四帧(2026-12-31)
+    events.clear();
+    transport.emit(jsonEncode(frameOf(server, 'call_incoming')));
+    await pumpEventQueue();
+    final incoming = events.whereType<ImCallIncoming>().single;
+    expect(incoming.callId, '0123456789abcdef0123456789abcdef');
+    expect(incoming.from, 'u2');
+    expect(incoming.fromProfile.nickname, '小九');
+    expect(incoming.fromProfile.avatar, 'http://cdn/avatar/u2.jpg');
+    expect(incoming.ts, 1720000000000);
+
+    events.clear();
+    transport.emit(jsonEncode(frameOf(server, 'call_answered')));
+    await pumpEventQueue();
+    final answered = events.whereType<ImCallAnswered>().single;
+    expect(answered.callId, '0123456789abcdef0123456789abcdef');
+    expect(answered.peer, 'u9');
+
+    events.clear();
+    transport.emit(jsonEncode(frameOf(server, 'call_signal')));
+    await pumpEventQueue();
+    final signal = events.whereType<ImCallSignal>().single;
+    expect(signal.callId, '0123456789abcdef0123456789abcdef');
+    expect(signal.signal['kind'], 'answer');
+    expect(signal.signal['sdp'], 'v=0...');
+
+    events.clear();
+    transport.emit(jsonEncode(frameOf(server, 'call_ended')));
+    await pumpEventQueue();
+    final callEnded = events.whereType<ImCallEnded>().single;
+    expect(callEnded.callId, '0123456789abcdef0123456789abcdef');
+    expect(callEnded.reason, 'hangup');
+
     // pong 与普通错误不产生业务事件
     events.clear();
     transport.emit(jsonEncode(frameOf(server, 'pong')));
@@ -401,5 +434,74 @@ void main() {
       jsonDecode(transport.sent.last) as Map<String, dynamic>,
       frameOf(clientToServer, 'conversation_delete'),
     );
+
+    // 语音通话六个上行帧(2026-12-31):五个控制帧带唯一 id 等 ack,一个 call_signal 无 id
+    const callId = '0123456789abcdef0123456789abcdef';
+    Future<void> expectControl(Future<void> pending, String fixtureName) async {
+      await pumpEventQueue();
+      final frame = jsonDecode(transport.sent.last) as Map<String, dynamic>;
+      expectFrameMatches(frame, frameOf(clientToServer, fixtureName));
+      final ack = jsonDecode(jsonEncode(frameOf(server, 'ack_ok'))) as Map<String, dynamic>;
+      ack['id'] = frame['id'];
+      transport.emit(jsonEncode(ack));
+      await pending;
+    }
+
+    await expectControl(client.inviteCall(to: 'u2', callId: callId), 'call_invite');
+    await expectControl(client.acceptCall(callId: callId), 'call_accept');
+    await expectControl(client.rejectCall(callId: callId), 'call_reject');
+    await expectControl(client.cancelCall(callId: callId), 'call_cancel');
+    await expectControl(client.endCall(callId: callId), 'call_end');
+
+    await client.sendCallSignal(callId: callId, signal: {'kind': 'offer', 'sdp': 'v=0...'});
+    expect(
+      jsonDecode(transport.sent.last),
+      frameOf(clientToServer, 'call_signal'),
+      reason: '上行 call_signal 帧必须与 fixture 逐字段一致,且不含 id',
+    );
+  });
+
+  test('错误帧带 id 只失败对应控制请求,无 id 仍失败全部 pending', () async {
+    final server = loadFixture('server_to_client.json');
+    final (client, transport) = await loginClient();
+    const callId = '0123456789abcdef0123456789abcdef';
+
+    final first = client.inviteCall(to: 'u2', callId: callId);
+    final firstDone = expectLater(
+      first,
+      throwsA(isA<ImException>().having((error) => error.code, 'code', 42201)),
+    );
+    final second = client.acceptCall(callId: callId);
+    await pumpEventQueue();
+
+    final frames = transport.sent
+        .map((raw) => jsonDecode(raw) as Map<String, dynamic>)
+        .toList();
+    final inviteId = frames.firstWhere((frame) => frame['type'] == 'call_invite')['id'];
+    final acceptId = frames.firstWhere((frame) => frame['type'] == 'call_accept')['id'];
+    transport.emit(jsonEncode({
+      'v': 1,
+      'type': 'error',
+      'id': inviteId,
+      'data': {'code': 42201, 'message': '对方正在通话中'},
+    }));
+    await firstDone;
+
+    // 第二个请求不受影响:仍在等它自己的 ack
+    final ack = jsonDecode(jsonEncode(frameOf(server, 'ack_ok'))) as Map<String, dynamic>;
+    ack['id'] = acceptId;
+    transport.emit(jsonEncode(ack));
+    await second;
+
+    // 没有 id 的旧错误帧仍按原口径失败全部 pending
+    final third = client.endCall(callId: callId);
+    final thirdDone = expectLater(third, throwsA(isA<ImException>()));
+    await pumpEventQueue();
+    transport.emit(jsonEncode({
+      'v': 1,
+      'type': 'error',
+      'data': {'code': 42201, 'message': '未知帧类型'},
+    }));
+    await thirdDone;
   });
 }

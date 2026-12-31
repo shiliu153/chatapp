@@ -71,7 +71,12 @@ class ImManager extends Notifier<ImStatus> {
             ImSelfRead() ||
             ImConversationDeleted() ||
             // 输入中状态(批次 L-1):聊天页顶栏消费,IM 登录态不关心(可丢信号)。
-            ImTyping():
+            ImTyping() ||
+            // 语音通话协议事件(2026-12-31):由全局通话控制器消费,IM 登录态不处理。
+            ImCallIncoming() ||
+            ImCallAnswered() ||
+            ImCallSignal() ||
+            ImCallEnded():
         break; // 会话/聊天控制器各自消费
     }
   }

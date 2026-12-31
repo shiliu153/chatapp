@@ -1,6 +1,7 @@
 import { ApiError } from '@/api/error'
 import {
   ChatMessageKind,
+  type CallEndReason,
   type ChatMessage,
   type ImBootstrap,
   type ImCapabilities,
@@ -31,6 +32,12 @@ interface PendingSend {
   reject: (error: Error) => void
 }
 
+interface PendingControl {
+  resolve: () => void
+  reject: (error: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
 export class SelfImClient implements ImClient {
   constructor(
     private readonly transportFactory: () => SelfTransport =
@@ -58,6 +65,8 @@ export class SelfImClient implements ImClient {
   private listeners: ((event: ImEvent) => void)[] = []
   private pending = new Map<string, PendingSend>()
   private ackWaiters = new Map<string, () => void>()
+  /** 通话控制请求(call_invite/accept/reject/cancel/end)的等待者:5 秒超时,错误帧按 id 命中 */
+  private controlWaiters = new Map<string, PendingControl>()
   private authResolve?: () => void
   private authReject?: (error: Error) => void
   /** 登录超时定时器:auth_ok 到达后必须清掉,否则 5 秒后会对着已完成的 Promise 再 reject */
@@ -114,7 +123,10 @@ export class SelfImClient implements ImClient {
         this.clearAuthTimer()
         reject(error)
       }
-      transport.send(JSON.stringify({ v: 1, type: 'auth', data: { token } }))
+      // 语音通话能力声明(2026-12-31):服务端据此决定是否投递来电。
+      transport.send(
+        JSON.stringify({ v: 1, type: 'auth', data: { token, capabilities: ['call_audio'] } }),
+      )
     })
   }
 
@@ -150,6 +162,11 @@ export class SelfImClient implements ImClient {
     for (const pending of this.pending.values()) pending.reject(error)
     this.pending.clear()
     this.ackWaiters.clear()
+    for (const waiter of this.controlWaiters.values()) {
+      clearTimeout(waiter.timer)
+      waiter.reject(error)
+    }
+    this.controlWaiters.clear()
   }
 
   private startHeartbeat(): void {
@@ -208,6 +225,17 @@ export class SelfImClient implements ImClient {
         this.emit({ type: 'kickedOffline', reason: 'sigExpired' })
         return
       }
+      // 带 id 的错误只失败对应的通话控制请求(2026-12-31);没有 id 的旧错误帧维持原行为。
+      const id = typeof frame.id === 'string' ? frame.id : undefined
+      if (id !== undefined) {
+        const waiter = this.controlWaiters.get(id)
+        if (waiter) {
+          clearTimeout(waiter.timer)
+          this.controlWaiters.delete(id)
+          waiter.reject(new Error(String(data.message ?? 'IM 错误')))
+        }
+        return
+      }
       for (const pending of this.pending.values()) {
         pending.reject(new Error(String(data.message ?? 'IM 错误')))
       }
@@ -216,6 +244,12 @@ export class SelfImClient implements ImClient {
     }
     if (type === 'ack') {
       const id = String(frame.id ?? '')
+      const control = this.controlWaiters.get(id)
+      if (control) {
+        clearTimeout(control.timer)
+        this.controlWaiters.delete(id)
+        control.resolve()
+      }
       const waiter = this.ackWaiters.get(id)
       if (waiter) {
         this.ackWaiters.delete(id)
@@ -291,6 +325,48 @@ export class SelfImClient implements ImClient {
     if (type === 'typing') {
       // 对端正在输入(批次 L-1)。可丢信号:没有 id、不用 ack、服务端不补发。
       this.emit({ type: 'typing', peerId: String(data.peer ?? '') })
+      return
+    }
+    if (type === 'call_incoming') {
+      const profile = (data.from_profile ?? {}) as Record<string, unknown>
+      this.emit({
+        type: 'callIncoming',
+        callId: String(data.call_id ?? ''),
+        from: String(data.from ?? ''),
+        fromProfile: {
+          nickname: String(profile.nickname ?? ''),
+          avatar: String(profile.avatar ?? ''),
+        },
+        ts: Number(data.ts ?? 0),
+      })
+      return
+    }
+    if (type === 'call_answered') {
+      this.emit({
+        type: 'callAnswered',
+        callId: String(data.call_id ?? ''),
+        peer: String(data.peer ?? ''),
+      })
+      return
+    }
+    if (type === 'call_signal') {
+      const signal = (data.signal && typeof data.signal === 'object'
+        ? data.signal
+        : {}) as Record<string, unknown>
+      this.emit({
+        type: 'callSignal',
+        callId: String(data.call_id ?? ''),
+        signal,
+      })
+      return
+    }
+    if (type === 'call_ended') {
+      // reason 原样保留字符串;未知值由通话 store 按 hangup 映射文案。
+      this.emit({
+        type: 'callEnded',
+        callId: String(data.call_id ?? ''),
+        reason: String(data.reason ?? 'hangup') as CallEndReason,
+      })
     }
   }
 
@@ -558,6 +634,54 @@ export class SelfImClient implements ImClient {
       type: 'typing',
       data: { to: peerId },
     }))
+  }
+
+  /**
+   * 发一条带唯一 `id` 的通话控制帧并等 ack;5 秒未回按失败抛出。
+   *
+   * 错误帧带同一个 `id` 时只会 reject 这一条请求(见 `onFrame` 的 error 分支)。
+   */
+  private async sendCallControl(
+    type: 'call_invite' | 'call_accept' | 'call_reject' | 'call_cancel' | 'call_end',
+    idPrefix: string,
+    data: Record<string, unknown>,
+  ): Promise<void> {
+    const id = `${idPrefix}-${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.controlWaiters.delete(id)
+        reject(new Error('操作失败,请重试'))
+      }, 5000)
+      this.controlWaiters.set(id, { resolve, reject, timer })
+      this.sendFrame(JSON.stringify({ v: 1, type, id, data }))
+    })
+  }
+
+  async inviteCall(peerId: string, callId: string): Promise<void> {
+    await this.sendCallControl('call_invite', 'call-invite', { call_id: callId, to: peerId })
+  }
+
+  async acceptCall(callId: string): Promise<void> {
+    await this.sendCallControl('call_accept', 'call-accept', { call_id: callId })
+  }
+
+  async rejectCall(callId: string): Promise<void> {
+    await this.sendCallControl('call_reject', 'call-reject', { call_id: callId })
+  }
+
+  async cancelCall(callId: string): Promise<void> {
+    await this.sendCallControl('call_cancel', 'call-cancel', { call_id: callId })
+  }
+
+  async endCall(callId: string): Promise<void> {
+    await this.sendCallControl('call_end', 'call-end', { call_id: callId })
+  }
+
+  sendCallSignal(callId: string, signal: Record<string, unknown>): void {
+    // 可丢信号(2026-12-31 语音通话):没有 id、不等 ack、不抛错。
+    this.sendFrame(
+      JSON.stringify({ v: 1, type: 'call_signal', data: { call_id: callId, signal } }),
+    )
   }
 
   async deleteConversation(peerId: string): Promise<void> {

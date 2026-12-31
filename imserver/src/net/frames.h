@@ -21,6 +21,7 @@
 * 日期              作者               备注
 * 2026-11-14        shiliu153          补齐文件头与函数注释
 * 2026-12-14        shiliu655          固定 kicked reason 合法值集合(is_legal_kick_reason)
+* 2026-12-31        shiliu153          增加语音通话 call_* 帧构造与带 id 的错误帧
 ********************************************************************************************************************/
 #pragma once
 #include <nlohmann/json.hpp>
@@ -141,6 +142,117 @@ inline std::string error_frame(int code, const std::string& message) {
   return nlohmann::json{
       {"v", 1}, {"type", "error"}, {"data", {{"code", code}, {"message", message}}}}
       .dump();
+}
+
+/// 带请求 id 的错误帧:控制请求失败时回带同一个 `id`,让客户端只判对应请求失败。
+///
+/// `id` 为空时保持旧的错误帧形状(不写 `id` 键);非空时与 fixture 的
+/// `error` 形状一致,只多一个顶层 `id`。`call_signal` 这类可丢信号不回错误帧,
+/// 不应调用本函数。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     构造带请求 id 的 error 下行帧
+// 参数说明     id               客户端请求 id;为空时不输出 id 键
+//              code             业务错误码 如 40302 / 42201 / 42901
+//              message          给客户端看的中文提示
+// 返回参数     std::string      JSON 文本 形状为 {v,type:error,id?,data:{code,message}}
+// 使用示例     error_frame(id, 42201, "通话已结束");
+// 备注信息     仅带 id 的控制请求失败时使用;没有 id 的旧错误帧维持 error_frame(code, message)
+//-------------------------------------------------------------------------------------------------------------------
+inline std::string error_frame(const std::string& id, int code, const std::string& message) {
+  nlohmann::json frame{{"v", 1},
+                        {"type", "error"},
+                        {"data", {{"code", code}, {"message", message}}}};
+  if (!id.empty()) frame["id"] = id;
+  return frame.dump();
+}
+
+/// 来电帧:发给被叫所有声明 `call_audio` 能力的在线连接,`from_profile` 由服务端查库填充。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     构造 call_incoming 下行帧 通知被叫来电
+// 参数说明     call_id          32 位小写十六进制通话 id
+//              from             主叫 IM id 如 u2
+//              from_profile     主叫资料对象(含 nickname 与 avatar),由服务端查库填充
+//              ts               服务端当前毫秒时间戳
+// 返回参数     std::string      JSON 文本 形状为 {v,type:call_incoming,data:{call_id,from,from_profile,ts}}
+// 使用示例     call_incoming_frame(call_id, peer_id(uid), profile, now_ms);
+// 备注信息     客户端不得用帧内或请求里的资料替代 from_profile;不落库、不补拉
+//-------------------------------------------------------------------------------------------------------------------
+inline std::string call_incoming_frame(const std::string& call_id, const std::string& from,
+                                       const nlohmann::json& from_profile, int64_t ts) {
+  nlohmann::json frame{{"v", 1},
+                       {"type", "call_incoming"},
+                       {"data",
+                        {{"call_id", call_id},
+                         {"from", from},
+                         {"from_profile", from_profile},
+                         {"ts", ts}}}};
+  return frame.dump();
+}
+
+/// 接听帧:被叫接听后发给主叫的绑定连接,`peer` 是被叫 IM id。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     构造 call_answered 下行帧 通知主叫被叫已接听
+// 参数说明     call_id          32 位小写十六进制通话 id
+//              peer             被叫 IM id 如 u9
+// 返回参数     std::string      JSON 文本 形状为 {v,type:call_answered,data:{call_id,peer}}
+// 使用示例     call_answered_frame(call_id, peer_id(callee_uid));
+// 备注信息     只发给主叫绑定连接,不扇出给主叫其他设备
+//-------------------------------------------------------------------------------------------------------------------
+inline std::string call_answered_frame(const std::string& call_id, const std::string& peer) {
+  nlohmann::json frame{{"v", 1},
+                       {"type", "call_answered"},
+                       {"data", {{"call_id", call_id}, {"peer", peer}}}};
+  return frame.dump();
+}
+
+/// 信令帧:在通话双方绑定连接之间原样透传不透明 `signal` 对象。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     构造 call_signal 下行帧 透传 WebRTC 信令
+// 参数说明     call_id          32 位小写十六进制通话 id
+//              signal           不透明 JSON 对象 如 {kind:offer, sdp:...}
+// 返回参数     std::string      JSON 文本 形状为 {v,type:call_signal,data:{call_id,signal}}
+// 使用示例     call_signal_frame(call_id, signal);
+// 备注信息     没有 id 也不 ack;服务端不解析 SDP/候选语义,超限或非法时静默丢弃
+//-------------------------------------------------------------------------------------------------------------------
+inline std::string call_signal_frame(const std::string& call_id, const nlohmann::json& signal) {
+  nlohmann::json frame{{"v", 1},
+                       {"type", "call_signal"},
+                       {"data", {{"call_id", call_id}, {"signal", signal}}}};
+  return frame.dump();
+}
+
+/// 通话结束帧:`reason` 只使用契约里的七个值,由调用方保证。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     构造 call_ended 下行帧 通知通话结束及原因
+// 参数说明     call_id          32 位小写十六进制通话 id
+//              reason           结束原因 取值见 is_legal_call_end_reason 的七个合法值
+// 返回参数     std::string      JSON 文本 形状为 {v,type:call_ended,data:{call_id,reason}}
+// 使用示例     call_ended_frame(call_id, "hangup");
+// 备注信息     reason 原样写入帧;合法集合的唯一判定见 is_legal_call_end_reason
+//-------------------------------------------------------------------------------------------------------------------
+inline std::string call_ended_frame(const std::string& call_id, const std::string& reason) {
+  nlohmann::json frame{{"v", 1},
+                       {"type", "call_ended"},
+                       {"data", {{"call_id", call_id}, {"reason", reason}}}};
+  return frame.dump();
+}
+
+/// 通话结束原因 `reason` 的合法值集合(2026-12-31 语音通话)。
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     校验 call_ended 帧的 reason 是否合法
+// 参数说明     reason           待校验的结束原因
+// 返回参数     bool             true 合法(可放进 call_ended 帧) false 不是契约值
+// 使用示例     if (!is_legal_call_end_reason(reason)) return 422;
+// 备注信息     七个合法值与 App / Web / tests/fixtures/ws/server_to_client.json 是同一份跨栈契约
+//              hangup 挂断 rejected 被拒 cancelled 取消 timeout 超时
+//              peer_disconnected 连接断开 blocked 被拉黑中断 answered_elsewhere 其他设备接听
+//              客户端遇到未知值必须回落 hangup 文案(前向兼容) 所以服务端只产这七个值
+//              新增值必须三端同一次改动内一起改 见 tests/fixtures/ws/README.md
+//-------------------------------------------------------------------------------------------------------------------
+inline bool is_legal_call_end_reason(const std::string& reason) {
+  return reason == "hangup" || reason == "rejected" || reason == "cancelled" ||
+         reason == "timeout" || reason == "peer_disconnected" || reason == "blocked" ||
+         reason == "answered_elsewhere";
 }
 
 /// 通用 ack(read/revoke/conversation_delete 用):`{v,type:ack,id,data:{ok}}`。
