@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **135** 份 / **16** 个目录(不含本文件)。
+共 **136** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -230,7 +230,7 @@ owner: scripts/docs_index.py
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 | [2026-12-28-bot-tool-registry.md](superpowers/plans/2026-12-28-bot-tool-registry.md) | 搭子工具注册表与 MCP 架构重构实施计划 |
 
-### `docs/superpowers/specs/`(9 份)
+### `docs/superpowers/specs/`(10 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -243,6 +243,7 @@ owner: scripts/docs_index.py
 | [2026-12-22-1000qps-capacity-design.md](superpowers/specs/2026-12-22-1000qps-capacity-design.md) | 1000 QPS 容量目标 — 方案设计（2026-12-22） |
 | [2026-12-22-bot-agent-design.md](superpowers/specs/2026-12-22-bot-agent-design.md) | 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱） |
 | [2026-12-28-bot-tool-registry-design.md](superpowers/specs/2026-12-28-bot-tool-registry-design.md) | 搭子工具注册表与 MCP 架构重构设计 |
+| [2026-12-31-voice-call-design.md](superpowers/specs/2026-12-31-voice-call-design.md) | 语音通话 MVP 设计（1 对 1 语音 · App 与网页互通 · TURN 中继） |
 
 ## 2. 归档
 
