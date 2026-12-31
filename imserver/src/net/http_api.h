@@ -34,6 +34,7 @@
 
 #include "config.h"
 #include "net/guard.h"
+#include "service/call_manager.h"
 #include "service/message_service.h"
 #include "service/push_notifier.h"
 #include "service/session_registry.h"
@@ -55,14 +56,16 @@ class HttpApi {
 //              cfg              服务配置 含 listen_http / jwt_secret / internal_secret / internal_allow
 //              messages         消息服务 历史 搜索 发送 等业务都在它里面
 //              registry         会话注册表 在线数与下行推送
+//              calls            通话状态机 2026-12-31 语音通话:拉黑后结束在途通话
 //              redis            缓存客户端 封禁标记与在线状态
 //              push             离线新消息推送器
 // 返回参数     void             构造函数 无返回值
-// 使用示例     HttpApi api(io, cfg, messages, registry, redis, push);
+// 使用示例     HttpApi api(io, cfg, messages, registry, calls, redis, push);
 // 备注信息     internal_allow_ 由 IM_INTERNAL_ALLOW 解析 任一条目非法即抛异常 启动失败而不是放宽
 //-------------------------------------------------------------------------------------------------------------------
   HttpApi(boost::asio::io_context& io, const Config& cfg, MessageService& messages,
-          SessionRegistry& registry, RedisClient& redis, PushNotifier& push);
+          SessionRegistry& registry, CallManager& calls, RedisClient& redis,
+          PushNotifier& push);
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     绑定监听端口并开始接受连接
 // 参数说明     无
@@ -177,6 +180,8 @@ class HttpApi {
   Config cfg_;
   MessageService& messages_;
   SessionRegistry& registry_;
+  /// 通话状态机(2026-12-31 语音通话):拉黑接口成功后中断双方在途通话。
+  CallManager& calls_;
   RedisClient& redis_;
   /// 离线新消息推送(C-1):/internal/send 这条路径也要推(im_send、Django 通知都走它)。
   PushNotifier& push_;

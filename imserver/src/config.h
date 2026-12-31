@@ -73,7 +73,14 @@ struct Config {
   double auth_burst = 60.0;
   // 单账号每分钟发送上限(跨连接共享,Redis 计数);<=0 表示关闭
   int send_per_minute = 120;
-  std::size_t max_frame = 8192;
+  /// WebSocket 单帧读取上限(字节)。2026-12-31 由 8192 提升到 65536:带 ICE 候选的 SDP 会超过旧上限。
+  std::size_t max_frame = 65536;
+  /// 语音通话响铃超时(毫秒) 默认 30000;测试可调短。
+  int call_ring_timeout_ms = 30000;
+  /// 单条 call_signal.signal 序列化后的字节上限 默认 16384;超限静默丢弃。
+  std::size_t call_signal_max_bytes = 16384;
+  /// 每账号每分钟呼叫邀请上限 默认 5;超限回 42901「邀请过于频繁」。
+  int call_invite_per_minute = 5;
   std::size_t text_max = 2000;
   /// 聊天文字敏感词表路径(批次 Q)。空 / 文件不存在 = 不启用(只打 warning)。
   std::string sensitive_words_file = "/usr/local/share/imserver/data/sensitive_words.txt";

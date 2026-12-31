@@ -26,6 +26,7 @@
 #include <boost/asio/thread_pool.hpp>
 
 #include <csignal>
+#include <chrono>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -36,6 +37,7 @@
 #include "net/guard.h"
 #include "net/http_api.h"
 #include "net/ws_server.h"
+#include "service/call_manager.h"
 #include "service/message_service.h"
 #include "service/push_notifier.h"
 #include "service/session_registry.h"
@@ -103,12 +105,16 @@ int main(int argc, char** argv) {
     RedisClient redis(cfg.redis_url);
     SessionRegistry registry(redis);
     boost::asio::io_context io;
+    // 语音通话(2026-12-31):内存状态机放在 io 之后、WsServer/HttpApi 之前构造,
+    // 两处都只保存引用,析构顺序保证它比使用它的服务活得久。
+    CallManager calls(io, registry, std::chrono::milliseconds(cfg.call_ring_timeout_ms),
+                      cfg.call_signal_max_bytes);
     boost::asio::thread_pool db_pool(static_cast<std::size_t>(cfg.db_threads));
     // C-1:离线新消息推送的转发器。IM_PUSH_URL 为空 = 关闭(空壳,不建线程)。
     PushNotifier push_notifier(cfg);
-    WsServer server(io, cfg, registry, redis, message_service, push_notifier, db_pool);
+    WsServer server(io, cfg, registry, calls, redis, message_service, push_notifier, db_pool);
     server.start();
-    HttpApi http(io, cfg, message_service, registry, redis, push_notifier);
+    HttpApi http(io, cfg, message_service, registry, calls, redis, push_notifier);
     http.start();
 
     boost::asio::signal_set signals(io, SIGINT, SIGTERM);
