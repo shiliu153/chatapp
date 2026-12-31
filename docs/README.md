@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **136** 份 / **16** 个目录(不含本文件)。
+共 **137** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -222,13 +222,14 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(3 份)
+### `docs/superpowers/plans/`(4 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 | [2026-12-28-bot-tool-registry.md](superpowers/plans/2026-12-28-bot-tool-registry.md) | 搭子工具注册表与 MCP 架构重构实施计划 |
+| [2026-12-31-voice-call.md](superpowers/plans/2026-12-31-voice-call.md) | 语音通话 MVP 实施计划（分批） |
 
 ### `docs/superpowers/specs/`(10 份)
 
