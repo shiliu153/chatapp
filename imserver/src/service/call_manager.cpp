@@ -29,6 +29,7 @@
 
 #include "net/frames.h"
 #include "util/im_id.h"
+#include "util/metrics.h"
 
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     把 CallEndReason 转成契约里的 reason 字符串
@@ -150,6 +151,7 @@ CallStatus CallManager::invite(uint64_t caller_uid, uint64_t caller_session,
     calls_.emplace(call_id, call);
     by_uid_[caller_uid] = call_id;
     by_uid_[callee_uid] = call_id;
+    metrics::call_invite_total.fetch_add(1, std::memory_order_relaxed);
     call->ring_timer->async_wait([this, call_id](const boost::system::error_code& ec) {
       if (ec) return;
       on_ring_timeout(call_id);
@@ -191,6 +193,7 @@ CallStatus CallManager::accept(uint64_t uid, uint64_t session_id, const std::str
     }
     call->callee_session = session_id;
     call->state = CallState::Accepted;
+    metrics::call_accept_total.fetch_add(1, std::memory_order_relaxed);
     if (call->ring_timer) {
       call->ring_timer->cancel();
       call->ring_timer.reset();
@@ -200,7 +203,10 @@ CallStatus CallManager::accept(uint64_t uid, uint64_t session_id, const std::str
     const auto ended =
         call_ended_frame(call_id, call_end_reason_str(CallEndReason::AnsweredElsewhere));
     for (const auto other : transport_.capable_sessions(uid)) {
-      if (other != session_id) outbound.emplace_back(other, ended);
+      if (other != session_id) {
+        metrics::call_answered_elsewhere_total.fetch_add(1, std::memory_order_relaxed);
+        outbound.emplace_back(other, ended);
+      }
     }
   }
   deliver(outbound);
@@ -236,6 +242,8 @@ CallStatus CallManager::reject(uint64_t uid, uint64_t session_id, const std::str
     for (const auto other : transport_.capable_sessions(uid)) {
       if (other != session_id) outbound.emplace_back(other, ended);
     }
+    metrics::call_reject_total.fetch_add(1, std::memory_order_relaxed);
+    metrics::call_ended_rejected_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call_id);
   }
   deliver(outbound);
@@ -270,6 +278,8 @@ CallStatus CallManager::cancel(uint64_t uid, uint64_t session_id, const std::str
     for (const auto session : transport_.capable_sessions(call->callee_uid)) {
       outbound.emplace_back(session, ended);
     }
+    metrics::call_cancel_total.fetch_add(1, std::memory_order_relaxed);
+    metrics::call_ended_cancelled_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call_id);
   }
   deliver(outbound);
@@ -305,6 +315,7 @@ CallStatus CallManager::end(uint64_t uid, uint64_t session_id, const std::string
     const auto ended = call_ended_frame(call_id, call_end_reason_str(CallEndReason::Hangup));
     outbound.emplace_back(call->caller_session, ended);
     outbound.emplace_back(call->callee_session, ended);
+    metrics::call_ended_hangup_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call_id);
   }
   deliver(outbound);
@@ -378,6 +389,7 @@ CallStatus CallManager::abort_ringing(const std::string& call_id, uint64_t calle
     for (const auto session : transport_.capable_sessions(callee_uid)) {
       outbound.emplace_back(session, ended);
     }
+    metrics::call_ended_blocked_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call_id);
   }
   deliver(outbound);
@@ -416,6 +428,7 @@ void CallManager::on_disconnect(uint64_t uid, uint64_t session_id) {
       outbound.emplace_back(
           other, call_ended_frame(call->call_id,
                                   call_end_reason_str(CallEndReason::PeerDisconnected)));
+      metrics::call_ended_peer_disconnected_total.fetch_add(1, std::memory_order_relaxed);
       erase_locked(call->call_id);
     } else if (uid == call->caller_uid && session_id == call->caller_session) {
       const auto ended = call_ended_frame(
@@ -423,6 +436,7 @@ void CallManager::on_disconnect(uint64_t uid, uint64_t session_id) {
       for (const auto session : transport_.capable_sessions(call->callee_uid)) {
         outbound.emplace_back(session, ended);
       }
+      metrics::call_ended_peer_disconnected_total.fetch_add(1, std::memory_order_relaxed);
       erase_locked(call->call_id);
     } else if (uid == call->callee_uid) {
       if (!transport_.capable_sessions(call->callee_uid).empty()) return;
@@ -430,6 +444,7 @@ void CallManager::on_disconnect(uint64_t uid, uint64_t session_id) {
           call->caller_session,
           call_ended_frame(call->call_id,
                            call_end_reason_str(CallEndReason::PeerDisconnected)));
+      metrics::call_ended_peer_disconnected_total.fetch_add(1, std::memory_order_relaxed);
       erase_locked(call->call_id);
     }
   }
@@ -467,6 +482,7 @@ void CallManager::end_between(uint64_t a, uint64_t b, CallEndReason reason) {
         outbound.emplace_back(session, ended);
       }
     }
+    metrics::call_ended_blocked_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call->call_id);
   }
   deliver(outbound);
@@ -557,6 +573,7 @@ void CallManager::on_ring_timeout(const std::string& call_id) {
     for (const auto session : transport_.capable_sessions(call->callee_uid)) {
       outbound.emplace_back(session, ended);
     }
+    metrics::call_ended_timeout_total.fetch_add(1, std::memory_order_relaxed);
     erase_locked(call_id);
   }
   deliver(outbound);

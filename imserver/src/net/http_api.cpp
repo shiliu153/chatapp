@@ -698,6 +698,8 @@ HttpApi::response_type HttpApi::internal_route(
       const auto peer = body.at("peer").get<uint64_t>();
       if (body.value("action", std::string("add")) == "add") {
         messages_.blacklist_add(owner, peer);
+        // 语音通话(2026-12-31):拉黑成功后立即中断双方在途通话(ringing 与 accepted 都结束)。
+        calls_.end_between(owner, peer, CallEndReason::Blocked);
       } else {
         messages_.blacklist_remove(owner, peer);
       }

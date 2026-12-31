@@ -735,6 +735,53 @@ async def case_rate_limits(uids: UidPool) -> None:
         await close_all(cw)
 
 
+async def case_blacklist_interrupt(uids: UidPool) -> None:
+    """11. 拉黑中断:ringing/accepted 调用 /internal/blacklist add 相关连接立刻收 blocked;remove 不误伤。"""
+    # ringing:主叫 a 拉黑被叫 b → 双方都收到 blocked,之后邀请返回 40302
+    a, b = uids.take(), uids.take()
+    prepare_pair(a, b)
+    aw, bw = await connect(a), await connect(b)
+    try:
+        cid = new_call_id()
+        rid = await send_control(aw, "call_invite", {"call_id": cid, "to": f"u{b}"})
+        await expect_ack(aw, rid)
+        await expect_incoming(bw, cid, a)
+        call("/internal/blacklist", {"owner": a, "peer": b, "action": "add"})
+        a_ended = await recv_type(aw, "call_ended")
+        assert a_ended["data"] == {"call_id": cid, "reason": "blocked"}, a_ended
+        b_ended = await recv_type(bw, "call_ended")
+        assert b_ended["data"] == {"call_id": cid, "reason": "blocked"}, b_ended
+        rid_again = await send_control(aw, "call_invite", {"call_id": new_call_id(), "to": f"u{b}"})
+        await expect_error(aw, rid_again, 40302, "尚未配对或已被拉黑")
+    finally:
+        await close_all(aw, bw)
+        call("/internal/blacklist", {"owner": a, "peer": b, "action": "remove"})
+
+    # accepted:remove 不误伤;被叫反向拉黑主叫 → 两个绑定连接都收 blocked
+    a2, b2 = uids.take(), uids.take()
+    prepare_pair(a2, b2)
+    aw2, bw2 = await connect(a2), await connect(b2)
+    try:
+        cid = new_call_id()
+        rid = await send_control(aw2, "call_invite", {"call_id": cid, "to": f"u{b2}"})
+        await expect_ack(aw2, rid)
+        await expect_incoming(bw2, cid, a2)
+        rid_accept = await send_control(bw2, "call_accept", {"call_id": cid})
+        await expect_ack(bw2, rid_accept)
+        await recv_type(aw2, "call_answered")
+        call("/internal/blacklist", {"owner": b2, "peer": a2, "action": "remove"})
+        await expect_silence(aw2, 0.4)
+        await expect_silence(bw2, 0.4)
+        call("/internal/blacklist", {"owner": b2, "peer": a2, "action": "add"})
+        a_ended = await recv_type(aw2, "call_ended")
+        assert a_ended["data"] == {"call_id": cid, "reason": "blocked"}, a_ended
+        b_ended = await recv_type(bw2, "call_ended")
+        assert b_ended["data"] == {"call_id": cid, "reason": "blocked"}, b_ended
+    finally:
+        await close_all(aw2, bw2)
+        call("/internal/blacklist", {"owner": b2, "peer": a2, "action": "remove"})
+
+
 async def main() -> None:
     """依次跑全部语音通话信号用例(账号 id 取 900000 段,避免与其它集成用例撞号)。"""
     base = 900000 + (int(time.time() * 1000) + os.getpid()) % 90000
@@ -750,6 +797,7 @@ async def main() -> None:
         ("响铃超时", case_timeout),
         ("断线", case_disconnects),
         ("限流", case_rate_limits),
+        ("拉黑中断", case_blacklist_interrupt),
     ]
     for name, case in cases:
         await case(uids)
