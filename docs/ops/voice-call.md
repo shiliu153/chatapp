@@ -16,10 +16,10 @@
 - 前置边界：项目已决定**不做后台/离线来电与推送**；首版只支持双方在前台在线时通话，不保存通话记录/录音，媒体固定强制走 TURN relay（`iceTransportPolicy: "relay"`），不降级 P2P。
 - 当前生产（2027-01-01）：实例 `f78cbb720a114159a18cc9665bc6983a`（cn-shanghai，2C2G），公网 `47.116.114.110`，内网 `172.24.26.70`；coturn `4.19.2-1.el8`（EPEL），systemd unit `coturn.service`。
 - 443 端口归 nginx，coturn 不使用 443；不要把 coturn 接进 nginx 反向代理。
-- 生产配置改动一律走 ALICLI（profile `moon`，`swas-open RunCommand`）；**不要打印、粘贴或提交 `TURN_SHARED_SECRET`**。
-- 改 `TURN_URLS` 前必须先向主人确认，并同步设计 §8.3、本手册 §5 与 [capacity-and-reliability.md](capacity-and-reliability.md) §10；当前生产 `.env` 尚未配置 TURN 相关键（批次 2 未上线）。
+- 生产配置改动走 ALICLI（profile `moon`，`swas-open RunCommand`）或主人明确授权的 SSH；**不要打印、粘贴或提交 `TURN_SHARED_SECRET`**。
+- 改 `TURN_URLS` 前必须先向主人确认，并同步设计 §8.3、本手册 §5 与 [capacity-and-reliability.md](capacity-and-reliability.md) §10；当前生产 `.env` 已于 2027-01-01 配置 TURN 相关键（批次 2 已上线，后端 `2ddf7f40`，验证见 §6.3 与 [release.md §6.48](release.md)）。
 
-## 2. 生产部署现状（2027-01-01 容量修正后）
+## 2. 生产部署现状（2027-01-01 容量修正与批次 2 上线后）
 
 | 项目 | 现状 |
 |---|---|
@@ -30,7 +30,9 @@
 | relay 端口段 | `min-port=49160`、`max-port=50159`（**1000 个 UDP 端口**；2027-01-01 由 49160–49200 扩大） |
 | 轻量防火墙 | 3478 TCP+UDP（RuleId `104cbc828a2944d98c157f8e1e945711`）、5349 TCP（`b7da663fd2384ac5a10e88579742206d`）、relay UDP `49160/50159`（`3b634f30ae6547f5be9dc618a615817b`，Remark `coturn relay UDP 49160-50159`） |
 | 校时 | `timedatectl` 已同步、NTP active（2027-01-01 复查偏差约 8.7 微秒） |
-| 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前） |
+| Django TURN 配置 | `/www/wwwroot/chatapp/chatapp/.env`（`www:www` 644）：`TURN_URLS` 3 条（UDP/TCP 3478 + TLS 5349，与 §4.1 一致）、`TURN_SHARED_SECRET`（与 `/etc/coturn/turn_shared_secret` 一致，64 位十六进制，只存在服务器）、`TURN_CREDENTIAL_TTL_SECONDS=7200`（2027-01-01 配置，密钥不落仓库/日志） |
+| Django 凭证接口 | 批次 2 已上线：后端 `origin/main` `2ddf7f40`（PR #1071）；匿名 POST 401、带 JWT 200（`urls` 3 条 / `ttl=7200` / `credential` 与独立 HMAC 计算一致） |
+| 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前）；`/www/backup/chatapp-env-20270101-193755.bak`（Django `.env` 配置 TURN 前，0600） |
 
 ## 3. coturn 部署与变更
 
@@ -112,7 +114,7 @@ aliyun swas-open ListFirewallRules --profile moon --region cn-shanghai \
 
 ## 4. Django 与 imserver 配置
 
-### 4.1 Django（批次 2 上线时生效）
+### 4.1 Django（批次 2，2027-01-01 已上线）
 
 ```dotenv
 # chatapp/.env；TURN_SHARED_SECRET 与服务器 /etc/coturn/turn_shared_secret 相同，禁止打印/提交
@@ -183,12 +185,13 @@ PY
 ### 6.3 凭证接口与强制 relay 检查
 
 ```bash
-# 批次 2 上线后（需要登录 JWT；不要把返回的 credential 写入日志或提交）
+# 批次 2 已上线（2027-01-01）：匿名调用回 401；需登录 JWT，不要把返回的 credential 写入日志或提交
 curl -s -X POST https://chat.shiliu153.cn/api/v1/im/call/turn_credentials \
   -H "Authorization: Bearer <JWT>"
 ```
 
 - 预期返回 `{urls:[3 个], username, credential, ttl:7200}`；响应 `urls` 与 `TURN_URLS` 完全一致；缺配置返回 503 + `50303`。
+- **2027-01-01 上线实测**：匿名 `POST` 返回 `401`；服务器侧用现有账号现签临时 JWT 调用返回 `200`，`urls` 为配置的 3 条、`ttl=7200`、`username` 为 `<now+7200>:u<id>`、`credential` 长度 28 且与用 `/etc/coturn/turn_shared_secret` 独立计算的 `Base64(HMAC-SHA1(...))` 一致（验证过程未打印密钥/credential）。
 - 强制 relay 检查：用批次 0 同类测试页（仅音频，`iceTransportPolicy: "relay"`、`bundlePolicy: "max-bundle"`、`rtcpMuxPolicy: "require"`）在两端建立连接，确认全部候选 `typ relay`、选中候选对为 `relay ↔ relay`、SDP 不含两端公网 IP、relay 端口落在 49160–50159，且 `getStats()` 双向 RTP 收发正常。
 - 详细协议数字与验证方法见 [批次 0 报告 §2](../reports/2027-01-01-voice-call-batch0-feasibility.md)。
 
@@ -221,7 +224,7 @@ systemctl restart coturn
 |---|---|
 | 443 端口冲突 | 443 归 nginx；coturn 只用 3478 与 5349，不要共用 443 |
 | STUN/TURN 连不上 | 查轻量防火墙与系统防火墙是否放通 3478 TCP+UDP、5349 TCP、relay UDP 49160–50159；`ss -lntup` 查监听；外网用 §6.2 探测 |
-| 凭证申请失败 503/50303 | Django `.env` 的 `TURN_URLS` 或 `TURN_SHARED_SECRET` 缺失/为空；批次 2 未上线时接口尚不存在 |
+| 凭证申请失败 503/50303 | Django `.env` 的 `TURN_URLS` 或 `TURN_SHARED_SECRET` 缺失/为空；若 404 先核对生产后端 SHA 是否已到含批次 2 的 `origin/main`（当前 `2ddf7f40`） |
 | TURN Allocate 401/403 | 检查 Django 与 coturn 的 `TURN_SHARED_SECRET` 是否一致、时钟是否同步（NTP）；临时凭证默认 2 小时 |
 | 通话建立失败、提示「无法建立语音连接，请检查网络」 | 常见为 TURN 未启动、端口未放通、relay 端口耗尽（§5）、证书过期或客户端媒体/权限问题；按 §6 验证并查 20 秒客户端超时 |
 | UDP 不通 | 确认 `TURN_URLS` 含 TLS 5349 兜底；企业网络可能限制 UDP |

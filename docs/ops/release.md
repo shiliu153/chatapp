@@ -2433,6 +2433,17 @@ deploy 模板与 `#1061`（`5eb75f24`）Ops 监控文档；2C2G 运行时观测�
 - **线上验证（2026-12-30 23:24 CST）**：`git rev-parse HEAD` = `a62065d8…`；`/api/v1/health` 200 `{"status":"ok"}`；`/api/v1/readyz` 200 `{"status":"ok","checks":{"db":"ok","redis":"ok"}}`；`/api/v1/app/config` 200（`latest_version=1.0.32`，未升版本）；重启后 `/www/wwwlogs/chatapp/app.log` 最近 200 行无 ERROR / Traceback。生产只读 shell 冒烟：`blocked_user_ids` 首次 1 条 SQL、二次 0 条 SQL；`visible_base(user).filter(pk=post_id).exists()` 1 条 SQL。
 - **留给人验**：无。
 
+## 6.48 2027-01-01 生产部署 `origin/main`（`2ddf7f40`，后端：语音通话 TURN 临时凭证接口上线，不升版本）
+
+**不升版本**（纯服务端，无 App/Web 可见变化）。上线内容：PR #1071（squash `2ddf7f40`）—— `POST /api/v1/im/call/turn_credentials` 本地 HMAC 签发 coturn REST 临时凭证（`urls` / `username` / `credential` / `ttl`，缺配置 503 + `50303`，60 次/小时/账号）；同时带上已合并 PR #1067（squash `fb3a589d`，批次 1 协议与 imserver 源码、文档；imserver 镜像与 Web `dist` 另按发布顺序部署）。无数据库迁移、无依赖变更、无 collectstatic 变更。
+
+- **生产 `.env` 配置（2027-01-01 19:37 CST）**：在服务器 `/www/wwwroot/chatapp/chatapp/.env` 新增 `TURN_URLS`（3 条：UDP/TCP 3478 + TLS 5349）、`TURN_SHARED_SECRET`（取自 `/etc/coturn/turn_shared_secret` 并校验与 `turnserver.conf` 的 `static-auth-secret` 一致，64 位十六进制）、`TURN_CREDENTIAL_TTL_SECONDS=7200`；备份 `/www/backup/chatapp-env-20270101-193755.bak`（0600），原属主/权限保持 `www:www` 644。操作过程不打印密钥/credential。
+- **目标与闸门**：`origin/main` `2ddf7f40270b12aad9238f2701aea8eae429def6`（属 `origin/main`；PR #1071 CI `backend` / `contract` / `web` / `smoke` / `pr-body` 全绿）。WSL `scripts/deploy_gate.py` →「改动面 13 个文件；必跑 contract、backend、web；必跑轨全绿 ✓ 可以部署」。本地 `scripts/verify.sh backend` 2265 tests OK、`verify.sh contract` 21/21 通过。
+- **回滚点（先记后动）**：旧后端 SHA `a62065d891affefb5362a5c12ba96cef44c338c1`；`.env` 备份 `/www/backup/chatapp-env-20270101-193755.bak`。回滚命令：`cd /www/wwwroot/chatapp && git reset --hard a62065d8 && /www/server/panel/pyenv/bin/supervisorctl -c /etc/supervisor/supervisord.conf restart chatapp-web:chatapp-web_00`；回滚 `.env` TURN 配置前先向主人确认（缺失时接口按设计回 503/50303）。本次无迁移，回滚无需撤销数据库。
+- **部署过程（19:38–19:39 CST）**：`git fetch origin main` → `git reset --hard 2ddf7f40` → `/www/wwwroot/chatapp-venv/bin/python3.11 manage.py check` 通过 → 重启 `chatapp-web:chatapp-web_00`（pid 74158，RUNNING；本次仅 web 使用 TURN 配置，未重启 celery/eval）。
+- **线上验证**：`/api/v1/health` 200；`/readyz` 200；`/` 200；匿名 `POST /api/v1/im/call/turn_credentials` → 401（`code=401`）；服务器侧用现签 JWT 调用 → 200，`urls` 3 条与配置一致、`ttl=7200`、`username` 格式 `<now+7200>:u<id>`、`credential` 长度 28 且与服务器侧独立 HMAC 计算一致（过程未输出密钥/credential/token）。
+- **留给人验**：生产 `.env` 的 TURN 密钥轮换/精简 `TURN_URLS` 按手册 §5/§9 仍需主人确认；真机通话与强制 relay 验收随批次 3/4 客户端上线执行。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,
