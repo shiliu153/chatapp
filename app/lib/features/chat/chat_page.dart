@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:mingcute_icons/mingcute_icons.dart';
 
+import '../../call/call_controller.dart';
 import '../../core/api_exception.dart';
 import '../../core/image_pick.dart';
 import '../../core/theme/app_typography.dart';
@@ -737,6 +738,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final imageEnabled = ref.read(imClientProvider).capabilities.image;
     final voiceEnabled = ref.read(imClientProvider).capabilities.voice;
     final readReceiptEnabled = ref.read(imClientProvider).capabilities.readReceipt;
+    // 语音通话入口:平台/控制器支持才显示(= 平台支持;无平台能力时按钮不出现)。
+    final callSupported = ref.watch(callPlatformSupportedProvider);
     // 对端读到哪:下行 read 帧实时更新,打开会话时由 controller 从会话列表补拉一次
     final peerReadSeq = ref.watch(chatPeerReadSeqProvider(widget.peerId));
     // 对端是否正在输入(批次 L-1):收到 typing 帧置真,5 秒没有新帧自动置假。
@@ -824,6 +827,17 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                 // 它的替代入口是设置页的「结束这段会话」;这里换成「Ta 的记忆」。
                 onMore: botPeer ? null : _unmatch,
                 onMemories: botPeer ? () => context.push('/bot/memories') : null,
+                // 语音通话入口(2026-12-31 计划 Task 11):只在已配对、非 bot、
+                // 非系统通知且平台支持时给;未配对/系统通知/bot 会话一像素不变。
+                onCall: !unmatched &&
+                        !botPeer &&
+                        !botBindingPending &&
+                        widget.peerId != systemNoticePeerId &&
+                        callSupported
+                    ? () => ref
+                        .read(callControllerProvider.notifier)
+                        .startCall(widget.peerId)
+                    : null,
               ),
             if (unmatched)
               Container(
@@ -1118,6 +1132,7 @@ class _ChatHeader extends StatelessWidget {
     required this.onTapTitle,
     this.onMore,
     this.onMemories,
+    this.onCall,
     this.typing = false,
     this.avatarUrl,
     this.heroTag,
@@ -1136,6 +1151,9 @@ class _ChatHeader extends StatelessWidget {
 
   /// 「Ta 的记忆」;只有当前对端是已绑定的 bot 时才给(页面规范 §5)。
   final VoidCallback? onMemories;
+
+  /// 「语音通话」;只有已配对真人会话且平台支持时才给(2026-12-31 计划 Task 11)。
+  final VoidCallback? onCall;
 
   final String? avatarUrl;
   final String? heroTag;
@@ -1228,6 +1246,13 @@ class _ChatHeader extends StatelessWidget {
               ),
             ),
           ),
+          if (onCall != null)
+            _HeaderIcon(
+              entryKey: const Key('chat.call'),
+              icon: MingCuteIcons.cellphoneLine,
+              label: '语音通话',
+              onTap: onCall!,
+            ),
           // 与左侧返回键等宽,保证「头像 + 名字」整块在屏幕上居中
           SizedBox(
             width: tokens.sizeTouchApp,
