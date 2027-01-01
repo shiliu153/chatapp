@@ -453,7 +453,11 @@ export const useCallStore = defineStore('call', () => {
     try {
       const engine = ensureMedia()
       await engine.requestMicrophone()
-      if (myEpoch !== epoch || phase.value !== 'inviting') return
+      if (myEpoch !== epoch || phase.value !== 'inviting') {
+        // 等权限期间被取消/隐藏:此时 releaseCallResources 已把 media 置空,旧引擎的流必须自己收掉
+        engine.disposeMicrophone()
+        return
+      }
       stage = 'cred'
       const creds = await credentialFetcher()
       if (myEpoch !== epoch || phase.value !== 'inviting') return
@@ -493,7 +497,11 @@ export const useCallStore = defineStore('call', () => {
     try {
       const engine = ensureMedia()
       await engine.requestMicrophone()
-      if (!isCurrentCall(id, myEpoch) || phase.value !== 'incoming') return
+      if (!isCurrentCall(id, myEpoch) || phase.value !== 'incoming') {
+        // 同上:被叫在权限弹窗期间通话结束,旧引擎的麦克风流不能泄漏
+        engine.disposeMicrophone()
+        return
+      }
       stage = 'cred'
       const creds = await credentialFetcher()
       if (!isCurrentCall(id, myEpoch) || phase.value !== 'incoming') return

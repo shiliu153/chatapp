@@ -482,6 +482,58 @@ describe('useCallStore 失败路径', () => {
   })
 })
 
+describe('useCallStore 权限/邀请阶段竞态', () => {
+  it('权限申请期间标签页隐藏: 授权返回后释放旧引擎麦克风且不再 invite/取凭证', async () => {
+    const gate = deferred()
+    media.requestMicrophone.mockImplementationOnce(async () => {
+      await gate.promise
+    })
+    const pending = store.startCall('u2')
+    await flush()
+    expect(store.phase).toBe('inviting')
+    expect(media.requestMicrophone).toHaveBeenCalledTimes(1)
+
+    setVisibility('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flush()
+    expect(store.phase).toBe('idle')
+    expect(media.disposeMicrophone).toHaveBeenCalledTimes(1)
+
+    gate.resolve()
+    await pending
+    await flush()
+    expect(media.disposeMicrophone.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(credentialCalls).toBe(0)
+    expect(client.calls.invite).toHaveLength(0)
+    expect(store.phase).toBe('idle')
+  })
+
+  it('inviting 阶段取消: 发 call_cancel 并进入 ended, 后续 invite ack 不改状态', async () => {
+    const ack = deferred()
+    client.inviteImpl = () => ack.promise
+    const pending = store.startCall('u2')
+    await flush()
+    expect(store.phase).toBe('inviting')
+    expect(store.callId).toMatch(/^[0-9a-f]{32}$/)
+    const id = store.callId
+
+    store.hangUp()
+    await flush()
+    expect(store.phase).toBe('ended')
+    expect(store.endReason).toBe('cancelled')
+    expect(store.errorText).toBe(CALL_TEXT.cancelled)
+    expect(client.calls.cancel).toEqual([id])
+    expect(media.disposeMicrophone).toHaveBeenCalled()
+
+    ack.resolve()
+    await pending
+    await flush()
+    expect(store.phase).toBe('ended')
+    expect(store.endReason).toBe('cancelled')
+    expect(media.peer).toBeNull()
+  })
+})
+
 describe('useCallStore 远端结束、超时兜底与幂等', () => {
   const cases: Array<[CallEndReason, 'outgoing' | 'incoming', string]> = [
     ['rejected', 'outgoing', CALL_TEXT.rejectedByPeer],

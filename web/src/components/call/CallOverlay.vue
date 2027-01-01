@@ -17,8 +17,10 @@ import EmberSwitch from '@/components/ember/EmberSwitch.vue'
 import { getImClient } from '@/im/client'
 import { useCallStore } from '@/call/callStore'
 import { CALL_TEXT } from '@/call/types'
+import { useSessionStore } from '@/stores/session'
 
 const call = useCallStore()
+const session = useSessionStore()
 const audioEl = ref<HTMLAudioElement | null>(null)
 const playBlocked = ref(false)
 const activeTitleId = `call-active-title-${useId()}`
@@ -106,6 +108,14 @@ watch(
     void syncRemoteAudio()
   },
   { flush: 'post' },
+)
+
+// 退出登录 / 被顶号 / 会话过期时统一清理:否则通话页停在登录页上且麦克风继续占用
+watch(
+  () => session.status,
+  (status) => {
+    if (status === 'loggedOut') call.dismiss()
+  },
 )
 
 onMounted(() => {

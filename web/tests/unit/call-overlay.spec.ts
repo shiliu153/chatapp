@@ -4,6 +4,7 @@ import CallOverlay from '@/components/call/CallOverlay.vue'
 import { useCallStore } from '@/call/callStore'
 import { setImClientFactory } from '@/im/client'
 import type { ImClient, ImEvent } from '@/im/types'
+import { useSessionStore } from '@/stores/session'
 import { freshPinia } from '../support/pinia'
 import { primevuePlugin } from '../support/ember'
 
@@ -171,7 +172,7 @@ describe('CallOverlay 通话页', () => {
   })
 })
 
-describe('CallOverlay idle 提示', () => {
+describe('CallOverlay idle 提示与会话退出', () => {
   it('idle 且有 errorText 时显示顶部提示,点知道了清空', async () => {
     store.phase = 'idle'
     store.errorText = '需要麦克风权限'
@@ -183,5 +184,16 @@ describe('CallOverlay idle 提示', () => {
     await flushPromises()
     expect(store.errorText).toBe('')
     expect(w.find('[data-test="call-notice"]').exists()).toBe(false)
+  })
+
+  it('退出登录(status=loggedOut)时结束本地通话并释放媒体', async () => {
+    store.phase = 'inCall'
+    store.peerId = 'u2'
+    await flushPromises()
+    const session = useSessionStore()
+    session.status = 'loggedOut'
+    await flushPromises()
+    expect(store.phase).toBe('idle')
+    expect(w.find('[data-test="call-overlay"]').exists()).toBe(false)
   })
 })
