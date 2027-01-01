@@ -628,6 +628,17 @@ export const useCallStore = defineStore('call', () => {
   }
 
   function hangUp(): void {
+    if (phase.value === 'inviting') {
+      const id = callId.value
+      if (id) {
+        finishCallLocally(id, 'cancel', 'cancelled', CALL_TEXT.cancelled, 'ended')
+      } else {
+        epoch += 1
+        releaseCallResources()
+        idleState(CALL_TEXT.cancelled, 'cancelled')
+      }
+      return
+    }
     if (phase.value === 'ringingOut') {
       cancel()
       return
