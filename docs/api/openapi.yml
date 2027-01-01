@@ -1678,6 +1678,45 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthStatus'
           description: ''
+  /api/v1/im/call/turn_credentials:
+    post:
+      operationId: im_call_turn_credentials_create
+      description: |-
+        签发当前账号的 coturn REST 临时凭证(POST /api/v1/im/call/turn_credentials)。
+
+        响应路径只做本地 HMAC 计算,不发起任何第三方网络调用;``TURN_SHARED_SECRET``
+        只存在于服务端 ``.env``,不进入响应之外的地方、也不写日志。
+
+        参数说明:
+            request: DRF 请求对象(无请求体;需要 Bearer JWT,全局权限类 ``IsAuthenticated``
+                与 ``IsNotHeavyBanned`` 自动生效)。
+
+        返回参数:
+            200 + ``{urls, username, credential, ttl}``;``urls`` 是 ``TURN_URLS``
+            逗号分隔后的非空条目(保留原始顺序与值),``username`` 为
+            ``<expire_unix>:<user.im_user_id>``,``credential`` 为
+            ``Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))``,``ttl`` 取
+            ``TURN_CREDENTIAL_TTL_SECONDS``(默认 7200)。``TURN_URLS`` 为空、
+            只有空白/逗号或 ``TURN_SHARED_SECRET`` 为空时返回 503 + ``50303``。
+
+        使用示例:
+            ``resp = self.client.post("/api/v1/im/call/turn_credentials")``
+            (见 ``im/tests.py`` 的 ``TurnCredentialsApiTests``)
+
+        备注信息:
+            每次调用都按 ``time.time()`` 现算过期时间戳与凭证,不落库、不缓存。
+            错误响应沿用契约 ``{code, message, request_id}``;503 时 ``code=50303``。
+      tags:
+      - im
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnCredentials'
+          description: ''
   /api/v1/im/images:
     post:
       operationId: im_images_create
@@ -5998,6 +6037,30 @@ components:
           type: string
       required:
       - access
+    TurnCredentials:
+      type: object
+      description: |-
+        语音通话 TURN 临时凭证的响应体(``POST /api/v1/im/call/turn_credentials``)。
+
+        ``urls`` 保留 ``settings.TURN_URLS`` 逗号分隔后的非空条目顺序与值;
+        ``username`` 形如 ``<expire_unix>:<user.im_user_id>``,``credential`` 是
+        ``Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))``,``ttl`` 为有效期秒数。
+      properties:
+        urls:
+          type: array
+          items:
+            type: string
+        username:
+          type: string
+        credential:
+          type: string
+        ttl:
+          type: integer
+      required:
+      - credential
+      - ttl
+      - urls
+      - username
     UnreadCount:
       type: object
       description: 未读数回执。

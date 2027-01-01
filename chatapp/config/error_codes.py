@@ -64,3 +64,7 @@ FRIEND_REQUEST_CONFLICT = 40903
 # 不复用 42901/42902(短信节流与锁定)、也不占 42904(每日喜欢额度)。
 FRIEND_REQUEST_DAILY_LIMIT = 42905
 FRIEND_REQUEST_COOLDOWN = 42906
+# 语音通话(批次 2):TURN 地址或共享密钥未配置时,凭证接口回 503 + 50303。
+# **一码一义**:不复用 50301(短信入队失败)与 50302(缺 ffmpeg);重试修不好,
+# 客户端提示「语音通话暂不可用」,运维检查服务端 .env 的 TURN_URLS / TURN_SHARED_SECRET。
+TURN_UNAVAILABLE = 50303  # 语音通话 TURN 服务未配置或暂不可用

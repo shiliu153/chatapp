@@ -468,6 +468,9 @@ DEVICES_WRITE_RATE = os.getenv("DEVICES_WRITE_RATE", _RELAXED or "30/hour")
 QR_INVITE_RATE = os.getenv("QR_INVITE_RATE", _RELAXED or "60/hour")
 FRIEND_REQUEST_WRITE_RATE = os.getenv("FRIEND_REQUEST_WRITE_RATE", _RELAXED or "60/hour")
 FRIEND_REQUEST_READ_RATE = os.getenv("FRIEND_REQUEST_READ_RATE", _RELAXED or "480/hour")
+# 语音通话 TURN 临时凭证:一次通话两端各取一次,正常使用一小时远到不了 60 次;
+# 额度只用来挡住脚本批量刷凭证(响应路径只做本地 HMAC,不调用第三方)。
+TURN_CREDENTIAL_RATE = os.getenv("TURN_CREDENTIAL_RATE", _RELAXED or "60/hour")
 
 # --- 二维码好友邀请 + 好友申请(2026-12-14)---
 # TTL 默认 10 分钟:二维码会被截图外泄,短 TTL 把窗口压到可接受范围,
@@ -480,6 +483,16 @@ QR_INVITE_SECRET = os.getenv("QR_INVITE_SECRET", "")
 # 两者都只拦「当日总量」与「同一对」,不影响正常加人;超限分别回 429/42905 与 429/42906。
 FRIEND_REQUEST_DAILY_LIMIT = int(os.getenv("FRIEND_REQUEST_DAILY_LIMIT", "20"))
 FRIEND_REQUEST_COOLDOWN_HOURS = int(os.getenv("FRIEND_REQUEST_COOLDOWN_HOURS", "24"))
+
+# --- 语音通话 TURN 临时凭证(批次 2)---
+# TURN 中继地址(逗号分隔,如 stun:turn.example.com:3478,turn:turn.example.com:3478?transport=udp)
+# 与 coturn 的 use-auth-secret 共享密钥一起只从服务端 .env 注入;密钥必须是至少 32 字节的
+# 随机值,不进客户端包、不进仓库、不打印到日志。任一为空时凭证接口回 503 + 50303,
+# 不降级到点对点直连(响应路径不做任何第三方网络调用)。
+TURN_URLS = os.getenv("TURN_URLS", "")
+TURN_SHARED_SECRET = os.getenv("TURN_SHARED_SECRET", "")
+# 临时凭证有效期(秒),默认 2 小时;客户端按 ttl 提前刷新。
+TURN_CREDENTIAL_TTL_SECONDS = int(os.getenv("TURN_CREDENTIAL_TTL_SECONDS", "7200"))
 
 # 资料抓取监控(M2):同一账号一小时内浏览「多少个不同的人」超过该值就记 WARNING。
 # 限流只能压慢抓取,这个计数是发现「正在被批量爬」的早期信号;只告警不拦截。
@@ -554,6 +567,7 @@ REST_FRAMEWORK = {
         "chat_voice": CHAT_VOICE_RATE,
         "profile_voice": PROFILE_VOICE_RATE,
         "voice_status": VOICE_STATUS_RATE,
+        "turn_credentials": TURN_CREDENTIAL_RATE,
         # 二维码签发与好友申请读写(2026-12-14):三个 scope 的额度理由见上方 *_RATE 注释。
         "qr_invite": QR_INVITE_RATE,
         "friend_request_write": FRIEND_REQUEST_WRITE_RATE,

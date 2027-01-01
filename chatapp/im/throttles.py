@@ -1,4 +1,4 @@
-"""IM 接口的限流:聊天图片与语音上传、语音转码状态轮询。"""
+"""IM 接口的限流:聊天图片与语音上传、语音转码状态轮询、语音通话 TURN 临时凭证。"""
 
 from rest_framework.throttling import SimpleRateThrottle
 
@@ -89,3 +89,13 @@ class VoiceStatusThrottle(UserScopedThrottle):
         if request.method != "GET":
             return True
         return super().allow_request(request, view)
+
+
+class TurnCredentialThrottle(UserScopedThrottle):
+    """按用户限流语音通话 TURN 临时凭证签发;额度见 ``settings.DEFAULT_THROTTLE_RATES["turn_credentials"]``。
+
+    生产额度 60 次/小时/账号:一次通话两端各取一次,正常使用远到不了;
+    额度只用来挡住脚本批量刷凭证(响应路径只做本地 HMAC,不调用第三方)。
+    """
+
+    scope = "turn_credentials"
