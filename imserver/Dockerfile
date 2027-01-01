@@ -4,7 +4,7 @@
 # L-3:base 钉「tag + 多架构 index digest」—— 上游 ubuntu:24.04 是滚动 tag,被重推就会
 # 悄悄换掉构建基线。两个 stage 必须用同一个 digest(否则 build 与 runtime 的 libssl3 等
 # 运行库版本可能不一致);升 Ubuntu 点版本时**两处一起改**,recipe 见 docs/ops/imserver.md §1.2。
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS build
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS build
 ENV DEBIAN_FRONTEND=noninteractive
 # apt:5 轮重试 + BuildKit 缓存挂载(口径见 docs/ops/imserver.md §1.2「构建失败的处置」)。
 # 为什么需要重试:构建容器直连 archive.ubuntu.com 会 502 / 超时(2026-11-21、2026-12-10 两次实测,
@@ -41,7 +41,7 @@ COPY . .
 RUN cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DIM_BUILD_TESTS=OFF \
  && cmake --build build
 
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ENV DEBIAN_FRONTEND=noninteractive
 # curl 是运行镜像的必需依赖,不是顺手装的工具:compose 里 imserver 的 healthcheck 就是
 # `curl -fsS http://127.0.0.1:9101/internal/healthz`(见 deploy/docker-compose.yml.tmpl),
