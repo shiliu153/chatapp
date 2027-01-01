@@ -3,7 +3,7 @@
 # 那条会去拉 docker/dockerfile 前端镜像,网络不好时反而多一个失败点。
 # L-3:与 imserver/Dockerfile 用同一个 base digest —— 测试镜像与生产镜像跑同一个 Ubuntu
 # 补丁级别,否则「测试绿了、生产红」可能来自系统库差异而不是代码。升级时两处一起改。
-FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 ENV DEBIAN_FRONTEND=noninteractive
 # apt:与 imserver/Dockerfile **同一套口径** —— 5 轮重试 + `-o Acquire::Retries=3` + `--fix-missing`
 # + BuildKit 缓存挂载 + `APT_MIRROR` 可换源;三条「为什么」的完整说明在那个文件里,口径见
