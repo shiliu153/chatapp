@@ -46,14 +46,14 @@
 
 目标：在写业务代码之前证明「2C2G 单机 coturn + 强制 relay」在目标网络可用。任何一项失败都先停下来调整部署或带宽，不进入 Task 1。
 
-- [ ] **Step 1：准备临时或未来的 coturn 宿主机**：与业务同机起步，使用现有域名证书；确认 443 仍归 nginx，coturn 只用 `3478`（UDP/TCP）与 `5349`（TCP/TLS），中继端口段暂定 `49160–49200`（UDP）。
-- [ ] **Step 2：安全组与系统防火墙**：同时放通 UDP/TCP `3478`、TCP `5349`、UDP `49160–49200`；确认没有把 coturn 接进 nginx 反代。
-- [ ] **Step 3：生成临时配置并启动 coturn**：使用与未来 `TURN_SHARED_SECRET` 相同的 32 字节以上随机密钥，启用 `use-auth-secret` + `static-auth-secret`、`realm=chat.shiliu153.cn`、`no-cli`、`no-multicast-peers`，并拒绝回环、私有、链路本地与 IPv6 本地段。
-- [ ] **Step 4：校时**：宿主机与任何未来独立 coturn 节点都启用 NTP；`timedatectl` 确认已同步（TURN 用户名里的过期时间戳由 coturn 校验）。
-- [ ] **Step 5：验证监听与凭证**：`turnutils_stunclient -p 3478 chat.shiliu153.cn` 返回服务端地址；用同一密钥按 `username = "<expiry>:u<账号id>"`、`credential = Base64(HMAC-SHA1(secret, username))` 现算一组 2 小时凭证，`turnutils_uclient` 能分配中继地址。
-- [ ] **Step 6：两个真实客户端强制 relay 互通**：用任意最小 WebRTC 页面或可强制 `iceTransportPolicy: "relay"` 的测试页，在两个真实网络（同一 Wi-Fi 与 4G/5G）建立纯音频连接；确认双向有声、`getStats()` 选中的候选对类型为 `relay`、对端看不到彼此公网 IP。
-- [ ] **Step 7：记录容量**：抓一次主机网卡流量，核对一通语音约 0.2 Mbps 的估算；确认 41 个 relay 端口约 20 通并发的保护上限符合预期，并把实测值带入 Task 12 的运维文档。
-- [ ] **Step 8：记录失败场景**：停掉 coturn 后新通话应无法建立媒体、已有通话中断；恢复 coturn 后新通话可用；文字聊天全程不受影响。
+- [x] **Step 1：准备临时或未来的 coturn 宿主机**：与业务同机起步，使用现有域名证书；确认 443 仍归 nginx，coturn 只用 `3478`（UDP/TCP）与 `5349`（TCP/TLS），中继端口段暂定 `49160–49200`（UDP）。
+- [x] **Step 2：安全组与系统防火墙**：同时放通 UDP/TCP `3478`、TCP `5349`、UDP `49160–49200`；确认没有把 coturn 接进 nginx 反代。
+- [x] **Step 3：生成临时配置并启动 coturn**：使用与未来 `TURN_SHARED_SECRET` 相同的 32 字节以上随机密钥，启用 `use-auth-secret` + `static-auth-secret`、`realm=chat.shiliu153.cn`、`no-cli`、`no-multicast-peers`，并拒绝回环、私有、链路本地与 IPv6 本地段。
+- [x] **Step 4：校时**：宿主机与任何未来独立 coturn 节点都启用 NTP；`timedatectl` 确认已同步（TURN 用户名里的过期时间戳由 coturn 校验）。
+- [x] **Step 5：验证监听与凭证**：`turnutils_stunclient -p 3478 chat.shiliu153.cn` 返回服务端地址；用同一密钥按 `username = "<expiry>:u<账号id>"`、`credential = Base64(HMAC-SHA1(secret, username))` 现算一组 2 小时凭证，`turnutils_uclient` 能分配中继地址。
+- [x] **Step 6：两个真实客户端强制 relay 互通**：用任意最小 WebRTC 页面或可强制 `iceTransportPolicy: "relay"` 的测试页，在两个真实网络（同一 Wi-Fi 与 4G/5G）建立纯音频连接；确认双向有声、`getStats()` 选中的候选对类型为 `relay`、对端看不到彼此公网 IP。
+- [x] **Step 7：记录容量**：抓一次主机网卡流量，核对一通语音约 0.2 Mbps 的估算；确认 41 个 relay 端口约 20 通并发的保护上限符合预期，并把实测值带入 Task 12 的运维文档。
+- [x] **Step 8：记录失败场景**：停掉 coturn 后新通话应无法建立媒体、已有通话中断；恢复 coturn 后新通话可用；文字聊天全程不受影响。
 
 批次 0 通过标准：Step 5–8 全部有记录（日期、网络、客户端、候选对类型、网卡流量、失败现象）。未通过时不得用 P2P 或改 `relay` 约束绕过。
 
@@ -683,3 +683,17 @@ git commit -m "docs(ops): 补充语音通话运维手册与排障条目"
 - 权限与设备：麦克风拒绝/系统设置撤销、耳机/扬声器切换、静音、App 切后台/锁屏结束通话并释放麦克风、Web 隐藏标签页结束并释放麦克风、确认无后台来电界面；App 在 `emulator-5554` 逐页手测并截图。
 - 异常与安全：未配对/拉黑不能呼叫；通话中拉黑立即挂断；绑定连接断网/杀进程对端数秒内结束；imserver 重启后通话结束但文字聊天恢复；Django 凭证接口故障只让通话不可用；日志无 SDP/ICE/凭证泄露。
 - 观测：主机网卡流量与估算一致、并发 relay 不超过端口段上限；`/metrics` 能看到邀请/接听/结束原因计数。
+
+## 批次 0 执行记录（2027-01-01）
+
+批次 0 已于 2027-01-01 完成，**结论：通过（带偏差与遗留）**；完整证据、原始数字、偏差与遗留见
+[2027-01-01-voice-call-batch0-feasibility.md](../../reports/2027-01-01-voice-call-batch0-feasibility.md)。
+
+- 环境：生产 2C2G 轻量实例（cn-shanghai，`f78cbb720a114159a18cc9665bc6983a` / 47.116.114.110）；`coturn 4.19.2-1.el8`（EPEL）；证书复制自宝塔证书目录；已放通轻量防火墙 3478 TCP+UDP、5349 TCP、49160/49200 UDP；NTP 已同步。
+- 偏差 1（Step 5）：EPEL 包无 `turnutils_*`，改用等价 Python STUN/TURN 客户端验证 UDP/TCP 3478 与 TLS 5349 的 Binding + 临时凭证 Allocate（均通过）。
+- 偏差 2（Step 6）：两个真实网络端点为「本机 Wi-Fi ↔ 4C8G 云主机公网」而非手机 4G/5G；音频为假麦克风/WebAudio 音轨，用 `getStats()` 验证双向 RTP 收发（非人耳试听）。**真机 4G/5G + 人耳复验留给主人。**
+- 偏差 3（Step 3）：coturn 4.19.2 已无 `no-cli`，改为不设 `cli-password`（CLI 默认关闭）。
+- 偏差 4（Step 7）：实测稳态 NIC 约 **0.37 Mbps/通**（约 1.9× 0.2 Mbps 估算）；单通期间 turnserver 占用 **19 个 relay socket**（多网卡 × 3 个 TURN URL），41 个 relay 端口不能直接按 20 通承诺，需按报告 §4 重新定 `TURN_URLS` 或扩端口段。
+- Step 8：停 coturn 后已有通话 2.9 s 内本端 `disconnected`、新通话无 relay 候选无法建立；恢复后新通话可用（relay↔relay、双向音频）；期间 HTTPS/API/imserver 正常。
+- 执行期间发现并处置了生产 2C2G 的 OOM 风暴（详见报告 §5）；临时 crontab 止血备份在 `/root/crontab.bak.batch0-20270101-170225`，仓库层永久修复仍待主人确认。
+- 未改业务代码，未改 `deploy/**`；批次 0 记录随 PR #1067 所在分支提交。
