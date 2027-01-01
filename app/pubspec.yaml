@@ -53,6 +53,12 @@ dependencies:
   # Web 端只出图不扫码(设计决策 4),所以那侧只引 `qrcode`。
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.5.1
+  # 语音通话(2026-12-31 计划 Task 9):flutter_webrtc 负责采集与 RTCPeerConnection,
+  # permission_handler 显式申请麦克风,audio_session 管音频焦点与中断监听。
+  # 版本由 `flutter pub get` 解析并锁定在 pubspec.lock,不手写未解析的版本号。
+  flutter_webrtc: ^1.8.0
+  permission_handler: ^13.1.1
+  audio_session: ^0.2.4
 
 dev_dependencies:
   flutter_test:
