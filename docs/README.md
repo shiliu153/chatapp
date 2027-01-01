@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **138** 份 / **16** 个目录(不含本文件)。
+共 **139** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -131,7 +131,7 @@ owner: scripts/docs_index.py
 | [11-mock.md](learning/interview/11-mock.md) | 全栈项目模拟 · 面试题 |
 | [README.md](learning/interview/README.md) | 好巧项目面试题库 · 510 道问答 |
 
-### `docs/ops/`(17 份)
+### `docs/ops/`(18 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -152,6 +152,7 @@ owner: scripts/docs_index.py
 | [runbook.md](ops/runbook.md) | 运维手册:告警处置与故障恢复 |
 | [security-review-onsite-checklist.md](ops/security-review-onsite-checklist.md) | 安全审查的现场核验清单（给人执行，只读优先） |
 | [superagent.md](ops/superagent.md) | superagent 运维手册(WSL) |
+| [voice-call.md](ops/voice-call.md) | 语音通话（TURN/coturn）运维手册 |
 
 ### `docs/pitfalls/`(8 份)
 

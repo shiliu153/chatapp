@@ -5,7 +5,7 @@
 
 # 运维手册:告警处置与故障恢复
 
-> 配套:`docs/reports/stress-test-2026-11-01.md`(自愈矩阵实测)、`docs/ops/imserver.md`(部署与探针)。
+> 配套:`docs/reports/stress-test-2026-11-01.md`(自愈矩阵实测)、`docs/ops/imserver.md`(部署与探针)、`docs/ops/voice-call.md`(语音通话 TURN/coturn 运维与容量口径)。
 > 目标:任何一条告警都能在 1 分钟内定位到「看哪块板 → 做什么」。
 
 ## 1. 探针与告警通道

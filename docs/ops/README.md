@@ -33,6 +33,7 @@
 | [bot-tools.md](bot-tools.md) | 改工具登记表 / 工具网关 / `date_diff` / 验证原生工具能力(`bot_tools`、`bot_prune_tool_runs`) | 操作前读 |
 | [nginx-security.md](nginx-security.md) | 配反代、安全头、后台 IP 白名单、媒体验签 | 操作前读 |
 | [push.md](push.md) | 推送链路契约(通道固定 `off`,只留接口与代码) | 改推送相关时读 |
+| [voice-call.md](voice-call.md) | 语音通话 TURN/coturn 部署、证书、端口、容量口径与排障 | 操作前读 |
 | [dual-server-vs-upgrade-2026-11-04.md](dual-server-vs-upgrade-2026-11-04.md) | 问「要不要上双机 / 要不要升配」时 | 决策记录,结论已定 |
 
 ## 2. 相关目录

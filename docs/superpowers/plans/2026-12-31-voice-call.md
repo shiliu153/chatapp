@@ -46,13 +46,13 @@
 
 目标：在写业务代码之前证明「2C2G 单机 coturn + 强制 relay」在目标网络可用。任何一项失败都先停下来调整部署或带宽，不进入 Task 1。
 
-- [x] **Step 1：准备临时或未来的 coturn 宿主机**：与业务同机起步，使用现有域名证书；确认 443 仍归 nginx，coturn 只用 `3478`（UDP/TCP）与 `5349`（TCP/TLS），中继端口段暂定 `49160–49200`（UDP）。
-- [x] **Step 2：安全组与系统防火墙**：同时放通 UDP/TCP `3478`、TCP `5349`、UDP `49160–49200`；确认没有把 coturn 接进 nginx 反代。
+- [x] **Step 1：准备临时或未来的 coturn 宿主机**：与业务同机起步，使用现有域名证书；确认 443 仍归 nginx，coturn 只用 `3478`（UDP/TCP）与 `5349`（TCP/TLS），中继端口段初始 `49160–49200`（UDP；2027-01-01 容量修正后扩为 `49160–50159`，见批次 0 执行记录）。
+- [x] **Step 2：安全组与系统防火墙**：同时放通 UDP/TCP `3478`、TCP `5349`、UDP 中继端口（初始 `49160–49200`，2027-01-01 扩为 `49160–50159`）；确认没有把 coturn 接进 nginx 反代。
 - [x] **Step 3：生成临时配置并启动 coturn**：使用与未来 `TURN_SHARED_SECRET` 相同的 32 字节以上随机密钥，启用 `use-auth-secret` + `static-auth-secret`、`realm=chat.shiliu153.cn`、`no-cli`、`no-multicast-peers`，并拒绝回环、私有、链路本地与 IPv6 本地段。
 - [x] **Step 4：校时**：宿主机与任何未来独立 coturn 节点都启用 NTP；`timedatectl` 确认已同步（TURN 用户名里的过期时间戳由 coturn 校验）。
 - [x] **Step 5：验证监听与凭证**：`turnutils_stunclient -p 3478 chat.shiliu153.cn` 返回服务端地址；用同一密钥按 `username = "<expiry>:u<账号id>"`、`credential = Base64(HMAC-SHA1(secret, username))` 现算一组 2 小时凭证，`turnutils_uclient` 能分配中继地址。
 - [x] **Step 6：两个真实客户端强制 relay 互通**：用任意最小 WebRTC 页面或可强制 `iceTransportPolicy: "relay"` 的测试页，在两个真实网络（同一 Wi-Fi 与 4G/5G）建立纯音频连接；确认双向有声、`getStats()` 选中的候选对类型为 `relay`、对端看不到彼此公网 IP。
-- [x] **Step 7：记录容量**：抓一次主机网卡流量，核对一通语音约 0.2 Mbps 的估算；确认 41 个 relay 端口约 20 通并发的保护上限符合预期，并把实测值带入 Task 12 的运维文档。
+- [x] **Step 7：记录容量**：抓一次主机网卡流量并记录 relay 端口占用（2027-01-01 实测：稳态约 0.37–0.38 Mbps/通 ≈ 1.9× 原 0.2 Mbps 估算；单通最坏 19 个 relay socket）。原 41 端口 ≈ 20 通的估算不成立，已按报告 §4 修正：端口段扩为 `49160–50159`（1000 个），按最坏 7 网络 ID/端 × 3 URL × 两端 = 42 socket/通，并发保护上限取 20 通；实测值与端口耗尽提示写入 Task 12 运维文档。
 - [x] **Step 8：记录失败场景**：停掉 coturn 后新通话应无法建立媒体、已有通话中断；恢复 coturn 后新通话可用；文字聊天全程不受影响。
 
 批次 0 通过标准：Step 5–8 全部有记录（日期、网络、客户端、候选对类型、网卡流量、失败现象）。未通过时不得用 P2P 或改 `relay` 约束绕过。
@@ -647,9 +647,9 @@ git commit -m "feat(app): 增加全局通话界面与聊天页语音入口"
 - Modify: `docs/superpowers/README.md`（设计/计划工作面状态）
 - Regenerate: `docs/README.md`、`docs/superpowers/archive/INDEX.md` 等索引生成物（如有变化）
 
-- [ ] **Step 1：写 `docs/ops/voice-call.md`**
+- [x] **Step 1：写 `docs/ops/voice-call.md`**（2027-01-01 已按容量口径修正先行落盘）
 
-至少包含：适用范围与前置（项目已决定不做后台来电/离线推送）；coturn 部署步骤（同机独立 systemd 或 compose 服务，不经 nginx；`3478` UDP/TCP、`5349` TCP/TLS、`49160–49200` UDP 中继端口；证书复用；开启 NTP）；一段完整配置示例（`use-auth-secret`、`static-auth-secret`、`realm`、`listening-port`、`tls-listening-port`、`min-port/max-port`、`no-cli`、`no-multicast-peers`、`denied-peer-ip` 覆盖回环/私有/链路本地/IPv6 本地段）；Django 环境变量 `TURN_URLS`/`TURN_SHARED_SECRET`/`TURN_CREDENTIAL_TTL_SECONDS` 与 imserver 新配置 `IM_CALL_RING_TIMEOUT_MS`/`IM_CALL_SIGNAL_MAX_BYTES`/`IM_CALL_INVITE_PER_MINUTE`/`IM_MAX_FRAME`；NTP 与凭证过期说明；容量（41 个 relay 端口约 20 通保护上限、约 0.2 Mbps/通估算与实测口径）；验证命令（STUN 探测、TURN 凭证申请、强制 relay 候选检查）；故障与回滚（停 coturn/回滚 imserver 镜像/回滚 App/Web 静态资源；文字聊天不受影响）；日志不要包含 SDP/ICE/凭证的提醒；常见问题（443 被 nginx 占用、端口未放通、时钟漂移、NAT 不通）。不修改 `deploy/**`。
+至少包含：适用范围与前置（项目已决定不做后台来电/离线推送）；coturn 部署步骤（同机独立 systemd 或 compose 服务，不经 nginx；`3478` UDP/TCP、`5349` TCP/TLS、`49160–50159` UDP 中继端口；证书复用；开启 NTP）；一段完整配置示例（`use-auth-secret`、`static-auth-secret`、`realm`、`listening-port`、`tls-listening-port`、`min-port/max-port`、`no-cli`（coturn 4.19.2 已无该选项，改为不设 `cli-password`）、`no-multicast-peers`、`denied-peer-ip` 覆盖回环/私有/链路本地/IPv6 本地段）；Django 环境变量 `TURN_URLS`/`TURN_SHARED_SECRET`/`TURN_CREDENTIAL_TTL_SECONDS` 与 imserver 新配置 `IM_CALL_RING_TIMEOUT_MS`/`IM_CALL_SIGNAL_MAX_BYTES`/`IM_CALL_INVITE_PER_MINUTE`/`IM_MAX_FRAME`；NTP 与凭证过期说明；容量（1000 个 relay 端口、最坏 42 socket/通 → 并发保护上限 20 通；实测约 0.37–0.38 Mbps/通 ≈ 原 0.2 Mbps 估算的 1.9 倍；端口耗尽时客户端提示「无法建立语音连接，请检查网络」的可预期失败路径；`TURN_URLS` 首版维持 3 个，改前先向主人确认）；验证命令（STUN 探测、TURN 凭证申请、强制 relay 候选检查；含 2027-01-01 新端口段复验结果）；故障与回滚（停 coturn/回滚 imserver 镜像/回滚 App/Web 静态资源/端口段回滚；文字聊天不受影响）；日志不要包含 SDP/ICE/凭证的提醒；常见问题（443 被 nginx 占用、端口未放通、时钟漂移、NAT 不通、端口耗尽、证书续期）。不修改 `deploy/**`。
 
 - [ ] **Step 2：更新交叉文档与坑手册**
 
@@ -689,11 +689,12 @@ git commit -m "docs(ops): 补充语音通话运维手册与排障条目"
 批次 0 已于 2027-01-01 完成，**结论：通过（带偏差与遗留）**；完整证据、原始数字、偏差与遗留见
 [2027-01-01-voice-call-batch0-feasibility.md](../../reports/2027-01-01-voice-call-batch0-feasibility.md)。
 
-- 环境：生产 2C2G 轻量实例（cn-shanghai，`f78cbb720a114159a18cc9665bc6983a` / 47.116.114.110）；`coturn 4.19.2-1.el8`（EPEL）；证书复制自宝塔证书目录；已放通轻量防火墙 3478 TCP+UDP、5349 TCP、49160/49200 UDP；NTP 已同步。
+- 环境：生产 2C2G 轻量实例（cn-shanghai，`f78cbb720a114159a18cc9665bc6983a` / 47.116.114.110）；`coturn 4.19.2-1.el8`（EPEL）；证书复制自宝塔证书目录；已放通轻量防火墙 3478 TCP+UDP、5349 TCP、中继 UDP 初始 49160/49200（2027-01-01 容量修正后扩至 49160/50159，见下）；NTP 已同步。
 - 偏差 1（Step 5）：EPEL 包无 `turnutils_*`，改用等价 Python STUN/TURN 客户端验证 UDP/TCP 3478 与 TLS 5349 的 Binding + 临时凭证 Allocate（均通过）。
 - 偏差 2（Step 6）：两个真实网络端点为「本机 Wi-Fi ↔ 4C8G 云主机公网」而非手机 4G/5G；音频为假麦克风/WebAudio 音轨，用 `getStats()` 验证双向 RTP 收发（非人耳试听）。**真机 4G/5G + 人耳复验留给主人。**
 - 偏差 3（Step 3）：coturn 4.19.2 已无 `no-cli`，改为不设 `cli-password`（CLI 默认关闭）。
-- 偏差 4（Step 7）：实测稳态 NIC 约 **0.37 Mbps/通**（约 1.9× 0.2 Mbps 估算）；单通期间 turnserver 占用 **19 个 relay socket**（多网卡 × 3 个 TURN URL），41 个 relay 端口不能直接按 20 通承诺，需按报告 §4 重新定 `TURN_URLS` 或扩端口段。
+- 偏差 4（Step 7）：实测稳态 NIC 约 **0.37 Mbps/通**（约 1.9× 0.2 Mbps 估算）；单通期间 turnserver 占用 **19 个 relay socket**（多网卡 × 3 个 TURN URL），41 个 relay 端口不能直接按 20 通承诺；已按下方「容量口径修正」收口（扩端口段到 1000 个、保护上限 20 通；未改 `TURN_URLS`）。
+- **容量口径修正（2027-01-01，同日收口）**：采用「扩大 relay 端口段」路线，**不改 `TURN_URLS`**（改前需主人确认，当轮两次确认询问均未获答复，维持批次 0 的 3 个 URL：UDP/TCP 3478 + TLS 5349）。生产配置（ALICLI `swas-open RunCommand`，profile `moon`）：`/etc/coturn/turnserver.conf` 的 `max-port` 49200→50159（`min-port=49160` 不变，备份 `/etc/coturn/turnserver.conf.bak.20270101-183949`）并 `systemctl restart coturn`（active）；轻量防火墙规则 `3b634f30ae6547f5be9dc618a615817b` 改为 UDP `49160/50159`（Remark `coturn relay UDP 49160-50159`）。新端口段复验通过：服务器侧 STUN/TURN（UDP/TCP/TLS）relay 端口 `49166`/`49789`/`49348`，本机经公网 `chat.shiliu153.cn` 的 relay 端口 `50122`/`49388`/`49439`，均在 49160–50159，STUN Binding + TURN Allocate 成功、Refresh(0) 释放正常。容量口径：1000 个端口，最坏 7 网络 ID/端 × 3 URL × 两端 = 42 socket/通 → **并发保护上限 20 通**（20×42=840≤1000；实测 19 socket/通约可撑 50 通，不作承诺）；实测 NIC 仍为约 0.37–0.38 Mbps/通。端口耗尽属预期失败路径，客户端提示「无法建立语音连接，请检查网络」。同步文档：设计 §3.1/§8.1/§8.2/§8.3/§12.2、Task 12、`docs/ops/voice-call.md`、`docs/ops/capacity-and-reliability.md` §10、runbook/ops 索引与报告附注。
 - Step 8：停 coturn 后已有通话 2.9 s 内本端 `disconnected`、新通话无 relay 候选无法建立；恢复后新通话可用（relay↔relay、双向音频）；期间 HTTPS/API/imserver 正常。
-- 执行期间发现并处置了生产 2C2G 的 OOM 风暴（详见报告 §5）；临时 crontab 止血备份在 `/root/crontab.bak.batch0-20270101-170225`，仓库层永久修复仍待主人确认。
+- 执行期间发现并处置了生产 2C2G 的 OOM 风暴（详见报告 §5）；临时 crontab 止血备份在 `/root/crontab.bak.batch0-20270101-170225`，仓库层永久修复（bot cron 全局串行锁模板）已于 2027-01-01 17:51 落地并完成生产切换（见报告 §5 与 runbook §11），24h 连续观察待回填。
 - 未改业务代码，未改 `deploy/**`；批次 0 记录随 PR #1067 所在分支提交。

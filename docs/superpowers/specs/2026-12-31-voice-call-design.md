@@ -77,7 +77,7 @@
 
 交友场景里，把公网 IP 暴露给刚配对的陌生人是一个实打实的隐私问题；WebRTC 的候选地址（`host` / `srflx`）会让懂技术的一方看到对方 IP。改成 `relay` 后，双方只看到 coturn 的地址，连接也只需要放通 3478/5349，不再依赖家庭路由器的端口映射。
 
-代价是每通电话的上下行都经过服务器。按 Opus 单声道 32 kbps 加 RTP/SRTP/UDP/IP 开销估算，单个方向约 50–55 kbps；经 TURN 中继后服务器上下行各约 100 kbps，合计约 0.2 Mbps/通，约 90 MB/小时/通（估算值，部署后以实际网卡计数为准）。2C2G 低并发足够；真正的限制是服务器流量包和公网带宽，而不是 CPU。
+代价是每通电话的上下行都经过服务器。按 Opus 单声道 32 kbps 加 RTP/SRTP/UDP/IP 开销估算，单个方向约 50–55 kbps；经 TURN 中继后服务器上下行各约 100 kbps，合计约 0.2 Mbps/通，约 90 MB/小时/通（原估算）。**2027-01-01 生产实测校正：2C2G `eth0` 稳态合计约 0.37–0.38 Mbps/通（约 166 MB/h/通），约为该估算的 1.9 倍，疑与同机 relay↔relay 经公网 IP 回环有关（未逐包归因）；口径见 §8.3。** 2C2G 低并发足够；真正的限制是端口占用、流量包和公网带宽，而不是 CPU。
 
 ### 3.2 为什么 TURN 凭证是 2 小时，而不是 10 分钟
 
@@ -328,12 +328,12 @@ idle ──call_invite(accepted by server)──▶ ringing
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `urls` | string[] | 来自 `TURN_URLS`，按逗号分隔原样返回；例如 STUN 与 TURN UDP/TCP/TLS 地址 |
+| `urls` | string[] | 来自 `TURN_URLS`，按逗号分隔原样返回；首版口径为 3 个 TURN URL（`turn:…:3478?transport=udp`、`turn:…:3478?transport=tcp`、`turns:…:5349?transport=tcp`，见 §8.2/§8.3；改 `TURN_URLS` 前需主人确认并同步 §8.3） |
 | `username` | string | `<过期unix秒>:u<账号id>` |
 | `credential` | string | Base64(HMAC-SHA1(secret, username)) |
 | `ttl` | int | 有效秒数，默认 7200 |
 
-- 配置（Django 环境变量/`settings`）：`TURN_URLS`（必须非空）、`TURN_SHARED_SECRET`（必须非空，至少 32 字节随机值）、`TURN_CREDENTIAL_TTL_SECONDS`（默认 7200）。缺少 `TURN_URLS` 或密钥时返回 `503` + 新业务码 `50303`（`TURN_UNAVAILABLE`），不要返回空配置或 500。
+- 配置（Django 环境变量/`settings`）：`TURN_URLS`（必须非空；首版 3 个 TURN URL 见 §8.2/§8.3，改前需主人确认）、`TURN_SHARED_SECRET`（必须非空，至少 32 字节随机值）、`TURN_CREDENTIAL_TTL_SECONDS`（默认 7200）。缺少 `TURN_URLS` 或密钥时返回 `503` + 新业务码 `50303`（`TURN_UNAVAILABLE`），不要返回空配置或 500。
 - 新增 `TURN_UNAVAILABLE = 50303` 到 `config/error_codes.py`，并同步 `docs/api/errors.md`（遵守一码一义，前 3 位为 HTTP 状态码）。
 - 响应路径只做本地 HMAC 计算，不访问任何第三方网络，符合项目纪律。
 - 接口实现落在 `chatapp/im/views.py`、`chatapp/im/urls.py`、`chatapp/im/throttles.py`、`chatapp/im/serializers.py`；按接口契约同步 `docs/api/im.md`，由命令重生成 `docs/api/openapi.yml` 与 `web/src/api/schema.d.ts`。
@@ -344,18 +344,20 @@ idle ──call_invite(accepted by server)──▶ ringing
 - 监听与端口：
   - `listening-port=3478`：放通 UDP/TCP；
   - `tls-listening-port=5349`：放通 TCP/TLS；
-  - relay 端口段 `min-port=49160`、`max-port=49200`（41 个 UDP 端口，最多约 20 通并发中继；这也是首版天然并发上限）；阿里云安全组和系统防火墙同时放通 UDP 49160–49200。
+  - relay 端口段 `min-port=49160`、`max-port=50159`（1000 个 UDP 端口；按每端最多 7 个网络 ID × 3 个 TURN URL × 两端 = 42 个 relay socket/通计算，并发保护上限 20 通，见 §8.3）；阿里云轻量防火墙和系统防火墙同时放通 UDP 49160–50159。2027-01-01 生产已按此修改并验证。
   - 443 当前由 nginx 占用，不分配给 coturn；除非以后给 coturn 独立公网 IP，否则不要尝试共用 443。
 - 认证：`use-auth-secret` + `static-auth-secret`（与 `TURN_SHARED_SECRET` 相同），不配置固定静态用户；`realm` 使用站点域名。
-- 安全：`no-cli`、`no-multicast-peers`，并用 `denied-peer-ip` 拒绝回环、私有网段、链路本地和 IPv6 本地段（`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、`::1`、`fc00::/7`、`fe80::/10`），防止把中继当跳板访问内网。
+- 安全：CLI 关闭（不设置 `cli-password`；coturn 4.19.2 已移除 `no-cli` 选项）、`no-multicast-peers`，并用 `denied-peer-ip` 拒绝回环、私有网段、链路本地和 IPv6 本地段（`127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`169.254.0.0/16`、`::1`、`fc00::/7`、`fe80::/10`），防止把中继当跳板访问内网。
 - 时间同步：TURN 凭证的时间戳由 coturn 校验，Django 与 coturn 必须都启用 NTP；若以后把 coturn 迁到另一台机器，两边都要校时。
 - 观测：首版不新增采集组件；用 imserver 的通话指标和主机/阿里云带宽监控观察 TURN 使用量。若以后 TURN 独立部署，再补 coturn 自带统计/日志采集。
 - 部署不修改 `deploy/**`（该目录只能由主人改）；步骤、示例配置片段、回滚与排障写进新的常驻运维文档 `docs/ops/voice-call.md`，并从 `docs/ops/runbook.md` 链接过去。
 
-### 8.3 容量口径
+### 8.3 容量口径（2027-01-01 批次 0 实测修正）
 
-- 首版绑定 41 个 relay 端口，按每通两端各占一个 allocation 估算，最多约 20 通同时中继；超出时新通话会初始化失败，客户端提示「无法建立语音连接」。这只是保护上限，不是容量承诺。
-- 估算每通约 0.2 Mbps（上下行合计）；5 通约 1 Mbps。上线前在真实网络下测一次单向/双向语音与主机网卡流量，再决定是否扩端口段或迁 TURN 到独立机器。
+- **带宽**：生产 2C2G 上两端 Opus 各约 32.5 kbps 时，`eth0` 稳态合计约 **0.37–0.38 Mbps/通**（约 166 MB/h/通），约为原 0.2 Mbps 估算的 **1.9 倍**；推测与同机 relay↔relay 经公网 IP 回环（hairpin）有关，未逐包拆分归因。按 0.37 Mbps 计：5 通 ≈ 1.85 Mbps（约 0.83 GB/h），20 通 ≈ 7.4 Mbps（约 3.3 GB/h）；200 Mbps 带宽不是首要限制，端口占用与流量包才是。
+- **TURN_URLS**：首版维持 3 个 TURN URL（UDP 3478、TCP 3478、TLS 5349；每个 URL × 客户端每个网络 ID 都会产生一路 relay allocation）。**改 `TURN_URLS` 前需主人确认，并同步重算本节与 [capacity-and-reliability.md §10](../../ops/capacity-and-reliability.md)**。
+- **端口段与并发保护上限**：relay 端口段 `min-port=49160`、`max-port=50159`（1000 个 UDP 端口；阿里云轻量防火墙与系统防火墙同步放通 UDP 49160–50159）。按最坏口径每端最多 7 个网络 ID × 3 个 URL = 21 个 allocation，两端合计 **42 个 relay socket/通**；20 × 42 = 840 ≤ 1000，因此首版**并发保护上限取 20 通**。批次 0 实测单通最坏 19 个 relay socket（多网卡端 15 + 单网卡端 4），按实测比例约可撑 50 通，但只作实测证据；这只是保护上限，不是容量承诺。
+- **端口耗尽提示**：端口耗尽或 relay 分配失败时，客户端拿不到 relay 候选，连接在 20 秒内失败并提示「无法建立语音连接，请检查网络」；客户端结束本次呼叫，不重试其它 URL、不降级到 P2P。这是可预期失败路径。运维用 `ss -unpa | grep turnserver | wc -l` 观察 allocation 数；接近上限时经主人确认扩端口段（同步防火墙）或迁 TURN 到独立机器。
 
 ## 9. 客户端设计
 
@@ -472,7 +474,7 @@ Web 细节：
 5. 权限与设备：麦克风拒绝、系统设置里撤销权限、耳机/扬声器切换、静音；App 切后台/锁屏结束通话，Web 隐藏标签页结束通话并释放麦克风；确认无后台来电界面。
 6. 异常与安全：未配对/拉黑不能呼叫；通话中拉黑立即挂断；绑定连接断网/杀进程后对端在数秒内结束；imserver 重启后通话结束但聊天恢复；Django 凭证接口故障时只有通话不可用。
 7. App UI 按仓库规则在安卓模拟器 emulator-5554 逐页手测并留截图；真实 WebRTC 通话还需要至少两台真实设备/两个浏览器加移动网络，模拟器本身不能替代 NAT 验收。
-8. 观测：主机网卡流量与估算一致、并发 relay 分配不超过端口段上限；imserver 可看到呼叫开始/结束原因计数；日志无 SDP/ICE/凭证泄露。
+8. 观测：主机网卡流量符合 §8.3 口径（约 0.37–0.38 Mbps/通）、并发 relay 分配不超过端口段上限（保护上限 20 通）；imserver 可看到呼叫开始/结束原因计数；日志无 SDP/ICE/凭证泄露。
 
 ### 12.3 文档与契约联动
 

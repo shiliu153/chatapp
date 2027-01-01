@@ -147,6 +147,8 @@ denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 - 并发上限：不能直接按「41 ÷ 2 = 20 通」承诺。需先定 `TURN_URLS` 集合（每个 URL × 网卡会产生 relay 候选/分配），或扩大 relay 端口段（如 `min-port/max-port` 到更大范围）后再给出并发保护上限；首版也应把「端口耗尽」当作可预期失败路径（客户端提示「无法建立语音连接」）。
 - 同机 hairpin（推测）：单机同时承担两端 relay，relay↔relay 走公网 IP 会使 NIC 计数约翻倍；若流量包紧张，后续可评估把 TURN 迁独立机或限制 `TURN_URLS`，但不在批次 0 处理。
 
+> **2027-01-01 收口（后续决定，不改上文原始数字）**：采用「扩大 relay 端口段」路线，**未改 `TURN_URLS`**（改前需主人确认，当轮未获确认答复，维持批次 0 的 3 个 TURN URL）。生产 `min-port/max-port` 已扩至 `49160–50159`（1000 个 UDP 端口；备份 `/etc/coturn/turnserver.conf.bak.20270101-183949`），轻量防火墙 UDP 规则同步为 `49160/50159`；按 7 网络 ID/端 × 3 URL × 两端 = 42 socket/通，**并发保护上限 20 通**（20×42=840 ≤ 1000；实测 19 socket/通约 50 通，不作承诺）。新端口段 STUN/TURN（UDP/TCP/TLS）复验通过：服务器侧 relay 端口 `49166`/`49789`/`49348`，本机经公网 relay 端口 `50122`/`49388`/`49439`，均落在 49160–50159，Refresh(0) 释放正常。口径见 [容量页 §10](../ops/capacity-and-reliability.md)、[voice-call.md](../ops/voice-call.md) 与设计 §8.3。
+
 ## 5. 附：执行期间生产 2C2G OOM 事故与临时处置（2027-01-01）
 
 > 这一节是批次 0 执行中发现的生产故障，不属于计划内步骤；临时止血已做，**永久修复已于 2027-01-01 落地**（保留临时锁并固化为仓库模板，见本节末与 [runbook §11](../ops/runbook.md)）。
