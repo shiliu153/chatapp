@@ -1,4 +1,4 @@
-"""IM 接口的入参校验与响应序列化:聊天图片、语音上传与语音转码状态。"""
+"""IM 接口的入参校验与响应序列化:聊天图片、语音上传、语音转码状态与通话 TURN 凭证。"""
 
 from django.conf import settings
 from drf_spectacular.utils import inline_serializer
@@ -93,3 +93,16 @@ VOICE_QUEUED_RESPONSE = inline_serializer("VoiceQueued", fields={
     "retry_after": serializers.IntegerField(),
 })
 
+
+class TurnCredentialsSerializer(serializers.Serializer):
+    """语音通话 TURN 临时凭证的响应体(``POST /api/v1/im/call/turn_credentials``)。
+
+    ``urls`` 保留 ``settings.TURN_URLS`` 逗号分隔后的非空条目顺序与值;
+    ``username`` 形如 ``<expire_unix>:<user.im_user_id>``,``credential`` 是
+    ``Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))``,``ttl`` 为有效期秒数。
+    """
+
+    urls = serializers.ListField(child=serializers.CharField())
+    username = serializers.CharField()
+    credential = serializers.CharField()
+    ttl = serializers.IntegerField()

@@ -5,7 +5,7 @@
 
 # IM 会话凭证
 
-本分册含 5 个接口:获取 IM 登录凭证、上传聊天图片、上传聊天语音、查询聊天语音的转码状态,以及 nginx 内部验签子请求 `GET /im/images/auth`(不是给客户端调的,见 6.3)。聊天消息本身走自建 IM(`imserver/`),这些接口只负责发放登录所需的凭证,以及提供发图/发语音前置的上传通道。
+本分册含 6 个接口:获取 IM 登录凭证、上传聊天图片、上传聊天语音、查询聊天语音的转码状态、获取语音通话 TURN 临时凭证,以及 nginx 内部验签子请求 `GET /im/images/auth`(不是给客户端调的,见 6.3)。聊天消息本身走自建 IM(`imserver/`),这些接口只负责发放登录所需的凭证、提供发图/发语音前置的上传通道,以及为语音通话签发 TURN 临时凭证。
 
 聊天记录搜索(`GET /im/api/search`)、会话列表、历史消息、会话置顶/免打扰(`POST /im/api/conversations/flags`)、多选删除(`POST /im/api/messages/delete`)与 WS 帧一样属于 imserver 的内部契约,**不在本分册**(它们不走 `/api/v1` 门禁);文档见 [`docs/ops/imserver.md`](../ops/imserver.md) §16(搜索)、§15(已读回执)、§19(置顶/免打扰,含会话列表新增的 `pinned`/`muted` 字段与排序口径)与 §21(多选删除,单方删除的产品口径与三处读口径)。
 
@@ -351,3 +351,58 @@ curl http://<域名>/api/v1/im/voices/46 \
 | 401 | 401 | 未认证或令牌失效 | 重新登录或刷新令牌 |
 | 403 | 403 | 账号被重封禁,禁止使用(全域 403) | 提示用户账号受限 |
 | 429 | 429 | 轮询过于频繁(480 次/小时) | 按 `retry_after` 退避后再查 |
+
+---
+
+### 6.6 获取语音通话 TURN 临时凭证
+
+> `POST` `/api/v1/im/call/turn_credentials` · 需要鉴权 · 限流 60 次/小时(按账号)
+
+**接口描述**
+
+为语音通话的 coturn REST 认证签发一组 2 小时有效的临时凭证。媒体只走 TURN 中继:客户端把 `urls` / `username` / `credential` 原样放进 `RTCPeerConnection` 的 `iceServers`(并固定 `iceTransportPolicy: "relay"`)。服务端只做本地 HMAC-SHA1 计算,响应路径没有任何第三方网络调用;`TURN_SHARED_SECRET` 只存在于服务端 `.env`,不会下发也不会写日志。
+
+- `username = "<过期时间戳>:<本账号 IM 账号>"`,其中 IM 账号固定为 `u{user_id}`(如 `u21`)
+- `credential = Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))`(coturn `use-auth-secret` 模式)
+- 服务端未配置 `TURN_URLS` 或 `TURN_SHARED_SECRET` 时返回 `503` + `50303`,不降级到点对点直连
+- 凭证只用于 TURN 分配/中继,过期后重新调用本接口即可
+
+**请求参数**
+
+无(Body 为空)。
+
+**响应参数**
+
+| 参数名称 | 类型 | 描述 |
+|----------|------|------|
+| urls | String[] | TURN/STUN 地址列表(`TURN_URLS` 逗号分隔后的非空条目,保留原始顺序与值) |
+| username | String | TURN 用户名,格式 `<过期 Unix 时间戳>:<im_user_id>`(如 `1720007200:u21`) |
+| credential | String | TURN 密码,`Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))` |
+| ttl | Integer | 凭证有效期(秒),默认 `7200`(2 小时) |
+
+**请求示例**
+
+```bash
+curl -X POST http://<域名>/api/v1/im/call/turn_credentials \
+  -H "Authorization: Bearer <access>"
+```
+
+**响应示例**
+
+```json
+{
+  "urls": ["stun:turn.example.com:3478", "turn:turn.example.com:3478?transport=udp"],
+  "username": "1720007200:u21",
+  "credential": "q1w2e3r4t5y6u7i8o9p0+abc=",
+  "ttl": 7200
+}
+```
+
+**错误码**
+
+| 错误码 | HTTP | 描述 | 处理建议 |
+|--------|------|------|----------|
+| 401 | 401 | 未认证或令牌失效 | 重新登录或刷新令牌 |
+| 403 | 403 | 账号被重封禁,禁止使用(全域 403) | 提示用户账号受限 |
+| 429 | 429 | 凭证签发过于频繁(60 次/小时) | 稍后再试 |
+| 50303 | 503 | 语音通话暂不可用:服务端未配置 TURN 地址或共享密钥 | 提示用户语音通话暂不可用,联系运维检查 `TURN_URLS` / `TURN_SHARED_SECRET` |

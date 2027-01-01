@@ -21,7 +21,7 @@
 | [moderation.md](moderation.md) | 举报与拉黑 |
 | [feedback.md](feedback.md) | 意见反馈 |
 | [feed.md](feed.md) | 广场动态 |
-| [im.md](im.md) | IM 会话凭证与聊天媒体上传 |
+| [im.md](im.md) | IM 会话凭证、聊天媒体上传与语音通话 TURN 凭证 |
 | [app.md](app.md) | 应用版本配置(启动时最小版本拦截) |
 | [telemetry.md](telemetry.md) | 客户端错误上报(前端未捕获异常 → 日志/指标) |
 | [push.md](push.md) | 推送设备与通知偏好(极光 registration_id 上报、五类通知开关)。**该能力不启用**:通道固定 `PUSH_PROVIDER=off`,见分册首部说明 |
@@ -33,9 +33,9 @@
 ## 接口一览
 
 <!-- BEGIN generated:api-summary -->
-本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **77** paths / **94** operations。
+本目录共 **16** 份人读分册 + 本页;`openapi.yml` 共 **78** paths / **95** operations。
 
-下表 **94** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
+下表 **95** 行与 `openapi.yml` 的操作集合**逐一相等**(缺一行 / 多一行 / 重复一行,`python scripts/docs_index.py --check` 即红)。
 <!-- END generated:api-summary -->
 
 | 方法 | 路径 | 说明 | 分册 |
@@ -85,6 +85,7 @@
 | POST | `/api/v1/im/voices` | 上传聊天语音(转码 m4a,返回签名 URL;抢不到转码槽回 202) | [im](im.md) |
 | GET | `/api/v1/im/voices/{voice_id}` | 查询聊天语音转码状态(pending / ready / failed) | [im](im.md) |
 | GET | `/api/v1/im/images/auth` | 媒体验签(nginx 内部子请求:聊天媒体与资料语音) | [im](im.md) |
+| POST | `/api/v1/im/call/turn_credentials` | 获取语音通话 TURN 临时凭证 | [im](im.md) |
 | GET | `/api/v1/app/config` | 获取应用最低版本配置 | [app](app.md) |
 | POST | `/api/v1/reports` | 举报用户 | [moderation](moderation.md) |
 | POST | `/api/v1/feedback` | 提交意见反馈 | [feedback](feedback.md) |

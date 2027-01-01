@@ -1,4 +1,4 @@
-"""IM 接口:签发 userSig、上传聊天图片与语音、查语音转码状态、nginx 验签子请求。
+"""IM 接口:签发 userSig、上传聊天图片与语音、查语音转码状态、签发 TURN 临时凭证、nginx 验签子请求。
 
 设计要点:
     IM 账号的供给由本模块自己保证:**每次**签发都同步调一次幂等建号
@@ -31,8 +31,12 @@
     - 接口契约:docs/api/im.md
 """
 
+import base64
+import hashlib
+import hmac
 import io
 import logging
+import time
 import uuid
 from urllib.parse import parse_qs, urlsplit
 
@@ -51,14 +55,17 @@ from rest_framework.response import Response
 
 from accounts import device_session
 from config import error_codes, idempotency, images, storage, transcode_gate
+from config.request_id import current_request_id
 
 from . import media_sign, transcode_queue, voice
 from .client import ensure_account, kick_user, set_session_version
 from .models import ChatImage, ChatVoice, TranscodeStatus
 from .serializers import (VOICE_QUEUED_RESPONSE, ChatImageUploadSerializer,
-                          ChatVoiceUploadSerializer, VoiceStatusSerializer)
+                          ChatVoiceUploadSerializer, TurnCredentialsSerializer,
+                          VoiceStatusSerializer)
 from .tasks import kick_pending_key, transcode_chat_voice
-from .throttles import (ChatImageThrottle, ChatVoiceThrottle, UserSigThrottle,
+from .throttles import (ChatImageThrottle, ChatVoiceThrottle,
+                        TurnCredentialThrottle, UserSigThrottle,
                         VoiceStatusThrottle)
 from .token import mint_im_token
 
@@ -550,3 +557,46 @@ def image_auth(request):
         return Response({"code": 403, "message": "图片链接已失效"}, status=403)
     return Response(status=204)
 
+
+@extend_schema(request=None, responses={200: TurnCredentialsSerializer})
+@api_view(["POST"])
+@throttle_classes([TurnCredentialThrottle])
+def turn_credentials(request):
+    """签发当前账号的 coturn REST 临时凭证(POST /api/v1/im/call/turn_credentials)。
+
+    响应路径只做本地 HMAC 计算,不发起任何第三方网络调用;``TURN_SHARED_SECRET``
+    只存在于服务端 ``.env``,不进入响应之外的地方、也不写日志。
+
+    参数说明:
+        request: DRF 请求对象(无请求体;需要 Bearer JWT,全局权限类 ``IsAuthenticated``
+            与 ``IsNotHeavyBanned`` 自动生效)。
+
+    返回参数:
+        200 + ``{urls, username, credential, ttl}``;``urls`` 是 ``TURN_URLS``
+        逗号分隔后的非空条目(保留原始顺序与值),``username`` 为
+        ``<expire_unix>:<user.im_user_id>``,``credential`` 为
+        ``Base64(HMAC-SHA1(TURN_SHARED_SECRET, username))``,``ttl`` 取
+        ``TURN_CREDENTIAL_TTL_SECONDS``(默认 7200)。``TURN_URLS`` 为空、
+        只有空白/逗号或 ``TURN_SHARED_SECRET`` 为空时返回 503 + ``50303``。
+
+    使用示例:
+        ``resp = self.client.post("/api/v1/im/call/turn_credentials")``
+        (见 ``im/tests.py`` 的 ``TurnCredentialsApiTests``)
+
+    备注信息:
+        每次调用都按 ``time.time()`` 现算过期时间戳与凭证,不落库、不缓存。
+        错误响应沿用契约 ``{code, message, request_id}``;503 时 ``code=50303``。
+    """
+    urls = [item.strip() for item in settings.TURN_URLS.split(",") if item.strip()]
+    if not urls or not settings.TURN_SHARED_SECRET:
+        return Response({"code": error_codes.TURN_UNAVAILABLE,
+                         "message": "语音通话暂不可用",
+                         "request_id": current_request_id()}, status=503)
+    ttl = settings.TURN_CREDENTIAL_TTL_SECONDS
+    expires_at = int(time.time()) + ttl
+    username = f"{expires_at}:{request.user.im_user_id}"
+    digest = hmac.new(settings.TURN_SHARED_SECRET.encode("utf-8"),
+                      username.encode("utf-8"), hashlib.sha1).digest()
+    credential = base64.b64encode(digest).decode("ascii")
+    return Response({"urls": urls, "username": username,
+                     "credential": credential, "ttl": ttl})

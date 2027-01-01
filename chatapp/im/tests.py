@@ -13,12 +13,16 @@
     - 语音上传:成功返回四元组 + ``status``、时长/格式校验、缺 ffmpeg 回 503+50302、
       抢不到转码槽改走异步(202 + pending,worker 跑完轮询变 ready)、限流;
     - 语音转码状态轮询(``GET /im/voices/{id}``):三态、只给创建者本人看、限流;
+    - 语音通话 TURN 临时凭证接口:签发内容与 HMAC 计算、缺配置回 503+50303、限流、不出网;
     - 异步转码残骸兜底清理命令(``voice_transcode_cleanup``);
     - 副作用任务:``False`` 转异常以触发重试、缺用户时静默、注销删号不查库、
       解除配对时双向拉黑。
 """
 
 import io
+import base64
+import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -73,7 +77,7 @@ from .client import (MATCH_NOTICE_TEXT,
                      set_profile_nick, set_session_version)
 from . import self_client, transcode_queue
 from .models import ChatImage, ChatImageStatus, ChatVoice, ChatVoiceStatus, TranscodeStatus
-from .throttles import ChatImageThrottle
+from .throttles import ChatImageThrottle, TurnCredentialThrottle
 from .token import mint_im_token, verify_im_token
 from .tasks import (ban_lifted, ban_notice,
                     delete_account as delete_account_task,
@@ -3265,3 +3269,95 @@ class ReconcileTaskTests(TestCase):
                                        "failed", "dry_run"})
         self.assertEqual(result["accounts"], get_user_model().objects.count())
         self.assertTrue(result["dry_run"] is False)
+
+
+@override_settings(
+    TURN_URLS="stun:turn.test:3478,turn:turn.test:3478?transport=udp",
+    TURN_SHARED_SECRET="s" * 32,
+    TURN_CREDENTIAL_TTL_SECONDS=7200,
+)
+class TurnCredentialsApiTests(APITestCase):
+    """``POST /im/call/turn_credentials``:签发内容、配置缺失 503、限流、不出网。"""
+
+    url = "/api/v1/im/call/turn_credentials"
+
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.user = User.objects.create_user(phone="13800138099")
+        token = SessionRefreshToken.for_user(self.user).access_token
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def test_returns_turn_credentials(self):
+        """200 返回 urls / username / credential / ttl,credential 由 HMAC-SHA1 现算。"""
+        with patch("im.views.time.time", return_value=1720000000):
+            resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        username = f"1720007200:{self.user.im_user_id}"
+        expected = base64.b64encode(hmac.new(
+            b"s" * 32, username.encode("utf-8"), hashlib.sha1).digest()).decode("ascii")
+        self.assertEqual(data["urls"], ["stun:turn.test:3478",
+                                        "turn:turn.test:3478?transport=udp"])
+        self.assertEqual(data["username"], username)
+        self.assertEqual(data["credential"], expected)
+        self.assertEqual(data["ttl"], 7200)
+
+    @override_settings(TURN_URLS=" stun:turn.test:3478 , , turn:turn.test:3478?transport=udp ")
+    def test_urls_are_trimmed_and_order_preserved(self):
+        """逗号分隔后的非空条目按原顺序返回,空白被去掉。"""
+        with patch("im.views.time.time", return_value=1720000000):
+            resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["urls"], ["stun:turn.test:3478",
+                                               "turn:turn.test:3478?transport=udp"])
+
+    def test_requires_auth(self):
+        self.client.credentials()
+        self.assertEqual(self.client.post(self.url).status_code, 401)
+
+    def test_heavy_banned_user_is_forbidden(self):
+        profile = get_profile(self.user)
+        profile.status = ProfileStatus.BANNED_HEAVY
+        profile.save(update_fields=["status"])
+        self.assertEqual(self.client.post(self.url).status_code, 403)
+
+    @override_settings(TURN_URLS="")
+    def test_unavailable_when_urls_empty(self):
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 503)
+        data = resp.json()
+        self.assertEqual(data["code"], 50303)
+        self.assertIn("request_id", data)
+        self.assertNotIn("credential", data)
+
+    @override_settings(TURN_SHARED_SECRET="")
+    def test_unavailable_when_secret_empty(self):
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.json()["code"], 50303)
+        self.assertIn("request_id", resp.json())
+
+    @override_settings(TURN_URLS=" ,  , ")
+    def test_unavailable_when_urls_only_whitespace(self):
+        resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 503)
+        self.assertEqual(resp.json()["code"], 50303)
+        self.assertIn("request_id", resp.json())
+
+    def test_throttled_after_rate(self):
+        """按用户限流:2/hour 时第 3 次返回 429。"""
+        with patch.object(TurnCredentialThrottle, "THROTTLE_RATES",
+                          {"turn_credentials": "2/hour"}):
+            self.assertEqual(self.client.post(self.url).status_code, 200)
+            self.assertEqual(self.client.post(self.url).status_code, 200)
+            self.assertEqual(self.client.post(self.url).status_code, 429)
+
+    def test_response_path_never_calls_network(self):
+        """响应路径只做本地 HMAC:挡掉 requests / urllib 也必须 200。"""
+        def _boom(*args, **kwargs):
+            raise AssertionError("响应路径禁止第三方网络调用")
+        with patch("requests.sessions.Session.request", side_effect=_boom), \
+                patch("urllib.request.urlopen", side_effect=_boom):
+            resp = self.client.post(self.url)
+        self.assertEqual(resp.status_code, 200)
