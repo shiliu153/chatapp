@@ -293,6 +293,45 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 - 验收口径:连续 24 h 无 `MemoryPressure`;`vmstat` 的 `si` 不出现持续 >1 MB/s 的量级。
   **不看**「swap 使用率必须低于某个百分比」—— 那个数字在 swappiness=0 的历史包袱下没有意义。
 
+### 8.5 2027-01-01 OOM 风暴:bot cron 并发峰值与串行化(已落地)
+
+**事故**:2027-01-01 03:34–13:22 生产 2C2G 多次 OOM;16:38 起失联,16:47 重启后 17:00 波峰仍出现
+16 个 `manage.py` 进程、RSS 合计约 1.15 GB、`MemAvailable` 最低 116 MB。根因不是静态常驻内存泄漏,
+而是 root crontab 中 9 条高频重型 bot 命令(`bot_probe_llm` 每分钟、`bot_scan_turns` ×2 与
+`bot_eval_scan` ×2 每 30 秒、`bot_proactive_checkin` 每 30 分钟、`bot_close_idle_sessions` /
+`bot_probe_mcp` 每 10 分钟、`bot_prune_turn_traces` 每小时)每个都拉起约 170–220 MB 的 Django
+`manage.py` 进程;叠加常驻 Celery(报告记录 OOM 时 4 个进程各约 170 MB、合计约 670 MB;重启后
+17:44 实测四个进程 RSS 合计约 200 MB)后,并发峰值顶满 2 GB 内存。完整证据(时间线、历史 OOM 列表、
+重启与临时止血读数)见 [2027-01-01 批次 0 可行性报告 §5](../reports/2027-01-01-voice-call-batch0-feasibility.md)。
+
+**临时止血 → 正式方案(2027-01-01 17:02 / 17:51 CST)**:17:02 先在 crontab 用
+`/tmp/chatapp-bot-heavy.lock` 全局 `flock -xn` 串行 9 条 cron(17:02:44 `MemAvailable` ≈ 1056 MB,
+`manage.py` 仅 1 个);随后主人确认**保留该临时锁并固化为正式方案**:仓库新增
+[`scripts/ops/chatapp-bot-cron.sh`](../../scripts/ops/chatapp-bot-cron.sh) 与
+[`scripts/ops/chatapp-bot-cron.cron`](../../scripts/ops/chatapp-bot-cron.cron)(含自测
+[`scripts/test_chatapp_bot_cron.sh`](../../scripts/test_chatapp_bot_cron.sh)),部署到
+`/www/server/ops/chatapp-bot-cron.sh`,生产 crontab 的 9 条 bot 命令全部改走统一入口
+(切换前备份 `/root/crontab.bak.oomfix-20270101-175047`,切换后 `crontab -l` 共 36 行,
+旧直接 `flock` 命令行清零)。入口脚本内部持有全局 `flock -xn`(抢不到锁直接跳过本轮)、默认 300s
+超时、子进程关闭锁 fd;同一时刻最多一个 `manage.py` 进程,任务频率与日志路径不变。运维步骤 / 验证 /
+回滚见 [runbook §11](runbook.md)。
+
+**为什么不用常驻 worker/Beat(当前阶段)**:生产目前没有常驻 Celery Beat(见
+[config/settings.py](../../chatapp/config/settings.py) 的 `CELERY_BEAT_SCHEDULE` 注释与 runbook §10),
+启用 Beat 需要新增一个常驻进程并调整 supervisor;同时现有 `chatapp-celery` 以 `--concurrency=1`
+消费 `critical,default,notify,bulk,bot` 五个队列,把周期性 bot 扫描塞进同一 worker 有阻塞
+`critical`/`notify` 的风险。串行化 `manage.py` 是改动最小、保持进程隔离的方案;若后续 bot 负载上来,
+再按容量测试评估拆 worker + Beat。
+
+**容量口径与验收**:串行化后新增的瞬时内存上限从「最多十余个 `manage.py` 并发」收敛为
+「一个 `manage.py` ≈ 170–220 MB」。切换后 17:51 CST 即时采样:`MemAvailable` ≈ 944 MB、
+3 GB swap 余量约 1.69 GB、`journalctl -k` 自重启后无 OOM;17:59:57–18:03:32 共 48 次采样
+`MemAvailable` 818–1018 MB(单条 bot 命令运行中最低 ≈818 MB,空闲 ≈1.0 GB),python `manage.py`
+并发始终 ≤ 1;统一入口 `manage.py check` 正常。**24h 验收**:切换后连续 24h 无新增 OOM、
+`MemAvailable` 稳定(不持续下滑;基线约 0.7–1.0 GB)、无 `MemoryPressure` 告警;验收记录回填到
+本节与报告 §5。
+
+
 ## 9. 4C8G 参考读数与「暂不迁」决策(2026-12-14)
 
 ### 9.1 决策

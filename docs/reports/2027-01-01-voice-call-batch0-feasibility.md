@@ -149,7 +149,7 @@ denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 
 ## 5. 附：执行期间生产 2C2G OOM 事故与临时处置（2027-01-01）
 
-> 这一节是批次 0 执行中发现的生产故障，不属于计划内步骤；临时止血已做，**永久修复仍待主人/仓库层处理**。
+> 这一节是批次 0 执行中发现的生产故障，不属于计划内步骤；临时止血已做，**永久修复已于 2027-01-01 落地**（保留临时锁并固化为仓库模板，见本节末与 [runbook §11](../ops/runbook.md)）。
 
 - **发现**：约 16:38 CST 排查时，`chat.shiliu153.cn` 公网 HTTPS 超时、SSH banner 超时、云助手 `Pending`；SWAS 实例状态 `Running`，但云监控 `CPU_UTILIZATION` 自约 10:43 起持续 99–100%，`node_load1` 曾到 187；Prometheus 6 个抓取目标全部 down，`ApiDown` / `ImDown` / `CeleryWorkerDown` 等告警 firing；VNC 画面显示内核 OOM killer 持续刷屏（gunicorn/celery/mysqld/systemd-journald/python 被反复杀）。
 - **历史 OOM**：`journalctl -k -b -1` 显示 2027-01-01 当天 OOM 集群发生在 03:34:19、04:03:10、04:34:07、05:06:02、06:36:18、08:04:38、08:35:36、09:05:27、13:22:20（CST）。03:34 首个 OOM 块进程表中 6 个 `python` 各约 175 MB RSS（合计 ~1.05 GB），另有 `mysqld`（swap 约 503 MB）等；根目录 cron 的 `bot_probe_llm`（每分钟）、`bot_scan_turns` ×2、`bot_eval_scan` ×2（每 30 秒）、`bot_proactive_checkin`（每 30 分钟）等会各自拉起一个约 170–220 MB 的 Django `manage.py` 进程；叠加常驻 4 个 Celery 进程（每约 170 MB，合计 ~670 MB）后多次顶满 2 GB 内存。
@@ -158,14 +158,14 @@ denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
   - 备份：`/root/crontab.bak.batch0-20270101-170225`（`crontab -l` 全文）。
   - 将 9 条高频重型 bot cron 统一改用 `/tmp/chatapp-bot-heavy.lock` 全局 `flock -xn` 串行锁：`bot_probe_llm`、`bot_proactive_checkin`、`bot_close_idle_sessions`、`bot_probe_mcp` 各套一层 `flock -xn ... -c "cd ... && python manage.py ..."`；`bot_scan_turns` ×2、`bot_eval_scan` ×2、`bot_prune_turn_traces` 的锁文件路径替换为同一全局锁。任务内容、频率与日志重定向不变；抢不到锁的那一轮直接跳过，下一轮再试。
   - 效果：17:02:44 采样 `MemAvailable` ≈ 1056 MB、当时 `manage.py` 仅 1 个；17:17 无通话基线时可用 ≈ 944 MB；17:22 演练中可用 ≈ 939 MB；重启后到 17:24 未再出现新 OOM 记录。temporary cron 修改**不在仓库内**（仓库只在新发布的 `release.md` 里手工记录过类似行，没有 cron 模板管理）。
-- **永久修复（待办）**：仓库层收口 bot cron 的串行化/降并发或降低单进程内存（例如把重型管理命令改为常驻 worker / 统一入口 + 全局锁 + 合并频率），并更新运维文档与容量口径；确认是否保留本次临时 crontab 改动，或在正式方案中替换它。备份文件路径如上，可逐行恢复。
+- **永久修复（2027-01-01 17:51 CST 已落地）**：主人确认**保留临时锁并固化为正式方案**。仓库新增 [scripts/ops/chatapp-bot-cron.sh](../../scripts/ops/chatapp-bot-cron.sh) 与 [scripts/ops/chatapp-bot-cron.cron](../../scripts/ops/chatapp-bot-cron.cron)（含自测 `scripts/test_chatapp_bot_cron.sh`），安装到 `/www/server/ops/chatapp-bot-cron.sh`（sha256 `324d2a18f67bdb21ad267f55a66204e302187957f8108a74c9894edcc4d056a6`）；生产 root crontab 的 9 条重型 bot cron 已全部改为调用该统一入口（全局锁仍为 `/tmp/chatapp-bot-heavy.lock`，抢不到锁跳过本轮、默认 300s 超时），切换后 `crontab -l` 共 36 行、旧直接 `flock` 命令行清零。切换前备份：`/root/crontab.bak.oomfix-20270101-175047` 与 `/www/backup/chatapp-crontab-pre-oom-fix-20270101-175047.txt`；17:51 即时采样 `MemAvailable` ≈ 944 MB；17:59:57–18:03:32 共 48 次采样 `MemAvailable` 818–1018 MB、python `manage.py` 并发始终 ≤ 1、无新增 OOM。运维步骤/验证/回滚见 [runbook §11](../ops/runbook.md)，容量口径见 [capacity-and-reliability §8.5](../ops/capacity-and-reliability.md)。**24h 连续观察尚未到期**（无新增 OOM、`MemAvailable` 稳定），待回填。
 
 ## 6. 遗留 / 交接
 
-1. **OOM 永久修复**（见 §5）：仓库层方案 + 运维文档；确认临时 crontab 全局锁去留。
+1. **OOM 永久修复**（见 §5）：已于 2027-01-01 落地（保留临时锁 + 仓库模板 + 生产切换）；剩余仅 24h 连续观察回填。
 2. **4G/5G 真机复验**：用手机 4G/5G 与本机 Wi-Fi（或第二台手机）按同一测试页/后续 App 做真实双向人耳验听，记录网络、客户端、候选对类型。
 3. **容量与 `TURN_URLS`**：按 §4 决定精简 TURN URLs 或扩大端口段，并同步设计 §8.3、实施计划与 `docs/ops/voice-call.md`（Task 12）。
 4. **证书续期钩子**：当前 `/etc/coturn/certs/` 是手动复制；宝塔/ACME 续期后需复制新证书并 `systemctl reload coturn`（或等价 HUP），否则到期后 TLS 5349 失效（当前证书 2027-03-28 到期）。不要把私钥放进仓库。
 5. **Django 配置（批次 2）**：`TURN_SHARED_SECRET` 取 `/etc/coturn/turn_shared_secret` 的 64 位十六进制值（不要打印进日志/提交），`TURN_CREDENTIAL_TTL_SECONDS=7200`；`TURN_URLS` 等批次 2 定。
-6. **Task 12 运维文档**：补 `docs/ops/voice-call.md`，把本报告的配置、端口、证书续期、容量实测（0.37 Mbps/通、端口占用）与排障写入，并把 2C2G OOM 临时措施写进 runbook/容量页（本报告是证据，不替代常驻运维文档）。
+6. **Task 12 运维文档**：补 `docs/ops/voice-call.md`，把本报告的配置、端口、证书续期、容量实测（0.37 Mbps/通、端口占用）与排障写入；2C2G OOM 串行化已写入 [runbook §11](../ops/runbook.md) 与 [容量页 §8.5](../ops/capacity-and-reliability.md)（本报告是证据，不替代常驻运维文档）。
 7. **4C8G 测试环境**：临时 `chromium` 包、`/tmp/batch0`、无头 Chromium 与 HTTP 服务、SSH 隧道均为本次测试使用；测试后清理进程与 /tmp 文件（Chromium 包可保留供后续测试，但需主人知情）。
