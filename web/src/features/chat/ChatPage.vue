@@ -21,9 +21,11 @@ import { useRoute, useRouter } from 'vue-router'
 import EmberAvatar from '@/components/ember/EmberAvatar.vue'
 import EmberButton from '@/components/ember/EmberButton.vue'
 import EmberTextarea from '@/components/ember/EmberTextarea.vue'
-import { PhArrowLeft, PhDotsThree, PhImage, PhMicrophone, PhSmiley } from '@phosphor-icons/vue'
+import { PhArrowLeft, PhDotsThree, PhImage, PhMicrophone, PhPhone, PhSmiley } from '@phosphor-icons/vue'
 import { useBotStore } from '@/stores/bot'
 import { useChatStore } from '@/stores/chat'
+import { useCallStore } from '@/call/callStore'
+import { CALL_TEXT } from '@/call/types'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { parseApiError } from '@/api/error'
 import ChatMoreMenu from './ChatMoreMenu.vue'
@@ -61,6 +63,8 @@ const discovery = useDiscoveryStore()
  * (发现页进过来时已经有缓存),失败按「不是 bot」处理,不弹任何东西。
  */
 const bot = useBotStore()
+/** 全局语音通话:输入只读 supported/触发 startCall,通话 UI 由根级 CallOverlay 负责。 */
+const call = useCallStore()
 const router = useRouter()
 const route = useRoute()
 /** 搜索命中带过来的定位目标(见 SearchPage) */
@@ -123,6 +127,15 @@ const BULK_DELETE_LIMIT = 50
 const DRAFT_SAVE_DELAY_MS = 300
 
 // --- 录音(状态机见 useVoiceRecorder;手势按 PC 适配为点击式) ---
+/** 语音入口:环境不支持时只提示原因(用 aria-disabled 保留 click 告知),不抛未捕获异常。 */
+function onCallClick(): void {
+  if (!call.supported) {
+    toast.show(CALL_TEXT.unsupported)
+    return
+  }
+  void call.startCall(props.peerId)
+}
+
 const toast = useToast()
 
 const voice = useVoiceRecorder({
@@ -436,6 +449,11 @@ const unmatched = computed(
     props.peerId !== 'system_notice' &&
     discovery.matchesLoaded &&
     !discovery.matches.some((item) => item.im_user_id === props.peerId),
+)
+
+/** 顶栏电话入口:只给已配对真人;系统通知与 bot 会话不显示(不可用时置灰提示)。 */
+const callVisible = computed(
+  () => !unmatched.value && !botPeer.value && props.peerId !== 'system_notice',
 )
 
 /** 「Ta 的记忆」:关掉浮层再跳二级页(浮层留着会跟着路由飘走) */
@@ -826,6 +844,19 @@ async function onPickImage(event: Event) {
           <p v-if="peerTyping" class="chat__typing" data-test="chat-typing">对方正在输入…</p>
         </div>
         <button
+          v-if="callVisible"
+          type="button"
+          class="chat__call"
+          :class="{ 'chat__call--disabled': !call.supported }"
+          aria-label="语音通话"
+          data-test="chat-call"
+          :aria-disabled="call.supported ? undefined : 'true'"
+          :title="call.supported ? undefined : CALL_TEXT.unsupported"
+          @click="onCallClick"
+        >
+          <PhPhone :size="24" aria-hidden="true" />
+        </button>
+        <button
           type="button"
           class="chat__more"
           aria-label="更多"
@@ -1128,8 +1159,9 @@ async function onPickImage(event: Event) {
   font-size: var(--font-size-caption);
   line-height: var(--font-line-height-caption);
 }
-/* 更多:图标 24、热区 44 */
-.chat__more {
+/* 更多/语音通话:图标 24、热区 44 */
+.chat__more,
+.chat__call {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -1144,12 +1176,25 @@ async function onPickImage(event: Event) {
   color: var(--color-text-secondary);
   cursor: pointer;
 }
-.chat__more:hover {
+.chat__more:hover,
+.chat__call:hover {
   background-color: var(--color-surface-sunken);
 }
-.chat__more:focus-visible {
+.chat__more:focus-visible,
+.chat__call:focus-visible {
   outline: var(--ember-focus-ring-width) solid var(--color-brand-default);
   outline-offset: var(--ember-focus-ring-width);
+}
+/* 语音入口放在「更多」左侧:不借用更多贴右缘的负边距 */
+.chat__call {
+  margin-inline-end: 0;
+}
+.chat__call--disabled {
+  color: var(--color-text-tertiary);
+  cursor: not-allowed;
+}
+.chat__call--disabled:hover {
+  background-color: transparent;
 }
 /* 多选模式顶栏的「取消」:文字按钮,与返回箭头同一视觉重量(EmberButton text 自带) */
 .chat__cancel {

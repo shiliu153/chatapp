@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/ChatPage.vue'
 import { primevuePlugin } from '../support/ember'
 import { useBotStore } from '@/stores/bot'
+import { useCallStore } from '@/call/callStore'
 import { useChatStore } from '@/stores/chat'
 import { useDiscoveryStore } from '@/stores/discovery'
 import { freshPinia } from '../support/pinia'
@@ -42,8 +43,14 @@ function msg(overrides: Partial<ChatMessage> = {}): ChatMessage {
  */
 async function mountPage(
   messages: ChatMessage[] = [msg()],
-  options: { focus?: string; realMatches?: boolean; beforeMount?: (store: ReturnType<typeof useChatStore>) => void } = {},
+  options: {
+    focus?: string
+    realMatches?: boolean
+    peerId?: string
+    beforeMount?: (store: ReturnType<typeof useChatStore>) => void
+  } = {},
 ) {
+  const peerId = options.peerId ?? 'u8'
   const pinia = freshPinia()
   // 聊天页挂载会问一次「对面是不是感情 bot」(P2 / T14);默认给「没有绑定」
   server.use(
@@ -59,7 +66,7 @@ async function mountPage(
   )
   const store = useChatStore()
   const discovery = useDiscoveryStore()
-  store.messages = { u8: messages }
+  store.messages = { [peerId]: messages }
   store.connect = vi.fn(async () => {})
   store.loadConversations = vi.fn(async () => {})
   store.openConversation = vi.fn(async () => messages)
@@ -94,11 +101,11 @@ async function mountPage(
   // 必须先完成导航再挂载:ChatPage 在 setup 里读 route.query.focus
   await router.push({
     name: 'chat',
-    params: { peerId: 'u8' },
+    params: { peerId },
     query: options.focus ? { focus: options.focus } : {},
   })
   const w = mount(ChatPage, {
-    props: { peerId: 'u8' },
+    props: { peerId },
     // primevuePlugin:W-5.4b 起输入框走 EmberTextarea、Dialog 走 primevue/dialog(无样式模式)
     global: {
       plugins: [pinia, router, primevuePlugin],
@@ -801,5 +808,65 @@ describe('ChatPage', () => {
 
     expect(w.find('.chat__unmatched').exists()).toBe(false)
     expect((w.find('textarea').element as HTMLTextAreaElement).disabled).toBe(false)
+  })
+
+  // ---------- 语音通话入口(Task 8, 2026-12-31) ----------
+
+  it('已配对真人顶栏显示语音通话入口; 环境支持时点击调用 callStore.startCall(peerId)', async () => {
+    const { w } = await mountPage()
+    await flushPromises()
+    const call = useCallStore()
+    call.supported = true
+    await flushPromises()
+
+    const btn = w.find('[data-test="chat-call"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('aria-label')).toBe('语音通话')
+    expect(btn.attributes('aria-disabled')).toBeUndefined()
+    expect(btn.attributes('title')).toBeUndefined()
+    expect(btn.find('svg').exists()).toBe(true)
+
+    const start = vi.spyOn(call, 'startCall').mockResolvedValue(undefined)
+    await btn.trigger('click')
+    expect(start).toHaveBeenCalledWith('u8')
+    w.unmount()
+  })
+
+  it('不支持环境时电话入口置灰, 点击只提示当前环境不支持语音通话', async () => {
+    const { w } = await mountPage()
+    await flushPromises()
+    const call = useCallStore()
+    call.supported = false
+    await flushPromises()
+
+    const btn = w.find('[data-test="chat-call"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.attributes('aria-disabled')).toBe('true')
+    expect(btn.attributes('title')).toBe('当前环境不支持语音通话')
+    const start = vi.spyOn(call, 'startCall').mockResolvedValue(undefined)
+    await btn.trigger('click')
+    await flushPromises()
+    expect(start).not.toHaveBeenCalled()
+    expect(w.find('.ember-toast').text()).toContain('当前环境不支持语音通话')
+    w.unmount()
+  })
+
+  it('未配对/系统通知/bot 会话不显示语音通话入口', async () => {
+    const unmatchedMount = await mountPage()
+    unmatchedMount.discovery.matches = []
+    await flushPromises()
+    expect(unmatchedMount.w.find('.chat__unmatched').exists()).toBe(true)
+    expect(unmatchedMount.w.find('[data-test="chat-call"]').exists()).toBe(false)
+    unmatchedMount.w.unmount()
+
+    const noticeMount = await mountPage([], { peerId: 'system_notice' })
+    await flushPromises()
+    expect(noticeMount.w.find('[data-test="chat-call"]').exists()).toBe(false)
+    noticeMount.w.unmount()
+
+    const botMount = await presetBotPeer()
+    await flushPromises()
+    expect(botMount.w.find('[data-test="chat-call"]').exists()).toBe(false)
+    botMount.w.unmount()
   })
 })
