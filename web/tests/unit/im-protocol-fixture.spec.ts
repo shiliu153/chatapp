@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { SelfImClient } from '@/im/self/client'
 import type { SelfTransport } from '@/im/self/transport'
@@ -247,6 +247,45 @@ describe('IM 协议 fixture', () => {
     await flush()
     expect(events).toEqual([])
 
+    // 语音通话下行四帧(2026-12-31)
+    events.length = 0
+    transport.emit(JSON.stringify(frameOf(server, 'call_incoming')))
+    await flush()
+    expect(events).toContainEqual({
+      type: 'callIncoming',
+      callId: '0123456789abcdef0123456789abcdef',
+      from: 'u2',
+      fromProfile: { nickname: '小九', avatar: 'http://cdn/avatar/u2.jpg' },
+      ts: 1720000000000,
+    })
+
+    events.length = 0
+    transport.emit(JSON.stringify(frameOf(server, 'call_answered')))
+    await flush()
+    expect(events).toContainEqual({
+      type: 'callAnswered',
+      callId: '0123456789abcdef0123456789abcdef',
+      peer: 'u9',
+    })
+
+    events.length = 0
+    transport.emit(JSON.stringify(frameOf(server, 'call_signal')))
+    await flush()
+    expect(events).toContainEqual({
+      type: 'callSignal',
+      callId: '0123456789abcdef0123456789abcdef',
+      signal: { kind: 'answer', sdp: 'v=0...' },
+    })
+
+    events.length = 0
+    transport.emit(JSON.stringify(frameOf(server, 'call_ended')))
+    await flush()
+    expect(events).toContainEqual({
+      type: 'callEnded',
+      callId: '0123456789abcdef0123456789abcdef',
+      reason: 'hangup',
+    })
+
     await client.logout()
   })
 
@@ -422,6 +461,84 @@ describe('IM 协议 fixture', () => {
       frameOf(clientToServer, 'conversation_delete'),
     )
 
+    // 语音通话六个上行帧(2026-12-31):五个控制帧带唯一 id 等 ack,一个 call_signal 无 id
+    const callId = '0123456789abcdef0123456789abcdef'
+    const expectControl = async (
+      pending: Promise<void>,
+      fixtureName: string,
+    ): Promise<void> => {
+      await flush()
+      const frame = JSON.parse(transport.sent[transport.sent.length - 1]) as Record<
+        string,
+        unknown
+      >
+      expectFrameMatches(frame, frameOf(clientToServer, fixtureName))
+      const ack = JSON.parse(JSON.stringify(frameOf(server, 'ack_ok'))) as Record<
+        string,
+        unknown
+      >
+      ack.id = frame.id
+      transport.emit(JSON.stringify(ack))
+      await pending
+    }
+    await expectControl(client.inviteCall('u2', callId), 'call_invite')
+    await expectControl(client.acceptCall(callId), 'call_accept')
+    await expectControl(client.rejectCall(callId), 'call_reject')
+    await expectControl(client.cancelCall(callId), 'call_cancel')
+    await expectControl(client.endCall(callId), 'call_end')
+
+    client.sendCallSignal(callId, { kind: 'offer', sdp: 'v=0...' })
+    expect(JSON.parse(transport.sent[transport.sent.length - 1])).toEqual(
+      frameOf(clientToServer, 'call_signal'),
+    )
+
     await client.logout()
+  })
+
+  it('错误帧带 id 只失败对应控制请求', async () => {
+    const server = loadFixture('server_to_client.json')
+    const { client, transport } = await loginClient()
+    const callId = '0123456789abcdef0123456789abcdef'
+
+    const first = client.inviteCall('u2', callId)
+    const firstExpect = expect(first).rejects.toThrow('对方正在通话中')
+    const second = client.acceptCall(callId)
+    await flush()
+    const frames = transport.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>)
+    const inviteId = frames.find((frame) => frame.type === 'call_invite')?.id
+    const acceptId = frames.find((frame) => frame.type === 'call_accept')?.id
+    transport.emit(
+      JSON.stringify({
+        v: 1,
+        type: 'error',
+        id: inviteId,
+        data: { code: 42201, message: '对方正在通话中' },
+      }),
+    )
+    await firstExpect
+
+    // 第二个请求不受影响:仍在等自己的 ack
+    const ack = JSON.parse(JSON.stringify(frameOf(server, 'ack_ok'))) as Record<
+      string,
+      unknown
+    >
+    ack.id = acceptId
+    transport.emit(JSON.stringify(ack))
+    await second
+    await client.logout()
+  })
+
+  it('通话控制请求 5 秒未收到 ack 抛操作失败', async () => {
+    const { client } = await loginClient()
+    vi.useFakeTimers()
+    try {
+      const pending = client.endCall('0123456789abcdef0123456789abcdef')
+      const expectation = expect(pending).rejects.toThrow('操作失败,请重试')
+      await vi.advanceTimersByTimeAsync(5000)
+      await expectation
+    } finally {
+      vi.useRealTimers()
+      await client.logout()
+    }
   })
 })

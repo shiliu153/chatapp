@@ -391,16 +391,18 @@ class HttpSession : public std::enable_shared_from_this<HttpSession> {
 //              cfg              服务配置 含 listen_http / jwt_secret / internal_secret / internal_allow
 //              messages         消息服务
 //              registry         会话注册表
+//              calls            通话状态机 2026-12-31 语音通话
 //              redis            缓存客户端
 //              push             离线新消息推送器
 // 返回参数     void             构造函数 无返回值
-// 使用示例     HttpApi api(io, cfg, messages, registry, redis, push);
+// 使用示例     HttpApi api(io, cfg, messages, registry, calls, redis, push);
 // 备注信息     internal_allow_ 在这里一次性解析 IM_INTERNAL_ALLOW 非法条目直接抛异常
 //-------------------------------------------------------------------------------------------------------------------
 HttpApi::HttpApi(net::io_context& io, const Config& cfg, MessageService& messages,
-                 SessionRegistry& registry, RedisClient& redis, PushNotifier& push)
+                 SessionRegistry& registry, CallManager& calls, RedisClient& redis,
+                 PushNotifier& push)
     : io_(io), acceptor_(io), cfg_(cfg), messages_(messages), registry_(registry),
-      redis_(redis), push_(push),
+      calls_(calls), redis_(redis), push_(push),
       internal_allow_(net_guard::ProxyTrust::from_list(cfg.internal_allow)) {}
 
 //-------------------------------------------------------------------------------------------------------------------
@@ -696,6 +698,8 @@ HttpApi::response_type HttpApi::internal_route(
       const auto peer = body.at("peer").get<uint64_t>();
       if (body.value("action", std::string("add")) == "add") {
         messages_.blacklist_add(owner, peer);
+        // 语音通话(2026-12-31):拉黑成功后立即中断双方在途通话(ringing 与 accepted 都结束)。
+        calls_.end_between(owner, peer, CallEndReason::Blocked);
       } else {
         messages_.blacklist_remove(owner, peer);
       }

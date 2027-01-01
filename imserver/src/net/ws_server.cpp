@@ -28,6 +28,7 @@
 #include <boost/beast/core/buffers_to_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <iostream>
@@ -37,6 +38,7 @@
 
 #include "auth/token.h"
 #include "net/frames.h"
+#include "service/call_manager.h"
 #include "util/log.h"
 #include "util/metrics.h"
 
@@ -135,6 +137,24 @@ bool is_sticker_id(const std::string& id) {
          std::isdigit(static_cast<unsigned char>(id[9])) != 0;
 }
 
+/// 进程内连接 id 计数器(2026-12-31 语音通话):从 1 开始单调递增,不对外暴露。
+std::atomic<uint64_t> next_session_id{0};
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     校验 call_id 是否为 32 位小写十六进制
+// 参数说明     call_id          待校验的通话 id
+// 返回参数     bool             true 表示长度 32 且仅含 0-9 a-f
+// 使用示例     if (!is_valid_call_id(call_id)) { send_raw(error_frame(id, 42201, "call_id 不合法")); }
+// 备注信息     与 App/Web/fixture 同一份契约;Manager 与上层都以本函数为准
+//-------------------------------------------------------------------------------------------------------------------
+bool is_valid_call_id(const std::string& call_id) {
+  if (call_id.size() != 32) return false;
+  for (const char ch : call_id) {
+    if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 //-------------------------------------------------------------------------------------------------------------------
@@ -221,6 +241,7 @@ std::size_t IpCounter::auth_bucket_count() const {
 // 参数说明     socket           已 accept 的 TCP 连接
 //              cfg              配置副本 会话内不再读环境变量
 //              registry         会话注册表 负责注册与多端扇出
+//              calls            通话状态机 2026-12-31 语音通话
 //              redis            Redis 客户端 用于在线键与发送配额
 //              ip_counter       进程级单 IP 计数器
 //              messages         消息服务 负责落库与鉴权相关查询
@@ -229,16 +250,19 @@ std::size_t IpCounter::auth_bucket_count() const {
 //              trust            可信代理表 决定是否采信 X-Real-IP
 //              sensitive        聊天文字敏感词匹配器
 // 返回参数     void             无返回值
-// 使用示例     std::make_shared<WsSession>(std::move(socket), cfg, registry, redis, ip_counter, messages, push, db_pool, trust, sensitive);
+// 使用示例     std::make_shared<WsSession>(std::move(socket), cfg, registry, calls, redis, ip_counter, messages, push, db_pool, trust, sensitive);
 // 备注信息     只初始化成员与两个定时器 不发送任何字节 握手在 run 中发起
 //-------------------------------------------------------------------------------------------------------------------
 WsSession::WsSession(tcp::socket socket, const Config& cfg, SessionRegistry& registry,
-                     RedisClient& redis, IpCounter& ip_counter, MessageService& messages,
+                     CallManager& calls, RedisClient& redis, IpCounter& ip_counter,
+                     MessageService& messages,
                      PushNotifier& push, boost::asio::thread_pool& db_pool,
                      const net_guard::ProxyTrust& trust, const sensitive::Matcher& sensitive)
     : ws_(std::move(socket)),
+      session_id_(next_session_id.fetch_add(1, std::memory_order_relaxed) + 1),
       cfg_(cfg),
       registry_(registry),
+      calls_(calls),
       redis_(redis),
       ip_counter_(ip_counter),
       messages_(messages),
@@ -248,6 +272,24 @@ WsSession::WsSession(tcp::socket socket, const Config& cfg, SessionRegistry& reg
       sensitive_(sensitive),
       auth_timer_(ws_.get_executor()),
       idle_timer_(ws_.get_executor()) {}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     取本连接的进程内唯一 session_id
+// 参数说明     无
+// 返回参数     uint64_t         从 1 开始的进程内唯一连接 id
+// 使用示例     const auto sid = session->session_id();
+// 备注信息     多端与顶号场景下 CallManager 以 session_id 绑定连接 不用 (uid,client_type) 识别
+//-------------------------------------------------------------------------------------------------------------------
+uint64_t WsSession::session_id() const { return session_id_; }
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     本连接是否声明了 call_audio 能力
+// 参数说明     无
+// 返回参数     bool             true 表示鉴权时声明了 call_audio
+// 使用示例     if (session->supports_call_audio()) { ... }
+// 备注信息     能力只在鉴权 auth 帧里解析 未声明或老版本一律视为不支持通话
+//-------------------------------------------------------------------------------------------------------------------
+bool WsSession::supports_call_audio() const { return call_capable_; }
 
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     发起 WS 握手请求的异步读
@@ -560,6 +602,30 @@ void WsSession::on_frame(const std::string& payload) {
     handle_delete(frame);
     return;
   }
+  if (type == "call_invite") {
+    handle_call_invite(frame);
+    return;
+  }
+  if (type == "call_accept") {
+    handle_call_accept(frame);
+    return;
+  }
+  if (type == "call_reject") {
+    handle_call_reject(frame);
+    return;
+  }
+  if (type == "call_cancel") {
+    handle_call_cancel(frame);
+    return;
+  }
+  if (type == "call_end") {
+    handle_call_end(frame);
+    return;
+  }
+  if (type == "call_signal") {
+    handle_call_signal(frame);
+    return;
+  }
   send_raw(error_frame(42201, "未知帧类型"));
 }
 
@@ -612,6 +678,17 @@ void WsSession::handle_auth(const nlohmann::json& frame) {
     return;
   }
 
+  call_capable_ = false;
+  if (frame.contains("data") && frame.at("data").is_object()) {
+    const auto& data = frame.at("data");
+    if (data.contains("capabilities") && data["capabilities"].is_array()) {
+      for (const auto& cap : data["capabilities"]) {
+        if (cap.is_string() && cap.get<std::string>() == "call_audio") {
+          call_capable_ = true;
+        }
+      }
+    }
+  }
   uid_ = claims->uid;
   client_type_ = claims->ct;
   authed_ = true;
@@ -927,6 +1004,317 @@ void WsSession::handle_delete(const nlohmann::json& frame) {
 }
 
 //-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_invite 发起语音通话请求
+// 参数说明     frame            call_invite 帧 带 id 与 call_id/to
+// 返回参数     void             无返回值
+// 使用示例     handle_call_invite(frame);
+// 备注信息     校验能力 参数 限流后回库查配对/拉黑/资料 再调 CallManager::invite 并回 ack 或带 id 的错误
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_invite(const nlohmann::json& frame) {
+  const std::string id = frame.value("id", std::string());
+  if (id.empty()) {
+    send_raw(error_frame(42201, "缺少请求 id"));
+    return;
+  }
+  if (!call_capable_) {
+    send_raw(error_frame(id, 42201, "当前客户端不支持语音通话"));
+    return;
+  }
+  try {
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) {
+      send_raw(error_frame(id, 42201, "通话参数错误"));
+      return;
+    }
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) {
+      send_raw(error_frame(id, 42201, "call_id 不合法"));
+      return;
+    }
+    const auto to_uid = parse_uid(data.value("to", std::string()));
+    if (!to_uid.has_value()) {
+      send_raw(error_frame(id, 42201, "被叫不合法"));
+      return;
+    }
+    if (*to_uid == uid_) {
+      send_raw(error_frame(id, 42201, "不能呼叫自己"));
+      return;
+    }
+    if (!call_control_bucket_.allow(now_ms())) {
+      send_raw(error_frame(id, 42901, "操作过于频繁"));
+      return;
+    }
+    if (!allow_call_invite_quota(now_ms())) {
+      send_raw(error_frame(id, 42901, "邀请过于频繁"));
+      return;
+    }
+    auto self = shared_from_this();
+    const uint64_t caller_uid = uid_;
+    run_call_db(id, [self, id, call_id, caller_uid, to = *to_uid] {
+      bool allowed = false;
+      nlohmann::json profile = nlohmann::json::object();
+      if (self->messages_.pair_exists(caller_uid, to) &&
+          !self->messages_.blacklist().exists_either(caller_uid, to)) {
+        const auto target = self->messages_.users().get(to);
+        if (target.has_value()) {
+          const auto me = self->messages_.users().get(caller_uid);
+          profile = {{"nickname", me.has_value() ? me->nickname : std::string()},
+                     {"avatar", me.has_value() ? me->avatar : std::string()}};
+          allowed = true;
+        }
+      }
+      boost::asio::post(self->ws_.get_executor(),
+                        [self, id, call_id, caller_uid, to, allowed, profile] {
+        if (self->closing_ || !self->authed_) return;
+        if (!allowed) {
+          self->send_raw(error_frame(id, 40302, "尚未配对或已被拉黑"));
+          return;
+        }
+        const auto status =
+            self->calls_.invite(caller_uid, self->session_id_, to, call_id, profile);
+        if (status.ok) {
+          self->send_raw(ack_frame(id, true));
+        } else {
+          self->send_raw(error_frame(id, status.code, status.message));
+        }
+      });
+    });
+  } catch (const std::exception&) {
+    send_raw(error_frame(id, 42201, "通话参数错误"));
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_accept 接听请求
+// 参数说明     frame            call_accept 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_accept(frame);
+// 备注信息     先取对端 uid 回库复核关系 关系失效走 abort_ringing 并回 40302 否则调 CallManager::accept
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_accept(const nlohmann::json& frame) {
+  const std::string id = frame.value("id", std::string());
+  if (id.empty()) {
+    send_raw(error_frame(42201, "缺少请求 id"));
+    return;
+  }
+  try {
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) {
+      send_raw(error_frame(id, 42201, "通话参数错误"));
+      return;
+    }
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) {
+      send_raw(error_frame(id, 42201, "call_id 不合法"));
+      return;
+    }
+    if (!call_control_bucket_.allow(now_ms())) {
+      send_raw(error_frame(id, 42901, "操作过于频繁"));
+      return;
+    }
+    const uint64_t callee_uid = uid_;
+    const uint64_t callee_session = session_id_;
+    const auto peer = calls_.peer_uid(call_id, callee_uid);
+    if (!peer.has_value()) {
+      send_raw(error_frame(id, 42201, "通话已结束"));
+      return;
+    }
+    auto self = shared_from_this();
+    run_call_db(id, [self, id, call_id, callee_uid, callee_session, peer_uid = *peer] {
+      bool allowed = false;
+      if (self->messages_.pair_exists(callee_uid, peer_uid) &&
+          !self->messages_.blacklist().exists_either(callee_uid, peer_uid) &&
+          self->messages_.users().get(peer_uid).has_value()) {
+        allowed = true;
+      }
+      boost::asio::post(
+          self->ws_.get_executor(),
+          [self, id, call_id, callee_uid, callee_session, allowed] {
+            if (self->closing_ || !self->authed_) return;
+            if (!allowed) {
+              self->calls_.abort_ringing(call_id, callee_uid, callee_session,
+                                         CallEndReason::Blocked);
+              self->send_raw(error_frame(id, 40302, "尚未配对或已被拉黑"));
+              return;
+            }
+            const auto status = self->calls_.accept(callee_uid, callee_session, call_id);
+            if (status.ok) {
+              self->send_raw(ack_frame(id, true));
+            } else {
+              self->send_raw(error_frame(id, status.code, status.message));
+            }
+          });
+    });
+  } catch (const std::exception&) {
+    send_raw(error_frame(id, 42201, "通话参数错误"));
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_reject 拒绝请求
+// 参数说明     frame            call_reject 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_reject(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::reject 成功回 ack 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_reject(const nlohmann::json& frame) {
+  const std::string id = frame.value("id", std::string());
+  if (id.empty()) {
+    send_raw(error_frame(42201, "缺少请求 id"));
+    return;
+  }
+  try {
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) {
+      send_raw(error_frame(id, 42201, "通话参数错误"));
+      return;
+    }
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) {
+      send_raw(error_frame(id, 42201, "call_id 不合法"));
+      return;
+    }
+    if (!call_control_bucket_.allow(now_ms())) {
+      send_raw(error_frame(id, 42901, "操作过于频繁"));
+      return;
+    }
+    const auto status = calls_.reject(uid_, session_id_, call_id);
+    if (status.ok) {
+      send_raw(ack_frame(id, true));
+    } else {
+      send_raw(error_frame(id, status.code, status.message));
+    }
+  } catch (const std::exception&) {
+    send_raw(error_frame(id, 42201, "通话参数错误"));
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_cancel 取消呼叫请求
+// 参数说明     frame            call_cancel 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_cancel(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::cancel 成功回 ack 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_cancel(const nlohmann::json& frame) {
+  const std::string id = frame.value("id", std::string());
+  if (id.empty()) {
+    send_raw(error_frame(42201, "缺少请求 id"));
+    return;
+  }
+  try {
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) {
+      send_raw(error_frame(id, 42201, "通话参数错误"));
+      return;
+    }
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) {
+      send_raw(error_frame(id, 42201, "call_id 不合法"));
+      return;
+    }
+    if (!call_control_bucket_.allow(now_ms())) {
+      send_raw(error_frame(id, 42901, "操作过于频繁"));
+      return;
+    }
+    const auto status = calls_.cancel(uid_, session_id_, call_id);
+    if (status.ok) {
+      send_raw(ack_frame(id, true));
+    } else {
+      send_raw(error_frame(id, status.code, status.message));
+    }
+  } catch (const std::exception&) {
+    send_raw(error_frame(id, 42201, "通话参数错误"));
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_end 挂断请求
+// 参数说明     frame            call_end 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_end(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::end 成功回 ack 并广播 hangup 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_end(const nlohmann::json& frame) {
+  const std::string id = frame.value("id", std::string());
+  if (id.empty()) {
+    send_raw(error_frame(42201, "缺少请求 id"));
+    return;
+  }
+  try {
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) {
+      send_raw(error_frame(id, 42201, "通话参数错误"));
+      return;
+    }
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) {
+      send_raw(error_frame(id, 42201, "call_id 不合法"));
+      return;
+    }
+    if (!call_control_bucket_.allow(now_ms())) {
+      send_raw(error_frame(id, 42901, "操作过于频繁"));
+      return;
+    }
+    const auto status = calls_.end(uid_, session_id_, call_id);
+    if (status.ok) {
+      send_raw(ack_frame(id, true));
+    } else {
+      send_raw(error_frame(id, status.code, status.message));
+    }
+  } catch (const std::exception&) {
+    send_raw(error_frame(id, 42201, "通话参数错误"));
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_signal 信令透传帧
+// 参数说明     frame            call_signal 帧 不带 id 与 call_id/signal
+// 返回参数     void             无返回值
+// 使用示例     handle_call_signal(frame);
+// 备注信息     任何校验失败或限流超限都静默丢弃 不返回任何错误帧
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::handle_call_signal(const nlohmann::json& frame) {
+  try {
+    if (!call_signal_bucket_.allow(now_ms())) return;
+    const auto data = frame.value("data", nlohmann::json::object());
+    if (!data.is_object()) return;
+    const std::string call_id = data.value("call_id", std::string());
+    if (!is_valid_call_id(call_id)) return;
+    const auto signal_it = data.find("signal");
+    if (signal_it == data.end() || !signal_it->is_object()) return;
+    if (signal_it->dump().size() > cfg_.call_signal_max_bytes) return;
+    calls_.signal(uid_, session_id_, call_id, *signal_it);
+  } catch (const std::exception&) {
+    // 可丢信号:任何异常都静默丢弃,不回错误帧。
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     校验单账号每分钟呼叫邀请配额
+// 参数说明     now_ms           当前墙钟毫秒 用于取分钟键
+// 返回参数     bool             未超配额返回 true
+// 使用示例     if (!allow_call_invite_quota(now_ms())) { send_raw(error_frame(id, 42901, "邀请过于频繁")); }
+// 备注信息     键 im:call:invite:<uid>:<分钟> 首次 INCR 后设 TTL 120 秒;Redis 返回负值视为故障 放行由单连接桶兜底
+//-------------------------------------------------------------------------------------------------------------------
+bool WsSession::allow_call_invite_quota(int64_t now_ms) {
+  if (cfg_.call_invite_per_minute <= 0 || uid_ == 0) {
+    return true;
+  }
+  const int64_t minute = now_ms / 60000;
+  const std::string key =
+      "im:call:invite:" + std::to_string(uid_) + ":" + std::to_string(minute);
+  const long long count = redis_.incr(key);
+  if (count < 0) {
+    return true;
+  }
+  if (count == 1) {
+    redis_.setex(key, 120, "1");
+  }
+  return count <= cfg_.call_invite_per_minute;
+}
+
+//-------------------------------------------------------------------------------------------------------------------
 // 函数简介     线程安全地投递一帧到发送队列
 // 参数说明     frame            已序列化的 JSON 帧文本
 // 返回参数     void             无返回值
@@ -1030,9 +1418,14 @@ void WsSession::on_close(error_code ec) {
   release_ip();
   // 多端在线(K-2):只有该账号**最后一个**连接关掉才抹在线键。
   // 否则 App 断开会把仍在线的网页一起标成离线(Step 0 核实出的真实缺口)。
-  if (uid_ != 0 && registry_.unregister(uid_, client_type_, this) &&
-      !registry_.is_online(uid_)) {
-    redis_.del("im:online:" + std::to_string(uid_));
+  if (uid_ != 0) {
+    const bool unregistered = registry_.unregister(uid_, client_type_, this);
+    if (unregistered && !registry_.is_online(uid_)) {
+      redis_.del("im:online:" + std::to_string(uid_));
+    }
+    // 语音通话(2026-12-31):先注销连接再通知 CallManager,capable_sessions 看不到正在关闭的连接,
+    // ringing 阶段被叫最后一个支持通话连接断开时才能正确结束并通知主叫。
+    calls_.on_disconnect(uid_, session_id_);
   }
   error_code ignored;
   ws_.next_layer().socket().close(ignored);
@@ -1076,6 +1469,27 @@ void WsSession::run_db(std::function<void()> task) {
 }
 
 //-------------------------------------------------------------------------------------------------------------------
+// 函数简介     把通话回库任务丢进 DB 线程池 异常回带 id 的 50001
+// 参数说明     task             在 DB 线程里执行的通话回库任务
+// 返回参数     void             无返回值
+// 使用示例     run_call_db(id, [self, ...] { ... });
+// 备注信息     异常时回 error_frame(id,50001,服务暂不可用) 不走不带 id 的 run_db 兜底 避免客户端等不到自己的请求
+//-------------------------------------------------------------------------------------------------------------------
+void WsSession::run_call_db(const std::string& request_id, std::function<void()> task) {
+  auto self = shared_from_this();
+  net::post(db_pool_, [self, request_id, task = std::move(task)] {
+    try {
+      task();
+    } catch (const std::exception& error) {
+      log_error("call_db_task_failed", {{"error", error.what()}});
+      net::post(self->ws_.get_executor(), [self, request_id] {
+        self->send_raw(error_frame(request_id, 50001, "服务暂不可用"));
+      });
+    }
+  });
+}
+
+//-------------------------------------------------------------------------------------------------------------------
 // 函数简介     下发 kicked 帧并关闭连接
 // 参数说明     reason           踢下线原因 原样放进 kicked 帧
 // 返回参数     void             无返回值
@@ -1100,21 +1514,24 @@ void WsSession::kick(const std::string& reason) {
 // 参数说明     io               IO 上下文
 //              cfg              配置副本
 //              registry         会话注册表
+//              calls            通话状态机 2026-12-31 语音通话
 //              redis            Redis 客户端
 //              messages         消息服务
 //              push             离线推送器
 //              db_pool          DB 线程池
 // 返回参数     void             无返回值
-// 使用示例     WsServer server(io, cfg, registry, redis, messages, push, db_pool);
+// 使用示例     WsServer server(io, cfg, registry, calls, redis, messages, push, db_pool);
 // 备注信息     按配置建单 IP 计数器与可信代理表 并加载敏感词表 读不到词表只是该功能未启用
 //-------------------------------------------------------------------------------------------------------------------
 WsServer::WsServer(net::io_context& io, const Config& cfg, SessionRegistry& registry,
-                   RedisClient& redis, MessageService& messages, PushNotifier& push,
+                   CallManager& calls, RedisClient& redis, MessageService& messages,
+                   PushNotifier& push,
                    boost::asio::thread_pool& db_pool)
     : io_(io),
       acceptor_(io),
       cfg_(cfg),
       registry_(registry),
+      calls_(calls),
       redis_(redis),
       messages_(messages),
       push_(push),
@@ -1168,7 +1585,7 @@ void WsServer::do_accept() {
   }
   acceptor_.async_accept(net::make_strand(io_), [this](error_code ec, tcp::socket socket) {
     if (!ec) {
-      std::make_shared<WsSession>(std::move(socket), cfg_, registry_, redis_, ip_counter_,
+      std::make_shared<WsSession>(std::move(socket), cfg_, registry_, calls_, redis_, ip_counter_,
                                   messages_, push_, db_pool_, trust_, sensitive_)
           ->run();
     }

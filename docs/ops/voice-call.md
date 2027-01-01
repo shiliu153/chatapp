@@ -1,0 +1,236 @@
+---
+状态: 生效中
+复核: 每次改 TURN/coturn 配置、端口段或容量口径时
+---
+
+# 语音通话（TURN/coturn）运维手册
+
+> 设计口径见 [2026-12-31 语音通话设计](../superpowers/specs/2026-12-31-voice-call-design.md) §8；
+> 实施计划见 [2026-12-31 语音通话计划](../superpowers/plans/2026-12-31-voice-call.md) Task 12；
+> 实测证据见 [2027-01-01 批次 0 可行性报告](../reports/2027-01-01-voice-call-batch0-feasibility.md)；
+> 容量数字的唯一口径页是 [capacity-and-reliability.md](capacity-and-reliability.md) §10。
+
+## 1. 适用范围与前置
+
+- 适用：生产 2C2G 轻量服务器上的 coturn（STUN/TURN）与 Django TURN 临时凭证配置的部署、验证、容量监控、故障处置与回滚。
+- 前置边界：项目已决定**不做后台/离线来电与推送**；首版只支持双方在前台在线时通话，不保存通话记录/录音，媒体固定强制走 TURN relay（`iceTransportPolicy: "relay"`），不降级 P2P。
+- 当前生产（2027-01-01）：实例 `f78cbb720a114159a18cc9665bc6983a`（cn-shanghai，2C2G），公网 `47.116.114.110`，内网 `172.24.26.70`；coturn `4.19.2-1.el8`（EPEL），systemd unit `coturn.service`。
+- 443 端口归 nginx，coturn 不使用 443；不要把 coturn 接进 nginx 反向代理。
+- 生产配置改动一律走 ALICLI（profile `moon`，`swas-open RunCommand`）；**不要打印、粘贴或提交 `TURN_SHARED_SECRET`**。
+- 改 `TURN_URLS` 前必须先向主人确认，并同步设计 §8.3、本手册 §5 与 [capacity-and-reliability.md](capacity-and-reliability.md) §10；当前生产 `.env` 尚未配置 TURN 相关键（批次 2 未上线）。
+
+## 2. 生产部署现状（2027-01-01 容量修正后）
+
+| 项目 | 现状 |
+|---|---|
+| 配置文件 | `/etc/coturn/turnserver.conf`（0640 `root:coturn`） |
+| 共享密钥 | `/etc/coturn/turn_shared_secret`（0600 `root:root`，64 位十六进制；只存在服务器） |
+| 证书 | `/etc/coturn/certs/fullchain.pem`、`/etc/coturn/certs/privkey.pem`（`root:coturn` 640，目录 750；由宝塔证书手动复制；当前证书 `notAfter=2027-03-28 18:26:31 GMT`） |
+| 控制端口 | `3478` TCP+UDP（STUN/TURN）、`5349` TCP（TURN over TLS） |
+| relay 端口段 | `min-port=49160`、`max-port=50159`（**1000 个 UDP 端口**；2027-01-01 由 49160–49200 扩大） |
+| 轻量防火墙 | 3478 TCP+UDP（RuleId `104cbc828a2944d98c157f8e1e945711`）、5349 TCP（`b7da663fd2384ac5a10e88579742206d`）、relay UDP `49160/50159`（`3b634f30ae6547f5be9dc618a615817b`，Remark `coturn relay UDP 49160-50159`） |
+| 校时 | `timedatectl` 已同步、NTP active（2027-01-01 复查偏差约 8.7 微秒） |
+| 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前） |
+
+## 3. coturn 部署与变更
+
+### 3.1 安装与证书
+
+```bash
+# 安装（EPEL；4.19.2 包不含 turnutils_*，且已移除 no-cli 选项）
+dnf install -y coturn
+systemctl enable --now coturn
+
+# 证书：源目录权限 700，复制给 coturn 用户可读（不要提交私钥）
+install -d -m 750 -o root -g coturn /etc/coturn/certs
+install -m 640 -o root -g coturn /www/server/panel/vhost/letsencrypt/chat.shiliu153.cn/fullchain.pem /etc/coturn/certs/fullchain.pem
+install -m 640 -o root -g coturn /www/server/panel/vhost/letsencrypt/chat.shiliu153.cn/privkey.pem /etc/coturn/certs/privkey.pem
+
+# 共享密钥：32 字节随机值的 64 位十六进制（生成/读取时不要打印到终端日志）
+install -m 600 -o root -g root /dev/null /etc/coturn/turn_shared_secret
+```
+
+- 校时：启用 NTP，`timedatectl` 应显示 `System clock synchronized: yes`、`chronyc tracking` 偏差在毫秒级内；Django 与 coturn 必须都校时，否则临时凭证的时间戳校验会失败。
+
+### 3.2 配置示例（`/etc/coturn/turnserver.conf`，密钥已脱敏）
+
+```ini
+listening-port=3478
+tls-listening-port=5349
+listening-ip=172.24.26.70
+relay-ip=172.24.26.70
+external-ip=47.116.114.110/172.24.26.70
+min-port=49160
+max-port=50159
+realm=chat.shiliu153.cn
+use-auth-secret
+static-auth-secret=<从 /etc/coturn/turn_shared_secret 读取；禁止写入仓库/日志>
+cert=/etc/coturn/certs/fullchain.pem
+pkey=/etc/coturn/certs/privkey.pem
+fingerprint
+# coturn 4.19.2 已无 no-cli 选项；不要设置 cli-password，CLI 默认关闭
+no-multicast-peers
+no-loopback-peers
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=::1
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+```
+
+- 文件权限保持 `0640 root:coturn`；共享密钥文件 `0600 root:root`。
+- 防火墙与 coturn 的端口段必须一致：改动 `min-port/max-port` 时，同时通过 ALICLI 修改轻量防火墙 UDP 规则（当前 `49160/50159`）与文档。
+- 防火墙规则放通步骤（ALICLI，`swas-open`）：`CreateFirewallRule` / `ModifyFirewallRule` / `DeleteFirewallRule`；改完用 `ListFirewallRules` 核对 Port、RuleProtocol、Remark。
+
+### 3.3 修改 relay 端口段（2027-01-01 已执行）
+
+```bash
+# 1) 备份并修改配置（生产通过 ALICLI RunCommand 执行；不输出密钥行）
+cp -p /etc/coturn/turnserver.conf /etc/coturn/turnserver.conf.bak.$(date +%Y%m%d-%H%M%S)
+sed -i 's/^max-port=49200$/max-port=50159/' /etc/coturn/turnserver.conf
+grep -E '^(min-port|max-port)=' /etc/coturn/turnserver.conf
+systemctl restart coturn && systemctl is-active coturn
+
+# 2) 轻量防火墙同步（ALICLI）
+aliyun swas-open ModifyFirewallRule --profile moon --region cn-shanghai \
+  --InstanceId f78cbb720a114159a18cc9665bc6983a \
+  --RuleId 3b634f30ae6547f5be9dc618a615817b \
+  --Port 49160/50159 --RuleProtocol UDP --SourceCidrIp 0.0.0.0/0 \
+  --Remark 'coturn relay UDP 49160-50159'
+aliyun swas-open ListFirewallRules --profile moon --region cn-shanghai \
+  --InstanceId f78cbb720a114159a18cc9665bc6983a
+```
+
+### 3.4 证书续期
+
+- 当前证书为手动复制：宝塔/ACME 续期后把新的 `fullchain.pem` 与 `privkey.pem` 复制到 `/etc/coturn/certs/`，`systemctl reload coturn`（或 `restart`），再按 §6 验证 TLS 5349。
+- **尚未自动化**：证书到期前（当前 2027-03-28）需人工核对；不要把私钥放进仓库，也不要打印。
+- 共享密钥轮换：需同时更新 `/etc/coturn/turn_shared_secret`、`turnserver.conf` 的 `static-auth-secret` 与 Django `.env` 的 `TURN_SHARED_SECRET`，并重启 coturn / Django；改前备份，操作中不打印密钥。
+
+## 4. Django 与 imserver 配置
+
+### 4.1 Django（批次 2 上线时生效）
+
+```dotenv
+# chatapp/.env；TURN_SHARED_SECRET 与服务器 /etc/coturn/turn_shared_secret 相同，禁止打印/提交
+TURN_URLS=turn:chat.shiliu153.cn:3478?transport=udp,turn:chat.shiliu153.cn:3478?transport=tcp,turns:chat.shiliu153.cn:5349?transport=tcp
+TURN_SHARED_SECRET=<64 位十六进制共享密钥>
+TURN_CREDENTIAL_TTL_SECONDS=7200
+```
+
+- `TURN_URLS` 的三个 URL 与批次 0 实测一致；**改 `TURN_URLS` 前先向主人确认**并同步重算容量口径。每个 URL × 客户端每个网络 ID 都会产生一个 relay allocation（见 §5）。
+- `POST /api/v1/im/call/turn_credentials` 用 `TURN_SHARED_SECRET` 现算 2 小时临时凭证，限流 60 次/小时/账号；缺少 `TURN_URLS` 或密钥返回 503 + 业务码 50303。
+- 响应路径只做本地 HMAC 计算，不访问第三方网络。
+
+### 4.2 imserver
+
+| 环境变量 | 默认 | 说明 |
+|---|---|---|
+| `IM_MAX_FRAME` | `65536` | WS 单帧读取上限（旧值 8192 容不下带候选的 SDP） |
+| `IM_CALL_RING_TIMEOUT_MS` | `30000` | 响铃超时 |
+| `IM_CALL_SIGNAL_MAX_BYTES` | `16384` | `call_signal.signal` 序列化上限，超限静默丢弃 |
+| `IM_CALL_INVITE_PER_MINUTE` | `5` | 每账号每分钟呼叫邀请上限 |
+
+## 5. 容量口径与并发保护上限
+
+> 数字唯一 owner：[capacity-and-reliability.md §10](capacity-and-reliability.md)；本节给出运维判读口径，原始证据见批次 0 报告。
+
+- **带宽**：生产 2C2G 两端 Opus 各约 32.5 kbps 时，`eth0` 稳态合计约 **0.37–0.38 Mbps/通**（约 166 MB/h/通），约为原 0.2 Mbps 估算的 1.9 倍。推测与同机 relay↔relay 经公网 IP 回环（hairpin）有关，未做逐包拆分归因。5 通 ≈ 1.85 Mbps（约 0.83 GB/h），20 通 ≈ 7.4 Mbps（约 3.3 GB/h）。
+- **端口与单通占用**：relay 端口段 `49160–50159` 共 **1000 个 UDP 端口**。按最坏口径，每端最多 7 个网络 ID × 3 个 TURN URL = 21 个 allocation，两端合计 **42 个 relay socket/通**。批次 0 实测单通最坏观测 19 个（多网卡端 15 + 单网卡端 4）；客户端网络 ID 更多时按比例增加。
+- **并发保护上限：20 通**（首版口径，按 3 个 TURN URL 计算）。计算：20 × 42 = 840 ≤ 1000；它是**端口保护上限，不是容量承诺**。按实测 19 socket/通时端口可撑约 50 通，但不对外承诺。
+- **端口耗尽提示**：端口用尽或 relay 分配失败时，新通话收集不到 relay 候选，`connecting` 在 20 秒内失败，客户端提示「**无法建立语音连接，请检查网络**」并结束本次呼叫；不重试其它 URL、不降级 P2P。这是可预期失败路径，不是异常崩溃。
+- 观测：`ss -unpa | grep turnserver | wc -l` 查看当前 turnserver 的 UDP socket 数（含监听 socket 与每个 relay allocation；扩容前基线 2 个）。接近端口段上限时：按 §3.3 扩大 `min-port/max-port` 并同步防火墙/文档，或评估把 coturn 迁独立机器；若经主人确认精简 `TURN_URLS`（如仅 UDP + TLS），必须重算保护上限（2 URL 时最坏 28 socket/通，1000 端口可对应更高口径）。
+- 内存/CPU：coturn 进程常驻内存很小（实测约 3.8 MB），但 2C2G 与 Django/MySQL/Redis/观测同机；OOM 风险与 bot cron 串行化见 [runbook §11](runbook.md) 与 [capacity-and-reliability.md §8.5](capacity-and-reliability.md)。
+
+## 6. 验证与巡检
+
+### 6.1 基础巡检
+
+```bash
+systemctl is-active coturn
+ss -lntup | grep -E ':(3478|5349)\b'
+grep -E '^(min-port|max-port)=' /etc/coturn/turnserver.conf
+ss -unpa | grep turnserver | wc -l
+timedatectl; chronyc tracking
+openssl x509 -in /etc/coturn/certs/fullchain.pem -noout -enddate -subject
+```
+
+### 6.2 STUN/TURN 协议验证
+
+EPEL 的 coturn 4.19.2 不含 `turnutils_stunclient` / `turnutils_uclient`，用等价 Python 客户端验证（详见批次 0 报告 §2.1）。最小 STUN Binding 探测：
+
+```bash
+python3 - <<'PY'
+import os, socket, struct
+tid = os.urandom(12)
+req = struct.pack('!HHI12s', 0x0001, 0, 0x2112A442, tid)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(3)
+s.sendto(req, ('chat.shiliu153.cn', 3478))
+data, _ = s.recvfrom(512)
+print('STUN ok' if data[:2] == b'\x01\x01' else 'STUN failed')
+PY
+```
+
+- 完整验证应覆盖 UDP 3478、TCP 3478、TLS 5349：STUN Binding 成功；TURN 无凭证 Allocate 收到 401（realm=`chat.shiliu153.cn` 与 nonce）后，用服务器侧读取的 `/etc/coturn/turn_shared_secret` 现算临时凭证，Allocate 成功且返回的 relay 端口落在 49160–50159；Refresh(LIFETIME=0) 释放成功。验证过程不要打印密钥或完整 credential。
+- **2027-01-01 容量修正后的实测记录**（`max-port=50159` 重启后）：
+  - 服务器侧（目标 `172.24.26.70`）：UDP/TCP/TLS 全部通过，relay 端口分别为 `49166` / `49789` / `49348`，Refresh(0) 均返回成功；
+  - 本机经公网（`chat.shiliu153.cn`）：STUN mapped `123.147.244.83`，TURN relay 端口分别为 `50122` / `49388` / `49439`，均落在 49160–50159，Refresh(0) 均释放成功；
+  - 轻量防火墙规则已核对为 UDP `49160/50159`，coturn `active`，3478 UDP/TCP 与 5349 TCP 正常监听。
+
+### 6.3 凭证接口与强制 relay 检查
+
+```bash
+# 批次 2 上线后（需要登录 JWT；不要把返回的 credential 写入日志或提交）
+curl -s -X POST https://chat.shiliu153.cn/api/v1/im/call/turn_credentials \
+  -H "Authorization: Bearer <JWT>"
+```
+
+- 预期返回 `{urls:[3 个], username, credential, ttl:7200}`；响应 `urls` 与 `TURN_URLS` 完全一致；缺配置返回 503 + `50303`。
+- 强制 relay 检查：用批次 0 同类测试页（仅音频，`iceTransportPolicy: "relay"`、`bundlePolicy: "max-bundle"`、`rtcpMuxPolicy: "require"`）在两端建立连接，确认全部候选 `typ relay`、选中候选对为 `relay ↔ relay`、SDP 不含两端公网 IP、relay 端口落在 49160–50159，且 `getStats()` 双向 RTP 收发正常。
+- 详细协议数字与验证方法见 [批次 0 报告 §2](../reports/2027-01-01-voice-call-batch0-feasibility.md)。
+
+## 7. 故障处置与回滚
+
+### 7.1 coturn 故障
+
+- 现象：已有通话在约 2.9 秒内 `disconnected`；新通话无 relay 候选、无法建立媒体；文字聊天、登录、API 不受影响。
+- 处置：`systemctl status coturn` → `systemctl restart coturn` → 按 §6 验证；检查 `journalctl -u coturn -n 100 --no-pager`、证书有效期、NTP、防火墙与端口段。
+- 若是端口耗尽：先按 §5 观察 `ss -unpa | grep turnserver | wc -l`，临时降低并发/等待旧通话释放；计划扩容端口段或迁 TURN（改配置前先备份并同步防火墙与文档）。
+
+### 7.2 回滚端口段扩容（恢复到 41 个端口）
+
+```bash
+cp -p /etc/coturn/turnserver.conf.bak.20270101-183949 /etc/coturn/turnserver.conf
+systemctl restart coturn
+# 同步把轻量防火墙规则改回：--Port 49160/49200 --Remark 'coturn relay UDP 49160-49200'
+# 并同步回改设计 §8.3、capacity-and-reliability.md §10 与本手册；注意此时按最坏 42 socket/通只能撑约 0–1 通，不建议回滚。
+```
+
+### 7.3 停止/回滚其他组件
+
+- 紧急停 coturn：`systemctl stop coturn` 只影响语音通话，文字链路与 API 保持正常；恢复后新通话可用。
+- 回滚 imserver 镜像 / App / Web 静态资源按 [release.md](release.md) 与计划发布顺序反向执行，只影响通话入口/信令，不影响聊天。
+- 回滚 Django TURN 配置（`TURN_URLS`/密钥）前先向主人确认；缺失配置时凭证接口按设计返回 503/50303。
+
+## 8. 常见问题
+
+| 现象 | 排查 / 处理 |
+|---|---|
+| 443 端口冲突 | 443 归 nginx；coturn 只用 3478 与 5349，不要共用 443 |
+| STUN/TURN 连不上 | 查轻量防火墙与系统防火墙是否放通 3478 TCP+UDP、5349 TCP、relay UDP 49160–50159；`ss -lntup` 查监听；外网用 §6.2 探测 |
+| 凭证申请失败 503/50303 | Django `.env` 的 `TURN_URLS` 或 `TURN_SHARED_SECRET` 缺失/为空；批次 2 未上线时接口尚不存在 |
+| TURN Allocate 401/403 | 检查 Django 与 coturn 的 `TURN_SHARED_SECRET` 是否一致、时钟是否同步（NTP）；临时凭证默认 2 小时 |
+| 通话建立失败、提示「无法建立语音连接，请检查网络」 | 常见为 TURN 未启动、端口未放通、relay 端口耗尽（§5）、证书过期或客户端媒体/权限问题；按 §6 验证并查 20 秒客户端超时 |
+| UDP 不通 | 确认 `TURN_URLS` 含 TLS 5349 兜底；企业网络可能限制 UDP |
+| 证书续期后 TLS 5349 失败 | 新证书未复制到 `/etc/coturn/certs/` 或未 reload/restart coturn；检查 `notAfter` 与权限（coturn 用户可读） |
+| 找不到 `turnutils_stunclient` | EPEL coturn 4.19.2 不提供；用 §6.2 Python 客户端或测试页 |
+| 日志隐私 | 日志不得包含 SDP、ICE 候选、TURN `credential`、完整 `call_signal`、媒体内容或密钥；排障时不要打印 `.env`/密钥文件 |
+
+## 9. 遗留与后续
+
+- **TURN_URLS 精简未实施**：按「改 TURN_URLS 前先向主人确认」约束，2027-01-01 选择「扩大端口段」路线，维持 3 个 URL；若主人决定精简为 UDP + TLS 或单 URL，需同步更新设计 §8.3、容量页 §10、本手册与生产 `.env`，并重算并发保护上限。
+- **证书续期钩子未自动化**：当前为手动复制证书 + reload；当前证书 2027-03-28 到期，续期后需人工操作并复查 TLS 5349。
+- **4G/5G 真机复验与真人听音**仍待主人完成。

@@ -20,6 +20,7 @@ add_library(imcore STATIC
   src/net/guard.cpp
   src/net/http_api.cpp
   src/net/ws_server.cpp
+  src/service/call_manager.cpp
   src/service/message_service.cpp
   src/service/push_notifier.cpp
   src/service/session_registry.cpp

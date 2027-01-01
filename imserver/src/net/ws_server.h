@@ -46,6 +46,7 @@
 
 #include "config.h"
 #include "net/guard.h"
+#include "service/call_manager.h"
 #include "service/message_service.h"
 #include "service/push_notifier.h"
 #include "service/session_registry.h"
@@ -132,6 +133,7 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 参数说明     socket           已 accept 的 TCP 连接
 //              cfg              配置副本 会话内不再读环境变量
 //              registry         会话注册表 负责注册与多端扇出
+//              calls            通话状态机 2026-12-31 语音通话
 //              redis            Redis 客户端 用于在线键与发送配额
 //              ip_counter       进程级单 IP 计数器
 //              messages         消息服务 负责落库与鉴权相关查询
@@ -143,7 +145,7 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 使用示例     WsSession session(std::move(socket), cfg, registry, redis, ip_counter, messages, push, db_pool, trust, sensitive);
 // 备注信息     构造不发包 只初始化成员与两个定时器 真正的握手在 run 里发起
 //-------------------------------------------------------------------------------------------------------------------
-  WsSession(tcp::socket socket, const Config& cfg, SessionRegistry& registry,
+WsSession(tcp::socket socket, const Config& cfg, SessionRegistry& registry, CallManager& calls,
             RedisClient& redis, IpCounter& ip_counter, MessageService& messages,
             PushNotifier& push, boost::asio::thread_pool& db_pool,
             const net_guard::ProxyTrust& trust, const sensitive::Matcher& sensitive);
@@ -172,6 +174,24 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 备注信息     任意线程可调 内部 post 到会话 IO 线程;队列超 64 帧或 128KB 以 4004 关闭连接
 //-------------------------------------------------------------------------------------------------------------------
   void send_raw(std::string frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     取本连接的进程内唯一 session_id
+// 参数说明     无
+// 返回参数     uint64_t         从 1 开始的进程内唯一连接 id
+// 使用示例     const auto sid = session->session_id();
+// 备注信息     多端与顶号场景下 CallManager 以 session_id 绑定连接 不用 (uid,client_type) 识别
+//-------------------------------------------------------------------------------------------------------------------
+  uint64_t session_id() const;
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     本连接是否声明了 call_audio 能力
+// 参数说明     无
+// 返回参数     bool             true 表示鉴权时声明了 call_audio
+// 使用示例     if (session->supports_call_audio()) { ... }
+// 备注信息     能力只在鉴权 auth 帧里解析 未声明或老版本一律视为不支持通话
+//-------------------------------------------------------------------------------------------------------------------
+  bool supports_call_audio() const;
 
  private:
 //-------------------------------------------------------------------------------------------------------------------
@@ -264,6 +284,60 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 备注信息     按 uid 软删 只删自己那一份;成功后只通知本人其他端 绝不通知对方
 //-------------------------------------------------------------------------------------------------------------------
   void handle_delete(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_invite 发起语音通话请求
+// 参数说明     frame            call_invite 帧 带 id 与 call_id/to
+// 返回参数     void             无返回值
+// 使用示例     handle_call_invite(frame);
+// 备注信息     校验能力 参数 限流后回库查配对/拉黑/资料 再调 CallManager::invite 并回 ack 或带 id 的错误
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_invite(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_accept 接听请求
+// 参数说明     frame            call_accept 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_accept(frame);
+// 备注信息     先取对端 uid 回库复核关系 关系失效走 abort_ringing 并回 40302 否则调 CallManager::accept
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_accept(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_reject 拒绝请求
+// 参数说明     frame            call_reject 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_reject(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::reject 成功回 ack 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_reject(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_cancel 取消呼叫请求
+// 参数说明     frame            call_cancel 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_cancel(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::cancel 成功回 ack 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_cancel(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_end 挂断请求
+// 参数说明     frame            call_end 帧 带 id 与 call_id
+// 返回参数     void             无返回值
+// 使用示例     handle_call_end(frame);
+// 备注信息     校验参数与令牌桶后调 CallManager::end 成功回 ack 失败回带 id 的错误帧
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_end(const nlohmann::json& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     处理 call_signal 信令透传帧
+// 参数说明     frame            call_signal 帧 不带 id 与 call_id/signal
+// 返回参数     void             无返回值
+// 使用示例     handle_call_signal(frame);
+// 备注信息     任何校验失败或限流超限都静默丢弃 不返回任何错误帧
+//-------------------------------------------------------------------------------------------------------------------
+  void handle_call_signal(const nlohmann::json& frame);
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     把发送结果写回客户端
 // 参数说明     result           成功结果或业务错误码
@@ -283,6 +357,15 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 备注信息     捕获异常转 50001 下发 避免异常穿出线程池导致 std::terminate
 //-------------------------------------------------------------------------------------------------------------------
   void run_db(std::function<void()> task);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     把通话回库任务丢进 DB 线程池 异常回带 id 的 50001
+// 参数说明     task             在 DB 线程里执行的通话回库任务
+// 返回参数     void             无返回值
+// 使用示例     run_call_db(id, [self, ...] { ... });
+// 备注信息     异常时回 error_frame(id,50001,服务暂不可用) 不走不带 id 的 run_db 兜底 避免客户端等不到自己的请求
+//-------------------------------------------------------------------------------------------------------------------
+  void run_call_db(const std::string& request_id, std::function<void()> task);
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     序列化 JSON 对象后下发
 // 参数说明     payload          JSON 文本
@@ -365,6 +448,15 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
 // 备注信息     Redis INCR 计数 键按 uid 加分钟 跨连接共享 首次写入 TTL 120 秒;Redis 故障放行 由单连接令牌桶兜底
 //-------------------------------------------------------------------------------------------------------------------
   bool allow_send_quota(int64_t now_ms);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     校验单账号每分钟呼叫邀请配额
+// 参数说明     now_ms           当前墙钟毫秒 用于取分钟键
+// 返回参数     bool             未超配额返回 true
+// 使用示例     if (!allow_call_invite_quota(now_ms())) { send_raw(error_frame(id, 42901, "邀请过于频繁")); }
+// 备注信息     键 im:call:invite:<uid>:<分钟> 首次 INCR 后设 TTL 120 秒;Redis 返回负值视为故障 放行由单连接桶兜底
+//-------------------------------------------------------------------------------------------------------------------
+  bool allow_call_invite_quota(int64_t now_ms);
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     取客户端真实 IP
 // 参数说明     无
@@ -391,11 +483,15 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
   void release_ip();
 
   WsStream ws_;
+  /// 本连接的进程内唯一 id(2026-12-31 语音通话):从 1 开始单调递增。
+  const uint64_t session_id_;
   boost::beast::flat_buffer buffer_;
   boost::beast::http::request<boost::beast::http::string_body> request_;
   std::deque<std::string> outbox_;
   std::size_t outbox_bytes_ = 0;
   bool authed_ = false;
+  /// 鉴权 auth 帧是否声明 call_audio(2026-12-31 语音通话);默认不支持。
+  bool call_capable_ = false;
   bool writing_ = false;
   bool closing_ = false;
   bool released_ip_ = false;
@@ -407,6 +503,8 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
   std::string client_ip_;
   Config cfg_;
   SessionRegistry& registry_;
+  /// 通话状态机(2026-12-31 语音通话):生命周期长于本会话对象。
+  CallManager& calls_;
   RedisClient& redis_;
   IpCounter& ip_counter_;
   MessageService& messages_;
@@ -429,6 +527,10 @@ class WsSession : public std::enable_shared_from_this<WsSession> {
   /// 客户端自己也有 3 秒节流,但那只省流量 —— 客户端可以被改、可以伪造,
   /// 服务端这一层才是防洪泛的那层。超限**静默丢弃**,不回 42901。
   TokenBucket typing_bucket_{0.5, 3};
+  /// 通话控制帧令牌桶(5/s、突发 10):call_invite/accept/reject/cancel/end 共用,超限回 42901。
+  TokenBucket call_control_bucket_{5, 10};
+  /// call_signal 令牌桶(20/s、突发 40):超限静默丢弃,避免候选洪泛。
+  TokenBucket call_signal_bucket_{20, 40};
 };
 
 class WsServer {
@@ -438,6 +540,7 @@ class WsServer {
 // 参数说明     io               IO 上下文
 //              cfg              配置副本
 //              registry         会话注册表
+//              calls            通话状态机 2026-12-31 语音通话
 //              redis            Redis 客户端
 //              messages         消息服务
 //              push             离线推送器
@@ -447,6 +550,7 @@ class WsServer {
 // 备注信息     构造时按配置建单 IP 计数器与可信代理表 并加载敏感词表;词表改动需重启容器生效
 //-------------------------------------------------------------------------------------------------------------------
   WsServer(boost::asio::io_context& io, const Config& cfg, SessionRegistry& registry,
+           CallManager& calls,
            RedisClient& redis, MessageService& messages, PushNotifier& push,
            boost::asio::thread_pool& db_pool);
 //-------------------------------------------------------------------------------------------------------------------
@@ -480,6 +584,8 @@ class WsServer {
   boost::asio::ip::tcp::acceptor acceptor_;
   Config cfg_;
   SessionRegistry& registry_;
+  /// 通话状态机(2026-12-31 语音通话):传给每个 WsSession。
+  CallManager& calls_;
   RedisClient& redis_;
   MessageService& messages_;
   PushNotifier& push_;

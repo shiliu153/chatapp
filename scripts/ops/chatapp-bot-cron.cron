@@ -1,0 +1,14 @@
+# chatapp 重型 bot 定时任务（root crontab 片段；2C2G 串行化，2027-01-01）
+# 仓库事实来源：scripts/ops/chatapp-bot-cron.cron + scripts/ops/chatapp-bot-cron.sh
+# 安装 / 更新 / 回滚：docs/ops/runbook.md §11；锁由入口脚本内部持有（/tmp/chatapp-bot-heavy.lock）。
+# BEGIN chatapp-bot-heavy
+*/1 * * * * /www/server/ops/chatapp-bot-cron.sh bot_probe_llm >> /www/wwwlogs/chatapp-cron.log 2>&1
+*/30 * * * * /www/server/ops/chatapp-bot-cron.sh bot_proactive_checkin >> /www/wwwlogs/chatapp-cron.log 2>&1
+*/10 * * * * /www/server/ops/chatapp-bot-cron.sh bot_close_idle_sessions >> /www/wwwlogs/chatapp-cron.log 2>&1
+*/10 * * * * /www/server/ops/chatapp-bot-cron.sh bot_probe_mcp >> /www/wwwlogs/chatapp-cron.log 2>&1
+* * * * * /www/server/ops/chatapp-bot-cron.sh bot_scan_turns >> /www/wwwlogs/chatapp-cron.log 2>&1
+* * * * * sleep 30; /www/server/ops/chatapp-bot-cron.sh bot_scan_turns >> /www/wwwlogs/chatapp-cron.log 2>&1
+* * * * * /www/server/ops/chatapp-bot-cron.sh bot_eval_scan >> /www/wwwlogs/chatapp-cron.log 2>&1
+* * * * * sleep 30; /www/server/ops/chatapp-bot-cron.sh bot_eval_scan >> /www/wwwlogs/chatapp-cron.log 2>&1
+17 * * * * /www/server/ops/chatapp-bot-cron.sh bot_prune_turn_traces >> /www/wwwlogs/chatapp-cron.log 2>&1
+# END chatapp-bot-heavy

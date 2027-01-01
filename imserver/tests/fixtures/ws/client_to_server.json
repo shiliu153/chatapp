@@ -4,8 +4,8 @@
   "frames": [
     {
       "name": "auth",
-      "frame": {"v": 1, "type": "auth", "data": {"token": "<IM_TOKEN>"}},
-      "note": "首帧。token 是 POST /api/v1/im/user_sig 发的 JWT;测试里用占位符,比对时只校验类型"
+      "frame": {"v": 1, "type": "auth", "data": {"token": "<IM_TOKEN>", "capabilities": ["call_audio"]}},
+      "note": "首帧。token 是 POST /api/v1/im/user_sig 发的 JWT;测试里用占位符,比对时只校验类型。capabilities 是可选的字符串数组(2026-12-31 语音通话):声明 call_audio 的连接才会收到 call_incoming 且允许发起 call_invite;未声明或老版本视为不支持通话"
     },
     {
       "name": "ping",
@@ -122,6 +122,36 @@
       "name": "typing",
       "frame": {"v": 1, "type": "typing", "data": {"to": "u8"}},
       "note": "输入中状态(批次 L-1)。**没有 id、不要 ack**:它是可丢信号,丢了只是对方晚一点看到「正在输入」。服务端限流超限 / 未配对 / 目标不存在一律静默丢弃,绝不回错误帧"
+    },
+    {
+      "name": "call_invite",
+      "frame": {"v": 1, "type": "call_invite", "id": "call-invite-1", "data": {"call_id": "0123456789abcdef0123456789abcdef", "to": "u2"}},
+      "note": "发起 1 对 1 语音通话(2026-12-31)。call_id 固定 32 位小写十六进制;id 必填,成功回 ack,失败错误帧带同一个 id。to 是 uint u<数字> 形式的已配对且未拉黑账号;重复发送相同 (call_id, to) 幂等"
+    },
+    {
+      "name": "call_accept",
+      "frame": {"v": 1, "type": "call_accept", "id": "call-accept-1", "data": {"call_id": "0123456789abcdef0123456789abcdef"}},
+      "note": "被叫接听(ringing 阶段);只有当前 ringing 的被叫任意支持通话的连接可以接听,先到者胜;data 只有 call_id"
+    },
+    {
+      "name": "call_reject",
+      "frame": {"v": 1, "type": "call_reject", "id": "call-reject-1", "data": {"call_id": "0123456789abcdef0123456789abcdef"}},
+      "note": "被叫拒绝(ringing 阶段);成功回 ack,主叫绑定连接与被叫其余支持通话的连接收 call_ended(reason=rejected)"
+    },
+    {
+      "name": "call_cancel",
+      "frame": {"v": 1, "type": "call_cancel", "id": "call-cancel-1", "data": {"call_id": "0123456789abcdef0123456789abcdef"}},
+      "note": "主叫取消(ringing 阶段);只接受主叫发起连接;成功回 ack,被叫所有支持通话的连接收 call_ended(reason=cancelled)"
+    },
+    {
+      "name": "call_end",
+      "frame": {"v": 1, "type": "call_end", "id": "call-end-1", "data": {"call_id": "0123456789abcdef0123456789abcdef"}},
+      "note": "挂断(accepted 阶段);只接受两个绑定连接;成功回 ack,双方绑定连接都收 call_ended(reason=hangup)"
+    },
+    {
+      "name": "call_signal",
+      "frame": {"v": 1, "type": "call_signal", "data": {"call_id": "0123456789abcdef0123456789abcdef", "signal": {"kind": "offer", "sdp": "v=0..."}}},
+      "note": "WebRTC 信令透传(accepted 阶段,只在两个绑定连接之间转发)。**没有 id、不 ack**;signal 是不透明 JSON 对象,序列化后 ≤16384 字节;超限 / 非法 / 非绑定连接一律静默丢弃,绝不回错误帧"
     }
   ]
 }

@@ -27,7 +27,7 @@ owner: scripts/docs_index.py
 
 ## 1. 非归档文档
 
-共 **135** 份 / **16** 个目录(不含本文件)。
+共 **139** 份 / **16** 个目录(不含本文件)。
 
 ### `docs/` 根(2 份)
 
@@ -131,7 +131,7 @@ owner: scripts/docs_index.py
 | [11-mock.md](learning/interview/11-mock.md) | 全栈项目模拟 · 面试题 |
 | [README.md](learning/interview/README.md) | 好巧项目面试题库 · 510 道问答 |
 
-### `docs/ops/`(17 份)
+### `docs/ops/`(18 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -152,6 +152,7 @@ owner: scripts/docs_index.py
 | [runbook.md](ops/runbook.md) | 运维手册:告警处置与故障恢复 |
 | [security-review-onsite-checklist.md](ops/security-review-onsite-checklist.md) | 安全审查的现场核验清单（给人执行，只读优先） |
 | [superagent.md](ops/superagent.md) | superagent 运维手册(WSL) |
+| [voice-call.md](ops/voice-call.md) | 语音通话（TURN/coturn）运维手册 |
 
 ### `docs/pitfalls/`(8 份)
 
@@ -166,7 +167,7 @@ owner: scripts/docs_index.py
 | [testing.md](pitfalls/testing.md) | 踩坑手册 · 测试 |
 | [web.md](pitfalls/web.md) | 踩坑手册 · Web 端(Vue 网页端、构建与部署) |
 
-### `docs/reports/`(17 份)
+### `docs/reports/`(18 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -175,6 +176,7 @@ owner: scripts/docs_index.py
 | [2026-12-14-personalized-recommendation-analysis.md](reports/2026-12-14-personalized-recommendation-analysis.md) | ChatApp 个性化推荐可行性分析（2026-12-14） |
 | [2026-12-24-recommendation-habits.md](reports/2026-12-24-recommendation-habits.md) | 好巧的匹配与广场推荐，怎样从行为里学到喜好 |
 | [2026-12-29-p0-p1-traffic-validation.md](reports/2026-12-29-p0-p1-traffic-validation.md) | 2026-12-29 P0/P1 持续流量验收异常报告 |
+| [2027-01-01-voice-call-batch0-feasibility.md](reports/2027-01-01-voice-call-batch0-feasibility.md) | 2027-01-01 语音通话批次 0 可行性验证记录（生产 2C2G coturn + 强制 relay） |
 | [4c8g-chaos-2026-12-14.md](reports/4c8g-chaos-2026-12-14.md) | 2026-12-14 4C8G 新机打崩演练 |
 | [4c8g-full-api-2026-12-19.md](reports/4c8g-full-api-2026-12-19.md) | 2026-12-19 4C8G 全接口(/api/v1)压测 |
 | [4c8g-fullapi-soak-2026-12-21.md](reports/4c8g-fullapi-soak-2026-12-21.md) | 2026-12-21 4C8G 全接口并发长稳(60 job 同时并发,31.5 小时后护栏终止) |
@@ -222,15 +224,16 @@ owner: scripts/docs_index.py
 |---|---|
 | [README.md](superpowers/README.md) | docs/superpowers/ — 设计 spec 与实施计划 |
 
-### `docs/superpowers/plans/`(3 份)
+### `docs/superpowers/plans/`(4 份)
 
 | 文档 | 标题 |
 |---|---|
 | [2026-11-23-ui-redesign-ember.md](superpowers/plans/2026-11-23-ui-redesign-ember.md) | 实施计划：「余烬 Ember」接线与页面迁移 |
 | [2026-12-14-nickname-unique-and-qr-friend.md](superpowers/plans/2026-12-14-nickname-unique-and-qr-friend.md) | 昵称唯一与二维码互加好友 — 实施计划 |
 | [2026-12-28-bot-tool-registry.md](superpowers/plans/2026-12-28-bot-tool-registry.md) | 搭子工具注册表与 MCP 架构重构实施计划 |
+| [2026-12-31-voice-call.md](superpowers/plans/2026-12-31-voice-call.md) | 语音通话 MVP 实施计划（分批） |
 
-### `docs/superpowers/specs/`(9 份)
+### `docs/superpowers/specs/`(10 份)
 
 | 文档 | 标题 |
 |---|---|
@@ -243,6 +246,7 @@ owner: scripts/docs_index.py
 | [2026-12-22-1000qps-capacity-design.md](superpowers/specs/2026-12-22-1000qps-capacity-design.md) | 1000 QPS 容量目标 — 方案设计（2026-12-22） |
 | [2026-12-22-bot-agent-design.md](superpowers/specs/2026-12-22-bot-agent-design.md) | 好巧 AI 搭子扩展设计（RAG、记忆、工具调用、MCP 与安全沙箱） |
 | [2026-12-28-bot-tool-registry-design.md](superpowers/specs/2026-12-28-bot-tool-registry-design.md) | 搭子工具注册表与 MCP 架构重构设计 |
+| [2026-12-31-voice-call-design.md](superpowers/specs/2026-12-31-voice-call-design.md) | 语音通话 MVP 设计（1 对 1 语音 · App 与网页互通 · TURN 中继） |
 
 ## 2. 归档
 

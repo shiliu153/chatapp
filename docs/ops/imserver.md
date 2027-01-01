@@ -169,7 +169,11 @@ IM_DB_POOL=8
 IM_MAX_CONN_PER_IP=20
 IM_AUTH_RATE=1
 IM_AUTH_BURST=60
-IM_MAX_FRAME=8192
+IM_MAX_FRAME=65536
+# 语音通话(2026-12-31):响铃超时毫秒 / 单条 call_signal 上限 / 每账号每分钟邀请上限
+# IM_CALL_RING_TIMEOUT_MS=30000
+# IM_CALL_SIGNAL_MAX_BYTES=16384
+# IM_CALL_INVITE_PER_MINUTE=5
 IM_TEXT_MAX=2000
 # 聊天文字敏感词表(批次 Q);默认就是镜像里打包的那份,留空/文件不存在 = 不启用
 # IM_SENSITIVE_WORDS_FILE=/usr/local/share/imserver/data/sensitive_words.txt
@@ -2070,3 +2074,118 @@ scripts/verify.sh imserver     # 三端 fixture 测试分别由 app / web / imse
 | 封禁弹成「你已退出所有设备」 | 有人把封禁路径也传了 `revoked` —— 封禁必须走缺省(无 `client_type` → `banned`) |
 | 客户端收到 `kicked` 但提示是空白 | 客户端还在用旧文案逻辑(不读 reason);或服务端发了个契约外的值(查 `/internal/kick` 是否回 422) |
 | 两个网页标签页互踢成风暴 | Web 是否把 `multi_device` 当成「真被踢」(清凭证 + 重连)—— 那条必须走 `inactive` 分支 |
+
+## 27. 语音通话信令 `call_*` 帧与 `CallManager`(2026-12-31)
+
+> 设计与分批实施计划见 [2026-12-31-voice-call-design.md](../superpowers/specs/2026-12-31-voice-call-design.md) /
+> [2026-12-31-voice-call.md](../superpowers/plans/2026-12-31-voice-call.md);本节只覆盖 imserver 侧
+> (Django TURN 凭证、coturn 与 App/Web 后续批次另见计划)。
+
+### 27.1 帧表与能力声明
+
+所有帧仍是 `{"v":1,"type":...,"id":?,"data":{...}}` 信封;线上样例唯一来源:
+`tests/fixtures/ws/{client_to_server,server_to_client}.json`(三端契约测试共用)。
+
+**鉴权能力**:`auth.data.capabilities` 是可选的字符串数组;支持通话的连接声明
+`["call_audio"]`。未声明 / 非数组 / 只有未知能力值的连接按不支持通话处理(不会被响铃,
+也发不了 `call_invite`);未知能力值忽略,不阻断登录。
+
+上行:
+
+| type | id | data | 说明 |
+|---|---|---|---|
+| `call_invite` | 必填 | `{call_id, to}` | 发起 1 对 1 通话;`call_id` 32 位小写十六进制;`to` 为 `u<数字>` |
+| `call_accept` | 必填 | `{call_id}` | 被叫接听(ringing);先到者胜 |
+| `call_reject` | 必填 | `{call_id}` | 被叫拒绝(ringing) |
+| `call_cancel` | 必填 | `{call_id}` | 主叫取消(ringing);只接受主叫发起连接 |
+| `call_end` | 必填 | `{call_id}` | 已接听后挂断(accepted);只接受两个绑定连接 |
+| `call_signal` | **无** | `{call_id, signal}` | 不透传解析的 JSON 对象(offer/answer/candidate);不 ack,超限/非法静默丢弃 |
+
+下行:
+
+| type | data | 发给谁 |
+|---|---|---|
+| `call_incoming` | `{call_id, from, from_profile:{nickname,avatar}, ts}` | 被叫所有支持通话的在线连接;`from_profile` 由服务端查库填充(不信客户端自报) |
+| `call_answered` | `{call_id, peer}` | 主叫绑定连接 |
+| `call_signal` | `{call_id, signal}` | 对端绑定连接(单播,不扇出) |
+| `call_ended` | `{call_id, reason}` | 按状态发给相关连接(ringing:主叫 + 被叫所有支持通话连接;accepted:两个绑定连接;特定操作见 SPEC §7.4) |
+
+`reason` 七个合法值(`frames.h::is_legal_call_end_reason`):
+`hangup` / `rejected` / `cancelled` / `timeout` / `peer_disconnected` / `blocked` /
+`answered_elsewhere`。客户端遇到未知值按 `hangup` 处理(前向兼容)。
+
+控制请求成功回 `ack{id,data:{ok:true}}`;失败回 `error` 且**带请求的同一个 `id`**
+(`{"v":1,"type":"error","id":"...","data":{"code":...,"message":"..."}}`);缺 id 的
+旧错误帧维持旧行为。`call_signal` 永远不回错误帧,超限(序列化 `signal` > 16384 字节)、
+非对象、非绑定连接、状态不符都静默丢弃。
+
+### 27.2 限流、配置与帧长
+
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `IM_MAX_FRAME` | `65536`(2026-12-31 由 8192 提升) | WS 单帧读取上限,给带 ICE 候选的 SDP 留空间 |
+| `IM_CALL_RING_TIMEOUT_MS` | `30000` | 响铃超时;到时双方收 `timeout` |
+| `IM_CALL_SIGNAL_MAX_BYTES` | `16384` | 单条 `call_signal.signal` 序列化字节上限 |
+| `IM_CALL_INVITE_PER_MINUTE` | `5` | 每账号每分钟呼叫邀请次数 |
+
+- 每连接控制帧(`call_invite/accept/reject/cancel/end` 共用):5 帧/秒、突发 10,超限回
+  `42901`「操作过于频繁」(带 id)。
+- 每连接 `call_signal`:20 帧/秒、突发 40,超限静默丢弃。
+- 每账号邀请:Redis `INCR im:call:invite:<uid>:<分钟>`(首次 `SETEX 120`),超过
+  `IM_CALL_INVITE_PER_MINUTE` 回 `42901`「邀请过于频繁」;Redis 故障(返回值 <0)放行,
+  由单连接桶兜底。
+- 同一 `call_id` 重复邀请(相同发送连接与 `to`、状态仍为 ringing/accepted)幂等成功且不
+  重发帧;其它 `call_id` 冲突返回 `42201`。
+
+### 27.3 `CallManager` 内存态、定时器与生命周期
+
+- 状态只在 imserver 进程内:`calls_`(`call_id → Call`)与 `by_uid_`(`uid → call_id`);
+  不写库、不写消息、不做数据迁移;`accepted` 无服务端最长时长计时,`ringing` 用
+  `boost::asio::steady_timer` 定时(`IM_CALL_RING_TIMEOUT_MS`)。
+- 连接身份是 `WsSession::session_id()`(进程内单调递增、从 1 开始),**不是**
+  `(uid, client_type)`;ringing 绑定主叫发起连接,accepted 绑定主叫发起连接与第一个
+  成功接听的连接。被叫其他设备收 `answered_elsewhere`,主叫其他设备不参与也不能操作。
+- 互斥锁内只改状态与生成待发帧,解锁后才 `SessionRegistry::send_to_session`;
+  `on_close` 必须**先** `registry_.unregister(...)` 再调 `calls_.on_disconnect(uid, session_id)`,
+  这样 ringing 时能判断「被叫已无支持通话连接」。
+- 流程:邀请先回库校验配对 + 双向拉黑 + 被叫存在(统一 `40302`,不区分原因)并取
+  主叫昵称/头像;接听前再回库复核,关系失效会 `abort_ringing(...Blocked)` 并回 `40302`;
+  拉黑接口 `POST /internal/blacklist` 的 `add` 成功后调用 `end_between(owner, peer, Blocked)`
+  立即中断在途通话(`remove` 不触发)。
+- imserver 重启会丢掉全部通话状态(客户端随 WS 断开结束);文字聊天恢复后不受影响。
+- 日志不包含 SDP、ICE 候选、TURN 凭证、完整 `call_signal` 或媒体内容。
+
+### 27.4 指标与查看方式
+
+`/metrics`(只允许回环来源)新增:
+
+- `im_call_events_total{event="invite|accept|reject|cancel|answered_elsewhere"}`
+  — `answered_elsewhere` 按收到通知的其它被叫设备连接数计。
+- `im_call_ended_total{reason="hangup|rejected|cancelled|timeout|peer_disconnected|blocked"}`
+  — 每通结束按原因计一次。
+
+查看(在 imserver 宿主机本地回环):
+
+```bash
+curl -s http://127.0.0.1:9101/metrics | grep -E '^im_call_'
+```
+
+指标是进程内原子计数,imserver 重启归零;不带 uid 等标签。
+
+### 27.5 验证与排障
+
+```bash
+bash scripts/verify.sh imserver
+# 单测:CallManagerTest / ConfigTest / MetricsTest.RenderExposesCallSeries /
+#       ProtocolFixture(含 CallEndedReasonOnlyAcceptsContractValues)
+# 集成:tests/integration/test_call.py(真实 WS + 真库:正常/拒绝/取消/挂断/超时/忙线/多端/断线/限流/拉黑中断)
+```
+
+| 现象 | 先查 |
+|---|---|
+| 呼叫报「对方不在线或版本不支持语音通话」 | 被叫是否在线且 auth 声明了 `call_audio`(老版本/未声明不会被响铃) |
+| 邀请报「尚未配对或已被拉黑」 | 配对关系/双向拉黑/被叫账号是否存在;接听时关系被撤销也走同一文案 |
+| `call_signal` 发出但对方收不到 | 是否处于 accepted 且发送方是绑定连接;`signal` 是否对象且序列化 ≤ 上限(超限静默丢弃) |
+| 铃声 30 秒后双方收 `timeout` | `IM_CALL_RING_TIMEOUT_MS`;`accepted` 后无服务端超时,由客户端媒体超时发 `call_end` |
+| 通话中拉黑未立刻中断 | 是否调用 `/internal/blacklist` 的 `action=add`(remove 不中断);检查 imserver 是否新版本 |
+| 同一 `call_id` 收到 `42201` | `call_id` 必须 32 位小写十六进制且全局唯一;重复同参邀请幂等 |

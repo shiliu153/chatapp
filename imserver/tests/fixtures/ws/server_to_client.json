@@ -185,6 +185,26 @@
       "name": "typing",
       "frame": {"v": 1, "type": "typing", "data": {"peer": "u8"}},
       "note": "对端正在输入(批次 L-1)。`peer` 是**收帧者**的对端(正在打字的人);没有 id、不要求 ack。只发给对端 —— 发起端自己的其他端收不到"
+    },
+    {
+      "name": "call_incoming",
+      "frame": {"v": 1, "type": "call_incoming", "data": {"call_id": "0123456789abcdef0123456789abcdef", "from": "u2", "from_profile": {"nickname": "小九", "avatar": "http://cdn/avatar/u2.jpg"}, "ts": 1720000000000}},
+      "note": "来电(2026-12-31 语音通话):发给被叫所有支持 call_audio 的在线连接。from_profile 由服务端查库填充,客户端自报资料无效;ts 为服务端当前毫秒时间戳"
+    },
+    {
+      "name": "call_answered",
+      "frame": {"v": 1, "type": "call_answered", "data": {"call_id": "0123456789abcdef0123456789abcdef", "peer": "u9"}},
+      "note": "被叫已接听:只发给主叫的绑定连接;peer 是被叫 IM id"
+    },
+    {
+      "name": "call_signal",
+      "frame": {"v": 1, "type": "call_signal", "data": {"call_id": "0123456789abcdef0123456789abcdef", "signal": {"kind": "answer", "sdp": "v=0..."}}},
+      "note": "WebRTC 信令透传(accepted 阶段):只转发给通话对端的绑定连接;没有 id、不要求 ack;signal 原样透传,不解析 SDP/候选语义"
+    },
+    {
+      "name": "call_ended",
+      "frame": {"v": 1, "type": "call_ended", "data": {"call_id": "0123456789abcdef0123456789abcdef", "reason": "hangup"}},
+      "note": "通话结束(2026-12-31 语音通话)。reason 合法值只有七个:hangup / rejected / cancelled / timeout / peer_disconnected / blocked / answered_elsewhere;客户端遇到未知值按 hangup 处理(前向兼容)。可能和 ack 同时到达,客户端按 call_id 幂等处理"
     }
   ]
 }

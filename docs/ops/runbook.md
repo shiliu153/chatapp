@@ -5,7 +5,7 @@
 
 # 运维手册:告警处置与故障恢复
 
-> 配套:`docs/reports/stress-test-2026-11-01.md`(自愈矩阵实测)、`docs/ops/imserver.md`(部署与探针)。
+> 配套:`docs/reports/stress-test-2026-11-01.md`(自愈矩阵实测)、`docs/ops/imserver.md`(部署与探针)、`docs/ops/voice-call.md`(语音通话 TURN/coturn 运维与容量口径)。
 > 目标:任何一条告警都能在 1 分钟内定位到「看哪块板 → 做什么」。
 
 ## 1. 探针与告警通道
@@ -740,3 +740,77 @@ python manage.py shell -c "from config.transcode_gate import SLOT_KEY; from djan
 **顺带发现一个回归**:固定 IP 上线后 `docker compose run --rm --no-deps web ...` 会因为 172.28.0.11 已被运行中的 `chatapp-web-1` 占用而报
 `Error response from daemon: Address already in use`,oneclick 在「创建/确认运营管理员」步骤退出码 1(此时迁移/容器/健康检查都已成功)。
 等主人修(`deploy/**` 归主人改)。
+
+## 11. 重型 bot 定时任务的串行化(2C2G OOM 治理,2027-01-01)
+
+> 证据与复盘: [2027-01-01 可行性报告 §5](../reports/2027-01-01-voice-call-batch0-feasibility.md);
+> 容量口径: [capacity-and-reliability.md](capacity-and-reliability.md) §8.5。
+> 仓库事实来源: [scripts/ops/chatapp-bot-cron.cron](../../scripts/ops/chatapp-bot-cron.cron) +
+> [scripts/ops/chatapp-bot-cron.sh](../../scripts/ops/chatapp-bot-cron.sh);自测 [scripts/test_chatapp_bot_cron.sh](../../scripts/test_chatapp_bot_cron.sh)。
+
+**为什么**:2027-01-01 生产 2C2G 因 root crontab 的 9 条高频重型 bot 命令
+(`bot_probe_llm` 每分钟、`bot_scan_turns` ×2 与 `bot_eval_scan` ×2 每 30 秒、
+`bot_proactive_checkin` 每 30 分钟、`bot_close_idle_sessions` / `bot_probe_mcp` 每 10 分钟、
+`bot_prune_turn_traces` 每小时)各自拉起约 170–220 MB 的 `manage.py` 进程,叠加常驻 Celery 后
+并发峰值顶满 2 GB 内存并触发 OOM killer。**每个 cron 行都必须走同一个入口脚本**,同一时刻
+只允许一个 `manage.py` 进程;抢不到锁的那一轮静默跳过(退出 0),下一轮再试。
+
+### 11.1 生产 crontab(唯一正确形态)
+
+root crontab 中 `# BEGIN chatapp-bot-heavy` 到 `# END chatapp-bot-heavy` 这一段必须与
+`scripts/ops/chatapp-bot-cron.cron` 逐行一致;9 条命令只调用
+`/www/server/ops/chatapp-bot-cron.sh <manage.py 子命令>`,日志仍进 `/www/wwwlogs/chatapp-cron.log`。
+不要直接写 `flock -xn ... -c "cd ... && python manage.py ..."`,也不要直接把 `manage.py` 放进 cron。
+
+包装脚本行为(`/www/server/ops/chatapp-bot-cron.sh`):
+
+- 全局锁 `/tmp/chatapp-bot-heavy.lock`(fd 9 持有到命令结束;子进程关闭 fd 9,避免后台进程继承锁);
+- `flock -xn` 非阻塞:抢不到锁立即退出 0(本轮跳过);
+- 默认 300 秒超时(`CHATAPP_BOT_CRON_TIMEOUT=0` 可关闭),超时退出 124 并打印提示;
+- 目录 / 解释器 / 锁路径可用 `CHATAPP_APP_DIR` / `CHATAPP_PYTHON` / `CHATAPP_BOT_CRON_LOCK` 覆盖(仅排障用);
+- 退出码透传 `manage.py` 的结果。
+
+### 11.2 安装 / 更新(仓库合入后)
+
+```bash
+# 服务器上(root,cwd=/www/wwwroot/chatapp)
+install -m 755 scripts/ops/chatapp-bot-cron.sh /www/server/ops/chatapp-bot-cron.sh
+crontab -l > /root/crontab.bak.$(date +%Y%m%d-%H%M%S)       # 先备份
+{
+  crontab -l | sed '/^# BEGIN chatapp-bot-heavy$/,/^# END chatapp-bot-heavy$/d' \
+    | grep -v '/tmp/chatapp-bot-heavy.lock' || true
+  cat scripts/ops/chatapp-bot-cron.cron
+} > /root/chatapp-crontab.new
+crontab /root/chatapp-crontab.new && rm -f /root/chatapp-crontab.new
+```
+
+> 从 2027-01-01 的临时锁方案迁移时,上面的 `grep -v '/tmp/chatapp-bot-heavy.lock'` 会清掉旧 9 行;
+> 之后再次执行只替换 `BEGIN/END` 之间的块,保持幂等。生产实际切换记录:
+> 2027-01-01 17:51 CST,备份 `/root/crontab.bak.oomfix-20270101-175047` 与
+> `/www/backup/chatapp-crontab-pre-oom-fix-20270101-175047.txt`,包装脚本 sha256
+> `324d2a18f67bdb21ad267f55a66204e302187957f8108a74c9894edcc4d056a6`。
+
+### 11.3 验证与日常观察
+
+```bash
+crontab -l | grep -c '^[^#].*chatapp-bot-cron.sh '   # 应为 9
+crontab -l | grep -v '^#' | grep -c 'chatapp-bot-heavy.lock'   # 应为 0(锁在脚本内)
+ps -eo args | grep -c '^/www/wwwroot/chatapp-venv/bin/python manage\.py'   # 应 ≤ 1(只算真正执行的 python;timeout 包装进程也含 manage.py 字样)
+/www/server/ops/chatapp-bot-cron.sh check           # 无副作用:应输出 System check identified no issues
+tail -20 /www/wwwlogs/chatapp-cron.log              # 探针/扫描/评测扫描按各自频率继续出结果
+grep MemAvailable /proc/meminfo; free -m
+journalctl -k --since '2027-01-01 17:50:00' | grep -iE 'Out of memory|Killed process' || true
+```
+
+- 日志里某轮没有输出是正常现象(多为抢锁跳过,或该命令本轮无输出);**不要**把「少了几行」当故障。
+- **切换后已采样基线(2027-01-01 17:51–18:03 CST)**:17:51 即时 `MemAvailable` ≈ 944 MB;
+  17:59:57–18:03:32 共 48 次采样 `MemAvailable` 818–1018 MB(单条 bot 命令运行中最低 ≈818 MB,
+  空闲 ≈1.0 GB),python `manage.py` 并发始终 ≤ 1,`journalctl -k` 无新增 OOM。
+- **验收(24h)**:切换后连续 24h `journalctl -k` 无新增 `Out of memory` / `Killed process`;
+  `MemAvailable` 不呈持续下滑(历史观测基线约 0.7–1.0 GB);无 `MemoryPressure` 告警;
+  `ps` 采样中 `manage.py` 并发数 ≤ 1。
+- **回滚**:恢复变更前备份(`crontab /root/crontab.bak.oomfix-20270101-175047`);
+  2027-01-01 17:02 临时止血前的原始备份是 `/root/crontab.bak.batch0-20270101-170225`
+  (恢复原状会复现并发 OOM,仅在回退到常驻 worker/Beat 方案时使用)。
+- **新增重型 bot cron 的纪律**:先加进 `scripts/ops/chatapp-bot-cron.cron` 并走统一入口,同步补
+  `scripts/test_chatapp_bot_cron.sh` 的模板检查;不要在 root crontab 里另起一条直连 `manage.py` 的 cron。

@@ -293,6 +293,45 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 - 验收口径:连续 24 h 无 `MemoryPressure`;`vmstat` 的 `si` 不出现持续 >1 MB/s 的量级。
   **不看**「swap 使用率必须低于某个百分比」—— 那个数字在 swappiness=0 的历史包袱下没有意义。
 
+### 8.5 2027-01-01 OOM 风暴:bot cron 并发峰值与串行化(已落地)
+
+**事故**:2027-01-01 03:34–13:22 生产 2C2G 多次 OOM;16:38 起失联,16:47 重启后 17:00 波峰仍出现
+16 个 `manage.py` 进程、RSS 合计约 1.15 GB、`MemAvailable` 最低 116 MB。根因不是静态常驻内存泄漏,
+而是 root crontab 中 9 条高频重型 bot 命令(`bot_probe_llm` 每分钟、`bot_scan_turns` ×2 与
+`bot_eval_scan` ×2 每 30 秒、`bot_proactive_checkin` 每 30 分钟、`bot_close_idle_sessions` /
+`bot_probe_mcp` 每 10 分钟、`bot_prune_turn_traces` 每小时)每个都拉起约 170–220 MB 的 Django
+`manage.py` 进程;叠加常驻 Celery(报告记录 OOM 时 4 个进程各约 170 MB、合计约 670 MB;重启后
+17:44 实测四个进程 RSS 合计约 200 MB)后,并发峰值顶满 2 GB 内存。完整证据(时间线、历史 OOM 列表、
+重启与临时止血读数)见 [2027-01-01 批次 0 可行性报告 §5](../reports/2027-01-01-voice-call-batch0-feasibility.md)。
+
+**临时止血 → 正式方案(2027-01-01 17:02 / 17:51 CST)**:17:02 先在 crontab 用
+`/tmp/chatapp-bot-heavy.lock` 全局 `flock -xn` 串行 9 条 cron(17:02:44 `MemAvailable` ≈ 1056 MB,
+`manage.py` 仅 1 个);随后主人确认**保留该临时锁并固化为正式方案**:仓库新增
+[`scripts/ops/chatapp-bot-cron.sh`](../../scripts/ops/chatapp-bot-cron.sh) 与
+[`scripts/ops/chatapp-bot-cron.cron`](../../scripts/ops/chatapp-bot-cron.cron)(含自测
+[`scripts/test_chatapp_bot_cron.sh`](../../scripts/test_chatapp_bot_cron.sh)),部署到
+`/www/server/ops/chatapp-bot-cron.sh`,生产 crontab 的 9 条 bot 命令全部改走统一入口
+(切换前备份 `/root/crontab.bak.oomfix-20270101-175047`,切换后 `crontab -l` 共 36 行,
+旧直接 `flock` 命令行清零)。入口脚本内部持有全局 `flock -xn`(抢不到锁直接跳过本轮)、默认 300s
+超时、子进程关闭锁 fd;同一时刻最多一个 `manage.py` 进程,任务频率与日志路径不变。运维步骤 / 验证 /
+回滚见 [runbook §11](runbook.md)。
+
+**为什么不用常驻 worker/Beat(当前阶段)**:生产目前没有常驻 Celery Beat(见
+[config/settings.py](../../chatapp/config/settings.py) 的 `CELERY_BEAT_SCHEDULE` 注释与 runbook §10),
+启用 Beat 需要新增一个常驻进程并调整 supervisor;同时现有 `chatapp-celery` 以 `--concurrency=1`
+消费 `critical,default,notify,bulk,bot` 五个队列,把周期性 bot 扫描塞进同一 worker 有阻塞
+`critical`/`notify` 的风险。串行化 `manage.py` 是改动最小、保持进程隔离的方案;若后续 bot 负载上来,
+再按容量测试评估拆 worker + Beat。
+
+**容量口径与验收**:串行化后新增的瞬时内存上限从「最多十余个 `manage.py` 并发」收敛为
+「一个 `manage.py` ≈ 170–220 MB」。切换后 17:51 CST 即时采样:`MemAvailable` ≈ 944 MB、
+3 GB swap 余量约 1.69 GB、`journalctl -k` 自重启后无 OOM;17:59:57–18:03:32 共 48 次采样
+`MemAvailable` 818–1018 MB(单条 bot 命令运行中最低 ≈818 MB,空闲 ≈1.0 GB),python `manage.py`
+并发始终 ≤ 1;统一入口 `manage.py check` 正常。**24h 验收**:切换后连续 24h 无新增 OOM、
+`MemAvailable` 稳定(不持续下滑;基线约 0.7–1.0 GB)、无 `MemoryPressure` 告警;验收记录回填到
+本节与报告 §5。
+
+
 ## 9. 4C8G 参考读数与「暂不迁」决策(2026-12-14)
 
 ### 9.1 决策
@@ -358,3 +397,21 @@ bot 每回一轮就把 token 与成本累加进 `bot_usagedaily`(一行 = 一个
 > (noeviction;根因是 compose 形态 worker 缺 `-Q` → 4 个 Celery 队列积压 224,023 条 ≈ 220MB)导致
 > 500 扩散 22.4 分钟(1.12%)、worker 重启 26 次。**不是 72h 结论,也不能当容量读数**;
 > 详见 [4c8g-fullapi-soak-2026-12-21.md](../reports/4c8g-fullapi-soak-2026-12-21.md)。
+
+## 10. 语音通话（TURN 中继）容量口径（2027-01-01）
+
+> 证据：[批次 0 可行性报告 §2.3/§4](../reports/2027-01-01-voice-call-batch0-feasibility.md)；
+> 运维步骤见 [voice-call.md](voice-call.md)；设计口径见 [语音通话设计 §8.3](../superpowers/specs/2026-12-31-voice-call-design.md)。
+
+| 维度 | 口径 | 依据 / 备注 |
+|---|---|---|
+| 带宽（2C2G `eth0`，两端 Opus 各约 32.5 kbps） | **约 0.37–0.38 Mbps/通**（双向合计，约 166 MB/h/通） | 2027-01-01 生产实测中位数约 0.376 Mbps，约为原 0.2 Mbps 估算的 1.9 倍；疑同机 relay↔relay 经公网 IP 回环（hairpin，未逐包归因） |
+| 5 通 / 20 通带宽 | 5 通 ≈ 1.85 Mbps（约 0.83 GB/h）；20 通 ≈ 7.4 Mbps（约 3.3 GB/h） | 200 Mbps 带宽不是首要限制；流量包与端口占用需关注 |
+| relay 端口段 | `min-port=49160`、`max-port=50159`（**1000 个 UDP 端口**） | 2027-01-01 由 49160–49200（41 个）扩大；轻量防火墙与系统防火墙同步放通 UDP 49160–50159 |
+| 单通最坏 relay 占用 | 7 网络 ID/端 × 3 个 TURN URL × 两端 = **42 socket/通** | 批次 0 实测 3 URL 单通最坏 19 个（多网卡端 15 + 单网卡端 4）；客户端网络 ID 更多时按比例增加 |
+| 并发保护上限 | **20 通** | 20 × 42 = 840 ≤ 1000；只是保护上限，不是容量承诺。实测 19 socket/通时约可撑 50 通，但不作承诺 |
+| 端口耗尽 | 新通话拿不到 relay 候选，连接在 20 秒内失败并提示「无法建立语音连接，请检查网络」 | 可预期失败路径；不重试其它 URL、不降级 P2P |
+| TURN_URLS | 首版维持 3 个（UDP/TCP 3478 + TLS 5349） | 改 `TURN_URLS` 前须主人确认并同步本节与设计 §8.3；精简为 2 个 URL 需重算保护上限 |
+
+> 说明：`voice-call.md` 与设计只引用本节口径；原始数字、测量方法与偏差见批次 0 报告 §2.3/§4。
+> 2027-01-01 新端口段复验：STUN/TURN（UDP/TCP/TLS）Allocate 返回的 relay 端口均落在 49160–50159（服务器侧 49166/49789/49348；本机经公网 50122/49388/49439），Refresh(0) 释放正常。

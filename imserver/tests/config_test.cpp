@@ -63,7 +63,7 @@ TEST(ConfigTest, RejectsMissingJwtSecret) {
 // 参数说明     无
 // 返回参数     void             无返回值
 // 使用示例     ctest -R ConfigTest.AppliesDefaults
-// 备注信息     覆盖 WS 9100 与 HTTP 9101 监听地址 io_threads 为 2 max_frame 为 8192 单 IP 并发 20 敏感词表指向镜像内
+// 备注信息     覆盖 WS 9100 与 HTTP 9101 监听地址 io_threads 为 2 max_frame 为 65536 单 IP 并发 20 敏感词表指向镜像内
 //              data 目录 鉴权 1/s 突发 60 Origin 白名单为空 可信代理与内部接口默认只放回环 allow_public_bind 为 false
 //-------------------------------------------------------------------------------------------------------------------
 TEST(ConfigTest, AppliesDefaults) {
@@ -76,7 +76,10 @@ TEST(ConfigTest, AppliesDefaults) {
   EXPECT_EQ(cfg.listen_ws, "127.0.0.1:9100");
   EXPECT_EQ(cfg.listen_http, "127.0.0.1:9101");
   EXPECT_EQ(cfg.io_threads, 2);
-  EXPECT_EQ(cfg.max_frame, 8192u);
+  EXPECT_EQ(cfg.max_frame, 65536u);
+  EXPECT_EQ(cfg.call_ring_timeout_ms, 30000);
+  EXPECT_EQ(cfg.call_signal_max_bytes, 16384u);
+  EXPECT_EQ(cfg.call_invite_per_minute, 5);
   EXPECT_EQ(cfg.max_conn_per_ip, 20);
   // 批次 Q:敏感词表默认指向镜像里打包的那份(/usr/local/share/imserver/data)
   EXPECT_EQ(cfg.sensitive_words_file,
@@ -204,4 +207,53 @@ TEST(ConfigTest, ReadsSensitiveWordsFile) {
       {"IM_MEDIA_PREFIX", "http://cdn/media/chat/"},
       {"IM_SENSITIVE_WORDS_FILE", "/etc/imserver/words.txt"}};
   EXPECT_EQ(Config::from_map(env).sensitive_words_file, "/etc/imserver/words.txt");
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证语音通话配置可覆盖与 IM_MAX_FRAME 提升
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R ConfigTest.ParsesCallSettings
+// 备注信息     覆盖 IM_CALL_RING_TIMEOUT_MS IM_CALL_SIGNAL_MAX_BYTES IM_CALL_INVITE_PER_MINUTE 与 IM_MAX_FRAME 都可显式配置
+//-------------------------------------------------------------------------------------------------------------------
+TEST(ConfigTest, ParsesCallSettings) {
+  std::map<std::string, std::string> env{
+      {"IM_MYSQL_DSN", "mysql://u:p@127.0.0.1:3306/db"},
+      {"IM_JWT_SECRET", "jwt"},
+      {"IM_INTERNAL_SECRET", "internal"},
+      {"IM_MEDIA_PREFIX", "http://cdn/media/chat/"},
+      {"IM_MAX_FRAME", "131072"},
+      {"IM_CALL_RING_TIMEOUT_MS", "15000"},
+      {"IM_CALL_SIGNAL_MAX_BYTES", "2048"},
+      {"IM_CALL_INVITE_PER_MINUTE", "3"}};
+  const auto cfg = Config::from_map(env);
+  EXPECT_EQ(cfg.max_frame, 131072u);
+  EXPECT_EQ(cfg.call_ring_timeout_ms, 15000);
+  EXPECT_EQ(cfg.call_signal_max_bytes, 2048u);
+  EXPECT_EQ(cfg.call_invite_per_minute, 3);
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证语音通话配置非法值启动失败
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R ConfigTest.RejectsInvalidCallSettings
+// 备注信息     非数字或非正数按既有 get_int/get_size 口径抛 std::runtime_error 不静默降级
+//-------------------------------------------------------------------------------------------------------------------
+TEST(ConfigTest, RejectsInvalidCallSettings) {
+  const std::map<std::string, std::string> base{
+      {"IM_MYSQL_DSN", "mysql://u:p@127.0.0.1:3306/db"},
+      {"IM_JWT_SECRET", "jwt"},
+      {"IM_INTERNAL_SECRET", "internal"},
+      {"IM_MEDIA_PREFIX", "http://cdn/media/chat/"}};
+  for (const auto& [key, value] :
+       {std::pair<std::string, std::string>{"IM_CALL_RING_TIMEOUT_MS", "0"},
+        {"IM_CALL_RING_TIMEOUT_MS", "abc"},
+        {"IM_CALL_SIGNAL_MAX_BYTES", "0"},
+        {"IM_CALL_INVITE_PER_MINUTE", "-1"},
+        {"IM_MAX_FRAME", "0"}}) {
+    auto env = base;
+    env[key] = value;
+    EXPECT_THROW(Config::from_map(env), std::runtime_error) << key << "=" << value;
+  }
 }

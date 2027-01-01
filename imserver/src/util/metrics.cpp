@@ -36,6 +36,17 @@ std::atomic<uint64_t> push_queued{0};
 std::atomic<uint64_t> push_sent{0};
 std::atomic<uint64_t> push_failed{0};
 std::atomic<uint64_t> push_dropped{0};
+std::atomic<uint64_t> call_invite_total{0};
+std::atomic<uint64_t> call_accept_total{0};
+std::atomic<uint64_t> call_reject_total{0};
+std::atomic<uint64_t> call_cancel_total{0};
+std::atomic<uint64_t> call_answered_elsewhere_total{0};
+std::atomic<uint64_t> call_ended_hangup_total{0};
+std::atomic<uint64_t> call_ended_rejected_total{0};
+std::atomic<uint64_t> call_ended_cancelled_total{0};
+std::atomic<uint64_t> call_ended_timeout_total{0};
+std::atomic<uint64_t> call_ended_peer_disconnected_total{0};
+std::atomic<uint64_t> call_ended_blocked_total{0};
 
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     渲染 Prometheus 文本格式的指标快照
@@ -44,7 +55,7 @@ std::atomic<uint64_t> push_dropped{0};
 // 使用示例     const std::string body = metrics::render(registry_.online_count());
 // 备注信息     全部计数按 memory_order_relaxed 读取 不重置任何计数 可在任意线程调用
 //              池平均等待 = db_wait_us / 1e6 / db_wait_count 分母为 0 时该 gauge 输出 0
-//              输出 7 组指标 11 条时间序列 每条以换行结尾 可直接被 Prometheus 抓取
+//              输出 10 组指标 23 条时间序列 每条以换行结尾 可直接被 Prometheus 抓取
 //-------------------------------------------------------------------------------------------------------------------
 std::string render(std::size_t online_connections) {
   std::ostringstream out;
@@ -84,7 +95,33 @@ std::string render(std::size_t online_connections) {
       << "im_push_total{result=\"failed\"} " << push_failed.load(std::memory_order_relaxed)
       << "\n"
       << "im_push_total{result=\"dropped\"} " << push_dropped.load(std::memory_order_relaxed)
-      << "\n";
+      << "\n"
+      << "# HELP im_call_events_total 语音通话事件次数(按事件)\n"
+      << "# TYPE im_call_events_total counter\n"
+      << "im_call_events_total{event=\"invite\"} "
+      << call_invite_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_events_total{event=\"accept\"} "
+      << call_accept_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_events_total{event=\"reject\"} "
+      << call_reject_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_events_total{event=\"cancel\"} "
+      << call_cancel_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_events_total{event=\"answered_elsewhere\"} "
+      << call_answered_elsewhere_total.load(std::memory_order_relaxed) << "\n"
+      << "# HELP im_call_ended_total 语音通话结束次数(按原因)\n"
+      << "# TYPE im_call_ended_total counter\n"
+      << "im_call_ended_total{reason=\"hangup\"} "
+      << call_ended_hangup_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_ended_total{reason=\"rejected\"} "
+      << call_ended_rejected_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_ended_total{reason=\"cancelled\"} "
+      << call_ended_cancelled_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_ended_total{reason=\"timeout\"} "
+      << call_ended_timeout_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_ended_total{reason=\"peer_disconnected\"} "
+      << call_ended_peer_disconnected_total.load(std::memory_order_relaxed) << "\n"
+      << "im_call_ended_total{reason=\"blocked\"} "
+      << call_ended_blocked_total.load(std::memory_order_relaxed) << "\n";
   return out.str();
 }
 

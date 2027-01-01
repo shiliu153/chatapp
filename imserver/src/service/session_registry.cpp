@@ -76,8 +76,14 @@ void SessionRegistry::register_session(uint64_t uid, std::string_view ct,
     const auto it = per_client.find(std::string(ct));
     if (it != per_client.end()) {
       old = it->second.lock();
+      if (old != nullptr) {
+        by_id_.erase(old->session_id());
+      }
     }
     per_client[std::string(ct)] = session;
+    if (session != nullptr) {
+      by_id_[session->session_id()] = session;
+    }
   }
   // 同类互顶:只踢同端。另一个端(一个 App + 一个网页)不受影响。
   if (old != nullptr && old.get() != session.get()) {
@@ -106,6 +112,12 @@ bool SessionRegistry::unregister(uint64_t uid, std::string_view ct, WsSession* s
     return false;
   }
   it->second.erase(client_it);
+  if (session != nullptr) {
+    const auto by_it = by_id_.find(session->session_id());
+    if (by_it != by_id_.end() && by_it->second.lock().get() == session) {
+      by_id_.erase(by_it);
+    }
+  }
   if (it->second.empty()) {
     sessions_.erase(it);
   }
@@ -225,6 +237,75 @@ void SessionRegistry::send_to_other_clients(uint64_t uid, const WsSession* excep
   }
   for (const auto& session : targets) {
     session->send_raw(frame);
+  }
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     列出账号所有支持通话的存活连接
+// 参数说明     uid              账号 id
+// 返回参数     std::vector<uint64_t> 支持通话能力的连接 session_id 列表 可能为空
+// 使用示例     auto sessions = registry.capable_sessions(uid);
+// 备注信息     锁内收集 supports_call_audio() 为真的存活会话 用于来电扇出
+//-------------------------------------------------------------------------------------------------------------------
+std::vector<uint64_t> SessionRegistry::capable_sessions(uint64_t uid) {
+  std::vector<uint64_t> out;
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const auto it = sessions_.find(uid);
+  if (it == sessions_.end()) {
+    return out;
+  }
+  for (const auto& entry : it->second) {
+    const auto session = entry.second.lock();
+    if (session != nullptr && session->supports_call_audio()) {
+      out.push_back(session->session_id());
+    }
+  }
+  return out;
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     判断指定连接是否仍是支持通话的存活连接
+// 参数说明     uid              账号 id
+//              session_id       连接 id
+// 返回参数     bool             true 表示该连接属于 uid 且仍存活并声明了通话能力
+// 使用示例     bool ok = registry.is_capable_session(uid, session_id);
+// 备注信息     锁内遍历该 uid 的端表 只认 supports_call_audio() 为真的连接
+//-------------------------------------------------------------------------------------------------------------------
+bool SessionRegistry::is_capable_session(uint64_t uid, uint64_t session_id) {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  const auto it = sessions_.find(uid);
+  if (it == sessions_.end()) {
+    return false;
+  }
+  for (const auto& entry : it->second) {
+    const auto session = entry.second.lock();
+    if (session != nullptr && session->session_id() == session_id &&
+        session->supports_call_audio()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     向指定连接投递一帧已序列化的文本
+// 参数说明     session_id       目标连接 id
+//              frame            已序列化的 JSON 帧文本
+// 返回参数     void             无返回值
+// 使用示例     registry.send_to_session(session_id, call_incoming_frame(...));
+// 备注信息     锁内只收集目标连接 锁外 send_raw 连接不存在时静默忽略
+//-------------------------------------------------------------------------------------------------------------------
+void SessionRegistry::send_to_session(uint64_t session_id, const std::string& frame) {
+  std::shared_ptr<WsSession> target;
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = by_id_.find(session_id);
+    if (it != by_id_.end()) {
+      target = it->second.lock();
+    }
+  }
+  if (target != nullptr) {
+    target->send_raw(frame);
   }
 }
 

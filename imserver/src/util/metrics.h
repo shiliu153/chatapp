@@ -56,6 +56,21 @@ extern std::atomic<uint64_t> push_sent;
 extern std::atomic<uint64_t> push_failed;
 extern std::atomic<uint64_t> push_dropped;
 
+/// 语音通话事件(2026-12-31):invite / accept / reject / cancel / answered_elsewhere。
+extern std::atomic<uint64_t> call_invite_total;
+extern std::atomic<uint64_t> call_accept_total;
+extern std::atomic<uint64_t> call_reject_total;
+extern std::atomic<uint64_t> call_cancel_total;
+extern std::atomic<uint64_t> call_answered_elsewhere_total;
+
+/// 语音通话结束(2026-12-31):im_call_ended_total{reason=...} 的六个固定原因。
+extern std::atomic<uint64_t> call_ended_hangup_total;
+extern std::atomic<uint64_t> call_ended_rejected_total;
+extern std::atomic<uint64_t> call_ended_cancelled_total;
+extern std::atomic<uint64_t> call_ended_timeout_total;
+extern std::atomic<uint64_t> call_ended_peer_disconnected_total;
+extern std::atomic<uint64_t> call_ended_blocked_total;
+
 /// 渲染 Prometheus 文本格式快照。
 ///
 /// Args:
@@ -68,7 +83,7 @@ extern std::atomic<uint64_t> push_dropped;
 // 参数说明     online_connections 当前在线连接数 由 SessionRegistry 统计
 // 返回参数     std::string      完整 exposition 文本 每条指标以换行结尾
 // 使用示例     const std::string body = metrics::render(registry_.online_count());
-// 备注信息     只读快照 不重置任何计数 输出 7 组指标 11 条时间序列
+// 备注信息     只读快照 不重置任何计数 输出 10 组指标 23 条时间序列
 //-------------------------------------------------------------------------------------------------------------------
 std::string render(std::size_t online_connections);
 

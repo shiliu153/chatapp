@@ -15,6 +15,9 @@ export IM_LISTEN_HTTP="127.0.0.1:19101"
 # 2026-12-11 加入会话撤销用例后必现(test_quote 的握手被前面文件的桶吃光)。
 export IM_AUTH_RATE="${IM_AUTH_RATE:-1000}"
 export IM_AUTH_BURST="${IM_AUTH_BURST:-100000}"
+# 语音通话(2026-12-31):响铃超时默认 30 秒,e2e 里调短到 3 秒以便覆盖 timeout 用例
+# (默认值 30000 由 tests/config_test.cpp 单测钉住)。
+export IM_CALL_RING_TIMEOUT_MS="${IM_CALL_RING_TIMEOUT_MS:-3000}"
 "$BUILD_DIR/imserver" --migrate
 "$BUILD_DIR/imserver" &
 PID=$!
@@ -37,6 +40,8 @@ python3 /src/tests/integration/test_multi_device.py
 python3 /src/tests/integration/test_self_read.py
 # 输入中状态(L-1):只发对端 / 限流静默 / 未配对不发
 python3 /src/tests/integration/test_typing.py
+# 语音通话(2026-12-31):协议帧 / 状态机 / 多端 / 断线 / 限流 / 超时
+python3 /src/tests/integration/test_call.py
 # 引用回复(L-2):快照由服务端生成 / 跨会话 42201 / 已撤回标注 / 历史回放
 python3 /src/tests/integration/test_quote.py
 # 会话置顶 / 免打扰(N):401 / 42201 / 40401 / 置顶优先与组内排序 / 幂等 / 单方

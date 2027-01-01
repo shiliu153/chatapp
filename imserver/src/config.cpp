@@ -234,6 +234,12 @@ Config Config::from_map(const std::map<std::string, std::string>& env) {
   cfg.auth_burst = get_double(env, "IM_AUTH_BURST", cfg.auth_burst);
   cfg.send_per_minute = get_int(env, "IM_SEND_PER_MINUTE", cfg.send_per_minute);
   cfg.max_frame = get_size(env, "IM_MAX_FRAME", cfg.max_frame);
+  cfg.call_ring_timeout_ms =
+      get_int(env, "IM_CALL_RING_TIMEOUT_MS", cfg.call_ring_timeout_ms);
+  cfg.call_signal_max_bytes =
+      get_size(env, "IM_CALL_SIGNAL_MAX_BYTES", cfg.call_signal_max_bytes);
+  cfg.call_invite_per_minute =
+      get_int(env, "IM_CALL_INVITE_PER_MINUTE", cfg.call_invite_per_minute);
   cfg.text_max = get_size(env, "IM_TEXT_MAX", cfg.text_max);
   cfg.sensitive_words_file =
       get_or(env, "IM_SENSITIVE_WORDS_FILE", cfg.sensitive_words_file);
@@ -270,7 +276,7 @@ Config Config::from_map(const std::map<std::string, std::string>& env) {
 // 参数说明     无
 // 返回参数     Config           填好的配置对象
 // 使用示例     const Config cfg = Config::from_env();
-// 备注信息     只白名单读取 29 个 IM_ 变量 未列出的变量一律忽略 内部转调 from_map
+// 备注信息     只白名单读取 32 个 IM_ 变量 未列出的变量一律忽略 内部转调 from_map
 //-------------------------------------------------------------------------------------------------------------------
 Config Config::from_env() {
   std::map<std::string, std::string> env;
@@ -283,7 +289,8 @@ Config Config::from_env() {
                           "IM_DB_CONNECT_WAIT_MS",
                           "IM_MAX_CONN_PER_IP",
                           "IM_AUTH_RATE", "IM_AUTH_BURST", "IM_MAX_FRAME",
-                          "IM_SEND_PER_MINUTE",
+                          "IM_SEND_PER_MINUTE", "IM_CALL_RING_TIMEOUT_MS",
+                          "IM_CALL_SIGNAL_MAX_BYTES", "IM_CALL_INVITE_PER_MINUTE",
                           "IM_TEXT_MAX", "IM_SENSITIVE_WORDS_FILE",
                           "IM_MEDIA_PREFIX", "IM_MEDIA_SIGN_SECRET",
                           "IM_MEDIA_SIGN_TTL", "IM_PUSH_URL", "IM_PUSH_TIMEOUT_MS",

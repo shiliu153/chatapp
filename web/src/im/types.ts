@@ -157,6 +157,22 @@ export type KickReason =
   | 'restApi'
   | 'unknown'
 
+/** 语音通话结束原因(与 imserver `call_ended.reason` / fixture 是同一份跨栈契约,2026-12-31)。 */
+export type CallEndReason =
+  | 'hangup'
+  | 'rejected'
+  | 'cancelled'
+  | 'timeout'
+  | 'peer_disconnected'
+  | 'blocked'
+  | 'answered_elsewhere'
+
+/** 通话对端资料(下行 `call_incoming.from_profile`,由服务端查库填充;缺字段兜底为空串)。 */
+export interface CallPeerProfile {
+  nickname: string
+  avatar: string
+}
+
 /** 被顶下线全屏遮罩的文案(标题 + 说明),由 reason 决定(见 `im/kick-reason.ts`)。 */
 export interface KickNotice {
   title: string
@@ -223,6 +239,14 @@ export type ImEvent =
    * 只当作「最近 5 秒对方在打字」的瞬时提示,别拿它推断任何持久状态。
    */
   | { type: 'typing'; peerId: string }
+  /** 收到来电(下行 `call_incoming`,仅发给声明 `call_audio` 的在线连接)。 */
+  | { type: 'callIncoming'; callId: string; from: string; fromProfile: CallPeerProfile; ts: number }
+  /** 被叫已接听(下行 `call_answered`,只发给主叫绑定连接)。 */
+  | { type: 'callAnswered'; callId: string; peer: string }
+  /** 对端转发的 WebRTC 信令(下行 `call_signal`,可丢信号)。 */
+  | { type: 'callSignal'; callId: string; signal: Record<string, unknown> }
+  /** 通话结束(下行 `call_ended`);`reason` 原样保留,未知值由通话 store 按 `hangup` 处理。 */
+  | { type: 'callEnded'; callId: string; reason: CallEndReason }
   | { type: 'kickedOffline'; reason: KickReason }
   /**
    * 连接断了(服务端 75s 空闲踢出、网络中断等),**不是**被顶号。
@@ -294,6 +318,18 @@ export interface ImClient {
    * 因此这里不抛错 —— 调用方(聊天 store)按 3 秒节流调用即可。
    */
   sendTyping(peerId: string): Promise<void>
+  /** 发起 1 对 1 语音通话(上行 `call_invite`,带 `id` 等 ack,失败抛错)。 */
+  inviteCall(peerId: string, callId: string): Promise<void>
+  /** 接听当前来电(上行 `call_accept`,带 `id` 等 ack)。 */
+  acceptCall(callId: string): Promise<void>
+  /** 拒绝当前来电(上行 `call_reject`,带 `id` 等 ack)。 */
+  rejectCall(callId: string): Promise<void>
+  /** 主叫在响铃阶段取消(上行 `call_cancel`,带 `id` 等 ack)。 */
+  cancelCall(callId: string): Promise<void>
+  /** 已接听后挂断(上行 `call_end`,带 `id` 等 ack)。 */
+  endCall(callId: string): Promise<void>
+  /** 发送 WebRTC 信令(上行 `call_signal`,无 `id`、不等 ack、不抛错)。 */
+  sendCallSignal(callId: string, signal: Record<string, unknown>): void
   deleteConversation(peerId: string): Promise<void>
   /**
    * 改会话的两个个人偏好(批次 N):置顶 / 免打扰。

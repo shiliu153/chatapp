@@ -79,3 +79,51 @@ TEST(MetricsTest, EmptyPoolWaitRendersZero) {
   metrics::db_wait_count.store(waits);
   metrics::db_wait_us.store(wait_us);
 }
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     用例 验证 Prometheus 渲染包含语音通话事件与结束原因序列
+// 参数说明     无
+// 返回参数     void             无返回值
+// 使用示例     ctest -R MetricsTest.RenderExposesCallSeries
+// 备注信息     覆盖 im_call_events_total 五个 event 与 im_call_ended_total 六个 reason 标签 数值逐项断言 exchange 后复位
+//-------------------------------------------------------------------------------------------------------------------
+TEST(MetricsTest, RenderExposesCallSeries) {
+  const uint64_t invite = metrics::call_invite_total.exchange(1);
+  const uint64_t accept = metrics::call_accept_total.exchange(2);
+  const uint64_t reject = metrics::call_reject_total.exchange(3);
+  const uint64_t cancel = metrics::call_cancel_total.exchange(4);
+  const uint64_t elsewhere = metrics::call_answered_elsewhere_total.exchange(5);
+  const uint64_t hangup = metrics::call_ended_hangup_total.exchange(6);
+  const uint64_t rejected = metrics::call_ended_rejected_total.exchange(7);
+  const uint64_t cancelled = metrics::call_ended_cancelled_total.exchange(8);
+  const uint64_t timeout = metrics::call_ended_timeout_total.exchange(9);
+  const uint64_t disconnected = metrics::call_ended_peer_disconnected_total.exchange(10);
+  const uint64_t blocked = metrics::call_ended_blocked_total.exchange(11);
+
+  const std::string text = metrics::render(0);
+  EXPECT_NE(text.find("im_call_events_total{event=\"invite\"} 1"), std::string::npos);
+  EXPECT_NE(text.find("im_call_events_total{event=\"accept\"} 2"), std::string::npos);
+  EXPECT_NE(text.find("im_call_events_total{event=\"reject\"} 3"), std::string::npos);
+  EXPECT_NE(text.find("im_call_events_total{event=\"cancel\"} 4"), std::string::npos);
+  EXPECT_NE(text.find("im_call_events_total{event=\"answered_elsewhere\"} 5"),
+            std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"hangup\"} 6"), std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"rejected\"} 7"), std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"cancelled\"} 8"), std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"timeout\"} 9"), std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"peer_disconnected\"} 10"),
+            std::string::npos);
+  EXPECT_NE(text.find("im_call_ended_total{reason=\"blocked\"} 11"), std::string::npos);
+
+  metrics::call_invite_total.store(invite);
+  metrics::call_accept_total.store(accept);
+  metrics::call_reject_total.store(reject);
+  metrics::call_cancel_total.store(cancel);
+  metrics::call_answered_elsewhere_total.store(elsewhere);
+  metrics::call_ended_hangup_total.store(hangup);
+  metrics::call_ended_rejected_total.store(rejected);
+  metrics::call_ended_cancelled_total.store(cancelled);
+  metrics::call_ended_timeout_total.store(timeout);
+  metrics::call_ended_peer_disconnected_total.store(disconnected);
+  metrics::call_ended_blocked_total.store(blocked);
+}

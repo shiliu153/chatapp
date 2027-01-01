@@ -27,6 +27,9 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
+
+#include "service/call_transport.h"
 
 class RedisClient;
 class WsSession;
@@ -38,7 +41,7 @@ class WsSession;
 ///   * `send_to` **扇出**到本人所有端;`kick` 踢**全部**端(封禁 / 注销);`kick_client` 只踢一端;
 ///   * `is_online` / `online_count` 仍**按 uid 计**(离线推送的「目标不在线」判定依赖它),
 ///     不按连接计 —— 任一端在线即该账号在线。
-class SessionRegistry {
+class SessionRegistry : public CallTransport {
  public:
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     构造在线会话表 持有 Redis 客户端引用
@@ -152,6 +155,35 @@ class SessionRegistry {
 // 备注信息     跨端同步 self_read 与 conversation_deleted 用 发起端本地已更新 再收一遍是重复
 //-------------------------------------------------------------------------------------------------------------------
   void send_to_other_clients(uint64_t uid, const WsSession* except, const std::string& frame);
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     列出账号所有支持通话的存活连接
+// 参数说明     uid              账号 id
+// 返回参数     std::vector<uint64_t> 支持通话能力的连接 session_id 列表 可能为空
+// 使用示例     auto sessions = registry.capable_sessions(uid);
+// 备注信息     只返回 supports_call_audio() 为真的存活会话 用于来电扇出
+//-------------------------------------------------------------------------------------------------------------------
+  std::vector<uint64_t> capable_sessions(uint64_t uid) override;
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     判断指定连接是否仍是支持通话的存活连接
+// 参数说明     uid              账号 id
+//              session_id       连接 id
+// 返回参数     bool             true 表示该连接属于 uid 且仍存活并声明了通话能力
+// 使用示例     bool ok = registry.is_capable_session(uid, session_id);
+// 备注信息     accept 绑定前与信令转发前的二次确认
+//-------------------------------------------------------------------------------------------------------------------
+  bool is_capable_session(uint64_t uid, uint64_t session_id) override;
+
+//-------------------------------------------------------------------------------------------------------------------
+// 函数简介     向指定连接投递一帧已序列化的文本
+// 参数说明     session_id       目标连接 id
+//              frame            已序列化的 JSON 帧文本
+// 返回参数     void             无返回值
+// 使用示例     registry.send_to_session(session_id, call_incoming_frame(...));
+// 备注信息     锁内只收集目标连接 锁外 send_raw 连接不存在时静默忽略
+//-------------------------------------------------------------------------------------------------------------------
+  void send_to_session(uint64_t session_id, const std::string& frame) override;
 //-------------------------------------------------------------------------------------------------------------------
 // 函数简介     判断账号是否在线
 // 参数说明     uid             账号 id
@@ -184,4 +216,6 @@ class SessionRegistry {
   RedisClient& redis_;
   std::mutex mutex_;
   std::unordered_map<uint64_t, ClientSessions> sessions_;
+  /// session_id → 连接弱引用(2026-12-31 语音通话):按具体连接投递与能力判断用。
+  std::unordered_map<uint64_t, std::weak_ptr<WsSession>> by_id_;
 };

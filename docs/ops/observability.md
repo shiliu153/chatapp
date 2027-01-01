@@ -394,6 +394,8 @@ Digest:    sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0
 | `http_inflight` | gauge | 在途请求;持续 >20 说明 8 个工作位排满 |
 | `im_connections` | gauge | 在线 WS 连接数 |
 | `im_sends_total{result}` | counter | 发送成功/失败;失败率是 IM 最直接的 SLO |
+| `im_call_events_total{event}` | counter | **imserver 语音通话事件**:`invite` / `accept` / `reject` / `cancel` / `answered_elsewhere`(后者按其它被叫设备连接数计)。2026-12-31 新增 |
+| `im_call_ended_total{reason}` | counter | **imserver 语音通话结束原因**:`hangup` / `rejected` / `cancelled` / `timeout` / `peer_disconnected` / `blocked`;每通结束按原因计一次。2026-12-31 新增 |
 | `im_deadlock_retries_total` | counter | 1213/1205 重试次数;增长说明又出现锁冲突 |
 | `im_db_pool_wait_seconds` / `im_db_pool_waits_total` | gauge / counter | 取连接平均等待;DB 瓶颈的早期信号 |
 | `celery_queue_depth{queue}` | gauge | 各队列积压;抓取时从 broker 实时读 |
@@ -410,6 +412,23 @@ Digest:    sha256:2659f4c2ebb718e7695cb9b25ffa7d6be64db013daba13e05c875451cf51b0
 
 > 业务指标一律**不加用户 id / 手机号 / 目标 id**:基数会随用户数线性膨胀。口径固定为
 > 「每分钟发生了几次」,人数与留存属于产品分析,不在 Prometheus 里做。
+
+### 3.1 语音通话指标查询(2026-12-31 新增)
+
+`im_call_*` 是 imserver 进程内原子计数(重启归零;标签只有固定枚举,不含用户 id),
+`/metrics` 只认回环。本机查看:`curl -s http://127.0.0.1:9101/metrics | grep -E '^im_call_'`;
+Prometheus 的 `im` job 已在抓取,无需新增 scrape 配置。常用 PromQL / 看板口径:
+
+- 事件速率(按事件,5 分钟):`sum by (event) (rate(im_call_events_total[5m]))`
+- 结束原因分布(近 1 小时):`sum by (reason) (increase(im_call_ended_total[1h]))`
+- 接通率估算:`sum(rate(im_call_events_total{event="accept"}[5m])) / sum(rate(im_call_events_total{event="invite"}[5m]))`
+- 其它设备接听占比:`sum(rate(im_call_events_total{event="answered_elsewhere"}[5m])) / sum(rate(im_call_events_total{event="accept"}[5m]))`
+
+排障顺序:先看 `im_call_events_total{event="invite"}` 是否增长(邀请被参数/关系/限流
+拒绝时只在 WS `error` 帧与客户端日志里,不累加事件数);再看 `im_call_ended_total{reason}`
+—— `timeout` 高说明很多邀请无人接,`peer_disconnected` 高说明信令断开(网络或切后台),
+`blocked` 是通话中拉黑中断,`hangup` 是正常结束。指标突然归零/跳变时先确认 imserver 是否
+刚重启(进程内计数重启即清零)。
 
 ## 4. 告警与处置
 
