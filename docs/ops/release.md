@@ -2444,6 +2444,20 @@ deploy 模板与 `#1061`（`5eb75f24`）Ops 监控文档；2C2G 运行时观测�
 - **线上验证**：`/api/v1/health` 200；`/readyz` 200；`/` 200；匿名 `POST /api/v1/im/call/turn_credentials` → 401（`code=401`）；服务器侧用现签 JWT 调用 → 200，`urls` 3 条与配置一致、`ttl=7200`、`username` 格式 `<now+7200>:u<id>`、`credential` 长度 28 且与服务器侧独立 HMAC 计算一致（过程未输出密钥/credential/token）。
 - **留给人验**：生产 `.env` 的 TURN 密钥轮换/精简 `TURN_URLS` 按手册 §5/§9 仍需主人确认；真机通话与强制 relay 验收随批次 3/4 客户端上线执行。
 
+## 6.49 2027-01-01 生产部署 `origin/main`（`ab3cb33e`，imserver 新镜像 + Web dist 上线，不升版本）
+
+**不升版本**（无 App 可见变化；APK 仍为 1.0.32，下载地址不变）。上线内容：把已合并的批次 1（PR #1067，`fb3a589d`）与批次 2（PR #1071，`2ddf7f40`）服务端栈全部上线——
+
+- **imserver**：新镜像 `imserver:ab3cb33e`（批次 1 通话 `call_*` 帧路由 + `CallManager` 内存状态机 + 指标；`IM_MAX_FRAME` 默认 65536）；生产 `/www/server/imserver/imserver.env` 的旧 `IM_MAX_FRAME=8192` 改为 `65536`；`IM_CALL_RING_TIMEOUT_MS=30000` / `IM_CALL_SIGNAL_MAX_BYTES=16384` / `IM_CALL_INVITE_PER_MINUTE=5` 使用默认值。
+- **Web**：由 `ab3cb33e` 重新构建 `dist`（批次 1 Web 协议层 + 批次 2 schema；无通话 UI，UI 属批次 3）并覆盖 `/www/wwwroot/chatapp-web`；入口 `assets/index-BkHEY2Ls.js`，`index.html` sha256 `264e0863af1035a977a597c3e51f98b9f75b183c48350ba4322ebc042d06407a` 与本地一致；APK `chatapp-1.0.32.apk`（79,330,825 字节）保留。
+- **后端**：生产检出同步到 `ab3cb33e`（相对 `2ddf7f40` 仅 docs 变更）；补跑标准检查与重启。
+
+- **目标与闸门**：`origin/main` 代码 `2ddf7f40270b12aad9238f2701aea8eae429def6`（PR #1071，`deploy_gate.py`：改动面 13 文件，必跑 contract/backend/web 全绿）+ 文档同步 `ab3cb33e52afcefb98d963f9adf71fa9e3c19634`（PR #1072，contract/pr-body 全绿）。本地 imserver `docker build --build-arg APT_MIRROR=mirrors.aliyun.com -t imserver:ab3cb33e imserver` 成功；Web `npm run build`（Node 22，vue-tsc + vite）成功；`scripts/verify.sh backend` 2265 tests OK、`verify.sh contract` 21/21 通过。
+- **回滚点（先记后动）**：imserver 旧镜像 `imserver:2221082a`，配置备份 `/www/server/imserver/.env.bak.20270101-195228`、`/www/server/imserver/imserver.env.bak.20270101-195228`（均 0600）；回滚改回 `IMSERVER_IMAGE=imserver:2221082a` 与 `IM_MAX_FRAME=8192` 后 `docker compose up -d`（迁移向前兼容，无需回滚 schema）。Web 旧静态备份 `/www/backup/chatapp-web-dist-20270101-195255-pre-voicecall.tar.gz`（旧 `index.html` / `assets` / `fonts` / `illustrations` / `stickers` / favicon；旧目录按 `.old.20270101-195255` 保留在站点根）；APK 未动。后端回滚仍见 §6.48（旧 SHA `a62065d8`）；本次无迁移、无依赖变更、无 collectstatic 变更。
+- **部署过程（19:50–19:55 CST）**：imserver：`gzip -dc imserver-image-ab3cb33e.tar.gz | docker load` → `docker tag imserver:ab3cb33e imserver:latest` → 备份并改 `.env` 的 `IMSERVER_IMAGE` 与 `imserver.env` 的 `IM_MAX_FRAME=65536` → `docker compose up -d`；启动日志迁移 1–10 `skipped`、`startup`、`push_notifier_enabled`、`sensitive_words_loaded`（26）。Web：备份旧静态 tar.gz → 旧 `assets/fonts/illustrations/stickers/index.html/favicon.*` 改名 `.old.20270101-195255` → 解压新 `dist` 覆盖站点根。后端：`git reset --hard ab3cb33e` → `manage.py check` 0 issues → `migrate --noinput` No migrations to apply → `migrate --check` 退出 0 → `collectstatic --noinput` 0 copied / 161 unmodified → 重启 `chatapp-web:*` / `chatapp-celery:*` / `chatapp-celery-eval:*` 均 RUNNING（web pid 77401 / celery pid 77411 / eval pid 77414）。
+- **线上验证（2027-01-01 19:55 CST）**：`git rev-parse --short HEAD` = `ab3cb33e`；`docker inspect imserver` 镜像 `imserver:ab3cb33e`、running；imserver `/internal/healthz` 200、`/internal/readyz` 200，`/metrics` 已出现 `im_call_events_total` / `im_call_ended_total`；站点 `/` 200、新入口 `/assets/index-BkHEY2Ls.js` 200、`/api/v1/app/config` 200（`latest_version=1.0.32`）；`/api/v1/health` 200、`/readyz` 200；`POST /api/v1/im/call/turn_credentials` 匿名 401、现签 JWT 200（`urls` 3 条 / `ttl=7200` / `credential` 与独立 HMAC 计算一致）。
+- **留给人验**：批次 3（Web 通话 UI/store/WebRTC）、批次 4（App 媒体引擎/控制器/UI 与 APK 发布）尚未实现；真实 App↔Web/Web↔Web 强制 relay 通话与 4G/5G 真机复验仍按计划待做；本次 Web 仅协议层，无通话界面变化。
+
 ## 7. 为什么这条约束值得存在
 
 版本号、tag、Release 是**同一件事的三个面**:版本号给客户端判升级,tag 给 git 定位「这个包是哪份代码」,

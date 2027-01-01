@@ -19,7 +19,7 @@
 - 生产配置改动走 ALICLI（profile `moon`，`swas-open RunCommand`）或主人明确授权的 SSH；**不要打印、粘贴或提交 `TURN_SHARED_SECRET`**。
 - 改 `TURN_URLS` 前必须先向主人确认，并同步设计 §8.3、本手册 §5 与 [capacity-and-reliability.md](capacity-and-reliability.md) §10；当前生产 `.env` 已于 2027-01-01 配置 TURN 相关键（批次 2 已上线，后端 `2ddf7f40`，验证见 §6.3 与 [release.md §6.48](release.md)）。
 
-## 2. 生产部署现状（2027-01-01 容量修正与批次 2 上线后）
+## 2. 生产部署现状（2027-01-01 容量修正与批次 1/2 服务端上线后）
 
 | 项目 | 现状 |
 |---|---|
@@ -31,8 +31,10 @@
 | 轻量防火墙 | 3478 TCP+UDP（RuleId `104cbc828a2944d98c157f8e1e945711`）、5349 TCP（`b7da663fd2384ac5a10e88579742206d`）、relay UDP `49160/50159`（`3b634f30ae6547f5be9dc618a615817b`，Remark `coturn relay UDP 49160-50159`） |
 | 校时 | `timedatectl` 已同步、NTP active（2027-01-01 复查偏差约 8.7 微秒） |
 | Django TURN 配置 | `/www/wwwroot/chatapp/chatapp/.env`（`www:www` 644）：`TURN_URLS` 3 条（UDP/TCP 3478 + TLS 5349，与 §4.1 一致）、`TURN_SHARED_SECRET`（与 `/etc/coturn/turn_shared_secret` 一致，64 位十六进制，只存在服务器）、`TURN_CREDENTIAL_TTL_SECONDS=7200`（2027-01-01 配置，密钥不落仓库/日志） |
-| Django 凭证接口 | 批次 2 已上线：后端 `origin/main` `2ddf7f40`（PR #1071）；匿名 POST 401、带 JWT 200（`urls` 3 条 / `ttl=7200` / `credential` 与独立 HMAC 计算一致） |
-| 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前）；`/www/backup/chatapp-env-20270101-193755.bak`（Django `.env` 配置 TURN 前，0600） |
+| Django 凭证接口 | 批次 2 已上线：后端 `origin/main` `2ddf7f40`（PR #1071；生产检出 `ab3cb33e`，含文档同步）；匿名 POST 401、带 JWT 200（`urls` 3 条 / `ttl=7200` / `credential` 与独立 HMAC 计算一致） |
+| imserver 镜像 | `imserver:ab3cb33e`（2027-01-01 上线；`IM_MAX_FRAME=65536`；迁移 1–10 skipped，healthz/readyz 200，`im_call_*` 指标已出现；回滚 tag `imserver:2221082a`） |
+| Web dist | 2027-01-01 由 `ab3cb33e` 重建并覆盖 `/www/wwwroot/chatapp-web`；入口 `assets/index-BkHEY2Ls.js`（与本地 `dist` sha256 一致）；旧静态备份 `/www/backup/chatapp-web-dist-20270101-195255-pre-voicecall.tar.gz`；APK 仍为 1.0.32 |
+| 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前）；`/www/backup/chatapp-env-20270101-193755.bak`（Django `.env` 配置 TURN 前，0600）；`/www/server/imserver/.env.bak.20270101-195228`、`imserver.env.bak.20270101-195228`（imserver 上线前，0600） |
 
 ## 3. coturn 部署与变更
 
@@ -135,6 +137,8 @@ TURN_CREDENTIAL_TTL_SECONDS=7200
 | `IM_CALL_RING_TIMEOUT_MS` | `30000` | 响铃超时 |
 | `IM_CALL_SIGNAL_MAX_BYTES` | `16384` | `call_signal.signal` 序列化上限，超限静默丢弃 |
 | `IM_CALL_INVITE_PER_MINUTE` | `5` | 每账号每分钟呼叫邀请上限 |
+
+生产已上线 `imserver:ab3cb33e`（2027-01-01）；`/www/server/imserver/imserver.env` 的 `IM_MAX_FRAME` 已由旧值 `8192` 改为 `65536`，三个 `IM_CALL_*` 未显式配置、使用默认值。回滚镜像：把 `/www/server/imserver/.env` 的 `IMSERVER_IMAGE` 改回 `imserver:2221082a` 后 `docker compose up -d`（配置备份见 §2）。
 
 ## 5. 容量口径与并发保护上限
 
