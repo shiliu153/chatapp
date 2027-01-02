@@ -204,6 +204,7 @@ curl -sS -X POST https://api.github.com/repos/shiliu153/chatapp/releases \
 | 1.0.30 | 2026-12-24 | `v1.0.30` | [v1.0.30 — 配对动效去聊天修复](https://github.com/shiliu153/chatapp/releases/tag/v1.0.30)(附件 `chatapp-1.0.30.apk`,79,330,825 字节,SHA-1 `c99260ff194c30b1fff1127cd425ae22a2b6d347`) | `2221082a` | `chatapp-1.0.30.apk` |
 | 1.0.31 | 2026-12-27 | `v1.0.31` | [v1.0.31 — AI 搭子 MCP 授权与统一评测题库](https://github.com/shiliu153/chatapp/releases/tag/v1.0.31)(附件 `chatapp-1.0.31.apk`,79,412,745 字节,SHA-1 `7347c461fafd86682f1e74c58fe44f147613d12d`) | `4e18cc25` | `chatapp-1.0.31.apk` |
 | 1.0.32 | 2026-12-28 | `v1.0.32` | [v1.0.32 — 搭子工具注册表与 MCP 去授权](https://github.com/shiliu153/chatapp/releases/tag/v1.0.32)(附件 `chatapp-1.0.32.apk`,79,330,825 字节,SHA-1 `94f1468c6bf67ece3c53d80674d1b7307967c906`) | `ec37f081` | `chatapp-1.0.32.apk` |
+| 1.0.33 | 2027-01-02 | `v1.0.33` | [v1.0.33 — 语音通话上线（Web 与 App 互通）](https://github.com/shiliu153/chatapp/releases/tag/v1.0.33)(附件 `chatapp-1.0.33.apk`) | — | `chatapp-1.0.33.apk` |
 <!-- END generated:release-records -->
 
 ## 6. v1.0.4 的历史说明(不补建)
