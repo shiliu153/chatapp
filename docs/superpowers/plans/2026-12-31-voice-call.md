@@ -711,3 +711,4 @@ git commit -m "docs(ops): 补充语音通话运维手册与排障条目"
   3. 批次 4 的 `permission_handler`、`audio_session` 按计划落为真实依赖；`FlutterWebRtcCallMedia` 用 `audio_session` 监听音频焦点中断。
   4. 按 [superpowers/README.md](../README.md)「不要回头补勾旧 checkbox」的约定，批次 1–4 的 checkbox 未回填，以本执行记录为准；仅批次 5 Task 12 步骤随本轮勾选。
 - **踩到的坑**：`IM_MAX_FRAME` 旧值 `8192` 放不下带 ICE 候选的 SDP 且 `.env` 显式值会覆盖新默认 `65536`；通话绑定必须按 `session_id` 而非 `(uid, client_type)`；`call_signal` 无 ack、失败静默丢弃且只转发已 `accepted` 的绑定连接；Web 自动播放可能被拦截、隐藏标签页必须主动结束并释放麦克风；App 切后台/锁屏必须结束通话并释放媒体；两端 `iceTransportPolicy: 'relay'` 均固定不可降级。细条目见上述三本坑手册。
+- **1.0.33 发版准备（2027-01-02）**：版本号 PR #1077 合并为 `6df21d2c`（1.0.33+34，PR CI 全绿）；Web `dist` 与 Release APK 已构建并通过 APK 体检（SHA-1 `c53320c790f263a59de240b4a7f69a6eae65195d`，115,675,405 字节）。主线 push CI 上唯一失败是 scheduled Dependabot check（不可重跑、与本改动无关），按 `docs/ops/release.md` §3 用本 docs-only 提交推进 main 到新 SHA 后重跑 `deploy_gate.py`。
