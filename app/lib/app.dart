@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/app_info.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_controller.dart';
+import 'features/call/call_overlay.dart';
 import 'router.dart';
 
 class ChatApp extends ConsumerWidget {
@@ -12,6 +13,7 @@ class ChatApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final router = ref.watch(routerProvider);
     return MaterialApp.router(
       title: appDisplayName,
       theme: buildAppTheme(brightness: Brightness.light),
@@ -26,7 +28,13 @@ class ChatApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      routerConfig: ref.watch(routerProvider),
+      routerConfig: router,
+      // 全局语音通话(2026-12-31 计划 Task 11):挂在路由内容之外,切换页面/离开聊天页
+      // 不卸载;来电条/结束提示直接叠加,全屏通话页推在根 Navigator 上以启用 PopScope。
+      builder: (context, child) => CallOverlayHost(
+        navigatorKey: router.routerDelegate.navigatorKey,
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

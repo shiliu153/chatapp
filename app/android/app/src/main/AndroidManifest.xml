@@ -6,6 +6,11 @@
          permissions 无 INTERNET,debug 包有)。不要把它挪到 debug/ 里。 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- 语音通话(2026-12-31 计划 Task 9):flutter_webrtc 的 Android 音频路由需要
+         MODIFY_AUDIO_SETTINGS;Android 12+ 蓝牙耳机路由需要 BLUETOOTH_CONNECT。
+         首版不做后台保持,按设计不申请 FOREGROUND_SERVICE / 通知权限。 -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- 扫码加好友(mobile_scanner):不加这一行,相机预览会以
          MobileScannerErrorCode.permissionDenied 直接失败,扫码页只能显示引导文案。
          与 INTERNET 同理,**必须**在 main 里(合并进 release 包的只有这一份)。 -->
