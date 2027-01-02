@@ -15,7 +15,8 @@ plugins {
 
 android {
     namespace = "com.chatapp.chatapp_app"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android 13.x 要求 compileSdk >= 37；Flutter 3.47.2 默认值是 36。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
