@@ -171,3 +171,10 @@ print('done', len(ids))
 - **删会话不通知对方,只同步自己的其他端**:`conversation_delete` 是**按 uid 的软删**(`im_conversation_state` 每个 owner 一行),所以另一端必须靠 `conversation_deleted` 帧把列表里的这条移除;而这个帧**只发给本人的其他端**,绝不发给对方 —— 删会话是单方行为,对方不该知道,更不该因此丢记录。别图省事用 `send_to`(那是按 uid 扇出全部端),用 `SessionRegistry::send_to_other_clients`。
 - **`self_read` 的 seq 必须是回读实库后的值**:与下行 `read` 同口径(`GREATEST` 语义),拿请求里带的 seq 会让乱序/重复的旧帧把另一端的已读位置推回去。
 - **会话版本按端存**:`im_device_session(user_id, client_type, version)`,token 的 `sv` 只与**本端**那一行比(`ct` 缺省按 `app`);某个端从没登录过 = 没有那一行 = 带 `sv` 的 token 一律 40101。`im_user.session_version` 只是回退兜底,别再拿它排查 40101。
+
+## 语音通话 `call_*` 信令(2026-12-31,批次 1)
+
+- **旧 `IM_MAX_FRAME=8192` 装不下带候选的 SDP**:offer/answer 带 ICE 候选后很容易超过 8192 字节;imserver 代码默认已在 `config.h` 提到 `65536`,但 `.env` 里显式写的 `IM_MAX_FRAME=8192` 会覆盖默认值 —— 表现是通话在 offer/answer 阶段帧读取失败/断连(连带其它 WS 帧)。生产 `/www/server/imserver/imserver.env` 已改 `65536`(见 [voice-call.md](../ops/voice-call.md) §4.2);单条 `call_signal.signal` 另有 `IM_CALL_SIGNAL_MAX_BYTES=16384` 上限,超限静默丢弃。
+- **绑定连接用 `session_id`,不要用 `(uid, client_type)`**:同账号可以 App+Web 同时在线,同端重连后 `(uid, client_type)` 相同但 `session_id` 已变。`call_invite` 绑定主叫发起连接,`call_accept` 绑定第一个成功接听的连接;`call_cancel`/`call_end`/`call_signal` 只接受绑定连接,被叫其它设备只收 `answered_elsewhere`。`on_close` 必须先 `registry_.unregister(...)` 再 `calls_.on_disconnect(uid, session_id)`（`ws_server.cpp` 已按此顺序）,否则 ringing 时判断不出「被叫已无支持通话连接」;更不要按 `uid` 扇出控制结果,会把同账号另一台设备一起误伤。
+- **能力在 `auth` 握手时声明,漏声明就收不到来电**:`auth.data.capabilities` 必须含 `call_audio`(App/Web 已默认带);未声明/老版本/非数组的连接不会被响铃(邀请返回 `42201`「对方不在线或版本不支持语音通话」),自己发 `call_invite` 也回 `42201`「当前客户端不支持语音通话」。能力只在 auth 帧解析,重连/换端要重新声明;未知能力值忽略。
+- **`call_signal` 无 `id`、不 ack、失败静默丢弃**:服务端只在通话已 `accepted` 且发送方是绑定连接时把 `signal` 单播给对端;非对象、`signal` 序列化超 `IM_CALL_SIGNAL_MAX_BYTES`、发送过频(20 帧/秒突发 40)、通话不存在/未接听/发送方非绑定连接一律静默丢弃,不回错误帧。五个控制帧(`call_invite`/`call_accept`/`call_reject`/`call_cancel`/`call_end`)才带 `id` 并等 ack;失败错误帧带同一个 `id` 时客户端只失败对应请求。所以客户端要等 `call_answered` / `call_accept` 的 ack 后再发 offer/answer/candidate(提前发的信令到服务端会被丢),并自己缓存早到的对端信令。

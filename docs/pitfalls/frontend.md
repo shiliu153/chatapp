@@ -97,3 +97,11 @@
 - 上报要**限流 + 去重**:渲染循环里抛异常一秒几百次,不限流等于自己 DDoS 自己
   (客户端每进程 20 条 + 同 message 去重,服务端还有 120 次/小时/IP)。
 
+## 语音通话(2026-12-31 起,批次 4)
+
+- **麦克风权限与 Android 配置**:通话前由 `permission_handler` 显式请求 `Permission.microphone`(`call_media_engine.dart::requestMicrophonePermission`);被拒抛 `MicrophonePermissionDenied`,主叫显示「需要麦克风权限」并回 `idle`,被叫显示「需要麦克风权限才能接听」并尽力 `call_reject`。`AndroidManifest.xml` 需要 `RECORD_AUDIO`(已有)、`MODIFY_AUDIO_SETTINGS` 与 Android 12+ 蓝牙路由的 `BLUETOOTH_CONNECT`;别加 `FOREGROUND_SERVICE`/通知权限(本期不做后台通话)。`permission_handler_android 13.x` 要求 `compileSdk 37`,`build.gradle.kts` 已显式设置,退回 36 会卡在 `checkDebugAarMetadata`。
+- **生命周期:切后台/锁屏立即结束或拒绝来电并释放麦克风**:`CallController` 用 `AppLifecycleListener(onStateChange: handleLifecycleState)`,只处理 `paused`/`hidden`/`detached`:`connecting`/`inCall` 发 `call_end`,`ringingOut`/`inviting` 发 `call_cancel`,`incoming` 发 `call_reject`,然后释放媒体;`inactive`(权限弹窗)不处理。后台收到 `call_incoming` 时 `_handleIncoming` 直接自动 `rejectCall`,不展示来电 UI。
+- **音频焦点中断即结束通话**:`FlutterWebRtcCallMedia` 通过 `audio_session` 配置 `voiceChat` 音频模式并监听 `interruptionEventStream`;`event.begin` 触发 `onAudioInterrupted` → 控制器在 `connecting`/`inCall` 结束通话并释放媒体。`audio_session` 不可用的平台吞异常,不阻断采集/播放。
+- **`iceTransportPolicy: 'relay'` 必须固定**:`buildRtcConfiguration` 固定 `'iceTransportPolicy': 'relay'`(flutter_webrtc Android/iOS 都映射为仅 relay)、只采集/添加音频,不降级 P2P;`call_media_engine_test.dart` 守着配置断言。真实 relay 验收看 `getStats()` 选中的候选对。
+- **全局常驻与释放**:`callControllerProvider` 是根级 `NotifierProvider`(不要放进页面或 autoDispose),`CallOverlayHost` 挂在 `MaterialApp.router.builder`;结束时统一走 `_releaseCallResources()` → `media.dispose()`(停轨、关连接、`setActive(false)`、扬声器复位)。持有设备句柄的状态 `dispose` 必须先停轨,见上方 `dispose()` 规则。
+
