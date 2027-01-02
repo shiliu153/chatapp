@@ -287,3 +287,12 @@ W-5.1(PR [#545](https://github.com/shiliu153/chatapp/pull/545))把准入页挂�
 
 跑 App 模拟器手测时把这个值换回 `10.0.2.2`,收尾再换回来 —— 这一条比看起来更容易忘:App 手测与网页端真栈验收
 经常是同一天交替做的。
+
+## 语音通话(2026-12-31 起,批次 3)
+
+- **只在安全上下文可用,麦克风权限失败要能提示**:`isCallSupported()` 在 `window.isSecureContext === false`(非 localhost 的 HTTP)或缺少 `RTCPeerConnection`/`getUserMedia` 时返回 false,聊天页电话入口置灰并提示「当前环境不支持语音通话」;`getUserMedia` 被拒时主叫显示「需要麦克风权限」、被叫显示「需要麦克风权限才能接听」并回 `call_reject`。本地联调要用 HTTPS 或 localhost,别用局域网 IP 的 HTTP。
+- **自动播放拦截不是没声音**:远端音频挂在隐藏 `<audio autoplay playsinline>`;接听不一定带用户手势,`el.play()` 可能 reject。`CallOverlay` 拦截后显示「播放声音」按钮,点一下 `resumeAudio()` 恢复,别把拦截误判成对端没声音。
+- **隐藏标签页/页面离开必须主动结束并释放麦克风**:`document.visibilitychange` 变 `hidden` 时,`connecting`/`inCall` 发 `call_end`,`ringingOut`/`inviting` 发 `call_cancel`,`incoming` 发 `call_reject`,然后 `releaseCallResources()`;`pagehide`/`beforeunload` 同样处理;隐藏时收到 `call_incoming` 直接 `rejectCall` 不弹来电条。`disposePeer()`/`disposeMicrophone()` 会 `track.stop()` 并关闭 `RTCPeerConnection`,地址栏录音标记随之消失。退出登录或被顶号(`session.status === 'loggedOut'`)时 `CallOverlay` 调 `dismiss()` 的清理不能丢,否则通话页停在登录页上且麦克风还开着。
+- **`iceTransportPolicy: 'relay'` 必须固定**:`web/src/call/media.ts` 的 `RTCPeerConnection` 固定 `iceTransportPolicy: 'relay'`、`bundlePolicy: 'max-bundle'`,只加音频轨、不降级 P2P;`iceServers` 用 `/im/call/turn_credentials` 返回的临时凭证。验收用 `getStats()` 确认选中的候选对是 `relay`。
+- **根级 `CallOverlay` 与聊天必须共用同一条 IM 连接**:`web/src/im/client.ts` 默认提供单例 `SelfImClient`(chat store 与 `CallOverlay` 都走 `getImClient()`);另建 client 会收不到 `call_*` 事件。`CallOverlay` 在 `onMounted` 里 `call.attach(...)`、`onBeforeUnmount` 里 `detach()`;来电/信令/结束事件只在 `attach` 后进 store。
+- **信令顺序**:`inviteCall`/`acceptCall` 等控制方法等 5 秒 ack;`sendCallSignal` 无 ack,早到的对端信令由 `callStore` 按 `callId` 缓存后按序 drain;提前在服务端 `accepted` 前发的信令会被静默丢弃(见 [im.md](im.md))。

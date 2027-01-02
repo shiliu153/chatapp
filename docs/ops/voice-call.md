@@ -34,6 +34,7 @@
 | Django 凭证接口 | 批次 2 已上线：后端 `origin/main` `2ddf7f40`（PR #1071；生产检出 `ab3cb33e`，含文档同步）；匿名 POST 401、带 JWT 200（`urls` 3 条 / `ttl=7200` / `credential` 与独立 HMAC 计算一致） |
 | imserver 镜像 | `imserver:ab3cb33e`（2027-01-01 上线；`IM_MAX_FRAME=65536`；迁移 1–10 skipped，healthz/readyz 200，`im_call_*` 指标已出现；回滚 tag `imserver:2221082a`） |
 | Web dist | 2027-01-01 由 `ab3cb33e` 重建并覆盖 `/www/wwwroot/chatapp-web`；入口 `assets/index-BkHEY2Ls.js`（与本地 `dist` sha256 一致）；旧静态备份 `/www/backup/chatapp-web-dist-20270101-195255-pre-voicecall.tar.gz`；APK 仍为 1.0.32 |
+| 客户端代码 | 批次 3 Web 通话 UI（PR #1074，`88d7055e`）与批次 4 App 通话客户端（PR #1075，`4ed09d95`）已于 2027-01-02 合并进 `origin/main`，**尚未发布到生产**；主人在 Pixel_7 模拟器（debug 包）与真实手机（release 包）之间实测 App↔App 通话通过（按主人要求不补截图） |
 | 配置备份 | `/etc/coturn/turnserver.conf.dist.batch0`（原包默认）；`/etc/coturn/turnserver.conf.bak.20270101-183949`（端口扩容前）；`/www/backup/chatapp-env-20270101-193755.bak`（Django `.env` 配置 TURN 前，0600）；`/www/server/imserver/.env.bak.20270101-195228`、`imserver.env.bak.20270101-195228`（imserver 上线前，0600） |
 
 ## 3. coturn 部署与变更
@@ -221,6 +222,8 @@ systemctl restart coturn
 - 紧急停 coturn：`systemctl stop coturn` 只影响语音通话，文字链路与 API 保持正常；恢复后新通话可用。
 - 回滚 imserver 镜像 / App / Web 静态资源按 [release.md](release.md) 与计划发布顺序反向执行，只影响通话入口/信令，不影响聊天。
 - 回滚 Django TURN 配置（`TURN_URLS`/密钥）前先向主人确认；缺失配置时凭证接口按设计返回 503/50303。
+- 发布顺序固定：coturn → Django `TURN_URLS`/`TURN_SHARED_SECRET` 与凭证接口 → imserver 新镜像 → Web → App；任一步失败只影响语音通话，文字聊天与语音消息照常，回滚按相反顺序（App/Web → imserver 镜像 → Django 配置）。部署只认合并后的 `origin/main` SHA，部署前先跑 `python scripts/deploy_gate.py` 并记录回滚点；发版动作与 `deploy/**` 由主人执行。
+- 待发布：Web 通话 UI 与 App 新版本（批次 3/4）目前只在 `origin/main`，生产 Web 仍是无通话 UI 的旧构建、APK 仍为 1.0.32；发布前按计划「发布顺序、回滚与最终验收清单」完成 Web 真实浏览器/`relay`、App↔Web/Web↔Web 与手机 4G/5G 复验。
 
 ## 8. 常见问题
 
@@ -241,3 +244,4 @@ systemctl restart coturn
 - **TURN_URLS 精简未实施**：按「改 TURN_URLS 前先向主人确认」约束，2027-01-01 选择「扩大端口段」路线，维持 3 个 URL；若主人决定精简为 UDP + TLS 或单 URL，需同步更新设计 §8.3、容量页 §10、本手册与生产 `.env`，并重算并发保护上限。
 - **证书续期钩子未自动化**：当前为手动复制证书 + reload；当前证书 2027-03-28 到期，续期后需人工操作并复查 TLS 5349。
 - **4G/5G 真机复验与真人听音**仍待主人完成。
+- **Web/App 待发布与真机验收**：批次 3/4 代码已合并但生产 Web 仍为 2027-01-01 无通话 UI 的构建、APK 仍为 1.0.32；Web 真实浏览器/`relay`、App↔Web、Web↔Web 与手机 4G/5G 复验完成后再按 §7.3 顺序发布。
